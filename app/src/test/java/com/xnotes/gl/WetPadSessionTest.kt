@@ -46,9 +46,11 @@ class WetPadSessionTest {
     }
 
     @Test
-    fun `a stroke still under the pen has nothing to pick up`() {
+    fun `a stroke still under the pen reuses its own session`() {
         val ink = ink()
-        assertFalse(ink.extend(10.0, 20.0, 2.0, 800, 600, CLIP))
+        // The capsule renderer keeps the live session until end(): extending on the same
+        // view is the fast path, not a pick-up from a frozen one.
+        assertTrue(ink.extend(10.0, 20.0, 2.0, 800, 600, CLIP))
     }
 
     @Test

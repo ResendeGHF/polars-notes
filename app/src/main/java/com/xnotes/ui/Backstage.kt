@@ -1583,6 +1583,7 @@ private fun ExplorerSection(
                 share = { callsNow.value.shareFile(it.documentUri) },
                 saveCopy = { callsNow.value.saveCopyFile(it.documentUri) },
                 exportPdf = { callsNow.value.exportFilePdf(it.documentUri) },
+                convert = { e -> editor.convertDocument(e.documentUri) { refreshKey++ } },
                 exportSdocx = { callsNow.value.exportFileSdocx(it.documentUri) },
                 exportLatex = { callsNow.value.exportFileLatex(it.documentUri) },
                 exportMarkdown = { callsNow.value.exportFileMarkdown(it.documentUri) },
@@ -2190,14 +2191,21 @@ private fun ExplorerSection(
                                     } else {
                                         DropdownMenuItem(text = { Text(stringResource(R.string.convert_to_note)) }, onClick = { moreOpen = false; selection.clear(); convertToNote(one) })
                                     }
+                                    convertLabel(one)?.let { label ->
+                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                                            moreOpen = false
+                                            selection.clear()
+                                            editor.convertDocument(one.documentUri) { refreshKey++ }
+                                        })
+                                    }
                                     if (com.xnotes.core.util.DocumentKind.ofName(one.name) == com.xnotes.core.util.DocumentKind.NOTE) {
                                         DropdownMenuItem(text = { Text(stringResource(R.string.export_sdocx)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileSdocx(one.documentUri) })
                                         DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_latex)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileLatex(one.documentUri) })
                                         DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_markdown)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileMarkdown(one.documentUri) })
                                     }
                                 }
-                                // Only notes merge: a canvas has no pages, a folder no one order.
-                                val notes = selection.filter { !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name) == com.xnotes.core.util.DocumentKind.NOTE }
+                                // Notes and PDFs merge: a canvas has no pages, a folder no one order.
+                                val notes = selection.filter { !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name).let { k -> k == com.xnotes.core.util.DocumentKind.NOTE || k == com.xnotes.core.util.DocumentKind.PDF } }
                                 if (notes.size >= 2 && notes.size == selection.size) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.merge_ellipsis)) }, onClick = {
                                         moreOpen = false
@@ -2233,14 +2241,31 @@ private fun ExplorerSection(
     // at a time, taking each note's name from its source. This runs here because the explorer is
     // where the target folder is known. Cancelling keeps whatever already landed.
     val pendingImports = editor.pendingImports
+    if (vaultResolved && !vaultLocked && pendingImports.isNotEmpty() && !editor.importing) {
+        // Asked once for all of them: each stays a PDF, or each becomes a note.
+        fun land(asPdf: Boolean) {
+            scope.launch {
+                val n = editor.commitImportsAsync(root, currentDocId, asPdf)
+                refreshKey++
+                if (n > 0) editor.message = context.resources.getQuantityString(R.plurals.imported_pdfs, n, n)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { editor.requestImports(emptyList()) },
+            title = { Text(context.resources.getQuantityString(R.plurals.import_pdfs_title, pendingImports.size, pendingImports.size)) },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { land(asPdf = true) }) { Text(stringResource(R.string.keep_as_pdf)) }
+                    TextButton(onClick = { land(asPdf = false) }) { Text(stringResource(R.string.make_a_note)) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { editor.requestImports(emptyList()) }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     LaunchedEffect(pendingImports, vaultLocked) {
         if (pendingImports.isNotEmpty()) {
             if (vaultLocked) {
                 editor.say(context.getString(R.string.vault_destination_locked))
-            } else {
-                val n = editor.commitImportsAsync(root, currentDocId)
-                refreshKey++
-                if (n > 0) editor.message = context.resources.getQuantityString(R.plurals.imported_pdfs, n, n)
             }
         }
     }
@@ -2297,7 +2322,24 @@ private fun ExplorerSection(
                 else -> stringResource(R.string.new_note)
             },
             initial = default,
-            confirmLabel = if (pendingImport != null) stringResource(R.string.save) else stringResource(R.string.create),
+            confirmLabel = when {
+                pendingImport == null -> stringResource(R.string.create)
+                pendingImport.markdown -> stringResource(R.string.save)
+                else -> stringResource(R.string.make_a_note)
+            },
+            // A PDF coming in stays a PDF or becomes a note, asked every time; text only ever becomes a note.
+            secondLabel = if (pendingImport != null && !pendingImport.markdown) stringResource(R.string.keep_as_pdf) else null,
+            onSecond = { n ->
+                scope.launch {
+                    val uri = editor.commitImportAsync(root, pendingImport?.parentDocId ?: currentDocId, n, asPdf = true)
+                    when {
+                        uri != null -> refreshKey++
+                        editor.pendingImport != null -> fieldError = context.getString(
+                            if (editor.lastImportError == PdfOpenError.PASSWORD) R.string.err_pdf_password else R.string.err_save_that_note,
+                        )
+                    }
+                }
+            },
             placeholder = if (isFolder) stringResource(R.string.folder_name) else null,
             allowEmpty = !isFolder, // a folder needs a name; a blank note name becomes "untitled_N"
             error = fieldError,
@@ -2772,6 +2814,8 @@ internal fun EntryMenu(
     onShare: (() -> Unit)? = null,
     onSaveCopy: (() -> Unit)? = null,
     onExportPdf: (() -> Unit)? = null,
+    convertLabel: Int? = null,
+    onConvert: (() -> Unit)? = null,
     onExportSdocx: (() -> Unit)? = null,
     onConvertLatex: (() -> Unit)? = null,
     onConvertMarkdown: (() -> Unit)? = null,
@@ -2817,6 +2861,7 @@ internal fun EntryMenu(
                 HorizontalDivider(color = palette.border.toComposeColor())
                 DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = { onDismiss(); onShare() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.save_copy_ellipsis)) }, onClick = { onDismiss(); onSaveCopy?.invoke() })
+                if (convertLabel != null) DropdownMenuItem(text = { Text(stringResource(convertLabel)) }, onClick = { onDismiss(); onConvert?.invoke() })
                 if (onConvertLatex != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_latex)) }, onClick = { onDismiss(); onConvertLatex() })
                 if (onConvertMarkdown != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_markdown)) }, onClick = { onDismiss(); onConvertMarkdown() })
                 if (onExportPgp != null) DropdownMenuItem(text = { Text(stringResource(R.string.export_pgp)) }, onClick = { onDismiss(); onExportPgp() })
@@ -2954,6 +2999,9 @@ private fun NameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
     onRemove: (() -> Unit)? = null,
+    /** A second way to confirm, beside [confirmLabel], for a name that can be put to two uses. */
+    secondLabel: String? = null,
+    onSecond: (String) -> Unit = {},
 ) {
     val palette = LocalPalette.current
     var text by remember { mutableStateOf(TextFieldValue(initial, selection = TextRange(0, initial.length))) }
@@ -2961,7 +3009,8 @@ private fun NameDialog(
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val confirm = {
         val n = text.text.trim()
-        if (allowEmpty || n.isNotEmpty()) onConfirm(n)
+        // With two ways to confirm, the keyboard's Done picks neither: the choice is the user's to make.
+        if (secondLabel == null && (allowEmpty || n.isNotEmpty())) onConfirm(n)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2989,7 +3038,11 @@ private fun NameDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { confirm() }, enabled = allowEmpty || text.text.isNotBlank()) { Text(confirmLabel) }
+            val ready = allowEmpty || text.text.isNotBlank()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (secondLabel != null) TextButton(onClick = { onSecond(text.text.trim()) }, enabled = ready) { Text(secondLabel) }
+                TextButton(onClick = { onConfirm(text.text.trim()) }, enabled = ready) { Text(confirmLabel) }
+            }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

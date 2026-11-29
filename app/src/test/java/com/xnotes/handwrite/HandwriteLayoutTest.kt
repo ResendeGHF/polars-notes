@@ -16,13 +16,14 @@ class HandwriteLayoutTest {
 
     private val ink = Rgba(20, 30, 40)
     private val measurer = FakeTextMeasurer()
-    private val lh = 10.0 * 1.3
+    // layoutBlocks clamps the body point size to HandwriteGlyphs.MIN_POINT.
+    private val lh = 12.0 * 1.3
 
     @Test
     fun `words stack as glyph rows`() {
         val rows = layoutBlocks(
             listOf(HBlock.Para(listOf(HSeg.Words("hi"))), HBlock.Gap),
-            measurer, ink, 10.0, 300.0,
+            measurer, ink, 12.0, 300.0,
         )
         assertEquals(2, rows.size)
         assertEquals(1, rows[0].items.size)
@@ -37,7 +38,7 @@ class HandwriteLayoutTest {
         val old = TextItem.mathTypesetter
         TextItem.mathTypesetter = null
         try {
-            val rows = layoutBlocks(listOf(HBlock.Math("x^2")), measurer, ink, 10.0, 300.0)
+            val rows = layoutBlocks(listOf(HBlock.Math("x^2")), measurer, ink, 12.0, 300.0)
             assertEquals(1, rows.size)
             assertTrue(rows[0].items.none { it is TextItem && (it as TextItem).math })
             assertEquals(1, rows[0].items.size)
@@ -53,7 +54,7 @@ class HandwriteLayoutTest {
         try {
             val rows = layoutBlocks(
                 listOf(HBlock.Para(listOf(HSeg.Formula("x^2")))),
-                measurer, ink, 10.0, 300.0,
+                measurer, ink, 12.0, 300.0,
             )
             assertEquals(1, rows.size)
             val box = rows[0].items.single() as TextItem
@@ -71,7 +72,7 @@ class HandwriteLayoutTest {
     fun `table becomes an editable table holding its cells`() {
         val rows = layoutBlocks(
             listOf(HBlock.Table(listOf(listOf("a", "b"), listOf("c", "d")))),
-            measurer, ink, 10.0, 300.0,
+            measurer, ink, 12.0, 300.0,
         )
         assertEquals(1, rows.size)
         val table = rows[0].items.single() as TableItem
@@ -86,10 +87,10 @@ class HandwriteLayoutTest {
     fun `heading size scales the rows`() {
         val rows = layoutBlocks(
             listOf(HBlock.Para(listOf(HSeg.Words("Hi")), sizeMult = 1.5)),
-            measurer, ink, 10.0, 300.0,
+            measurer, ink, 12.0, 300.0,
         )
         assertEquals(1, rows.size)
-        assertEquals(15.0 * 1.3, rows[0].height, 1e-9)
+        assertEquals(18.0 * 1.3, rows[0].height, 1e-9) // (12pt body × 1.5) × 1.3 line height
     }
 
     @Test

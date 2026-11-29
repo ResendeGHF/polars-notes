@@ -187,6 +187,7 @@ class CompanionService : Service() {
                 }
                 this.backend = backend
                 this.engine = engine
+                Companion.engineRef = engine
                 this.ui = ui
                 _active.value = isCompanionOn(this)
                 coreReady = true
@@ -294,6 +295,10 @@ class CompanionService : Service() {
 
             override fun clearRoomPreview(uri: String) {
                 main.post { CompanionEditors.editorFor(uri)?.controller?.clearRemoteRoom() }
+            }
+
+            override fun applyRemoteViewport(uri: String, page: Int, zoom: Double, scrollX: Double, scrollY: Double) {
+                main.post { CompanionEditors.editorFor(uri)?.applyRemoteViewport(page, zoom, scrollX, scrollY) }
             }
 
             override fun applyRoomEdit(uri: String, page: Int, sideways: Boolean, open: Boolean, a: Double, b: Double): Boolean {
@@ -1013,6 +1018,17 @@ class CompanionService : Service() {
         val codeNeeded: StateFlow<Boolean> = _codeNeeded.asStateFlow()
         private val _active = MutableStateFlow(false)
         val active: StateFlow<Boolean> = _active.asStateFlow()
+
+        @Volatile var engineRef: HostEngine? = null
+
+        fun isCompanionAccessing(uri: String): Boolean {
+            val e = engineRef ?: return false
+            return e.companionPresence()[uri]?.let { it >= 0 } ?: false
+        }
+
+        fun sendViewport(uri: String, page: Int, zoom: Double, scrollX: Double, scrollY: Double) {
+            engineRef?.sendViewport(uri, page, zoom, scrollX, scrollY)
+        }
 
         const val PREFS = "companion"
         const val KEY_IP = "companion_last_ip"

@@ -235,10 +235,13 @@ class Stroke(
             invalidate()
         }
 
-    /** Ink colour with the tool's alpha scale applied (the highlighter uses its configurable
-     *  [ToolConfig.highlighterAlpha]; every other tool is opaque, scale 1.0). */
+    /** Ink colour with its alpha applied: [ToolConfig.highlighterAlpha], or [ToolConfig.opacity] when enabled. */
     val renderColor get() = config.rgba.scaleAlpha(
-        if (tool == Tool.HIGHLIGHTER) config.highlighterAlpha else tool.alphaScale,
+        when {
+            tool == Tool.HIGHLIGHTER -> config.highlighterAlpha
+            config.opacityEnabled -> config.opacity
+            else -> 1.0
+        },
     )
 
     /** How this stroke's translucent ink composites: the highlighter darkens with MULTIPLY, or
@@ -359,12 +362,14 @@ class Stroke(
      *  that never rendered instead of walking their items. */
     val hasGeometry get() = wet != null || cachedGeometry != null
 
-    fun addSample(s: Sample) {
+    fun addSample(s: Sample) = addSample(s.x, s.y, s.pressure, s.t)
+
+    fun addSample(x: Double, y: Double, pressure: Double = 1.0, t: Double = 0.0) {
         tip = null
         val cur = pts
         val n = cur.n
-        val ox = if (n == 0) s.x else cur.ox
-        val oy = if (n == 0) s.y else cur.oy
+        val ox = if (n == 0) x else cur.ox
+        val oy = if (n == 0) y else cur.oy
         var xa = cur.xa
         var ya = cur.ya
         var pa = cur.pa
@@ -377,21 +382,21 @@ class Stroke(
             pa = pa.copyOf(c)
             ta = ta?.copyOf(c)
         }
-        if (s.t != 0.0 && ta == null) ta = FloatArray(xa.size)
+        if (t != 0.0 && ta == null) ta = FloatArray(xa.size)
         // Index n only, which is past the count every published [Samples] carries, so filling the
         // slack a doubling left cannot disturb a reader holding the previous one.
-        xa[n] = (s.x - ox).toFloat()
-        ya[n] = (s.y - oy).toFloat()
-        pa[n] = s.pressure.toFloat()
-        ta?.set(n, s.t.toFloat())
+        xa[n] = (x - ox).toFloat()
+        ya[n] = (y - oy).toFloat()
+        pa[n] = pressure.toFloat()
+        ta?.set(n, t.toFloat())
         pts = Samples(ox, oy, xa, ya, pa, ta, null, n + 1)
         val ribbon = wetOrStart()
         if (ribbon == null) {
             invalidate()
             return
         }
-        // Fed from the packed arrays, not from [s]: the samples are stored as floats, and the
-        // ribbon has to see the same rounded numbers a rebuild would, or the ink would shift a
+        // Fed from the packed arrays, not from the raw args: the samples are stored as floats, and
+        // the ribbon has to see the same rounded numbers a rebuild would, or the ink would shift a
         // hair as the stroke crosses from one to the other.
         ribbon.append(xAt(n), yAt(n), pAt(n), tAt(n))
         cachedGeometry = null
@@ -788,6 +793,10 @@ class Stroke(
      *  inside the ribbon body. */
     override fun contains(p: Pt): Boolean {
         if (cuts.isNotEmpty() && !CutEdges.keeps(cuts, p.x, p.y)) return false
+        // Fast reject against the cached box before walking the ribbon: a DOWN on empty
+        // paper (long-press arm, pan start) otherwise pays a full point sweep per stroke
+        // on the page, which reads as a hitch once a region holds seconds of ink.
+        if (!bounds().contains(p)) return false
         val g = geometry()
         for (i in 0 until g.pointCount) {
             val h = g.hw(i)

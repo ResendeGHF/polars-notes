@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,7 +113,7 @@ internal fun TrashPane(
                 Text(stringResource(R.string.trash), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, modifier = Modifier.weight(1f))
                 ExplorerSearchField(query, { query = it }, expandedWidth = searchRoom.coerceIn(40.dp, 300.dp))
                 Spacer(Modifier.width(12.dp))
-                val shape = MaterialTheme.shapes.extraLarge
+                val shape = MaterialTheme.shapes.medium
                 val enabled = !busy && !items.isNullOrEmpty()
                 Row(
                     Modifier.onSizeChanged { emptyWidth = with(density) { it.width.toDp() } }
@@ -201,12 +200,12 @@ internal fun TrashPane(
     }
 
     if (confirmEmpty && root != null) {
-        AlertDialog(
-            onDismissRequest = { confirmEmpty = false },
-            title = { Text(stringResource(R.string.empty_trash_confirm)) },
-            text = { Text(stringResource(R.string.empty_trash_body)) },
-            confirmButton = {
-                TextButton(onClick = {
+        SheetDialog(
+            title = stringResource(R.string.empty_trash_confirm),
+            onDismiss = { confirmEmpty = false },
+            text = stringResource(R.string.empty_trash_body),
+            foot = {
+                ConfirmButtons(stringResource(R.string.empty_trash), { confirmEmpty = false }, ButtonKind.DESTROY) {
                     confirmEmpty = false
                     busy = true
                     // Tabs for trashed files were closed when they were trashed; close any that
@@ -217,28 +216,26 @@ internal fun TrashPane(
                         busy = false
                         refresh++
                     }
-                }) { Text(stringResource(R.string.empty_trash)) }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     confirmDelete?.let { item ->
         if (root == null) return@let
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text(stringResource(R.string.delete_permanently_confirm)) },
-            text = { Text(stringResource(R.string.delete_permanently_body, label(item))) },
-            confirmButton = {
-                TextButton(onClick = {
+        SheetDialog(
+            title = stringResource(R.string.delete_permanently_confirm),
+            onDismiss = { confirmDelete = null },
+            text = stringResource(R.string.delete_permanently_body, label(item)),
+            foot = {
+                ConfirmButtons(stringResource(R.string.delete), { confirmDelete = null }, ButtonKind.DESTROY) {
                     confirmDelete = null
                     onCloseTabsForDeletion(listOf(item.entry.documentUri))
                     scope.launch {
                         withContext(Dispatchers.IO) { editor.deleteTrash(root, item) }
                         refresh++
                     }
-                }) { Text(stringResource(R.string.delete)) }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
@@ -318,8 +315,16 @@ private fun TrashRow(
                     }
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.restore)) }, onClick = { menu = false; onRestore() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.delete_permanently)) }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.restore)) },
+                        leadingIcon = { Icon(XnotesIcons.restore, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { menu = false; onRestore() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete_permanently), color = palette.danger.toComposeColor()) },
+                        leadingIcon = { Icon(XnotesIcons.trash, contentDescription = null, tint = palette.danger.toComposeColor(), modifier = Modifier.size(18.dp)) },
+                        onClick = { menu = false; onDelete() },
+                    )
                 }
             }
         }

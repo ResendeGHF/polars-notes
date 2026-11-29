@@ -73,6 +73,8 @@ class HostEngine(
         fun previewRoom(uri: String, page: Int, sideways: Boolean, split: Double, resume: Double, shift: Double)
         /** Drop the far side's room preview for [uri]. */
         fun clearRoomPreview(uri: String)
+        /** Apply the far side's viewport (page/zoom/scroll) to [uri]. */
+        fun applyRemoteViewport(uri: String, page: Int, zoom: Double, scrollX: Double, scrollY: Double)
         /** Apply the far side's committed room edit without touching undo; true when it changed. */
         fun applyRoomEdit(uri: String, page: Int, sideways: Boolean, open: Boolean, a: Double, b: Double): Boolean
         /** The open document's live overlay for [uri], or null. */
@@ -123,6 +125,7 @@ class HostEngine(
                 val file = msg.optString("file")
                 if (file.isNotEmpty()) companionPresence[file] = msg.optInt("page", -1)
             }
+            "viewport" -> host.applyRemoteViewport(msg.optString("file"), msg.optInt("page", 0), msg.optDouble("zoom", 1.0), msg.optDouble("scroll_x", 0.0), msg.optDouble("scroll_y", 0.0))
             "heartbeat" -> Unit
             "delete_request" -> onDeleteRequest(msg)
             "create_request" -> onCreateRequest(msg)
@@ -132,6 +135,10 @@ class HostEngine(
     }
 
     fun companionPresence(): Map<String, Int> = synchronized(lock) { companionPresence.toMap() }
+
+    fun sendViewport(id: String, page: Int, zoom: Double, scrollX: Double, scrollY: Double) {
+        send(JSONObject().put("t", "viewport").put("file", id).put("page", page).put("zoom", zoom).put("scroll_x", scrollX).put("scroll_y", scrollY))
+    }
 
     // --- index ---
 

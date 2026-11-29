@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
@@ -111,6 +113,7 @@ internal class EntryActions(
     val exportLatex: (BrowseEntry) -> Unit = {},
     val exportMarkdown: (BrowseEntry) -> Unit = {},
     val exportPgp: (BrowseEntry) -> Unit,
+    val convert: (BrowseEntry) -> Unit = {},
     val preview: (BrowseEntry) -> Unit,
     val convertToNote: (BrowseEntry) -> Unit,
     val importInto: (BrowseEntry) -> Unit,
@@ -263,6 +266,37 @@ internal fun ThumbBadges(b: ExplorerBody, e: BrowseEntry, inset: Dp = 8.dp) {
         }
         val pages = b.pages(e)
         if (b.view.showPages && pages > 1) TileBadge(XnotesIcons.pages, "$pages", Modifier.align(Alignment.BottomEnd))
+        ExportRing(e, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/**
+ * A ring on the tile of a PDF whose pages are being drawn again, as far round as that has got.
+ * It reads the running exports itself, so their progress redraws the ring and nothing around it.
+ */
+@Composable
+internal fun ExportRing(e: BrowseEntry, modifier: Modifier = Modifier) {
+    if (e.isDir || DocumentKind.ofName(e.name) != DocumentKind.PDF) return
+    val running by com.xnotes.platform.PdfExports.progress.collectAsState()
+    if (running.isEmpty()) return
+    val key = remember(e.documentUri) { com.xnotes.platform.PdfExports.keyOf(e.documentUri) }
+    val fraction = running[key] ?: return
+    val palette = LocalPalette.current
+    Box(
+        modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(palette.bg.withAlpha(if (palette.isDark) 200 else 235).toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.size(13.dp),
+            color = palette.accent.toComposeColor(),
+            trackColor = palette.border.toComposeColor(),
+            strokeWidth = 2.dp,
+        )
     }
 }
 
@@ -279,7 +313,14 @@ private fun EntryMenuButton(b: ExplorerBody, e: BrowseEntry, tint: Color, size: 
     }
 }
 
-/** An entry's overflow menu, with the file-only block for notes and canvases and the pin toggle for folders. */
+/** What converting [e] is called: a note becomes a PDF and a PDF a note, and nothing else converts. */
+internal fun convertLabel(e: BrowseEntry): Int? = if (e.isDir) null else when (DocumentKind.ofName(e.name)) {
+    DocumentKind.NOTE -> R.string.convert_to_pdf
+    DocumentKind.PDF -> R.string.convert_to_note
+    else -> null
+}
+
+/** An entry's overflow menu, with the file-only block for notes, PDFs and canvases and the pin toggle for folders. */
 @Composable
 internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, onDismiss: () -> Unit) {
     val m = b.host.menu
@@ -295,6 +336,8 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onShare = if (e.isDir || readOnly) null else ({ m.share(e) }),
         onSaveCopy = { m.saveCopy(e) },
         onExportPdf = if (isSdocx) null else ({ m.exportPdf(e) }),
+        convertLabel = convertLabel(e),
+        onConvert = { m.convert(e) },
         onExportSdocx = if (isNote) ({ m.exportSdocx(e) }) else null,
         onConvertLatex = if (isNote) ({ m.exportLatex(e) }) else null,
         onConvertMarkdown = if (isNote) ({ m.exportMarkdown(e) }) else null,
@@ -587,6 +630,7 @@ internal fun GalleryItem(b: ExplorerBody, e: BrowseEntry, shelf: Dp) {
                     ThumbImage(img, whole = true, Modifier.fillMaxSize(), ReaderKind.ofName(e.name)?.label)
                     if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
                     if (selecting) CheckRing(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
+                    ExportRing(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
                 }
             }
         }
@@ -637,6 +681,7 @@ internal fun TimelineCard(b: ExplorerBody, e: BrowseEntry, side: Dp) {
                 }
             }
             if (selecting) CheckRing(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
+            ExportRing(e, Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

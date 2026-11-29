@@ -440,6 +440,84 @@ object ItemMesher {
      * ([Stroke.wetCacheable]); anything else is meshed whole by [mesh]. [dashPhase] is the arc the
      * runs before this one spent, so the dashed pen's rhythm carries across the join.
      */
+    /** Immutable snapshot of a [RibbonPoints] slice, safe to mesh off the UI thread. */
+    class RibbonSlice(
+        private val xs: DoubleArray,
+        private val ys: DoubleArray,
+        private val hws: DoubleArray,
+        private val pws: DoubleArray,
+        override val hasRails: Boolean,
+        private val lxs: DoubleArray?,
+        private val lys: DoubleArray?,
+        private val rxs: DoubleArray?,
+        private val rys: DoubleArray?,
+    ) : RibbonPoints {
+        override val pointCount: Int get() = xs.size
+        override fun cx(i: Int): Double = xs[i]
+        override fun cy(i: Int): Double = ys[i]
+        override fun hw(i: Int): Double = hws[i]
+        override fun pw(i: Int): Double = pws[i]
+        override fun leftX(i: Int): Double = lxs?.get(i) ?: xs[i]
+        override fun leftY(i: Int): Double = lys?.get(i) ?: ys[i]
+        override fun rightX(i: Int): Double = rxs?.get(i) ?: xs[i]
+        override fun rightY(i: Int): Double = rys?.get(i) ?: ys[i]
+
+        companion object {
+            fun copyOf(ribbon: RibbonPoints, from: Int, count: Int): RibbonSlice {
+                val xs = DoubleArray(count)
+                val ys = DoubleArray(count)
+                val hws = DoubleArray(count)
+                val pws = DoubleArray(count)
+                val rails = ribbon.hasRails
+                val lxs = if (rails) DoubleArray(count) else null
+                val lys = if (rails) DoubleArray(count) else null
+                val rxs = if (rails) DoubleArray(count) else null
+                val rys = if (rails) DoubleArray(count) else null
+                for (i in 0 until count) {
+                    val k = from + i
+                    xs[i] = ribbon.cx(k)
+                    ys[i] = ribbon.cy(k)
+                    hws[i] = ribbon.hw(k)
+                    pws[i] = ribbon.pw(k)
+                    if (rails) {
+                        lxs!![i] = ribbon.leftX(k)
+                        lys!![i] = ribbon.leftY(k)
+                        rxs!![i] = ribbon.rightX(k)
+                        rys!![i] = ribbon.rightY(k)
+                    }
+                }
+                return RibbonSlice(xs, ys, hws, pws, rails, lxs, lys, rxs, rys)
+            }
+        }
+    }
+
+    /** Mesh an immutable [RibbonSlice] off the UI thread without touching the live [Stroke]. */
+    fun meshSlice(
+        slice: RibbonSlice,
+        tool: Tool,
+        color: Rgba,
+        pass: InkPass,
+        dashLength: Double,
+        dashGap: Double,
+        baseWidth: Double,
+        dashPhase: Double,
+        tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE,
+    ): MeshPart? {
+        val count = slice.pointCount
+        if (count <= 0) return null
+        val mesh = if (tool == Tool.DASHED) {
+            StrokeTessellator.tessellateDashed(
+                slice, 0, count,
+                dashLength, dashGap, baseWidth / 2.0,
+                dashPhase, tolerance,
+            )
+        } else {
+            StrokeTessellator.tessellate(slice, 0, count, tolerance)
+        }
+        if (mesh.isEmpty) return null
+        return MeshPart(mesh, color, pass)
+    }
+
     fun meshRun(
         stroke: Stroke,
         ribbon: RibbonPoints,

@@ -81,11 +81,14 @@ import com.xnotes.core.model.TextHandle
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.TextStyle
+import androidx.annotation.VisibleForTesting
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
+import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.gl.JetpackWetPad
 import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.stroke.RecognizedShape
 import com.xnotes.core.stroke.Scribble
@@ -96,7 +99,6 @@ import com.xnotes.core.stroke.SteadyReadout
 import com.xnotes.core.stroke.SteadyTrace
 import com.xnotes.core.stroke.StrokeFingerprint
 import com.xnotes.core.stroke.StrokeSimplify
-import com.xnotes.core.stroke.TipPredictor
 import com.xnotes.core.tools.EraseMode
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ShapeConfig
@@ -457,6 +459,24 @@ class InteractionController(
         }
     private var strokePageIndex: Int? = null
 
+    // --- Onyx BOOX low-latency stylus (see OnyxPen) ---
+    /** True while a stroke fed by the Onyx raw channel (not MotionEvent) is under the pen. */
+    private var onyxStroke = false
+    /** True while an erasure fed by the Onyx raw channel is in progress. */
+    private var onyxErasing = false
+    /** Down point of the Onyx-owned gesture in viewport px, for the tap-vs-drag slop. */
+    private var onyxDownViewport = Pt.ZERO
+    /** True while the Onyx gesture is owned by this controller (drawn or tapped). */
+    val isOnyxActive: Boolean get() = onyxStroke || onyxErasing
+
+    // --- Standard low-latency ink (Jetpack front-buffered fallback) ---
+    /** Jetpack front-buffered wet trail; created lazily via [jetpackWetProvider] only if GL pad is unavailable. */
+    var jetpackWet: JetpackWetPad? = null
+    /** Lazy factory for [jetpackWet], invoked only when the GL pad cannot take a stroke. */
+    var jetpackWetProvider: (() -> JetpackWetPad?)? = null
+    /** Fired at the end of every pen-up commit (or empty lift); the host settles wet layers. */
+    var onLiveStrokeSettled: (() -> Unit)? = null
+
     /** Event time of the live stroke's first sample; later samples store `eventTime − this` (the speed pen reads it). */
     private var strokeStartTimeMs = 0L
 
@@ -471,8 +491,6 @@ class InteractionController(
 
     private val steadyTrace = SteadyTrace()
     private var tracing = false
-    /** One-frame lookahead for the nib; display-only, never committed. Reset per stroke. */
-    private val tipPredictor = TipPredictor()
     private var drawingPointerId = -1
     private var drawingIsStylus = false
     /** True while the live gesture's down-pointer was a stylus or stylus-eraser tip, so every
@@ -761,12 +779,9 @@ class InteractionController(
     private var longPressRunnable: Runnable? = null
     private var longPressStart = Pt.ZERO
     private var longPressContent = Pt.ZERO
-    private var longPressCandidate: Selected? = null
-    private var longPressLocked: CanvasItem? = null
+    private var longPressIsFinger = false
+    private var longPressFree = false
     private var longPressPrevTool: Tool? = null
-
-    /** The page whose PDF text the armed long press would select, -1 for none. */
-    private var longPressTextPage = -1
 
     /** A press zoom lock kept from panning, where it went down: a tap there still ends a PDF text selection. */
     private var lockedPressAt: Pt? = null
@@ -1015,15 +1030,32 @@ class InteractionController(
         } else if (remaining.size == 1) {
             // One finger left: relax back into a pan from where it is, so the drag does not
             // jump. Fresh velocity, so the palm's flick cannot fling the page.
+            endPinchZoom()
             val rp = calDown(
                 e.getX(remaining[0]).toDouble(), e.getY(remaining[0]).toDouble(),
                 e.getToolType(remaining[0]),
             )
             beginPan(rp.x, rp.y)
         } else {
+            // No fingers left: out of the pinch the same way a clean lift leaves it.
+            endPinchZoom()
             mode = PointerMode.IDLE
         }
         requestRender()
+    }
+
+    /**
+     * Leave a pinch's zoom behind: unflag the gesture the caches and the sharp viewport were
+     * holding their breath for, and rebuild the former at the settled zoom. Every other way
+     * out of a pinch ([endPinch], [abortGesture]) does this; a palm rejection that demotes
+     * the pinch to a pan (or to idle) must too, or every raster stays pinned to a stale
+     * resolution and the sharp viewport never builds again.
+     */
+    private fun endPinchZoom() {
+        if (state.zoomingInProgress) {
+            state.zoomingInProgress = false
+            state.invalidateCachesForZoom()
+        }
     }
 
     fun onHover(e: MotionEvent): Boolean {
@@ -1613,11 +1645,6 @@ class InteractionController(
         liveStroke = stroke
         strokePageIndex = pageIndex
         mode = PointerMode.DRAW
-        // A fresh Kalman horizon per stroke: old velocity would fling the new tip.
-        tipPredictor.start(
-            downViewport.x, downViewport.y, pressure, timeMs.toDouble(),
-            state.devicePxPerDp, drawingIsStylus,
-        )
         // Note-local sticky ink does not sync in v1: keep it off the wire entirely.
         if (drawTool.isStroke && stickyDrawTarget == null) onStrokeStarted?.invoke(pageIndex)
         // Hold-to-shape: solid ink pens only, never on the ruler or under the wand (its ink is ephemeral).
@@ -1629,45 +1656,37 @@ class InteractionController(
         }
         // A sticky stroke rides the ordinary path so the overlay can clip it to the paper;
         // the front pad has no such clip and would spill it onto the page.
-        if (stickyDrawTarget == null) frontInk?.wet(stroke, pageIndex)
+        if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(stroke, pageIndex)
+        maybeBeginJetpackTrail()
         requestRender()
     }
 
     private fun extendDraw(e: MotionEvent) {
         val idx = e.findPointerIndex(drawingPointerId)
         if (idx < 0) return
+        val offX = if (drawingIsCalibrated) stylusOffsetDp.x * state.devicePxPerDp else 0.0
+        val offY = if (drawingIsCalibrated) stylusOffsetDp.y * state.devicePxPerDp else 0.0
         for (h in 0 until e.historySize) {
-            val hp = calLive(
-                e.getHistoricalX(idx, h).toDouble(),
-                e.getHistoricalY(idx, h).toDouble(),
-            )
             val hPressure = if (drawingIsStylus) e.getHistoricalPressure(idx, h).toDouble() else 1.0
             addStrokePoint(
-                hp.x,
-                hp.y,
+                e.getHistoricalX(idx, h).toDouble() + offX,
+                e.getHistoricalY(idx, h).toDouble() + offY,
                 hPressure,
                 e.getHistoricalEventTime(h),
                 force = false,
             )
-            tipPredictor.record(hp.x, hp.y, hPressure, e.getHistoricalEventTime(h).toDouble())
         }
-        val cp = calLive(e.getX(idx).toDouble(), e.getY(idx).toDouble())
         val cPressure = if (drawingIsStylus) e.getPressure(idx).toDouble() else 1.0
         addStrokePoint(
-            cp.x, cp.y,
-            cPressure, e.eventTime, force = false,
+            e.getX(idx).toDouble() + offX,
+            e.getY(idx).toDouble() + offY,
+            cPressure,
+            e.eventTime,
+            force = false,
         )
-        tipPredictor.record(cp.x, cp.y, cPressure, e.eventTime.toDouble())
-        if (stickyDrawTarget == null) {
-            // Display-only lookahead: replaced by the next real sample, never committed.
-            // TipPredictor works in view pixels; the front pad tail is in page-local
-            // coordinates, so convert view→content→pageLocal to stay contiguous.
-            val tip = if (liveStroke?.tool == Tool.DASHED) null else tipPredictor
-                .predict(TIP_MAX_LEAD_PX)?.let { p ->
-                    val pi = strokePageIndex ?: return@let null
-                    state.toPageSpace(pi, state.viewportToContent(Pt(p.x, p.y)))
-                }
-            frontInk?.wet(liveStroke, strokePageIndex, tip)
+        if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(liveStroke, strokePageIndex)
+        if (!onyxStroke) {
+            wetJetpackTrail()
         }
         requestRender()
     }
@@ -1742,14 +1761,15 @@ class InteractionController(
         val farEnough = last == null ||
             kotlin.math.abs(last.x - local.x) + kotlin.math.abs(last.y - local.y) >= gate
         if (force || farEnough) {
-            stroke.addSample(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), t))
-            if (stickyDrawTarget == null && stickyTarget == null) onStrokeSample?.invoke(pi, local.x, local.y, pressure.coerceIn(0.0, 1.0))
+            val clampedP = pressure.coerceIn(0.0, 1.0)
+            stroke.addSample(local.x, local.y, clampedP, t)
+            if (stickyDrawTarget == null && stickyTarget == null) onStrokeSample?.invoke(pi, local.x, local.y, clampedP)
         }
         if (steady != null && !force) showTip(nib, pressure, steady.tipTime)
         // Real movement restarts the hold-to-snap clock; staying within the slop lets it mature,
         // so the snap fires only once the pen has actually come to rest. (Sub-slop jitter is ignored
         // even when a sample is decimated out above, so a trembling-but-still pen still triggers.)
-        if (dwellEligible && Pt(vx, vy).distanceTo(dwellAnchor) > SHAPE_DWELL_SLOP) {
+        if (dwellEligible && kotlin.math.hypot(vx - dwellAnchor.x, vy - dwellAnchor.y) > SHAPE_DWELL_SLOP) {
             dwellAnchor = Pt(vx, vy)
             armDwell()
         }
@@ -1761,6 +1781,39 @@ class InteractionController(
         val pi = strokePageIndex ?: return
         val local = state.toPageSpace(pi, content)
         stroke.setTip(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), t))
+    }
+
+    /**
+     * Display-only predicted nib, used by the on-device motion predictor and by tests. It never
+     * adds a sample to the stroke: the tip slot is cleared at lift, so a wrong guess cannot bake
+     * into the commit. The step is clamped in viewport space before calibration and page mapping,
+     * so a turn or a stop cannot sling the visible tip across the page.
+     */
+    @VisibleForTesting
+    fun showPredictedTip(vx: Double, vy: Double, pressure: Double, timeMs: Long) {
+        val stroke = liveStroke ?: return
+        if (mode != PointerMode.DRAW || stroke.straight) return
+        val pi = strokePageIndex ?: return
+        val last = stroke.samples.lastOrNull() ?: return
+        val lastVp = state.contentToViewport(state.fromPageSpace(pi, Pt(last.x, last.y)))
+        val dx = vx - lastVp.x
+        val dy = vy - lastVp.y
+        val dist = sqrt(dx * dx + dy * dy)
+        val (cx, cy) = if (dist > PREDICT_MAX_STEP_PX && dist > 0.0) {
+            (lastVp.x + dx * PREDICT_MAX_STEP_PX / dist) to (lastVp.y + dy * PREDICT_MAX_STEP_PX / dist)
+        } else vx to vy
+        val cal = calLive(cx, cy)
+        val content = state.viewportToContent(Pt(cal.x, cal.y))
+        if (state.pageIndexAtContent(content) != pi) return
+        var local = state.toPageSpace(pi, content)
+        val sticky = if (stickyDrawTarget != null && pi == stickyDrawPage) stickyDrawTarget else null
+        if (sticky != null) {
+            local = Pt(
+                local.x.coerceIn(sticky.rect.left, sticky.rect.right),
+                local.y.coerceIn(sticky.rect.top, sticky.rect.bottom),
+            )
+        }
+        stroke.setTip(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), (timeMs - strokeStartTimeMs).toDouble()))
     }
 
     /**
@@ -1888,6 +1941,9 @@ class InteractionController(
         // Drop the dwell timer before the final sample so the lift can't re-arm or fire a snap.
         cancelDwell()
         dwellEligible = false
+        // A predicted tip must never bake into the commit: the lift's own forced sample
+        // lands the nib instead, exactly where the pen is.
+        liveStroke?.clearTip()
         val idx = e.findPointerIndex(drawingPointerId).coerceAtLeast(0)
         // The UP batch carries the hand's last samples: replay its history like a MOVE so the
         // committed stroke ends where the pen actually lifted, not where the previous event
@@ -1912,6 +1968,16 @@ class InteractionController(
         )
         // A mid-stroke snap already committed a shape and cleared liveStroke, so this block is
         // skipped and the freehand stroke is intentionally not also committed.
+        commitLiveStroke(e.eventTime)
+    }
+
+    /**
+     * File the live stroke where it belongs: the shared pen-up commit for the touch path
+     * ([endDraw]) and the Onyx raw path ([onyxPenUp]). The caller adds the lift's final
+     * samples first; this handles snapping, fading, scribble-erase, filing, and the
+     * repaint that swaps the preview (touch overlay or Onyx A2 buffer) for committed ink.
+     */
+    private fun commitLiveStroke(upTimeMs: Long) {
         val stroke = liveStroke
         val pi = strokePageIndex
         if (stroke != null && pi != null && !stroke.isEmpty) {
@@ -1920,7 +1986,7 @@ class InteractionController(
             // last segment through the whole handover, and the tip would visibly pop in a few
             // frames after the lift instead of already being there. A sticky stroke rides the
             // ordinary path (the pad has no clip), exactly as during the drag.
-            if (stickyDrawTarget == null) frontInk?.wet(stroke, pi)
+            if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(stroke, pi)
             if (tracing && !tapCandidate) recordSteadying(stroke)
             // The pen is up: rebuild with lift-time rules on (a dot-sized calligraphy stroke
             // takes the nib's broad face) before the stroke is committed or held for fading.
@@ -1933,12 +1999,12 @@ class InteractionController(
                     stickyDrawBefore = null
                 }
                 // A bare tap on tape peels it back or covers it again, and leaves no dot.
-                tapCandidate && e.eventTime - tapDownTime < LONG_PRESS_MS && peelTapeAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) -> {
+                tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS && peelTapeAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
                 // A bare tap on a sticky's color dot cycles the paper, and leaves no dot.
-                tapCandidate && e.eventTime - tapDownTime < LONG_PRESS_MS && stickyColorTapAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) -> {
+                tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS && stickyColorTapAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
@@ -1968,7 +2034,6 @@ class InteractionController(
         // Nothing was committed here (a dismissing tap, or ephemeral ink), but a crossing may
         // still have filed segments that need their undo step.
         pushStrokeEdit(null)
-        tipPredictor.reset()
         strokeDismissedSelection = false
         liveStroke = null
         strokePageIndex = null
@@ -1986,6 +2051,232 @@ class InteractionController(
             refreshSelectionMenu()
         }
         requestRender()
+        // The model now holds the stroke; the host hides any external wet layer once the
+        // canvas has published the frame carrying it, so no refresh drops the ink.
+        onLiveStrokeSettled?.invoke()
+    }
+
+    // --- Onyx BOOX raw stylus (driven by OnyxPen, see canOnyxTakeOver for the v1 scope) ---
+
+    /**
+     * Whether an Onyx raw gesture may take over instead of the MotionEvent path.
+     *
+     * v1 only takes plain ink/eraser strokes on a bare page: no selection, no ruler, no
+     * open text edit handling beyond committing it, reader mode off, and the side button
+     * not held (its tool switch is a MotionEvent `buttonState` the raw channel never
+     * sees). Anything else returns false and the touch pipeline owns the whole gesture.
+     */
+    fun canOnyxTakeOver(eraserTip: Boolean): Boolean {
+        if (mode != PointerMode.IDLE) return false
+        if (readOnly) return false
+        if (stylusButtons.held) return false
+        if (ruler.visible) return false
+        if (hasSelection) return false
+        if (connecting) return false
+        if (polygonDraft != null) return false
+        if (eraserTip) return true
+        val t = tool
+        return t.isStroke || t == Tool.ERASER
+    }
+
+    /**
+     * Start an Onyx-owned pen gesture at the view-local point ([vx], [vy]). Returns true
+     * when this controller owns the gesture — including down-as-tap outcomes (math icon,
+     * sticky toggle) — so the caller must swallow the matching touch events. Strokes
+     * accumulate quietly (the SDK's A2 buffer is the live preview); the single
+     * [requestRender] lands in [commitLiveStroke] once the pen lifts.
+     */
+    fun tryOnyxPenDown(vx: Double, vy: Double, pressure: Double, timeMs: Long): Boolean {
+        if (!canOnyxTakeOver(eraserTip = false)) return false
+        val down = calDown(vx, vy, MotionEvent.TOOL_TYPE_STYLUS)
+        val content = state.viewportToContent(down)
+        // A fresh touch halts any glide and lands a page turn; the raw path must too.
+        stopFling()
+        if (pageFlipAnimating) finishPageFlip()
+        // A pen landing on a PDF text handle drags the selection; never inks.
+        val text = pdfText
+        if (text != null && text.press(Pt(down.x, down.y))) return false
+        if (connecting && glueHitAt(content) != null) return false
+        // Sticky ink is clipped to its paper, which the SDK preview cannot do: ride the
+        // ordinary path there instead of spilling A2 ink across the page mid-stroke.
+        val pi0 = state.pageIndexAtContent(content)
+        if (pi0 != null) {
+            val local = state.toPageSpace(pi0, content)
+            val sticky = stickyAt(pi0, local)
+            if (sticky != null && !sticky.collapsed && !sticky.locked && sticky.rect.contains(local)) {
+                return false
+            }
+        }
+        // A press off an open edit commits it first, exactly like the touch path.
+        if (editingText != null || editingLabel != null || editingSticky != null) {
+            commitTextEdit(restoreTool = true)
+            val t = tool
+            if (!t.isStroke && t != Tool.ERASER) return false
+        }
+        onyxStroke = true
+        onyxDownViewport = Pt(vx, vy)
+        tapCandidate = true
+        tapDownViewport = Pt(vx, vy)
+        tapDownTime = timeMs
+        beginDraw(content, pressure.coerceIn(0.0, 1.0), tool, timeMs, down)
+        if (mode != PointerMode.DRAW) {
+            // The down acted as a tap rather than a stroke; still owned, so the matching
+            // touch events must be swallowed rather than re-dispatching the same tap.
+            requestRender()
+            onyxStroke = false
+        }
+        return true
+    }
+
+    /** Feed one Onyx raw move into the live stroke. No repaint: the A2 buffer shows it. */
+    fun onyxPenMove(vx: Double, vy: Double, pressure: Double, timeMs: Long) {
+        if (!onyxStroke || mode != PointerMode.DRAW) return
+        if (tapCandidate && Pt(vx, vy).distanceTo(onyxDownViewport) > TAP_SLOP) tapCandidate = false
+        val cal = calLive(vx, vy)
+        addStrokePoint(cal.x, cal.y, pressure, timeMs, force = false)
+    }
+
+    /** Lift the Onyx pen: land the nib and file the stroke, or finish a dwell-snapped shape. */
+    fun onyxPenUp(vx: Double, vy: Double, pressure: Double, timeMs: Long) {
+        if (!onyxStroke) return
+        when (mode) {
+            PointerMode.DRAW -> {
+                cancelDwell()
+                dwellEligible = false
+                val cal = calLive(vx, vy)
+                addStrokePoint(cal.x, cal.y, pressure, timeMs, force = true)
+                commitLiveStroke(timeMs)
+            }
+            PointerMode.SHAPE -> endShape()
+            else -> requestRender()
+        }
+        onyxStroke = false
+    }
+
+    /** Start an Onyx-owned erasure with the stylus eraser tip. Live feedback as usual. */
+    fun tryOnyxEraseDown(vx: Double, vy: Double): Boolean {
+        if (!canOnyxTakeOver(eraserTip = true)) return false
+        clearSelection()
+        erasingWithFinger = false
+        val down = calDown(vx, vy, MotionEvent.TOOL_TYPE_ERASER)
+        onyxErasing = true
+        beginErase(down.x, down.y)
+        return true
+    }
+
+    /** Feed one Onyx raw eraser move. */
+    fun onyxEraseMove(vx: Double, vy: Double) {
+        if (!onyxErasing || mode != PointerMode.ERASE) return
+        val cal = calLive(vx, vy)
+        eraseAt(cal.x, cal.y)
+    }
+
+    /** Lift the eraser tip: commit the erasure like a touch lift. */
+    fun onyxEraseUp() {
+        if (!onyxErasing) return
+        onyxErasing = false
+        if (mode == PointerMode.ERASE) {
+            endErase()
+            maybeSwitchBackAfterErase()
+        }
+    }
+
+    /** Drop an Onyx-owned gesture without committing (focus lost, view detached). */
+    fun onyxAbort() {
+        onyxStroke = false
+        onyxErasing = false
+        if (mode == PointerMode.DRAW || mode == PointerMode.ERASE || mode == PointerMode.SHAPE) {
+            abortGesture()
+        }
+        requestRender()
+    }
+
+    /** A2 preview width for the armed tool in device px, for the SDK's live render pass. */
+    fun onyxPreviewWidthPx(): Float = previewStrokeWidthPx()
+
+    /** Live ink width in device px: shared by the Onyx A2 preview and any wet layer. */
+    fun previewStrokeWidthPx(): Float =
+        (configFor(tool).baseWidth * state.zoom * state.devicePxPerDp).toFloat().coerceIn(1f, 64f)
+
+    // --- Standard low-latency ink (Jetpack front-buffered fallback) ---
+
+    /** The live stroke's display tip, or null. Test/diagnostic hook: the tip is transient and never committed. */
+    @VisibleForTesting
+    fun liveTipSnapshot(): Sample? = liveStroke?.tip
+
+    /** Paint of the live stroke for external wet layers: argb, width in device px, alpha, multiply blend. */
+    data class LiveStrokePaint(val argb: Int, val widthPx: Float, val alpha: Float, val multiply: Boolean)
+
+    /** Paint of the stroke under the pen, or null when no committable live stroke is down. */
+    fun liveStrokePaint(): LiveStrokePaint? {
+        val s = liveStroke ?: return null
+        if (mode != PointerMode.DRAW || strokePageIndex == null) return null
+        val rc = s.renderColor
+        return LiveStrokePaint(
+            argb = rc.toArgb(),
+            widthPx = previewStrokeWidthPx(),
+            alpha = (rc.a / 255.0).toFloat(),
+            multiply = s.blendMode == BlendMode.MULTIPLY,
+        )
+    }
+
+    /**
+     * Viewport-space polyline of the live stroke (committed samples plus the display
+     * tip) for external wet layers, or null when there is nothing drawable: no live
+     * stroke, a rotated view (the simple mapping below only covers scroll and zoom),
+     * or a lost page.
+     */
+    fun liveStrokeViewportPolyline(): FloatArray? {
+        val s = liveStroke ?: return null
+        if (mode != PointerMode.DRAW) return null
+        val pi = strokePageIndex ?: return null
+        if (state.rotationDeg != 0) return null
+        if (state.pageRects.getOrNull(pi) == null) return null
+        val out = ArrayList<Float>(s.sampleCount * 2 + 2)
+        for (i in 0 until s.sampleCount) {
+            val v = state.contentToViewport(state.fromPageSpace(pi, Pt(s.xAt(i), s.yAt(i))))
+            out.add(v.x.toFloat())
+            out.add(v.y.toFloat())
+        }
+        s.tip?.let { t ->
+            val v = state.contentToViewport(state.fromPageSpace(pi, Pt(t.x, t.y)))
+            out.add(v.x.toFloat())
+            out.add(v.y.toFloat())
+        }
+        return out.toFloatArray()
+    }
+
+    /**
+     * Start the Jetpack front-buffered trail when the GL front-buffer pad can never
+     * take this stroke. Both the user preference (front buffering allowed) and the
+     * GL pad's state are honored: the GL pad stays primary everywhere it works (or
+     * might still take over — this yields to it mid-stroke), and "disable front
+     * buffering" in settings turns this trail off too.
+     */
+    private fun maybeBeginJetpackTrail() {
+        if (onyxStroke || mode != PointerMode.DRAW) return
+        if (stickyDrawTarget != null) return
+        if (state.rotationDeg != 0) return
+        if (frontInk?.isPadAvailable() == true) return
+        if (frontInk?.isFrontBufferingAllowed() != true) {
+            jetpackWet?.cancelNow()
+            return
+        }
+        val fw = jetpackWet ?: jetpackWetProvider?.invoke()?.also { jetpackWet = it } ?: return
+        val paint = liveStrokePaint() ?: run { fw.cancelNow(); return }
+        fw.maybeBegin(paint.argb, paint.widthPx)
+    }
+
+    /** Feed the Jetpack trail this frame's polyline, yielding the moment the GL pad is live. */
+    private fun wetJetpackTrail() {
+        val fw = jetpackWet ?: return
+        if (frontInk?.live == true) {
+            // The GL pad took over mid-stroke: hand the preview back to it.
+            if (fw.isShowing) fw.cancelNow()
+            return
+        }
+        val poly = liveStrokeViewportPolyline() ?: run { fw.cancelNow(); return }
+        fw.wetFrame(poly)
     }
 
     /** Debug HUD: log what stabilization did to the stroke just lifted, or that it was off. */
@@ -4872,32 +5163,19 @@ class InteractionController(
         // gesture. A stylus or mouse only has it when free, under the PAN tool, where it mirrors the
         // finger; otherwise it draws, so resting it never grabs or pops a menu.
         if (!isFinger && !free) return
-        val grabEligible = !readOnly && (tool.isStroke || tool == Tool.PAN || tool == Tool.SELECT ||
-            tool == Tool.LASSO || tool == Tool.SHAPE || tool == Tool.TEXT || tool == Tool.TEXT_BOX || tool == Tool.TAPE)
-        val pageIndex = state.pageIndexAtContent(content)
-        val hit = if (pageIndex != null) {
-            val local = state.toPageSpace(pageIndex, content)
-            state.document.pages[pageIndex].items.lastOrNull { it.contains(local) }
-        } else {
-            null
-        }
+        // The item hit test (a full page scan that builds ribbon geometry) is deferred to
+        // trigger time: a pan cancels before firing, so starting one never scans the page.
+        // Only a press that actually holds still pays for it. Warm the PDF text during the
+        // hold from a cheap page lookup; the expensive stroke scan waits.
         longPressStart = viewport
         longPressContent = content
-        // A locked item cannot be picked up, so a held finger offers to release it instead. That is
-        // the only way back: it is out of reach of the band, the lasso and every tap.
-        longPressLocked = hit?.takeIf { it.locked && !readOnly }
-        longPressCandidate =
-            if (grabEligible && hit != null && !hit.locked) Selected(pageIndex!!, hit) else null
-        // An item on top wins; a free pointer on the bare PDF selects its text.
+        longPressIsFinger = isFinger
+        longPressFree = free
+        val pageIndex = state.pageIndexAtContent(content)
         val text = pdfText
-        if (free && text != null && hit == null && pageIndex != null && state.document.pages[pageIndex].pdfPage != null) {
-            longPressTextPage = pageIndex
+        if (free && text != null && pageIndex != null && state.document.pages.getOrNull(pageIndex)?.pdfPage != null) {
             text.prefetch(pageIndex)
         }
-        // Arm to grab an item, to unlock one, to select text, or (on empty space) to open the paste
-        // menu when there is content to paste.
-        val showEmptyMenu = !readOnly && hit == null && (hasClipboardItems() || clipboardHasImage())
-        if (longPressCandidate == null && longPressLocked == null && longPressTextPage < 0 && !showEmptyMenu) return
         val r = Runnable { triggerLongPress() }
         longPressRunnable = r
         handler.postDelayed(r, LONG_PRESS_MS)
@@ -4910,18 +5188,39 @@ class InteractionController(
     private fun cancelLongPress() {
         longPressRunnable?.let { handler.removeCallbacks(it) }
         longPressRunnable = null
-        longPressCandidate = null
-        longPressLocked = null
-        longPressTextPage = -1
     }
 
     private fun triggerLongPress() {
         longPressRunnable = null
-        val candidate = longPressCandidate
-        longPressCandidate = null
-        val locked = longPressLocked
-        val textPage = longPressTextPage
-        longPressTextPage = -1
+        val viewport = longPressStart
+        val content = longPressContent
+        val isFinger = longPressIsFinger
+        val free = longPressFree
+        if (!isFinger && !free) return
+        // The hold matured: scan the page now (with the bounds fast-reject in
+        // Stroke.contains keeping empty-area holds cheap even on dense pages).
+        val grabEligible = !readOnly && (tool.isStroke || tool == Tool.PAN || tool == Tool.SELECT ||
+            tool == Tool.LASSO || tool == Tool.SHAPE || tool == Tool.TEXT || tool == Tool.TEXT_BOX || tool == Tool.TAPE)
+        val pageIndex = state.pageIndexAtContent(content)
+        val hit = if (pageIndex != null) {
+            val local = state.toPageSpace(pageIndex, content)
+            state.document.pages[pageIndex].items.lastOrNull { it.contains(local) }
+        } else {
+            null
+        }
+        // A locked item cannot be picked up, so a held finger offers to release it instead. That is
+        // the only way back: it is out of reach of the band, the lasso and every tap.
+        val locked = hit?.takeIf { it.locked && !readOnly }
+        val candidate =
+            if (grabEligible && hit != null && !hit.locked) Selected(pageIndex!!, hit) else null
+        // An item on top wins; a free pointer on the bare PDF selects its text.
+        val text = pdfText
+        val textPage =
+            if (free && text != null && hit == null && pageIndex != null && state.document.pages[pageIndex].pdfPage != null) pageIndex else -1
+        // A hold with nothing to grab, unlock or select still opens the paste menu on
+        // empty space when there is content to paste.
+        val showEmptyMenu = !readOnly && hit == null && (hasClipboardItems() || clipboardHasImage())
+        if (candidate == null && locked == null && textPage < 0 && !showEmptyMenu) return
         dismissPressAt = null
         // Abort the in-progress gesture (keep eraser removals); commit any text edit.
         commitTextEdit()
@@ -4944,17 +5243,14 @@ class InteractionController(
             // Select the word under the press, which may drag on to extend it; no text there means
             // empty space, so the paste menu as before.
             mode = PointerMode.PDF_TEXT
-            val start = longPressStart
-            val content = longPressContent
             pdfText?.longPress(textPage, state.toPageSpace(textPage, content)) {
-                if (!readOnly && (hasClipboardItems() || clipboardHasImage())) onContextMenu(start, content, null)
+                if (!readOnly && (hasClipboardItems() || clipboardHasImage())) onContextMenu(viewport, content, null)
             }
         } else {
             // Empty space, or a locked item: open the context menu at the press point.
             mode = PointerMode.IDLE
-            onContextMenu(longPressStart, longPressContent, locked)
+            onContextMenu(viewport, content, locked)
         }
-        longPressLocked = null
         requestRender()
     }
 
@@ -6259,6 +6555,9 @@ class InteractionController(
         crossedPieces.clear()
         dwellEligible = false
         drawingIsCalibrated = false
+        onyxStroke = false
+        onyxErasing = false
+        jetpackWet?.cancelNow()
         downView = null
         pinchStartView = null
         touchTakenBack = false
@@ -6402,7 +6701,9 @@ class InteractionController(
         cancelLongPress()
         cancelDwell()
         dwellEligible = false
-        tipPredictor.reset()
+        onyxStroke = false
+        onyxErasing = false
+        jetpackWet?.cancelNow()
         drawingIsCalibrated = false
         snappedSelectionPendingMenu = false
         strokeDismissedSelection = false
@@ -6503,7 +6804,9 @@ class InteractionController(
             // Live in-progress stroke / shape preview, clipped to its page. The stroke goes through
             // the wet cache, which blits whatever has stopped moving instead of refilling it.
             // A sticky stroke is clipped to its paper as well, so it never reads as page ink.
-            if (frontInk?.live != true) {
+            // Either front-buffered trail (GL pad or Jetpack fallback) showing means the canvas
+            // must not paint the live stroke a second time underneath it.
+            if (frontInk?.live != true && jetpackWet?.isShowing != true) {
                 liveStroke?.let { stroke ->
                     paintClippedToPage(r, strokePageIndex) {
                         val sticky = if (strokePageIndex == stickyDrawPage) stickyDrawTarget else null
@@ -6899,17 +7202,14 @@ class InteractionController(
     companion object {
         const val MIN_SAMPLE_DIST = 1.0
 
+        /** Viewport px a predicted nib may lead the last real sample by; display-only (see [showPredictedTip]). */
+        const val PREDICT_MAX_STEP_PX = 48.0
+
         /** Content px a duplicate lands from its original, so the copy is visibly a copy. */
         const val DUPLICATE_NUDGE = 24.0
 
         /** Pen-up reduction tolerance, viewport px at the draw zoom (see [simplifyForCommit]). */
         const val SIMPLIFY_EPS = 0.2
-
-        /** Lookahead cap for the live tip prediction, in view px. */
-        const val TIP_MAX_LEAD_PX = 8.0
-
-        /** Frames ahead the tip predictor renders (matches the ~8 ms present cadence). */
-        const val TIP_HORIZON_MS = 8.0
 
         /** Scale on the ink low-pass lengths for a stroke drawn at [zoom], captured at pen-down
          *  and carried on the stroke. Screen-space like the capture gate and the pen-up tolerance:

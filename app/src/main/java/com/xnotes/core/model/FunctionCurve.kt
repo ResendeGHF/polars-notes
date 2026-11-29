@@ -91,7 +91,7 @@ data class FunctionSpec(
     }
 
     companion object {
-        const val SAMPLES = 200
+        const val SAMPLES = 100
 
         /** Marks a gap between two runs of a plotted curve. Compared by identity. */
         val BREAK = Pt(Double.NaN, Double.NaN)

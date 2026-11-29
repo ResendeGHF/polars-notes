@@ -53,7 +53,7 @@ object StrokeSimplify {
      *  the draw zoom, since the rule it is protecting is scaled by it too. */
     const val MIN_ARC = 10.0
 
-    private const val MIN_SAMPLES = 2 * END_KEEP + 3
+    private const val MIN_SAMPLES = 1 * END_KEEP + 3
 
     /**
      * The samples the ribbon actually needs. A sample survives when its position or its rendered

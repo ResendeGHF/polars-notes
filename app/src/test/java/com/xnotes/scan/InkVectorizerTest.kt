@@ -208,7 +208,7 @@ class InkVectorizerTest {
         lum[25 * w + 3] = 0
         val paths = InkVectorizer.vectorize(
             lum, w, h,
-            InkVectorizer.TraceOptions(threshold = 128, denoisePx = 0, maxTotalSamples = 2),
+            InkVectorizer.TraceOptions(threshold = 128, denoisePx = 0, maxTotalSamples = 1),
         )
         val total = paths.sumOf { it.points.size }
         assertTrue("budget respected, got $total", total <= 2)

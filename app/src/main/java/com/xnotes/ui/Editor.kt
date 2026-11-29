@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import com.xnotes.share.companion.CompanionService
 import com.xnotes.ui.theme.audioLook
 import com.xnotes.core.model.forExport
 import android.content.Context
@@ -303,6 +304,9 @@ data class PendingCameraScan(val file: java.io.File, val name: String)
 /** How far a multi-file PDF import has got; drives the count in the import dialog. */
 data class ImportProgress(val done: Int, val total: Int)
 
+/** Which version of a PDF changed in another app a note is made from: the note xnotes left in it, or its pages now. */
+enum class PdfVersion { OURS, THEIRS }
+
 /** Per-folder colour sidecar: a hidden ".xnote" dir holding "colors.json" (item name -> hex). */
 private const val SIDECAR_DIR = ".xnote"
 private const val SIDECAR_FILE = "colors.json"
@@ -535,6 +539,27 @@ class Editor(
         if (pane == Pane.PRIMARY) {
             PageClipboard.put(null)
             com.xnotes.canvas.ItemClipboard.clip = null
+        }
+    }
+
+    /** A commit put a whole new file where this editor may be tracking one: what it knew of the old file is let go. */
+    private val pdfReplaced = com.xnotes.platform.PdfExports.Listener { uri, name, before, after ->
+        pdfTails.remove(uri)
+        if (knownStamps.containsKey(uri)) rememberStamp(uri) // the next save starts from the new file, not a fork
+        if (pane == Pane.PRIMARY) invalidateThumb(uri) // the pages changed; the tile is drawn again
+    }
+
+    init {
+        com.xnotes.platform.PdfExports.init(appContext)
+        com.xnotes.platform.PdfExports.listen(pdfReplaced)
+        // The exports the queue runs are drawn by the primary editor, in its theme and with its fonts.
+        if (pane == Pane.PRIMARY) {
+            com.xnotes.platform.PdfExports.exporter = com.xnotes.platform.PdfExports.Exporter { note, pdfName, to, temp, onProgress, isCancelled ->
+                // Pages first, then the write: half the ring each, since only one of the two is slow for any one note.
+                exportNoteFile(note, pdfName, to, { done, total ->
+                    onProgress(if (total < 0) 0.5f + done / 2000f else if (total > 0) done / (2f * total) else 0f)
+                }, isCancelled, temp)
+            }
         }
     }
 
@@ -853,6 +878,8 @@ class Editor(
      *  large note into thousands of round trips through the provider; a megabyte at a time doesn't. */
     private val copyBuffer = 1024 * 1024
 
+    private val PDF_MIME = "application/pdf"
+
     /** Below this much ahead of the manifest, a note is rebuilt whole rather than spliced: writing
      *  in place is only worth its (brief) window of an invalid file when the assets are the save. */
     private val MIN_SPLICE_BYTES = 1024L * 1024L
@@ -982,6 +1009,9 @@ class Editor(
     var pendingOpenUri: String? = null
         private set
     var zoomLocked by mutableStateOf(false)
+    var viewportLock by mutableStateOf(true)
+    private var applyingRemoteViewport = false
+    private var lastViewportSent: String? = null
         private set
 
     /** Global View-menu defaults every note without overrides follows (persisted in settings.json). */
@@ -1854,12 +1884,13 @@ class Editor(
         textMeasurer,
         requestRender = { onRender() },
         onContentChanged = { refreshContent() },
-        onViewChanged = { refreshView() },
+        onViewChanged = { refreshView(); syncViewport() },
         onFitWidthSnapped = { showZoomLockHint() },
         onFitWidthReleased = { hideZoomLockHint() },
         onSelectionChanged = { selected -> hasSelection = selected; refreshTextBar() },
         onToolChanged = { t ->
             tool = t
+            onyxPen?.setInkPreviewActive(t.isStroke || t == Tool.ERASER)
             if (t != Tool.TEXT) {
                 endTableEdit()
                 tableMenu = null
@@ -1874,6 +1905,9 @@ class Editor(
         onAddPageAtEnd = { addPageAtEnd() },
         onHaptic = { runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } },
     )
+
+    /** BOOX low-latency pen session for the paged canvas; null off-BOOX or when the SDK fails. */
+    private var onyxPen: com.xnotes.canvas.OnyxPenSession? = null
 
     /**
      * Accents from a physical keyboard's dead keys, composed through the layout the user
@@ -2676,13 +2710,16 @@ class Editor(
     }
 
     /**
-     * A repaint was asked for. While the front buffer owns the stroke under the pen the canvas is not
-     * drawing that ink and keeps its last recording, but the window still posts a frame: some devices
-     * only composite the pad when another layer queues a buffer, and show nothing until pen up
-     * otherwise. Invalidating the container re-renders the canvas without calling its onDraw.
+     * A repaint was asked for. While the front buffer owns the stroke under the pen with
+     * auto-refresh active, skip window invalidations so the UI/RenderThread don't compete with
+     * the GL pad. Fall back to waking the container only if auto-refresh is not active.
      */
     private fun onRender() {
-        if (controller.frontInk?.live == true) surfaces.postInvalidateOnAnimation() else view.requestRender()
+        if (controller.frontInk?.live == true) {
+            if (!pad.frontBuffered) surfaces.postInvalidateOnAnimation()
+        } else {
+            view.requestRender()
+        }
     }
 
     /** Formulas set off the main thread landing: a box moves the layout, a raster only repaints. */
@@ -2718,6 +2755,49 @@ class Editor(
             }
             controller.onTouch(ev)
         }
+        // BOOX e-ink: skip SDK probing entirely on non-Onyx devices.
+        val isOnyxDevice = android.os.Build.MANUFACTURER.equals("onyx", ignoreCase = true) ||
+            android.os.Build.BRAND.equals("onyx", ignoreCase = true)
+        onyxPen = if (isOnyxDevice) com.xnotes.canvas.OnyxPenSession.attach(view, controller) else null
+        // Lazy Jetpack front-buffered fallback: only created and added to [surfaces] if the
+        // primary GL front-buffer pad is unavailable, avoiding an idle SurfaceView layer.
+        var jetpackInk: com.xnotes.gl.JetpackWetPad? = null
+        var jetpackTried = false
+        controller.jetpackWetProvider = {
+            if (!jetpackTried) {
+                jetpackTried = true
+                jetpackInk = runCatching {
+                    if (android.os.Build.VERSION.SDK_INT < 29) null
+                    else com.xnotes.gl.JetpackWetPad(view).also { j ->
+                        surfaces.addView(j.view, android.widget.FrameLayout.LayoutParams(-1, -1))
+                    }
+                }.getOrNull()
+            }
+            jetpackInk
+        }
+        controller.onLiveStrokeSettled = {
+            val j = jetpackInk
+            if (j != null && j.isShowing) view.publishThen { j.settle() }
+        }
+        surfaces.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {
+                var ctx: Context? = viewContext
+                while (ctx is android.content.ContextWrapper) {
+                    if (ctx is android.app.Activity) {
+                        val w = ctx.window
+                        if (android.os.Build.VERSION.SDK_INT >= 34) {
+                            w.setFrameRateBoostOnTouchEnabled(true)
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= 30 && view.debugOverlay.enabled) {
+                            w.setPreferMinimalPostProcessing(true)
+                        }
+                        break
+                    }
+                    ctx = ctx.baseContext
+                }
+            }
+            override fun onViewDetachedFromWindow(v: android.view.View) { jetpackInk?.release() }
+        })
         view.onTwoFingerTap = { dispatchTapGesture(preferences.twoFingerTap) }
         view.onThreeFingerTap = { dispatchTapGesture(preferences.threeFingerTap) }
         view.sideButton.onClick = { at -> dispatchTapGesture(preferences.stylusButtonTap, at) }
@@ -2726,6 +2806,7 @@ class Editor(
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
         controller.frontInk = com.xnotes.canvas.FrontInk(state, view, pad)
+        view.frontBufferingActive = { controller.frontInk?.isPadAvailable() == true }
         pad.onSurfaceLost = { controller.frontInk?.surfaceLost() }
         view.debugOverlay.frontHud = { controller.frontInk?.hud }
         view.debugOverlay.steadyHud = { controller.steadyReadout.lines() }
@@ -4628,6 +4709,7 @@ class Editor(
      */
     fun retire() {
         secondary?.retire()
+        com.xnotes.platform.PdfExports.forget(pdfReplaced)
         RetiredEditors.inProcess.add(background)
     }
 
@@ -4753,7 +4835,10 @@ class Editor(
             state.zoomLocked = snap.zoomLocked
             state.relayout()
             if (state.viewportW > 0) state.establishInitialView()
-            maybeBindAutosave(state.document.path) // resume autosave if the restored note is in the folder
+            // Resume autosave if the restored note is in the folder. A PDF another app has appended to
+            // since is left alone: its edits stay unsaved until the user says to save over it.
+            val path = state.document.path
+            if (path == null || !isPdfFile(path) || inspectPdf(path) !is com.xnotes.format.XnotesPdf.Inspection.Appended) maybeBindAutosave(path)
             saveTabUiState() // seed this tab with the restored chrome (session zoom lock + launch sidebar)
             refreshContent()
             view.requestRender()
@@ -4782,6 +4867,17 @@ class Editor(
         warmVisibleLinks(pageIndex)
         if (controller.isEditingText) editingField = controller.editingField()
         refreshTextBar()
+        if (viewportLock && !applyingRemoteViewport) {
+            val uri = state.document.path ?: ""
+            if (uri.isNotEmpty() && com.xnotes.share.companion.CompanionEditors.editors().contains(this)) {
+                val key = "$uri|${state.currentPageIndex()}|${state.zoom}|${state.scrollX}|${state.scrollY}"
+                if (key != lastViewportSent) {
+                    lastViewportSent = key
+                    val c = state.viewportToContent(state.clearCenter())
+                CompanionService.sendViewport(uri, state.currentPageIndex(), state.zoom, c.x, c.y)
+                }
+            }
+        }
     }
 
     /** Proactively parse the visible pages' PDF links off-thread (coalesced) so a tap lands on
@@ -5543,6 +5639,154 @@ class Editor(
         openGeneration.incrementAndGet()
         opening = false
         pendingOpenUri = null
+    }
+
+    /** A PDF another app has written to since xnotes last did; [staged] is the private copy made of it, when finding out took one. */
+    private class PdfChangedElsewhere(val staged: java.io.File?) : Exception()
+
+    /** A PDF that was changed in another app, waiting for the user to say which version to keep. */
+    class PdfConflict internal constructor(val uri: String, val name: String?, internal val staged: java.io.File?)
+
+    /** Set when an open met a PDF changed in another app; the activity asks, and answers through one of the three below. */
+    var pdfConflict by mutableStateOf<PdfConflict?>(null)
+        private set
+
+    /** Cancel: back to the explorer, the file untouched. */
+    fun leavePdfConflict() {
+        pdfConflict?.staged?.delete()
+        pdfConflict = null
+    }
+
+    /**
+     * Keep editing in xnotes: the note of ours inside the PDF opens, as holding changes the file
+     * does not have, so the next save writes the PDF whole and the other app's changes go with it.
+     */
+    suspend fun keepOurPdf() {
+        val conflict = pdfConflict ?: return
+        pdfConflict = null
+        try {
+            val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val staged = conflict.staged
+                // Appended to: our file is whole underneath, read from the private copy made of it.
+                // Rewritten: the note is wherever that app put it, and PdfBox reads it out.
+                if (staged == null) {
+                    appContext.contentResolver.openInputStream(android.net.Uri.parse(conflict.uri))?.use { input ->
+                        val tmp = java.io.File.createTempFile("ours", ".pdf", saveTmpDir)
+                        try {
+                            java.io.FileOutputStream(tmp).use { input.copyTo(it, 64 * 1024) }
+                            noteCarriedBy(tmp)
+                        } finally {
+                            tmp.delete()
+                        }
+                    }?.let { note ->
+                        try {
+                            java.io.FileInputStream(note).use { codec.read(it, pdfDir, imageDir) }
+                        } finally {
+                            note.delete()
+                        }
+                    }
+                } else {
+                    val note = java.io.File.createTempFile("ours", ".xnote", saveTmpDir)
+                    try {
+                        if (!com.xnotes.platform.PdfNote.extract(staged, note, exportMemory())) null
+                        else java.io.FileInputStream(note).use { codec.read(it, pdfDir, imageDir) }
+                    } finally {
+                        note.delete()
+                    }
+                }
+            } ?: run {
+                message = appContext.getString(R.string.err_open_note)
+                return
+            }
+            doc.path = conflict.uri
+            doc.displayName = conflict.name
+            doc.dirty = true // holding changes the file does not have yet, so the next save writes them
+            openVaultId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vaultOf(conflict.uri) }
+            replaceDocument(doc)
+            maybeBindAutosave(conflict.uri)
+            noteOpen = true
+            rememberOpened(conflict.uri, conflict.name)
+            dirty = true
+            refreshContent() // starts the save, for a note that autosaves
+        } finally {
+            conflict.staged?.delete()
+        }
+    }
+
+    /**
+     * Keep the other app's changes: the PDF as it stands, without our note, becomes a plain PDF
+     * again and opens as one. The ink of ours it shows is part of its pages from here on.
+     */
+    suspend fun keepTheirPdf() {
+        val conflict = pdfConflict ?: return
+        pdfConflict = null
+        opening = true
+        val plain = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.xnotes.platform.PdfExports.locked(conflict.uri) {
+                        val current = conflict.staged ?: java.io.File.createTempFile("theirs", ".pdf", saveTmpDir).also { copy ->
+                            appContext.contentResolver.openInputStream(android.net.Uri.parse(conflict.uri))!!.use { input ->
+                                java.io.FileOutputStream(copy).use { input.copyTo(it, 64 * 1024) }
+                            }
+                        }
+                        val stripped = java.io.File.createTempFile("plain", ".pdf", saveTmpDir)
+                        try {
+                            com.xnotes.platform.PdfNote.strip(current, stripped, exportMemory())
+                            val name = conflict.name ?: queryDisplayName(android.net.Uri.parse(conflict.uri)).orEmpty()
+                            com.xnotes.platform.PdfExports.replace(conflict.uri, name, stripped).also {
+                                if (it) com.xnotes.platform.PdfExports.fresh(conflict.uri)
+                            }
+                        } finally {
+                            stripped.delete()
+                            current.delete()
+                        }
+                    }
+                }.getOrDefault(false)
+            }
+        } finally {
+            opening = false
+        }
+        if (plain) openAsync(conflict.uri, conflict.name) else message = appContext.getString(R.string.err_open_note)
+    }
+
+    /** A note being made of a PDF changed in another app, waiting for the user to say which version; [several] in a batch. */
+    class PdfVersionQuestion internal constructor(val several: Boolean, internal val reply: kotlinx.coroutines.CompletableDeferred<PdfVersion?>)
+
+    /** Set while Make a note or Convert to note waits on that answer; the activity asks, and answers through [answerPdfVersion]. */
+    var pdfVersionQuestion by mutableStateOf<PdfVersionQuestion?>(null)
+        private set
+
+    /** The user's answer; null is Cancel, which makes no note. */
+    fun answerPdfVersion(version: PdfVersion?) {
+        pdfVersionQuestion?.reply?.complete(version)
+    }
+
+    /**
+     * The version notes are made from in one job. The user is asked the first time a PDF changed in
+     * another app is met ([PdfChangedElsewhere]), and the answer stands for the rest of the job.
+     */
+    private inner class VersionPick(private val several: Boolean) {
+        private var picked: PdfVersion? = null
+
+        /** Runs [work] with the pick. Null when it makes nothing, or the user cancels, which cancels the job. */
+        suspend fun <T> make(work: (PdfVersion?) -> T?): T? = try {
+            work(picked)
+        } catch (e: PdfChangedElsewhere) {
+            val reply = kotlinx.coroutines.CompletableDeferred<PdfVersion?>()
+            pdfVersionQuestion = PdfVersionQuestion(several, reply)
+            picked = try {
+                reply.await()
+            } finally {
+                pdfVersionQuestion = null
+            }
+            if (picked == null) {
+                importCancelled.set(true)
+                null
+            } else {
+                work(picked)
+            }
+        }
     }
 
     /** Serialize the live document for a companion fetch (null when it fails). */
@@ -6707,10 +6951,16 @@ class Editor(
     /** Creates a new `.pnote` named [name] under [parentDocId], written by [write]; returns its URI, or null.
      *  If [write] throws (an IO error, or a cancelled import), the half-written file is deleted so a failed
      *  import never leaves an empty/partial note behind. */
-    private fun createNoteFile(treeUri: String, parentDocId: String, name: String, write: (OutputStream) -> Unit): String? {
+    private fun createNoteFile(
+        treeUri: String,
+        parentDocId: String,
+        name: String,
+        mime: String = "application/octet-stream",
+        write: (OutputStream) -> Unit,
+    ): String? {
         val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(android.net.Uri.parse(treeUri), parentDocId)
         val uri = runCatching {
-            android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, "application/octet-stream", name)
+            android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, mime, name)
         }.getOrNull() ?: return null
         return runCatching {
             when (writeSealed(uri.toString(), write)) {
@@ -6782,29 +7032,132 @@ class Editor(
 
     /** Imports the PDF at [pdfFile] into a new `.xnote` under [parentDocId] (named after [rawName]);
      *  returns its URI, or null. The PDF is streamed straight into the bundle, never held in RAM. IO. */
+    /** Imports the PDF at [pdfFile] into a new `.pnote` under [parentDocId] (named after [rawName]);
+     *  returns its URI, or null. The PDF is streamed straight into the bundle, never held in RAM.
+     *  [version] is as for [noteToMake], which throws for the user to be asked. IO. */
     fun createPdfNoteFile(
         treeUri: String,
         parentDocId: String,
         rawName: String,
         pdfFile: java.io.File,
+        version: PdfVersion? = null,
         isCancelled: () -> Boolean = { importCancelled.get() },
     ): String? {
         val source = com.xnotes.platform.PdfSource.open(pdfFile)
-        return try {
-            lastImportError = source.openError
-            if (source.pageCount == 0) {
-                null
-            } else {
-                val doc = com.xnotes.platform.PdfImporter.import(source, state.document.dpi) // doc.pdfFile = pdfFile
-                stampNewNoteDefaults(doc)
-                doc.created = System.currentTimeMillis()
-                val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
-                createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it, isCancelled = isCancelled) }
+        lastImportError = source.openError
+        if (source.pageCount == 0) {
+            source.close()
+            return null
+        }
+        // An xnotes PDF made into a note is the note inside it, ink still editable, not its pages with the ink baked in.
+        if (source.attachmentNames().any { com.xnotes.platform.PdfNote.isNote(it) }) {
+            source.close()
+            noteToMake(pdfFile, version)?.let { note ->
+                try {
+                    val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
+                    return createNoteFile(treeUri, parentDocId, name) { out -> java.io.FileInputStream(note).use { it.copyTo(out, copyBuffer) } }
+                } finally {
+                    note.delete()
+                }
             }
+            // The pages are taken instead, without the note riding along inside them.
+            val plain = java.io.File.createTempFile("plain", ".pdf", pdfDir)
+            try {
+                com.xnotes.platform.PdfNote.strip(pdfFile, plain, exportMemory())
+                return createPdfNoteFile(treeUri, parentDocId, rawName, plain, version, isCancelled)
+            } catch (e: Exception) {
+                return null
+            } finally {
+                plain.delete()
+            }
+        }
+        return try {
+            val doc = com.xnotes.platform.PdfImporter.import(source, state.document.dpi) // doc.pdfFile = pdfFile
+            stampNewNoteDefaults(doc)
+            doc.created = System.currentTimeMillis()
+            val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
+            createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it, isCancelled = isCancelled) }
         } finally {
             source.close()
         }
     }
+
+    /**
+     * The note to make of the PDF in [pdf], which lists a note of ours: the one it carries, as
+     * [noteCarriedBy] gives it, or null when the note is to be made of its pages. That is when it
+     * carries none that reads, and when another app has changed it and [version] says theirs.
+     * Changed, with no [version] yet, it throws [PdfChangedElsewhere] for the user to be asked.
+     */
+    private fun noteToMake(pdf: java.io.File, version: PdfVersion?): java.io.File? {
+        val changed = changedElsewhere(pdf)
+        if (changed && version == PdfVersion.THEIRS) return null
+        val note = noteCarriedBy(pdf) ?: return null
+        if (changed && version == null) {
+            note.delete()
+            throw PdfChangedElsewhere(null)
+        }
+        return note
+    }
+
+    /** Whether another app has written to the PDF in [pdf], which lists a note of ours, since xnotes last did. */
+    private fun changedElsewhere(pdf: java.io.File): Boolean = runCatching {
+        java.io.RandomAccessFile(pdf, "r").use { raf ->
+            when (com.xnotes.format.XnotesPdf.inspect(raf.channel)) {
+                is com.xnotes.format.XnotesPdf.Inspection.Ours, is com.xnotes.format.XnotesPdf.Inspection.Torn -> false
+                // Bytes after ours, or an end that is not ours on a file that still lists our note.
+                else -> true
+            }
+        }
+    }.getOrDefault(false)
+
+    /**
+     * The note the PDF in [pdf] carries, as a bundle in a temp file the caller deletes; null when it
+     * carries none that reads as one. A PDF that is ours, or ours underneath, gives it straight from
+     * its bytes; one another app wrote out whole gives it through PdfBox.
+     */
+    private fun noteCarriedBy(pdf: java.io.File): java.io.File? {
+        val note = java.io.File.createTempFile("carried", ".xnote", saveTmpDir)
+        val found = runCatching {
+            val direct = java.io.RandomAccessFile(pdf, "r").use { raf ->
+                val ch = raf.channel
+                val inside = when (val seen = com.xnotes.format.XnotesPdf.inspect(ch)) {
+                    is com.xnotes.format.XnotesPdf.Inspection.Ours -> com.xnotes.format.XnotesPdf.embedded(ch, seen)
+                    is com.xnotes.format.XnotesPdf.Inspection.Appended -> com.xnotes.format.XnotesPdf.embedded(com.xnotes.format.FileWindow(ch, 0L, seen.ownLength), seen.own)
+                    is com.xnotes.format.XnotesPdf.Inspection.Torn -> com.xnotes.format.XnotesPdf.embedded(com.xnotes.format.FileWindow(ch, 0L, seen.ownLength), seen.own)
+                    else -> null
+                } ?: return@use false
+                java.io.FileOutputStream(note).use { out ->
+                    var at = 0L
+                    while (at < inside.size()) at += inside.transferTo(at, inside.size() - at, out.channel).also { if (it <= 0L) throw java.io.IOException("short read") }
+                }
+                true
+            }
+            (direct || com.xnotes.platform.PdfNote.extract(pdf, note, exportMemory())) &&
+                java.io.FileInputStream(note).use { codec.peek(it.channel) } != null
+        }.getOrDefault(false)
+        if (!found) note.delete()
+        return note.takeIf { found }
+    }
+
+    /**
+     * Keeps the PDF in [pdfFile] as a PDF: a copy named after [rawName] under [parentDocId].
+     * Returns its URI, or null, with [lastImportError] saying why when the PDF would not open.
+     */
+    fun createPdfCopy(treeUri: String, parentDocId: String, rawName: String, pdfFile: java.io.File): String? {
+        val source = com.xnotes.platform.PdfSource.open(pdfFile)
+        lastImportError = source.openError
+        val opens = source.pageCount > 0
+        source.close()
+        if (!opens) return null
+        val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.PDF)
+        return createNoteFile(treeUri, parentDocId, name, PDF_MIME) { out ->
+            java.io.FileInputStream(pdfFile).use { copyStream(it, out) { importCancelled.get() } }
+        }
+    }
+
+    /** PdfBox's working memory for reading a whole PDF: a few tens of MB, then temp files. */
+    private fun exportMemory(): com.tom_roush.pdfbox.io.MemoryUsageSetting =
+        com.tom_roush.pdfbox.io.MemoryUsageSetting.setupMixed(32L * 1024 * 1024).setTempDir(appContext.cacheDir)
 
     fun createNoteFileFromFile(treeUri: String, parentDocId: String, rawName: String, file: java.io.File): String? {
         runCatching { java.io.FileInputStream(file).use { codec.read(it) } }.getOrNull() ?: return null // validate it's a real .xnote (no PDF extraction)
@@ -7511,7 +7864,7 @@ class Editor(
      *  Copies the picked file to a local temp first (the slow part, shown under the import loader), then
      *  builds the note and drops the temp. Clears the request on success or cancel; keeps it on a genuine
      *  failure so the user can retry the name. IO — call off-thread. */
-    fun commitImport(treeUri: String, parentDocId: String, rawName: String): String? {
+    suspend fun commitImport(treeUri: String, parentDocId: String, rawName: String, asPdf: Boolean = false): String? {
         val pending = pendingImport ?: return null
         importCancelled.set(false)
         lastImportError = null
@@ -7520,11 +7873,16 @@ class Editor(
             if (uri != null || importCancelled.get()) pendingImport = null
             return uri
         }
+        if (asPdf && pending.kind == ImportKind.PDF && isUnderTree(pending.uri, treeUri)) {
+            pendingImport = null
+            return pending.uri // already a PDF in the folder: there is nothing to copy
+        }
         val staged = runCatching {
             appContext.contentResolver.openInputStream(android.net.Uri.parse(pending.uri))?.let { stageImport(it) }
         }.getOrNull()
         val uri = if (staged == null) null else try {
-            createImportedNoteFile(treeUri, parentDocId, rawName, staged, pending)
+            if (asPdf && pending.kind == ImportKind.PDF) createPdfCopy(treeUri, parentDocId, rawName, staged)
+            else VersionPick(several = false).make { createImportedNoteFile(treeUri, parentDocId, rawName, staged, pending, it) }
         } finally {
             staged.delete()
         }
@@ -7534,9 +7892,16 @@ class Editor(
         return uri
     }
 
-    private fun createImportedNoteFile(treeUri: String, parentDocId: String, rawName: String, staged: java.io.File, item: PendingImport): String? =
+    private fun createImportedNoteFile(
+        treeUri: String,
+        parentDocId: String,
+        rawName: String,
+        staged: java.io.File,
+        item: PendingImport,
+        version: PdfVersion? = null,
+    ): String? =
         when (item.kind) {
-            ImportKind.PDF -> createPdfNoteFile(treeUri, parentDocId, rawName, staged)
+            ImportKind.PDF -> createPdfNoteFile(treeUri, parentDocId, rawName, staged, version)
             ImportKind.IMAGE -> createImageNoteFile(treeUri, parentDocId, rawName, staged)
             ImportKind.TEXT -> createTextNoteFile(treeUri, parentDocId, rawName, staged, item.sourceName, item.mime)
             ImportKind.SDOCX -> createSdocxNoteFile(treeUri, parentDocId, rawName, staged)
@@ -7547,11 +7912,11 @@ class Editor(
      *  [importing]. Returns the new note's URI, or null on failure/cancel. On cancel [pendingImport]
      *  is cleared (dialog dismisses); on a genuine failure it's kept so the caller can show an error
      *  and let the user retry. */
-    suspend fun commitImportAsync(treeUri: String, parentDocId: String, rawName: String): String? {
+    suspend fun commitImportAsync(treeUri: String, parentDocId: String, rawName: String, asPdf: Boolean = false): String? {
         importing = true
         return try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                commitImport(treeUri, parentDocId, rawName)
+                commitImport(treeUri, parentDocId, rawName, asPdf)
             }
         } finally {
             importing = false
@@ -7568,25 +7933,32 @@ class Editor(
      *  so a batch costs the same memory as a single import however long the list is. Names come from
      *  the source files. Cancel stops after the file in flight, discarding only that one; whatever
      *  already landed stays. [importProgress] drives the dialog's count. IO — runs off-thread. */
-    suspend fun commitImportsAsync(treeUri: String, parentDocId: String): Int {
+    suspend fun commitImportsAsync(treeUri: String, parentDocId: String, asPdf: Boolean = false): Int {
         val items = pendingImports
-        if (items.isEmpty()) return 0
+        if (items.isEmpty() || importing) return 0 // a second tap while the first lot is landing
         importCancelled.set(false)
         importing = true
         importProgress = ImportProgress(0, items.size)
         return try {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 var done = 0
+                val pick = VersionPick(several = items.size > 1)
                 for (item in items) {
                     if (importCancelled.get()) break
-                    val staged = runCatching {
-                        appContext.contentResolver.openInputStream(android.net.Uri.parse(item.uri))?.let { stageImport(it) }
-                    }.getOrNull()
-                    if (staged != null) {
-                        try {
-                            if (createImportedNoteFile(treeUri, parentDocId, item.defaultName, staged, item) != null) done++
-                        } finally {
-                            staged.delete()
+                    if (asPdf && item.kind == ImportKind.PDF && isUnderTree(item.uri, treeUri)) {
+                        done++ // already a PDF in the folder: there is nothing to copy
+                    } else {
+                        val staged = runCatching {
+                            appContext.contentResolver.openInputStream(android.net.Uri.parse(item.uri))?.let { stageImport(it) }
+                        }.getOrNull()
+                        if (staged != null) {
+                            try {
+                                val made = if (asPdf && item.kind == ImportKind.PDF) createPdfCopy(treeUri, parentDocId, item.defaultName, staged)
+                                else pick.make { createImportedNoteFile(treeUri, parentDocId, item.defaultName, staged, item, it) }
+                                if (made != null) done++
+                            } finally {
+                                staged.delete()
+                            }
                         }
                     }
                     importProgress = ImportProgress(done, items.size)
@@ -7602,6 +7974,141 @@ class Editor(
 
     /** Aborts an in-flight import (the dialog's Cancel) so its stream-copy stops at the next buffer. */
     fun cancelImportInProgress() { importCancelled.set(true) }
+
+    /** A converted file shows the first page it showed before: its cached tile goes with it to the new file. */
+    private fun carryTileAcross(oldUri: String, newUri: String) {
+        val generation = thumbnailGeneration
+        val old = oldUri
+        val new = newUri
+        if (old == new) return
+        for ((from, to) in listOf(old to new, pageThumbKey(old) to pageThumbKey(new))) {
+            val bmp = runCatching { thumbCache.load(from, generation) }.getOrNull() ?: continue
+            thumbCache.store(to, bmp, generation)
+            publishThumbnail(to, bmp, generation, tileEpoch)
+        }
+    }
+
+    /**
+     * Convert the stored file at [uri] in place: a note into an xnotes PDF, or a PDF into a note.
+     * The new file takes the old one's place in its folder under the other extension, and all that
+     * is remembered about the old one goes with it. Runs behind the progress dialog, which can
+     * cancel it until the new file is written; [onDone] gets the new file's uri, or null.
+     */
+    fun convertDocument(uri: String, onDone: (String?) -> Unit = {}) {
+        val root = browseRoot ?: return onDone(null)
+        autosaveScope.launch {
+            importCancelled.set(false)
+            val name = withContext(Dispatchers.IO) { queryDisplayName(android.net.Uri.parse(uri)) }.orEmpty()
+            val toPdf = when (com.xnotes.core.util.DocumentKind.ofName(name)) {
+                com.xnotes.core.util.DocumentKind.NOTE -> true
+                com.xnotes.core.util.DocumentKind.PDF -> false
+                else -> return@launch onDone(null)
+            }
+            noteWriteJob?.join() // a save of this very file may still be going out
+            busyWith = if (toPdf) R.string.converting_to_pdf else R.string.converting_to_note
+            importing = true
+            val made = try {
+                // The question is asked between two runs of the work, since the first holds the file's lock.
+                withContext(Dispatchers.IO) { runCatching { VersionPick(several = false).make { convertFile(root, uri, name, toPdf, it) } }.getOrNull() }
+            } finally {
+                importing = false
+                busyWith = null
+            }
+            if (made == null && !importCancelled.get()) message = appContext.getString(R.string.err_convert_to_note)
+            onDone(made)
+        }
+    }
+
+    /** [convertDocument]'s work; [version] is as for [noteToMake], which throws for the user to be asked. IO. */
+    private fun convertFile(root: String, uri: String, name: String, toPdf: Boolean, version: PdfVersion?): String? {
+        val parentId = parentDocIdOf(uri) ?: return null
+        val kind = if (toPdf) com.xnotes.core.util.DocumentKind.PDF else com.xnotes.core.util.DocumentKind.NOTE
+        val newName = uniqueDocumentName(root, parentId, com.xnotes.core.util.DocumentKind.stripSuffix(name), kind)
+        val made = java.io.File.createTempFile("convert", kind.suffix, saveTmpDir)
+        var newUri: String? = null
+        try {
+            // The new file's bytes first, in private storage: nothing in the folder changes until they are whole.
+            val whole = if (toPdf) {
+                val note = java.io.File.createTempFile("note", ".xnote", saveTmpDir)
+                try {
+                    java.io.FileOutputStream(note).use { copyFileTo(uri, it) }
+                    exportNoteFile(note, newName, made, isCancelled = { importCancelled.get() })
+                } finally {
+                    note.delete()
+                }
+            } else {
+                com.xnotes.platform.PdfExports.hold(uri) // no export of it while its note is read out
+                com.xnotes.platform.PdfExports.locked(uri) { noteOfPdf(uri, made, version) }
+            }
+            if (!whole || importCancelled.get()) return null
+            newUri = createNoteFile(root, parentId, newName, if (toPdf) PDF_MIME else "application/octet-stream") { out ->
+                java.io.FileInputStream(made).use { it.copyTo(out, copyBuffer) }
+            } ?: return null
+            // All that is remembered about the file goes to the new one, and then the old one goes.
+            runCatching { moveItemColor(root, parentId, name, newName) }
+            carryTileAcross(uri, newUri)
+            if (state.document.path == uri) {
+                state.document.path = newUri
+                state.document.displayName = newName
+                if (autosaveUri == uri) autosaveUri = newUri
+            }
+            onDocumentMoved(uri, newUri, newName)
+            com.xnotes.platform.PdfExports.fresh(newUri) // a new PDF's pages are level with its note; a note has none to draw
+            runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, android.net.Uri.parse(uri)) }
+            return newUri
+        } finally {
+            made.delete()
+            if (!toPdf) {
+                com.xnotes.platform.PdfExports.release(uri)
+                newUri?.let { com.xnotes.platform.PdfExports.release(it) }
+            }
+        }
+    }
+
+    /**
+     * Write the note the PDF at [uri] stands for into [to]: the one it carries, or for a plain PDF
+     * a new one of its pages, as Make a note makes. False when the PDF cannot be read. [version]
+     * is as for [noteToMake], which throws for the user to be asked.
+     */
+    private fun noteOfPdf(uri: String, to: java.io.File, version: PdfVersion?): Boolean {
+        val staged = appContext.contentResolver.openInputStream(android.net.Uri.parse(uri))?.let { stageImport(it) } ?: return false
+        var pages = staged
+        try {
+            val peek = com.xnotes.platform.PdfSource.open(staged)
+            val carries = try {
+                peek.attachmentNames().any { com.xnotes.platform.PdfNote.isNote(it) }
+            } finally {
+                peek.close()
+            }
+            if (carries) {
+                noteToMake(staged, version)?.let { note ->
+                    try {
+                        note.copyTo(to, overwrite = true)
+                    } finally {
+                        note.delete()
+                    }
+                    return true
+                }
+                // The pages are taken instead, without the note riding along inside them.
+                pages = java.io.File.createTempFile("plain", ".pdf", pdfDir)
+                com.xnotes.platform.PdfNote.strip(staged, pages, exportMemory())
+            }
+            val source = com.xnotes.platform.PdfSource.open(pages)
+            try {
+                lastImportError = source.openError
+                if (source.pageCount == 0) return false
+                val doc = stampNewNoteDefaults(com.xnotes.platform.PdfImporter.import(source, state.document.dpi))
+                doc.created = createdStore.get(documentKey(uri)) ?: System.currentTimeMillis()
+                java.io.FileOutputStream(to).use { codec.write(doc, it) { importCancelled.get() } }
+                return true
+            } finally {
+                source.close()
+            }
+        } finally {
+            staged.delete()
+            if (pages !== staged) pages.delete()
+        }
+    }
 
     /** Renames a document (file or folder) to [newName]; follows the open note. IO, call off-thread. */
     fun renameDocument(docUri: String, newName: String): Boolean {
@@ -7636,6 +8143,9 @@ class Editor(
             dropListingCaches(from.substringBefore('|'), from.substringAfter('|'), to.substringAfter('|'))
             knownStamps.remove(oldUri)?.let { knownStamps[newUri] = it }
             knownEntries.remove(oldUri)?.let { knownEntries[newUri] = it }
+            knownEnds.remove(oldUri)?.let { knownEnds[newUri] = it }
+            pdfTails.remove(oldUri)?.let { pdfTails[newUri] = it }
+            com.xnotes.platform.PdfExports.moved(oldUri, newUri, newName ?: queryDisplayName(android.net.Uri.parse(newUri)).orEmpty())
             invalidateThumb(oldUri)
             runCatching { noteLinkIndex.remap(oldUri, newUri, newName) }
         }
@@ -7726,6 +8236,7 @@ class Editor(
      * it to recents, autosave rewriting its file, or the unsaved-changes guard offering to save it.
      */
     private fun purgeDeleted(docUri: String) {
+        com.xnotes.platform.PdfExports.gone(docUri)
         val target = android.net.Uri.parse(docUri)
         val delId = runCatching { android.provider.DocumentsContract.getDocumentId(target) }.getOrNull() ?: return
         val auth = target.authority
@@ -8056,6 +8567,12 @@ class Editor(
     /** Each file's zip directory as this editor last read or wrote it, by uri: what a moved stamp is checked against. */
     private val knownEntries = java.util.concurrent.ConcurrentHashMap<String, com.xnotes.format.ZipTail.Directory>()
 
+    /** The last bytes of each PDF as this editor last read or wrote it, by uri: a PDF's stand-in for [knownEntries]. */
+    private val knownEnds = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** The tail this editor has written into each PDF since that file was last whole, by uri: the one a save may rewrite. */
+    private val pdfTails = java.util.concurrent.ConcurrentHashMap<String, com.xnotes.format.XnotesPdf.Tail>()
+
     /** Where a fork landed: the new file's uri, and the name to show the user. */
     private class Fork(val uri: String, val name: String)
 
@@ -8099,12 +8616,56 @@ class Editor(
     private fun entriesIn(temp: java.io.File): com.xnotes.format.ZipTail.Directory? =
         runCatching { java.io.FileInputStream(temp).use { com.xnotes.format.ZipTail.read(it.channel) } }.getOrNull()
 
+    /** Whether the stored file at [uri] is a `.pdf`, by its name. */
+    private fun isPdfFile(uri: String): Boolean {
+        val u = android.net.Uri.parse(uri)
+        // The open note's own name, else a name a path-like document id ends in; the provider is only asked when neither says.
+        val name = state.document.displayName?.takeIf { uri == state.document.path }
+            ?: u.lastPathSegment?.takeIf { com.xnotes.core.util.DocumentKind.isDocument(it) }
+            ?: queryDisplayName(u)
+        return com.xnotes.core.util.DocumentKind.ofName(name.orEmpty()) == com.xnotes.core.util.DocumentKind.PDF
+    }
+
+    /** The PDF at [uri] as one channel that reads and writes, handed to [block]; null when its provider will not open it so. */
+    private fun <T> withPdfFile(uri: String, block: (java.nio.channels.FileChannel) -> T): T? =
+        appContext.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "rw")?.use { pfd ->
+            // As in [entriesOf], the streams built on the descriptor are never closed.
+            block(
+                com.xnotes.format.ReadWriteChannel(
+                    java.io.FileInputStream(pfd.fileDescriptor).channel,
+                    java.io.FileOutputStream(pfd.fileDescriptor).channel,
+                ),
+            )
+        }
+
+    /** What the PDF at [uri] is as it stands, or null when it cannot be read. */
+    private fun inspectPdf(uri: String): com.xnotes.format.XnotesPdf.Inspection? = runCatching {
+        appContext.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")?.use { pfd ->
+            com.xnotes.format.XnotesPdf.inspect(java.io.FileInputStream(pfd.fileDescriptor).channel)
+        }
+    }.getOrNull()
+
+    /** The last bytes of the PDF at [uri], or null when they cannot be read. */
+    private fun endOfPdf(uri: String): ByteArray? = runCatching {
+        appContext.contentResolver.openFileDescriptor(android.net.Uri.parse(uri), "r")?.use { pfd ->
+            com.xnotes.format.XnotesPdf.ending(java.io.FileInputStream(pfd.fileDescriptor).channel)
+        }
+    }.getOrNull()
+
     /**
      * Keep what [uri] holds now as the file this editor knows: the stamp its provider reports, and
      * its zip directory, which is [entries] when the caller has just written the file and is read
      * back from it otherwise. Forgets both when the provider reports no stamp.
      */
     private fun rememberStamp(uri: String, entries: com.xnotes.format.ZipTail.Directory? = null) {
+        if (isPdfFile(uri)) {
+            // A PDF is no zip to read a directory from: its last bytes stand in, and move with every save.
+            val end = endOfPdf(uri)
+            val stamp = stampOf(uri)
+            if (stamp != null) knownStamps[uri] = stamp else knownStamps.remove(uri)
+            if (stamp != null && end != null) knownEnds[uri] = end else knownEnds.remove(uri)
+            return
+        }
         val dir = entries ?: entriesOf(uri)
         val stamp = stampOf(uri)
         if (stamp != null) knownStamps[uri] = stamp else knownStamps.remove(uri)
@@ -8129,6 +8690,11 @@ class Editor(
         val known = knownStamps[uri] ?: return false
         val now = stampOf(uri) ?: return false
         if (known.matches(now)) return false
+        knownEnds[uri]?.let { end ->
+            if (endOfPdf(uri)?.contentEquals(end) != true) return true
+            knownStamps[uri] = now // the same save under a new stamp
+            return false
+        }
         val entries = knownEntries[uri] ?: return true
         if (entriesOf(uri)?.let { entries.sameAs(it) } != true) return true
         knownStamps[uri] = now // the same save under a new stamp; the stamp is what was wrong
@@ -8154,10 +8720,27 @@ class Editor(
     private fun forkNote(uri: String, doc: Document, title: String): Fork? {
         val root = browseRoot ?: return null
         val parentId = parentDocIdOf(uri) ?: return null
+        if (isPdfFile(uri)) return forkPdf(root, parentId, doc, title)
         val name = forkName(root, parentId, title, com.xnotes.core.util.DocumentKind.NOTE)
         val forked = createNoteFile(root, parentId, name) { codec.write(doc, it) } ?: return null
         rememberStamp(forked)
         return Fork(forked, name)
+    }
+
+    /** [forkNote] for an xnotes PDF. Its fork is one too, so it is written as an export with the note inside. */
+    private fun forkPdf(root: String, parentId: String, doc: Document, title: String): Fork? {
+        val name = forkName(root, parentId, title, com.xnotes.core.util.DocumentKind.PDF)
+        val pdf = java.io.File.createTempFile("fork", ".pdf", saveTmpDir)
+        try {
+            if (!writeXnotesPdf(doc, name, pdf)) return null
+            val forked = createNoteFile(root, parentId, name, PDF_MIME) { out ->
+                java.io.FileInputStream(pdf).use { it.copyTo(out, copyBuffer) }
+            } ?: return null
+            rememberStamp(forked)
+            return Fork(forked, name)
+        } finally {
+            pdf.delete()
+        }
     }
 
     /** The canvas sibling of [forkNote]. */
@@ -8173,14 +8756,20 @@ class Editor(
     /** Autosave [owner]'s [doc] to [uri], or to the fork [owner] already moved to, forking when that file moved under us. IO. */
     private fun saveNoteGuarded(uri: String, doc: Document, title: String, owner: Document): SaveResult? = synchronized(saveLock) {
         val target = forks.target(uri, owner)
-        if (changedUnderneath(target)) {
-            val base = forks.base(target, DocumentKind.stripSuffix(title))
-            val fork = forkNote(target, doc, base) ?: return null
-            forks.record(target, fork.uri, owner, DocumentKind.stripSuffix(fork.name), base)
-            return SaveResult(fork.uri, fork)
+        fun save(): SaveResult? {
+            // A PDF whose end does not read is not one to write into either: the save goes beside it.
+            if (changedUnderneath(target) || unreadablePdf(target)) {
+                val base = forks.base(target, DocumentKind.stripSuffix(title))
+                val fork = forkNote(target, doc, base) ?: return null
+                forks.record(target, fork.uri, owner, DocumentKind.stripSuffix(fork.name), base)
+                return SaveResult(fork.uri, fork)
+            }
+            if (!writeNoteSafely(target, doc)) return null
+            return SaveResult(target, null)
         }
-        if (!writeNoteSafely(target, doc)) return null
-        SaveResult(target, null)
+        // A PDF's export commits under the file's lock, so the check for a change and the write share it:
+        // a commit landing between the two would look like someone else's change, and fork.
+        if (isPdfFile(target)) com.xnotes.platform.PdfExports.locked(target) { save() } else save()
     }
 
     /** The canvas sibling of [saveNoteGuarded]. IO. */
@@ -8240,6 +8829,8 @@ class Editor(
      * throw mid-encode left the note as 0 bytes. Returns true only when [uri] now holds the note.
      */
     private fun writeNoteSafely(uri: String, doc: Document): Boolean = synchronized(saveLock) {
+        // A bundle's bytes must never land in a PDF.
+        if (isPdfFile(uri)) return com.xnotes.platform.PdfExports.locked(uri) { writePdf(uri, doc) }
         // A valid note always has at least one page; writing zero pages over an existing
         // file could only ever delete the user's content, so refuse outright.
         if (doc.pages.isEmpty()) return false
@@ -8448,30 +9039,12 @@ class Editor(
         val target = android.net.Uri.parse(uri)
         val existing = entriesOf(uri) ?: return@runCatching false
 
-        // Every asset has to still be the same file in the same place, or the manifest is not the
-        // only thing that changed and the whole bundle has to be rebuilt.
-        val ordered = existing.entries.sortedBy { it.localOffset }
-        if (ordered.size <= expected.size) return@runCatching false
-        for (i in expected.indices) {
-            val e = ordered[i]
-            if (e.name != expected[i].first || e.size != expected[i].second) return@runCatching false
-            if (e.method != java.util.zip.ZipEntry.STORED) return@runCatching false
-        }
-        val tailStart = ordered[expected.size].localOffset
-        if (tailStart < MIN_SPLICE_BYTES) return@runCatching false
+        val (keep, tailStart) = splicePoint(existing, expected) ?: return@runCatching false
 
         val encodeStart = System.nanoTime()
         val timing = com.xnotes.format.DocumentCodec.WriteTiming()
-        val tmp = java.io.File.createTempFile("tail", ".zip", saveTmpDir)
+        val tmp = tailZip(doc, assets, audio, timing)
         try {
-            // The new tail is built as an ordinary little zip of its own, so java.util.zip keeps
-            // doing the deflating, the checksums and the entry headers.
-            java.io.FileOutputStream(tmp).use { out ->
-                java.util.zip.ZipOutputStream(out).use { zos ->
-                    zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
-                    codec.writeTail(zos, doc, assets, timing, audio)
-                }
-            }
             val spliceStart = System.nanoTime()
             var entries: com.xnotes.format.ZipTail.Directory? = null
             val length = java.io.FileInputStream(tmp).use { tail ->
@@ -8482,7 +9055,7 @@ class Editor(
                     val written = com.xnotes.format.ZipTail.splice(
                         java.io.FileOutputStream(pfd.fileDescriptor).channel,
                         tailStart,
-                        ordered.subList(0, expected.size),
+                        keep,
                         tail.channel,
                         tailDir,
                     )
@@ -8510,6 +9083,331 @@ class Editor(
             tmp.delete()
         }
     }.getOrDefault(false)
+
+    /**
+     * Where a save can splice into a bundle whose directory is [existing]: the entries it keeps,
+     * and where its tail starts. Null when [expected], the assets the note holds now, are not what
+     * leads the bundle, or when too little leads it for a splice to be worth its risk.
+     */
+    private fun splicePoint(
+        existing: com.xnotes.format.ZipTail.Directory,
+        expected: List<Pair<String, Long>>,
+    ): Pair<List<com.xnotes.format.ZipTail.Entry>, Long>? {
+        // Every asset has to still be the same file in the same place, or the manifest is not the
+        // only thing that changed and the whole bundle has to be rebuilt.
+        val ordered = existing.entries.sortedBy { it.localOffset }
+        if (ordered.size <= expected.size) return null
+        for (i in expected.indices) {
+            val e = ordered[i]
+            if (e.name != expected[i].first || e.size != expected[i].second) return null
+            if (e.method != java.util.zip.ZipEntry.STORED) return null
+        }
+        val tailStart = ordered[expected.size].localOffset
+        if (tailStart < MIN_SPLICE_BYTES) return null
+        return ordered.subList(0, expected.size) to tailStart
+    }
+
+    /**
+     * [doc]'s tail entries as an ordinary little zip of its own, in a temp file the caller deletes,
+     * so java.util.zip keeps doing the deflating, the checksums and the entry headers.
+     */
+    private fun tailZip(
+        doc: Document,
+        assets: List<Pair<String, java.io.File>>,
+        audio: List<Pair<String, java.io.File>>,
+        timing: com.xnotes.format.DocumentCodec.WriteTiming,
+    ): java.io.File {
+        val tmp = java.io.File.createTempFile("tail", ".zip", saveTmpDir)
+        try {
+            java.io.FileOutputStream(tmp).use { out ->
+                java.util.zip.ZipOutputStream(out).use { zos ->
+                    zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+                    codec.writeTail(zos, doc, assets, timing, audio)
+                }
+            }
+            return tmp
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
+    }
+
+    // --- saving into a PDF ---
+
+    private enum class PdfSave { SAVED, FAILED, NOT_OURS }
+
+    /**
+     * Save [doc] into the PDF at [uri]. A file that is ours takes a tail: the first save since the
+     * file was last whole appends one holding the whole note, and each save after that splices it
+     * in place, which costs about what saving a bundle costs. A PDF that is not ours as it stands
+     * has nothing to append to, so it is written whole, as an export with the note inside.
+     */
+    private fun writePdf(uri: String, doc: Document): Boolean = runCatching {
+        val start = System.nanoTime()
+        val timing = com.xnotes.format.DocumentCodec.WriteTiming()
+        // A provider that will not open the file to be written in place still takes it whole,
+        // and so does a file a failed tail left unfinished. One whose end never read is left alone.
+        val tailed = runCatching { withPdfFile(uri) { ch -> writePdfTail(uri, ch, doc, timing) } }.getOrNull()
+            ?: if (inspectPdf(uri) is com.xnotes.format.XnotesPdf.Inspection.Unreadable) PdfSave.FAILED else PdfSave.NOT_OURS
+        val saved = when (tailed) {
+            PdfSave.SAVED -> true
+            PdfSave.FAILED -> false
+            PdfSave.NOT_OURS -> writePdfWhole(uri, doc)
+        }
+        if (saved) {
+            if (!settings.pdfNotificationsAsked && !askPdfNotifications) autosaveScope.launch { askPdfNotifications = true }
+            state.lastSaveEncodeMs = msSince(start)
+            state.lastSaveCopyMs = 0L
+            state.lastSaveManifestMs = timing.manifestMs
+            state.lastSaveAssetsMs = timing.assetsMs
+            state.lastSaveDeflateMs = timing.deflateMs
+            state.lastSaveManifestBytes = timing.manifestBytes
+            state.lastSaveBytes = knownStamps[uri]?.size ?: -1L
+        }
+        saved
+    }.getOrDefault(false)
+
+    /** The tail half of [writePdf], on the open file [ch]. */
+    private fun writePdfTail(uri: String, ch: java.nio.channels.FileChannel, doc: Document, timing: com.xnotes.format.DocumentCodec.WriteTiming): PdfSave {
+        val found = com.xnotes.format.XnotesPdf.inspect(ch)
+        // The tail this editor wrote may be rewritten only while it is still what the file ends in.
+        val session = pdfTails.remove(uri)?.takeIf {
+            found is com.xnotes.format.XnotesPdf.Inspection.Ours && found.tailStart == it.start && it.end == ch.size()
+        }
+        val tail = if (session != null) {
+            spliceIntoTail(ch, session, doc, timing) ?: wholeNote(doc, timing) { com.xnotes.format.XnotesPdf.rewriteTail(ch, session, it) }
+        } else {
+            when (found) {
+                is com.xnotes.format.XnotesPdf.Inspection.Ours -> wholeNote(doc, timing) { com.xnotes.format.XnotesPdf.appendTail(ch, it) }
+                is com.xnotes.format.XnotesPdf.Inspection.Torn -> {
+                    // A save that never finished: cut back to what is whole, then save as onto any file of ours.
+                    ch.truncate(found.ownLength)
+                    wholeNote(doc, timing) { com.xnotes.format.XnotesPdf.appendTail(ch, it) }
+                }
+                is com.xnotes.format.XnotesPdf.Inspection.Appended, com.xnotes.format.XnotesPdf.Inspection.Plain -> return PdfSave.NOT_OURS
+                com.xnotes.format.XnotesPdf.Inspection.Unreadable -> return PdfSave.FAILED
+            }
+        } ?: return PdfSave.FAILED
+        pdfTails[uri] = tail
+        rememberStamp(uri)
+        // The pages are behind the note from here until an export draws them again.
+        com.xnotes.platform.PdfExports.stale(uri, doc.displayName ?: queryDisplayName(android.net.Uri.parse(uri)).orEmpty())
+        return PdfSave.SAVED
+    }
+
+    /** The whole of [doc] as a bundle in a temp file, handed to [put] as a channel. */
+    private fun wholeNote(
+        doc: Document,
+        timing: com.xnotes.format.DocumentCodec.WriteTiming,
+        put: (java.nio.channels.FileChannel) -> com.xnotes.format.XnotesPdf.Tail?,
+    ): com.xnotes.format.XnotesPdf.Tail? {
+        // Encoded before the file is touched, as in [writeNoteSafely]: a failed encode leaves it be.
+        val tmp = java.io.File.createTempFile("save", ".xnote", saveTmpDir)
+        try {
+            java.io.FileOutputStream(tmp).use { codec.write(doc, it, timing = timing) }
+            return java.io.FileInputStream(tmp).use { put(it.channel) }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /**
+     * [writeNoteInPlace] for the note in [tail]: only its manifest and flow are replaced, through a
+     * window of the PDF, and the tail closed again. Null, with the file as it was or cut open for
+     * [XnotesPdf.rewriteTail] to put right, when the note's assets are not the ones the tail holds.
+     */
+    private fun spliceIntoTail(
+        ch: java.nio.channels.FileChannel,
+        tail: com.xnotes.format.XnotesPdf.Tail,
+        doc: Document,
+        timing: com.xnotes.format.DocumentCodec.WriteTiming,
+    ): com.xnotes.format.XnotesPdf.Tail? {
+        val assets = codec.imageAssets(doc)
+        val audio = codec.audioAssets(doc)
+        val expected = codec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
+        if (expected.isEmpty()) return null
+        val existing = com.xnotes.format.ZipTail.read(tail.window(ch)) ?: return null
+        val (keep, tailStart) = splicePoint(existing, expected) ?: return null
+        val tmp = tailZip(doc, assets, audio, timing)
+        try {
+            return java.io.FileInputStream(tmp).use { zip ->
+                val tailDir = com.xnotes.format.ZipTail.read(zip.channel) ?: return null
+                // From here until the tail is closed the file has no end, which is how a save cut short is told.
+                val note = com.xnotes.format.XnotesPdf.openTail(ch, tail)
+                val length = com.xnotes.format.ZipTail.splice(note, tailStart, keep, zip.channel, tailDir)
+                if (length < 0L) null else com.xnotes.format.XnotesPdf.closeTail(ch, tail, length)
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /** Write the PDF at [uri], named [name] when the caller knows it, whole: [doc] exported with its note inside, copied over the file. */
+    private fun writePdfWhole(uri: String, doc: Document, name: String? = null): Boolean {
+        val pdfName = name ?: doc.displayName ?: queryDisplayName(android.net.Uri.parse(uri)) ?: return false
+        val pdf = java.io.File.createTempFile("save", ".pdf", saveTmpDir)
+        try {
+            if (!writeXnotesPdf(doc, pdfName, pdf)) return false
+            // Kept in app storage until the copy over the file is seen whole; see [PdfExports.replace].
+            if (!com.xnotes.platform.PdfExports.replace(uri, pdfName, pdf)) return false
+            pdfTails.remove(uri) // whole again: the next save starts a tail of its own
+            rememberStamp(uri)
+            com.xnotes.platform.PdfExports.fresh(uri)
+            return true
+        } finally {
+            pdf.delete()
+        }
+    }
+
+    /** [doc] as an xnotes PDF named [pdfName] in [to]. False when it could not be written, with nothing left in [to]. */
+    private fun writeXnotesPdf(doc: Document, pdfName: String, to: java.io.File): Boolean {
+        val note = java.io.File.createTempFile("note", ".xnote", saveTmpDir)
+        try {
+            java.io.FileOutputStream(note).use { codec.write(doc, it) }
+            return exportNoteFile(note, pdfName, to)
+        } finally {
+            note.delete()
+        }
+    }
+
+    /**
+     * The bundle [note] as an xnotes PDF named [pdfName] in [to]: its pages drawn the way Export PDF
+     * draws them, and [note] itself attached. The pages come from a private read of the bundle, so
+     * a note being edited is never drawn from while it changes. False when [isCancelled] stopped it.
+     */
+    private fun exportNoteFile(
+        note: java.io.File,
+        pdfName: String,
+        to: java.io.File,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+        temp: java.io.File? = null,
+    ): Boolean {
+        // What the bundle unpacks to goes in [temp] when the caller brings one: an export that outlives
+        // this editor's activity must not sit in the dirs the next editor empties.
+        val doc = java.io.FileInputStream(note).use { codec.read(it, temp ?: pdfDir, temp ?: imageDir) }
+        val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
+        try {
+            val stem = com.xnotes.core.util.DocumentKind.stripSuffix(pdfName)
+            return com.xnotes.platform.PdfExporter.exportWithNote(
+                appContext, doc, src, to,
+                com.xnotes.platform.PdfNote(note, com.xnotes.core.util.DocumentKind.withSuffix(stem, com.xnotes.core.util.DocumentKind.NOTE)),
+                { exportPaper(doc, it) },
+                { page, r -> paintExportRuling(doc, page, r) },
+                onProgress, isCancelled,
+                flow = flowExportHooks(doc),
+                title = stem,
+                headingBookmarks = settings.prefs.pdfHeadingBookmarks,
+            )
+        } finally {
+            src?.close()
+            doc.pdfFile?.delete()
+            deleteImageTemps(doc)
+        }
+    }
+
+    /** Whether [uri] is a PDF this editor has no tail in whose end does not read: one a save must not be written into. */
+    private fun unreadablePdf(uri: String): Boolean =
+        pdfTails[uri] == null && isPdfFile(uri) && inspectPdf(uri) is com.xnotes.format.XnotesPdf.Inspection.Unreadable
+
+    /** Whether the open note's file is a `.pdf`. */
+    val openIsPdf: Boolean get() = com.xnotes.core.util.DocumentKind.ofName(state.document.displayName.orEmpty()) == com.xnotes.core.util.DocumentKind.PDF
+
+    /**
+     * Save as, for a note whose file is a PDF: the copy at [uri], named [name], is an xnotes PDF
+     * too, written whole, and the open note follows it there. [onDone] gets whether it landed.
+     */
+    fun savePdfAs(uri: String, name: String?, onDone: (Boolean) -> Unit = {}) {
+        noteDebounceJob?.cancel()
+        val doc = state.document
+        val snapshot = doc.snapshot() // main thread: its own page lists over the live items
+        val wasDirty = doc.dirty
+        doc.dirty = false
+        dirty = false
+        savingNote = true
+        val pending = noteWriteJob
+        noteWriteJob = autosaveScope.launch {
+            pending?.join()
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                synchronized(saveLock) {
+                    com.xnotes.platform.PdfExports.locked(uri) { runCatching { writePdfWhole(uri, snapshot, name) }.getOrDefault(false) }
+                }
+            }
+            savingNote = false
+            if (ok) {
+                if (state.document === doc) {
+                    doc.path = uri
+                    if (name != null) doc.displayName = name
+                    maybeBindAutosave(uri)
+                    refreshContent()
+                }
+            } else {
+                if (wasDirty && state.document === doc) { doc.dirty = true; dirty = true }
+                message = appContext.getString(R.string.err_save_note)
+            }
+            onDone(ok)
+        }
+    }
+
+    /** The open note's file, when it is a PDF, is off the screen: its export may run. */
+    private fun releaseOpenPdf(afterMs: Long = 0L) {
+        val uri = state.document.path ?: return
+        if (openIsPdf) com.xnotes.platform.PdfExports.release(uri, afterMs)
+    }
+
+    /**
+     * The app has left the screen. A PDF open here may have its pages drawn again, after a moment:
+     * a system picker over the app looks the same as leaving it, and is gone again in seconds.
+     * Called from the activity's `onStop`, the last point at which Android lets the export's
+     * service start.
+     */
+    fun leftApp() {
+        secondary?.leftApp()
+        val uri = state.document.path ?: return
+        if (!noteOpen || canvasOpen || !openIsPdf) return
+        releaseOpenPdf(com.xnotes.platform.PdfExports.LEAVE_HOLD_MS)
+        // The save the pause began may still be on its way to leaving the pages behind.
+        val saving = state.document.dirty || noteWriteJob?.isActive == true
+        if (saving || com.xnotes.platform.PdfExports.isWaiting(uri)) com.xnotes.platform.PdfExports.kick(expecting = true)
+    }
+
+    /** The app is back on screen, and with it the PDF open here: an export of it that is running is dropped. */
+    fun returnedToApp() {
+        secondary?.returnedToApp()
+        val uri = state.document.path ?: return
+        if (noteOpen && !canvasOpen && openIsPdf) com.xnotes.platform.PdfExports.hold(uri)
+    }
+
+    /** Set once, by the first save into a PDF: the activity then asks whether saving PDFs may show a notification. */
+    var askPdfNotifications by mutableStateOf(false)
+        private set
+
+    /** The question [askPdfNotifications] stands for has been put, or needed no putting. */
+    fun pdfNotificationsAsked() {
+        askPdfNotifications = false
+        if (!settings.pdfNotificationsAsked) settings = settings.copy(pdfNotificationsAsked = true)
+    }
+
+    /**
+     * Bring the pages of the PDF at [uri] level with its note, when they are behind, before the
+     * file is handed to another app. True when they are level; false when the export was
+     * cancelled or failed. IO.
+     */
+    fun freshenPdf(uri: String, onProgress: (Float) -> Unit = {}, isCancelled: () -> Boolean = { false }): Boolean {
+        if (!pagesBehind(uri)) return true
+        val name = queryDisplayName(android.net.Uri.parse(uri)) ?: return false
+        return com.xnotes.platform.PdfExports.exportNow(uri, name, onProgress, isCancelled)
+    }
+
+    /** Whether the stored file at [uri] is a PDF whose pages are behind its note. IO. */
+    fun pdfNeedsExport(uri: String): Boolean = isPdfFile(uri) && pagesBehind(uri)
+
+    /** Whether the pages of the PDF at [uri] are behind the note inside it. IO. */
+    private fun pagesBehind(uri: String): Boolean = when (val found = inspectPdf(uri)) {
+        is com.xnotes.format.XnotesPdf.Inspection.Ours -> found.stale
+        is com.xnotes.format.XnotesPdf.Inspection.Torn -> true
+        else -> false
+    }
 
     /** The on-disk size of the SAF document at [uri] in bytes, or -1 when the provider won't say. */
     private fun fileSizeOf(uri: String): Long = runCatching {
@@ -8566,6 +9464,7 @@ class Editor(
                 // still counts, but only the document it belongs to may have its flags touched.
                 if (state.document === doc) res.fork?.let { adoptNoteFork(it) }
                 invalidateThumb(res.uri) // file changed on disk; drop the stale tile so the grid re-renders it
+                com.xnotes.platform.PdfExports.kick() // nothing to do while the note is on screen, which holds its file
                 indexLinks(res.uri, snapshot)
                 res.fork?.let { fork -> indexLinks(fork.uri, snapshot, nameOverride = fork.name) }
             } else if (wasDirty && state.document === doc) {
@@ -10392,6 +11291,7 @@ class Editor(
         flushAutosave() // save the outgoing note if it was autosaving to the folder
         if (state.document.path != doc.path) rememberInactiveDocument()
         autosaveUri = null
+        if (state.document.path != doc.path) releaseOpenPdf() // its export starts once that save has landed
         // File readouts belong to the outgoing note; a file-backed open re-sets them after the swap.
         state.lastOpenCompacted = doc.compactedOnLoad
         state.openFileBytes = -1L
@@ -10997,6 +11897,40 @@ class Editor(
         state.zoomLocked = zoomLocked
     }
 
+    fun applyRemoteViewport(page: Int, zoom: Double, scrollX: Double, scrollY: Double) {
+        if (!viewportLock) return
+        applyingRemoteViewport = true
+        state.goToPage(page)
+        state.zoom = zoom
+        state.scrollX = scrollX * zoom - state.clearCenter().x
+        state.scrollY = scrollY * zoom - state.clearCenter().y
+        // The remote view wins over the local fit magnets, and the paginated row clamp has to
+        // run or a page that fits would be drawn left of centre.
+        state.fitWidthActive = false
+        state.fitHeightActive = false
+        state.clampScroll()
+        refreshView()
+        view.requestRender()
+        applyingRemoteViewport = false
+    }
+
+    fun sendViewportNow() {
+        val uri = state.document.path ?: "" 
+        if (uri.isEmpty()) return
+        if (!com.xnotes.share.companion.CompanionEditors.editors().contains(this)) return
+        val c = state.viewportToContent(state.clearCenter())
+        CompanionService.sendViewport(uri, state.currentPageIndex(), state.zoom, c.x, c.y)
+        lastViewportSent = "$uri|${state.currentPageIndex()}|${state.zoom}|${state.scrollX}|${state.scrollY}"
+    }
+
+    fun syncViewport() {
+        if (!viewportLock || applyingRemoteViewport) return
+        val uri = state.document.path ?: ""
+        if (uri.isEmpty() || !com.xnotes.share.companion.CompanionEditors.editors().contains(this)) return
+        val c = state.viewportToContent(state.clearCenter())
+        CompanionService.sendViewport(uri, state.currentPageIndex(), state.zoom, c.x, c.y)
+    }
+
     fun toggleRuler() {
         controller.toggleRuler()
         rulerVisible = controller.rulerVisible()
@@ -11194,10 +12128,18 @@ class Editor(
         val extra = com.xnotes.platform.PdfSource.open(staged)
         val sizes = extra.allPageSizePoints()?.takeIf { it.isNotEmpty() }
         lastImportError = extra.openError
+        val carries = sizes != null && extra.attachmentNames().any { com.xnotes.platform.PdfNote.isNote(it) }
         extra.close()
         if (sizes == null) {
             staged.delete()
             return null
+        }
+        // An xnotes PDF goes in as its pages: the note it carries would only ride along inside this one's source.
+        if (carries) {
+            val plain = java.io.File.createTempFile("plain", ".pdf", pdfDir)
+            val stripped = runCatching { com.xnotes.platform.PdfNote.strip(staged, plain, exportMemory()) }.isSuccess
+            if (stripped) plain.copyTo(staged, overwrite = true)
+            plain.delete()
         }
         if (base == null) return JoinedPdf(staged, 0, sizes) // a plain note takes the PDF as it is
         try {
@@ -13805,6 +14747,9 @@ class Editor(
             autosaveUri = null
             noteOpen = false
             openVaultId = null
+            // Off the screen, with its last save in the file: a PDF's pages are drawn again now.
+            releaseOpenPdf()
+            com.xnotes.platform.PdfExports.kick()
             if (sealed) clearSessionsSecure()
             onLeft?.invoke()
         }

@@ -19,6 +19,7 @@ import com.xnotes.core.model.ImageCrop
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageShape
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Room
 import com.xnotes.core.model.Rooms
 import com.xnotes.core.model.Stroke
@@ -57,10 +58,10 @@ object RoomCut {
         return (most - page.height).coerceAtLeast(0.0)
     }
 
-    /** Open [size] of room down [page] at [at] (page space, from its top), as one done edit; null when nothing opens. */
-    fun open(page: Page, at: Double, size: Double): Command? {
+    /** Open [size] of room down [page] at [at] (page space, from its top), new room in [color], as one done edit; null when nothing opens. */
+    fun open(page: Page, at: Double, size: Double, color: Rgba? = null): Command? {
         if (size <= Rooms.EPS) return null
-        return apply(page, false, at, at, size, Rooms.opened(page.rooms, at, size))
+        return apply(page, false, at, at, size, Rooms.opened(page.rooms, at, size, color = color))
     }
 
     /** Close the strip [from] to [to] of [room] on [page], clamped to it, as one done edit; null when nothing closes. */
@@ -204,24 +205,40 @@ object RoomCut {
      * width, style and margins; only vertical room paginates. Returns every command as one
      * undoable step, or null when nothing opened.
      *
+     * Every touched page ends exactly at nominal height — never taller (the room that fits
+     * stays inside the same sheet) and never shorter than it started (short pages are left
+     * short rather than padded with blank paper nobody asked for). Pages after the edit only
+     * shift indices via the insertions; their content is left untouched so PDF backgrounds
+     * never mix.
+     *
+     * Fresh pages are blank paper: they carry moved ink/images plus moved rooms, but no PDF
+     * background and no markups (those stay with the source page they mark). Slicing one PDF
+     * background across fixed-height pages needs a source offset the page model does not have
+     * yet, so overflow ink from a PDF page lands on blank paper rather than over a duplicated
+     * (and misaligned) PDF.
+     *
      * The nominal height is the document's chosen page size when set, else the page's own height
      * without room: the template the page was created from.
      */
-    fun openPreservingSize(doc: Document, pageIndex: Int, at: Double, size: Double): List<Command>? {
+    fun openPreservingSize(doc: Document, pageIndex: Int, at: Double, size: Double, color: Rgba? = null): List<Command>? {
         val first = doc.pages.getOrNull(pageIndex) ?: return null
         if (size <= Rooms.EPS) return null
+        // The template height, fixed before the edit: the first page and every page the
+        // pagination adds is exactly this tall, never an arbitrary leftover. Fresh pages
+        // carry moved rooms, so recomputing it from them would shrink every next split.
+        val h0 = nominalHeight(first, doc)
+        val shapeBefore = PageShape.bare(first)
         val out = ArrayList<Command>()
-        open(first, at, size)?.let { out += it } ?: return null
+        open(first, at, size, color)?.let { out += it } ?: return null
         var cur = first
         var guard = 0
         while (guard++ < MAX_PAGINATE_PAGES) {
-            val h = nominalHeight(cur, doc)
-            if (contentHeight(cur) <= h + SPLIT_EPS) break
-            val (moved, cmds) = splitOff(cur, h) ?: break
+            if (contentHeight(cur) <= h0 + SPLIT_EPS) break
+            val (moved, cmds) = splitOff(cur, h0) ?: break
             val idx = doc.pages.indexOfFirst { it === cur }
             if (idx < 0) break
-            val size = doc.newPageSize?.pixels(doc.dpi)
-            val fresh = Page(size?.first ?: cur.sourceWidth, h, style = cur.style.copy(), margins = cur.margins.copy())
+            val w = doc.newPageSize?.pixels(doc.dpi)?.first ?: cur.sourceWidth
+            val fresh = Page(w, h0, style = cur.style.copy(), margins = cur.margins.copy())
             fresh.items.addAll(moved.items)
             fresh.rooms = moved.rooms
             doc.insertPage(fresh, idx + 1)
@@ -229,12 +246,50 @@ object RoomCut {
             out += cmds
             cur = fresh
         }
+        // The room fit without paging anything out: pull the first page back to template
+        // size instead of leaving it grown by the room. Only shrinking is safe — growing
+        // a short page would add blank paper nobody asked for.
+        if (first.height > h0 && contentHeight(first) <= h0 + SPLIT_EPS) {
+            first.height = h0
+            out += ReshapePages(listOf(first), listOf(shapeBefore), listOf(PageShape.bare(first)))
+        }
+        return out
+    }
+
+    /**
+     * Close the strip [from] to [to] of [room] on the page at [pageIndex] of [doc] without
+     * shrinking the page below its nominal height: closing only takes room out, so the page
+     * is topped back up to template height with blank paper when the close would leave it
+     * shorter. Returns every command as one undoable step, or null when nothing closed.
+     *
+     * The nominal height is the same template [openPreservingSize] keeps: the document's
+     * chosen page size when set, else the page's own height without room.
+     */
+    fun closePreservingSize(doc: Document, pageIndex: Int, room: Room, from: Double, to: Double): List<Command>? {
+        val page = doc.pages.getOrNull(pageIndex) ?: return null
+        val a = maxOf(minOf(from, to), room.at)
+        val b = minOf(maxOf(from, to), room.end)
+        if (b - a <= Rooms.EPS) return null
+        // Fixed before the edit, like the open path: growing the page back must not
+        // recompute from the closed page.
+        val h0 = nominalHeight(page, doc)
+        val cmd = close(page, room, a, b) ?: return null
+        val out = ArrayList<Command>()
+        out += cmd
+        // Closing only removes room, so reaching back up to template height only adds
+        // blank paper at the bottom — never moves content. Without this a close would
+        // leave an A4 page shorter than A4.
+        if (!room.sideways && page.height < h0 - Rooms.EPS) {
+            val before = PageShape.bare(page)
+            page.height = h0
+            out += ReshapePages(listOf(page), listOf(before), listOf(PageShape.bare(page)))
+        }
         return out
     }
 
     /**
      * The paper height [page] must keep: the document's chosen page size when the user set one,
-     * else the page's own height without room (the template it was created from).
+     * else the page's own height without room (the template the page was created from).
      */
     internal fun nominalHeight(page: Page, doc: Document): Double =
         doc.newPageSize?.pixels(doc.dpi)?.second ?: page.sourceHeight

@@ -2383,6 +2383,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     @Volatile
     private var handoffGen = 0
 
+    /** Reusable capture buffer for [PixelCopy], avoiding per-stroke ARGB_8888 allocations. */
+    private var captureBitmap: android.graphics.Bitmap? = null
+    private var captureInUse = false
+
     /**
      * Whether ink given back to the scene is still only in its buffers and not yet on the glass.
      *
@@ -2390,11 +2394,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      */
     private var awaitingPublish = false
 
-    /** The tail as it was last meshed, which a stroke joining this one has to settle first. */
-    private var wetTail: List<MeshPart> = emptyList()
+    /** Settles the current tail into a run if another stroke joins the pad. */
+    private var wetTailSettle: (() -> Unit)? = null
 
-    /** [wetTail] of the stroke just committed, waiting for a joiner or for the handover. */
-    private var handoverTail: List<MeshPart> = emptyList()
+    /** [wetTailSettle] of the stroke just committed, waiting for a joiner or for the handover. */
+    private var handoverTailSettle: (() -> Unit)? = null
 
     private val mainHandler = android.os.Handler(appContext.mainLooper)
 
@@ -2452,29 +2456,75 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             frontDecided = false
             runPoints = WET_RUN_POINTS
         }
-        val bounds = stroke.paintBounds()
+        if (!frontDecided) decideFrontInk(stroke)
         // Wet runs are rebuilt every sample, so they take the Lod budget too: zoomed out, the
         // settled discs shrink to a few segments instead of dozens.
         val wetTol = ItemMesher.toleranceForZoom(viewport.zoom)
         val meshStartNs = System.nanoTime()
         val settled = ribbon.settledCount
-        if (settled - wetMeshed >= runPoints) {
-            val from = (wetMeshed - 1).coerceAtLeast(0)
-            ItemMesher.meshRun(stroke, ribbon, from, settled - from, wetArc, wetTol)?.let {
-                val run = if (invertInk) it.inverted() else it
-                if (frontInk) pad.appendRun(listOf(run)) else scene.appendWetRun(listOf(run), bounds)
+        if (frontInk) {
+            val strokeTool = stroke.tool
+            val strokeColor = if (invertInk) stroke.renderColor.inverted() else stroke.renderColor
+            val strokePass = ItemMesher.passFor(stroke)
+            val dashLen = stroke.config.dashLength
+            val dashGap = stroke.config.dashGap
+            val baseW = stroke.config.baseWidth
+            val useCapsules = strokeTool != Tool.DASHED && !ribbon.hasRails
+            if (settled - wetMeshed >= runPoints) {
+                val from = (wetMeshed - 1).coerceAtLeast(0)
+                val runSlice = ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+                if (useCapsules) {
+                    pad.appendCapsules(runSlice, strokeColor)
+                } else {
+                    val runArc = wetArc
+                    pad.appendRunAsync {
+                        val part = ItemMesher.meshSlice(runSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, runArc, wetTol)
+                        if (part != null) listOf(part) else emptyList()
+                    }
+                }
+                for (k in from + 1 until settled) {
+                    wetArc += kotlin.math.hypot(ribbon.cx(k) - ribbon.cx(k - 1), ribbon.cy(k) - ribbon.cy(k - 1))
+                }
+                wetMeshed = settled
             }
-            for (k in from + 1 until settled) {
-                wetArc += kotlin.math.hypot(ribbon.cx(k) - ribbon.cx(k - 1), ribbon.cy(k) - ribbon.cy(k - 1))
+            val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
+            val tailCount = ribbon.pointCount - tailFrom
+            if (tailCount > 0) {
+                val tailSlice = ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+                if (useCapsules) {
+                    wetTailSettle = { pad.appendCapsules(tailSlice, strokeColor) }
+                    pad.setTailCapsules(tailSlice, strokeColor)
+                } else {
+                    val tailArc = wetArc
+                    val work: () -> List<MeshPart> = {
+                        val part = ItemMesher.meshSlice(tailSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, tailArc, wetTol)
+                        if (part != null) listOf(part) else emptyList()
+                    }
+                    wetTailSettle = { pad.appendRunAsync(work) }
+                    pad.setTailAsync(work)
+                }
+            } else {
+                wetTailSettle = null
+                pad.setTail(emptyList())
             }
-            wetMeshed = settled
+        } else {
+            val bounds = stroke.paintBounds()
+            if (settled - wetMeshed >= runPoints) {
+                val from = (wetMeshed - 1).coerceAtLeast(0)
+                ItemMesher.meshRun(stroke, ribbon, from, settled - from, wetArc, wetTol)?.let {
+                    val run = if (invertInk) it.inverted() else it
+                    scene.appendWetRun(listOf(run), bounds)
+                }
+                for (k in from + 1 until settled) {
+                    wetArc += kotlin.math.hypot(ribbon.cx(k) - ribbon.cx(k - 1), ribbon.cy(k) - ribbon.cy(k - 1))
+                }
+                wetMeshed = settled
+            }
+            val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
+            val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, wetArc, wetTol)
+            val parts = if (tail == null) emptyList() else listOf(if (invertInk) tail.inverted() else tail)
+            scene.setWetTail(parts, bounds)
         }
-        val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
-        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, wetArc, wetTol)
-        val parts = if (tail == null) emptyList() else listOf(if (invertInk) tail.inverted() else tail)
-        if (!frontDecided) decideFrontInk(stroke, parts)
-        wetTail = parts
-        if (frontInk) pad.setTail(parts) else scene.setWetTail(parts, bounds)
         scene.noteWetMesh((System.nanoTime() - meshStartNs) / 1_000_000.0)
     }
 
@@ -2486,7 +2536,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
         val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, wetArc, wetTol) ?: return
         val parts = listOf(if (invertInk) tail.inverted() else tail)
-        wetTail = parts
+        wetTailSettle = { pad.appendRun(parts) }
         if (frontInk) pad.setTail(parts) else scene.setWetTail(parts, stroke.paintBounds())
         requestRender()
     }
@@ -2499,11 +2549,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * live there: a stencilled translucent pass, a halo, or the pencil's stencil-consume cover.
      * Plain triangles can, and that is what a pen is.
      */
-    private fun decideFrontInk(stroke: Stroke, parts: List<MeshPart>) {
+    private fun decideFrontInk(stroke: Stroke) {
         frontDecided = true
         // Turned off for this device, so there is no pad to consult and nothing to time against it.
         if (!pad.frontBuffering) return
-        if (parts.isEmpty() || parts.any { it.pass != InkPass.OPAQUE }) return
+        if (ItemMesher.passFor(stroke) != InkPass.OPAQUE) return
         if (joinFrontInk()) return
         // Nothing joined, so the pad has to be wiped for this stroke, and whatever it was showing
         // has to be on the glass first. Being handed over is not that: the scene has the triangles,
@@ -2526,8 +2576,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         if (!pad.extendStroke(viewport.scrollX, viewport.scrollY, viewport.zoom)) return false
         // The capture the last stroke started is of a box this one is about to grow past.
         handoffGen++
-        if (handoverTail.isNotEmpty()) pad.appendRun(handoverTail)
-        handoverTail = emptyList()
+        handoverTailSettle?.invoke()
+        handoverTailSettle = null
         pad.setTail(emptyList())
         frontInk = true
         runPoints = FRONT_RUN_POINTS
@@ -2603,7 +2653,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val items = heldItems
         if (items.isEmpty()) return false
         heldItems = emptyList()
-        handoverTail = emptyList()
+        handoverTailSettle = null
         // One erased while it was held (a scribble over ink still on the pad) must not come back.
         for (item in items) if (document.holds(item)) pushItem(item)
         // Every handover tracks its own publication, whichever path settled: what the caller does
@@ -2614,7 +2664,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     private fun startFrontInk(): Boolean {
-        frontInk = pad.beginStroke(viewport.scrollX, viewport.scrollY, viewport.zoom, view.msaaSamples)
+        frontInk = pad.beginStroke(viewport.scrollX, viewport.scrollY, viewport.zoom, minOf(view.msaaSamples, 2))
         if (!frontInk) return false
         // A shorter run on the front buffer, because there the tail is what a present has to clear
         // and rebuild, and its extent is the size of everything that present does.
@@ -2637,7 +2687,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         wetOwner = null
         wetMeshed = 0
         wetArc = 0.0
-        wetTail = emptyList()
+        wetTailSettle = null
         wholeMeshStroke = null
     }
 
@@ -3355,7 +3405,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             }
         }
         // The commit message releases the wet buffers on the GL thread, so forget what was in them.
-        val tail = wetTail
+        val tailSettle = wetTailSettle
         val front = frontInk
         forgetWetStroke()
         frontInk = false
@@ -3363,12 +3413,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             if (wandEnabled && stroke.tool.isStroke) holdEphemeral(stroke) else commitItem(stroke)
             return
         }
-        pad.freeze()
         // The tail was never settled into a run, so a stroke that joins this one has to do it.
-        handoverTail = tail
+        handoverTailSettle = tailSettle
         view.setUnbufferedStylus(false)
         // The wand's ink never becomes a committed item, so there is nothing to hand it over to.
         if (wandEnabled && stroke.tool.isStroke) {
+            pad.freeze()
             holdEphemeral(stroke)
             settleHeld()
             val gen = handoffGen
@@ -3376,12 +3426,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             return
         }
         // A capture in flight was started for a run this stroke has since grown.
-        handoffGen++
+        val gen = ++handoffGen
         // Its triangles are held until the pad is opaque, so the canvas cannot draw the stroke
         // while the pad is also showing it. Everything else about the commit happens now.
         heldItems = heldItems + stroke
         commitItem(stroke)
-        captureBehindStroke()
+        pad.flushTailAsync {
+            if (gen != handoffGen) return@flushTailAsync
+            pad.freeze()
+            mainHandler.postDelayed({ if (gen == handoffGen) captureBehindStroke() }, CAPTURE_DELAY_MS)
+        }
     }
 
     /** Commit a finished stroke into an expanded sticky's note-local ink. */
@@ -3417,18 +3471,21 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             refresh()
             return
         }
-        pad.freeze()
         // The tail was never settled into a run, so a stroke that joins this one has to do it.
-        handoverTail = wetTail
+        handoverTailSettle = wetTailSettle
         view.setUnbufferedStylus(false)
-        handoffGen++
+        val gen = ++handoffGen
         // Hold the sticky, not the stroke: the pad keeps showing the ink while the scene
         // re-meshes the paper with it, then takes the pad down once that frame is out.
         heldItems = heldItems + target
         history.push(com.xnotes.core.infinite.OnCanvas(document, cmd, listOf(target)))
         document.itemsChanged(listOf(target))
         markDirty()
-        captureBehindStroke()
+        pad.flushTailAsync {
+            if (gen != handoffGen) return@flushTailAsync
+            pad.freeze()
+            mainHandler.postDelayed({ if (gen == handoffGen) captureBehindStroke() }, CAPTURE_DELAY_MS)
+        }
     }
 
     /**
@@ -3443,26 +3500,54 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * Every failure path ends the same way, because a handover that is merely timed is far better
      * than a stroke that never reaches the canvas.
      */
+    private fun acquireCaptureBitmap(w: Int, h: Int): android.graphics.Bitmap? {
+        val existing = captureBitmap
+        if (!captureInUse && existing != null && !existing.isRecycled) {
+            if (existing.width == w && existing.height == h) return existing
+            val needBytes = w.toLong() * h * 4L
+            if (needBytes <= existing.allocationByteCount) {
+                try {
+                    existing.reconfigure(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                    return existing
+                } catch (_: IllegalArgumentException) {
+                    // Fall through to allocate a fresh bitmap.
+                }
+            }
+        }
+        return try {
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).also {
+                if (!captureInUse) captureBitmap = it
+            }
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
     private fun captureBehindStroke() {
         val box = pad.strokeBox()
         if (box == null || box.width() <= 0 || box.height() <= 0) return handOffStroke()
-        val capture = try {
-            android.graphics.Bitmap.createBitmap(
-                box.width(), box.height(), android.graphics.Bitmap.Config.ARGB_8888,
-            )
-        } catch (e: OutOfMemoryError) {
-            return handOffStroke()
-        }
+        val capture = acquireCaptureBitmap(box.width(), box.height()) ?: return handOffStroke()
+        val pooled = capture === captureBitmap
+        if (pooled) captureInUse = true
         val gen = handoffGen
         // However the capture goes, the stroke reaches the canvas: late is a blink, never is a
         // lost stroke. One Runnable, held, because a fresh method reference cannot be cancelled.
-        val timeout = Runnable { if (gen == handoffGen) handOffStroke() }
+        val timeout = Runnable {
+            if (pooled) captureInUse = false
+            if (gen == handoffGen) handOffStroke()
+        }
         mainHandler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
         android.view.PixelCopy.request(view, box, capture, { result ->
             mainHandler.removeCallbacks(timeout)
-            if (gen != handoffGen) return@request
-            if (result != android.view.PixelCopy.SUCCESS) return@request handOffStroke()
-            pad.coverWith(capture, box) { if (gen == handoffGen) handOffStroke() }
+            if (gen != handoffGen || result != android.view.PixelCopy.SUCCESS) {
+                if (pooled) captureInUse = false
+                if (gen == handoffGen) handOffStroke()
+                return@request
+            }
+            pad.coverWith(capture, box) {
+                if (pooled) captureInUse = false
+                if (gen == handoffGen) handOffStroke()
+            }
         }, mainHandler)
     }
 
@@ -3952,6 +4037,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
         /** Content pixels a duplicate lands from its original, so the copy is visibly a copy. */
         const val DUPLICATE_NUDGE = 24.0
+
+        /** Grace window before starting PixelCopy so rapid consecutive strokes can join the pad (ms). */
+        const val CAPTURE_DELAY_MS = 20L
 
         /** Longest a handover waits for a capture before giving the stroke back untimed. */
         const val CAPTURE_TIMEOUT_MS = 120L

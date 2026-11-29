@@ -38,16 +38,20 @@ class BufferSlice(
  * of the whole document. Nothing here is the source of truth: all of it is derived from the model
  * and can be thrown away and rebuilt.
  */
-class GeometryStore {
+class GeometryStore(
+    private val orphanOnClear: Boolean = false,
+    initialVertices: Int = INITIAL_VERTICES,
+    initialIndices: Int = INITIAL_INDICES,
+) {
 
     /** Mirrors mapped from shared memory, which can be handed back the moment they are replaced. */
     private val mapped: MutableSet<ByteBuffer> = Collections.newSetFromMap(IdentityHashMap())
 
-    private var vertexMirror: ByteBuffer = allocate(INITIAL_VERTICES * VERTEX_STRIDE)
-    private var indexMirror: ByteBuffer = allocate(INITIAL_INDICES * INDEX_STRIDE)
+    private var vertexMirror: ByteBuffer = allocate(initialVertices * VERTEX_STRIDE)
+    private var indexMirror: ByteBuffer = allocate(initialIndices * INDEX_STRIDE)
 
-    private val vertexAllocator = SlotAllocator(INITIAL_VERTICES)
-    private val indexAllocator = SlotAllocator(INITIAL_INDICES)
+    private val vertexAllocator = SlotAllocator(initialVertices)
+    private val indexAllocator = SlotAllocator(initialIndices)
 
     private var vbo = 0
     private var ibo = 0
@@ -165,6 +169,7 @@ class GeometryStore {
         vertexAllocator.reset()
         indexAllocator.reset()
         outOfMemory = false
+        if (orphanOnClear) fullUpload = true
     }
 
     /** Room for [vertices] and [indices] more in one step, so a bulk load does not double its way up. */
@@ -210,10 +215,11 @@ class GeometryStore {
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
         if (fullUpload) {
             // Upload only the part in use: reading a shared mirror's untouched pages would commit them.
+            val usage = if (orphanOnClear) GLES30.GL_STREAM_DRAW else GLES30.GL_DYNAMIC_DRAW
             val vertexBytes = vertexAllocator.capacity * VERTEX_STRIDE
-            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexBytes, null, GLES30.GL_DYNAMIC_DRAW)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexBytes, null, usage)
             val indexBytes = indexAllocator.capacity * INDEX_STRIDE
-            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexBytes, null, GLES30.GL_DYNAMIC_DRAW)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexBytes, null, usage)
             fullUpload = false
             clearDirty()
             markVertexDirty(0, vertexAllocator.end)

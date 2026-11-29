@@ -489,7 +489,7 @@ fun parseTabular(body: String): HBlock.Table? {
     var t = body.replaceFirst(Regex("""^\s*(\{[^{}]*\})+"""), " ")
     t = t.replace(Regex("""\\(hline|cline\{[^}]*\}|toprule|midrule|bottomrule|cmidrule(\[[^\]]*])?\{[^}]*\}|addlinespace(\[[^\]]*])?)"""), " ")
     val rows = ArrayList<List<String>>()
-    for (raw in t.split(Regex("""\\\\\\\\"""))) {
+    for (raw in t.split(Regex("""\\\\"""))) {
         val cells = splitLatexCells(raw).map { cleanLatexInline(it.trim()) }
         if (cells.any { it.isNotEmpty() }) rows.add(cells)
         if (rows.size >= 80) break

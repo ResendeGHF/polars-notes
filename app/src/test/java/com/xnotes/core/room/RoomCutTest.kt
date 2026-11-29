@@ -263,11 +263,31 @@ class RoomCutTest {
         p.items.add(top)
         doc.pages.add(p)
         val cmds = RoomCut.openPreservingSize(doc, 0, 100.0, 100.0)!!
+        // With Preserve page size the page never grows past its template height: the room
+        // fits inside the same A4 sheet instead of growing it.
         assertEquals(1, doc.pages.size)
-        assertEquals(700.0, p.height, eps)
+        assertEquals(600.0, p.height, eps)
         assertEquals(listOf(Room(100.0, 100.0)), p.rooms)
         cmds.asReversed().forEach { it.undo() }
         assertEquals(600.0, p.height, eps)
         assertTrue(p.rooms.isEmpty())
+    }
+
+    @Test fun closePreservingSizeKeepsTemplateHeight() {
+        val doc = Document(dpi = 150)
+        doc.newPageSize = com.xnotes.core.model.PageSizeChoice(com.xnotes.core.model.PageSize.A4, com.xnotes.core.model.Orientation.PORTRAIT)
+        val h0 = doc.newPageSize!!.pixels(doc.dpi).second
+        val p = Page(400.0, h0)
+        doc.pages.add(p)
+        RoomCut.open(p, 100.0, 100.0)
+        // Simulate a preserved page: it was kept at template height with room inside.
+        p.height = h0
+        val room = p.rooms[0]
+        val cmds = RoomCut.closePreservingSize(doc, 0, room, room.at, room.end)!!
+        assertEquals(h0, p.height, eps)
+        assertTrue(p.rooms.isEmpty())
+        cmds.asReversed().forEach { it.undo() }
+        assertEquals(h0, p.height, eps)
+        assertEquals(1, p.rooms.size)
     }
 }

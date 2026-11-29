@@ -29,9 +29,9 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
-        versionCode = 101
+        versionCode = 103
         // <upstream xnotes version>-<notes fork version>
-        versionName = "0.9.9-0.48"
+        versionName = "0.9.11-0.50"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -56,6 +56,8 @@ android {
             useLegacyPackaging = true
             // ONNX Runtime ships inside the APK: the handwritten-maths model files are the
             // only on-demand download (see MathOcr), so inference works offline after that.
+            // The vendored Onyx pen SDK AARs each embed libc++_shared.so: keep one copy.
+            pickFirsts += listOf("**/libc++_shared.so")
         }
     }
 
@@ -159,6 +161,21 @@ dependencies {
     implementation(libs.commonmark.frontmatter)
     implementation(libs.commonmark.alerts)
     implementation(libs.onnxruntime.android)
+    // Onyx BOOX low-latency stylus (vendored AARs in app/libs: repo.boox.com needs a
+    // weakened TLS setup most builders don't have, so the SDK ships with the source).
+    // Transitive deps are skipped (the POMs reference unresolvable artifacts); RxJava 2
+    // is the only internal dependency used on the pen path, added back explicitly.
+    // Hidden-API bypass must init in XnotesApp.attachBaseContext before any SDK class loads.
+    implementation(files("libs/onyxsdk-pen-1.4.12.aar"))
+    implementation(files("libs/onyxsdk-base-1.7.7.aar"))
+    implementation(files("libs/onyxsdk-device-1.2.31.aar"))
+    implementation(libs.hiddenapibypass)
+    implementation(libs.rxjava)
+    implementation(libs.rxandroid)
+    // Standard-device low-latency ink (S Pen and other digitizers): Jetpack
+    // front-buffered rendering + motion prediction. See JetpackWetPad/StylusPredictor.
+    implementation(libs.graphics.core)
+    implementation(libs.input.motionprediction)
     debugImplementation(libs.androidx.ui.tooling)
     // Bouncy Castle ships two artifact lines: jdk15to18 (Java 8+) and jdk18on (Java 8+,
     // multi-release). PDFBox pulls the former transitively while OpenPGP needs the latter.

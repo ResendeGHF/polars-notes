@@ -984,32 +984,28 @@ class InfiniteInteraction(
     private fun extendDraw(e: MotionEvent) {
         val idx = e.findPointerIndex(drawingPointerId)
         if (idx < 0) return
+        val d = if (drawingIsCalibrated) devicePxPerDp().takeIf { it.isFinite() && it > 0 } ?: 1.0 else 0.0
+        val offX = stylusOffsetDp.x * d
+        val offY = stylusOffsetDp.y * d
         // Historical points first: the digitizer batches several samples into one event, and
         // dropping them coarsens a fast stroke into visible chords.
         for (h in 0 until e.historySize) {
-            val hp = calLive(
-                e.getHistoricalX(idx, h).toDouble(),
-                e.getHistoricalY(idx, h).toDouble(),
-            )
             addStrokePoint(
-                hp.x,
-                hp.y,
+                e.getHistoricalX(idx, h).toDouble() + offX,
+                e.getHistoricalY(idx, h).toDouble() + offY,
                 if (drawingIsStylus) e.getHistoricalPressure(idx, h).toDouble() else 1.0,
                 e.getHistoricalEventTime(h),
                 force = false,
             )
         }
-        val cp = calLive(e.getX(idx).toDouble(), e.getY(idx).toDouble())
-        addStrokePoint(
-            cp.x, cp.y,
-            pressureOf(e, idx), e.eventTime, force = false,
-        )
+        val cx = e.getX(idx).toDouble() + offX
+        val cy = e.getY(idx).toDouble() + offY
+        addStrokePoint(cx, cy, pressureOf(e, idx), e.eventTime, force = false)
         onWetStroke(liveStroke)
         // Real movement restarts the clock; holding within the slop lets it mature, so the snap
         // fires only once the pen has actually come to rest.
-        if (dwellEligible) {
-            val here = calLive(e.getX(idx).toDouble(), e.getY(idx).toDouble())
-            if (here.distanceTo(dwellAnchor) > InteractionController.SHAPE_DWELL_SLOP) armDwell(here)
+        if (dwellEligible && kotlin.math.hypot(cx - dwellAnchor.x, cy - dwellAnchor.y) > InteractionController.SHAPE_DWELL_SLOP) {
+            armDwell(Pt(cx, cy))
         }
         requestRender()
     }
@@ -1050,8 +1046,8 @@ class InfiniteInteraction(
         // keeps its detail instead of faceting into chords a zoom factor long.
         val gate = (InteractionController.MIN_SAMPLE_DIST / viewport.zoom)
             .coerceAtMost(InteractionController.MIN_SAMPLE_DIST)
-        if (force || last == null || Pt(last.x, last.y).manhattanTo(p) >= gate) {
-            stroke.addSample(Sample(p.x, p.y, pressure.coerceIn(0.0, 1.0), t))
+        if (force || last == null || kotlin.math.abs(last.x - p.x) + kotlin.math.abs(last.y - p.y) >= gate) {
+            stroke.addSample(p.x, p.y, pressure.coerceIn(0.0, 1.0), t)
         }
         if (steady != null && !force) stroke.setTip(Sample(nib.x, nib.y, pressure.coerceIn(0.0, 1.0), steady.tipTime))
     }
@@ -1059,6 +1055,9 @@ class InfiniteInteraction(
     private fun endDraw(e: MotionEvent) {
         cancelDwell()
         dwellEligible = false
+        // A predicted tip must never bake into the commit: the lift's own forced sample
+        // lands the nib instead, exactly where the pen is.
+        liveStroke?.clearTip()
         val idx = e.findPointerIndex(drawingPointerId).coerceAtLeast(0)
         // The UP batch carries the hand's last samples: replay its history like a MOVE so the
         // committed stroke ends where the pen actually lifted, not where the previous event left

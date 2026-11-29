@@ -5,7 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import com.dk.kuiver.ui.EdgePath
 import kotlin.math.sqrt
 
-private const val CURVE_SAMPLES = 24
+private const val CURVE_SAMPLES = 14
 
 internal class EdgeHitRegistry {
     // Paths reported by EdgeCanvas and EdgeLayer

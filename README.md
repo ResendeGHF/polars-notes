@@ -118,3 +118,5 @@ JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug
 - **Hide dot files**: hide .obsidian, .git and other dot files from the explorer.
 - **Hide shapes**: hide single shapes or whole pages of the shape picker in Preferences.
 - **Port old notes**: rewrite notes that still hold the fork's old axes, number line, curve and function shapes in today's shapes, with a backup of each file.
+- **Onyx BOOX low-latency pen**: on Onyx e-ink devices, stylus strokes bypass the Android input stack through the Onyx pen SDK, rendering in the hardware A2 fast waveform for sub-20 ms ink instead of trailing behind the pen; everything else keeps the ordinary touch pipeline.
+- **Standard low-latency ink**: on other tablets (e.g. Galaxy Tab S9 FE), Jetpack motion prediction draws the live tip one predicted step past the nib — display-only, clamped to one frame of travel, using the platform predictor on modern Android — and a Jetpack front-buffered trail covers devices the GL front buffer cannot serve, approaching Samsung Notes-level speed with plain MotionEvent pressure, tilt and side-button support; both degrade gracefully when unavailable.

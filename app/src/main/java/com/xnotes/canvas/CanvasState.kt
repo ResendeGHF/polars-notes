@@ -14,6 +14,8 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.insets
+import com.xnotes.core.model.sourceHeight
+import com.xnotes.core.model.sourceWidth
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.model.resolvedInvertColors
 import com.xnotes.core.model.resolvedInvertImages
@@ -62,6 +64,8 @@ class HighlighterCacheEntry(
     val opaque: Rgba,
     val cover: Rect,
     val cuts: List<com.xnotes.core.model.CutEdge> = emptyList(),
+    /** The page this ribbon belongs to, so pruning to the visible band never scans page items. */
+    val page: Page,
 )
 
 /**
@@ -139,8 +143,10 @@ class CanvasState(
     var maxZoom: Double = MAX_ZOOM
 
     /**
-     * Long-edge cap (content px) for the on-screen page caches; zoom past it renders the visible
-     * region live (the sharp viewport) instead of caching the whole page. User-set in preferences.
+     * Long-edge cap (content px) for the on-screen page caches, measured on the source paper
+     * (without Insert-space room) so a grown page stays as sharp as ungrown; zoom past it
+     * renders the visible region live (the sharp viewport) instead of caching the whole page.
+     * User-set in preferences.
      */
     var maxCachePx: Double = 2048.0
 
@@ -306,10 +312,15 @@ class CanvasState(
     /**
      * The room [view] drew has been made: keep its old caches showing it until rebuilds that hold it
      * land, which the changed footprint schedules, and lay the note out round the page as it now is.
+     * [view.cover] must be the footprint the old caches were built for (read before the edit
+     * mutated the model), so the settled frames stay pixel-identical to the last live one.
      */
     fun settleRoom(view: RoomView) {
         roomView = RoomView(view.page, view.sideways, view.split, view.resume, view.shift, view.anchored, view.cover, live = false)
-        staleInk.remove(view.page)
+        // Stale until a rebuild holding the room lands, even when the footprint did not move
+        // (a same-size room): without this the old cache reads as current and the room would
+        // pop in only when something else rebuilds the page.
+        staleInk.add(view.page)
         cacheGen++
         sharpGen++
         relayout()
@@ -317,6 +328,8 @@ class CanvasState(
 
     /** True once [page]'s caches hold what a settled [roomView] drew, so it can go. */
     fun roomSettled(page: Page): Boolean {
+        // Still waiting on the rebuild (see [settleRoom]): the old layers are being cut.
+        if (page in staleInk) return false
         val f = footprint(page)
         val ink = caches[page]
         if (ink != null && ink.cover != f) return false
@@ -450,7 +463,7 @@ class CanvasState(
 
     /** When true, zoom is fixed (pinch pans only, zoom buttons/fit are no-ops). */
     var zoomLocked: Boolean = false
-    /** Paginated only: pages move up and down freely and pinches never snap to a fit (the View menu toggle). */
+    /** The View menu toggle: pinches never snap to a fit; vertical scroll lets any page edge reach the clear centre, paginated frees up and down. */
     var freeMovement: Boolean = false
 
     /**
@@ -603,7 +616,9 @@ class CanvasState(
      */
     private val pendingSharpEdits = ArrayList<Pair<Page, Rect>>()
 
-    /** Bumped on any content/layout change so a stale sharp viewport is discarded. */
+    /** Bumped on any content/layout change so a stale sharp viewport is discarded.
+     *  Volatile: queued builds re-check it on the worker before paying for an encode. */
+    @Volatile
     private var sharpGen = 0
 
     private class SharpPageSnap(
@@ -793,11 +808,23 @@ class CanvasState(
     fun visibleContentRect(): Rect =
         Rect.fromPoints(viewportToContent(Pt(0.0, 0.0)), viewportToContent(Pt(viewportW.toDouble(), viewportH.toDouble())))
 
-    // A floating bar lets the scroll run past the content's edges by as much as it covers.
-    fun minScrollX(): Double = -insetLeft
-    fun minScrollY(): Double = -insetTop
-    fun maxScrollX(): Double = max(minScrollX(), ceil(contentW * zoom - viewportW + insetRight))
-    fun maxScrollY(): Double = max(minScrollY(), ceil(contentH * zoom - viewportH + insetBottom))
+    private fun freeVertical(): Boolean = freeMovement && verticalScroll && pageRects.isNotEmpty()
+
+    // A floating bar lets the scroll run past the content's edges by as much as it covers;
+    // free vertical movement lets any page edge reach the middle of the clear area.
+    // At deep zoom a margin outgrows half the screen, so free movement keeps whichever reach is longer.
+    fun minScrollX(): Double =
+        if (freeVertical()) min(-insetLeft, sideMargin * zoom - clearCenter().x) else -insetLeft
+    fun minScrollY(): Double =
+        if (freeVertical()) min(-insetTop, vertMargin * zoom - clearCenter().y) else -insetTop
+    fun maxScrollX(): Double {
+        val edge = ceil(contentW * zoom - viewportW + insetRight)
+        return if (freeVertical()) max(edge, (contentW - sideMargin) * zoom - clearCenter().x) else max(-insetLeft, edge)
+    }
+    fun maxScrollY(): Double {
+        val edge = ceil(contentH * zoom - viewportH + insetBottom)
+        return if (freeVertical()) max(edge, (contentH - vertMargin) * zoom - clearCenter().y) else max(-insetTop, edge)
+    }
 
     fun clampScroll() {
         if (!verticalScroll && pageRects.isNotEmpty()) {
@@ -1145,7 +1172,7 @@ class CanvasState(
      * zoom the caller applies; the false→true transition of either flag surfaces the lock hint.
      */
     fun snapZoomToFit(raw: Double): Double {
-        if (!verticalScroll && freeMovement) { // free movement pinches straight past both magnets
+        if (freeMovement) { // free movement pinches straight past both magnets
             fitWidthActive = false
             fitHeightActive = false
             return raw
@@ -1186,7 +1213,7 @@ class CanvasState(
         val center = clearCenter()
         val centerContentY = viewportToContent(center).y
         zoom = fitWidthZoom()
-        scrollX = minScrollX()
+        scrollX = if (freeVertical()) (contentW / 2.0) * zoom - center.x else minScrollX()
         scrollY = centerContentY * zoom - center.y
         invalidateCachesForZoom()
         clampScroll()
@@ -1244,11 +1271,30 @@ class CanvasState(
 
     private fun clampedRes(page: Page): Double {
         var res = zoom * renderScale
-        // The footprint, not the outer size: room still under the pen must not resize the caches it is drawn through.
+        // Room (Insert space) grows the page without adding detail: basing the cap on the
+        // source size (without room) keeps an extended page as sharp as the same paper
+        // unextended. The footprint, not the outer size: room still under the pen must not
+        // resize the caches it is drawn through.
+        val sourceLong = sourceLongEdge(page)
+        if (sourceLong * res > maxCachePx) res = maxCachePx / sourceLong
+        // Safety: the surface still covers the grown footprint, so bound its total pixels.
+        // Without this a hugely grown page at source-based res would OOM; beyond twice the
+        // long-edge budget it degrades gracefully instead.
         val f = footprint(page)
-        val longEdge = max(f.w, f.h)
-        if (longEdge * res > maxCachePx) res = maxCachePx / longEdge
+        if (f.w > 0.0 && f.h > 0.0) {
+            val maxArea = maxCachePx * maxCachePx * MAX_CACHE_AREA_FACTOR
+            val areaRes = kotlin.math.sqrt(maxArea / (f.w * f.h))
+            if (res > areaRes) res = areaRes
+        }
         return res.coerceAtLeast(0.01)
+    }
+
+    /** [page]'s long edge without the room Insert space opened on it (margins included). */
+    private fun sourceLongEdge(page: Page): Double {
+        val i = insets(page)
+        val w = i.left + page.sourceWidth.coerceAtLeast(1.0) + i.right
+        val h = i.top + page.sourceHeight.coerceAtLeast(1.0) + i.bottom
+        return max(w, h)
     }
 
     fun cacheFor(page: Page): CacheEntry {
@@ -1285,15 +1331,33 @@ class CanvasState(
         val items = cacheItems(page) // snapshot on the UI thread
         val withFlow = !flowLifted // snapshot too; the generation guard discards stale builds
         runAsync {
+            // An edit or zoom landed while this build waited behind earlier encodes: skip the
+            // encode — whatever it painted would be discarded at publish, and the draw loop
+            // reschedules from the fresh state. Generation-only (never the keep band), so an
+            // entering page still builds exactly like upstream instead of showing low-res.
+            if (gen != cacheGen) {
+                postToMain {
+                    pendingInk.remove(page)
+                    repairedMeanwhile.remove(page)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
             val entry = runBuild { renderInk(page, res, items, withFlow) }
             postToMain {
                 pendingInk.remove(page)
                 val meanwhile = repairedMeanwhile.remove(page)
                 if (gen == cacheGen && entry != null) {
+                    // The soft build it replaces is never drawn again; release its pixels now
+                    // instead of behind the finalizer (a 4096 px cap drops tens of MB per zoom).
+                    caches[page]?.surface?.recycle()
                     caches[page] = entry
                     staleInk.remove(page)
                     // The build painted from what it read then; a repair since, as a playhead crossing ink, would be lost.
                     meanwhile?.let { repaintCached(entry, page, it) }
+                } else {
+                    // Discarded (edited/zoomed mid-flight): release the fresh surface now.
+                    entry?.surface?.recycle()
                 }
                 // Repaint either way — and reschedule on failure. A build the page
                 // outgrew mid-flight (a margin drag bumps the generation on every
@@ -1446,22 +1510,28 @@ class CanvasState(
     }
 
     /**
-     * Draw-path entry point for a highlighter ribbon. Mirrors upstream's
-     * [highlighterCacheFor] quality: when nothing was ever baked for this exact
-     * geometry, build synchronously at the correct resolution so entering content
-     * is sharp even mid-gesture. When a stale bitmap exists, reuse it scaled
-     * while the correct-resolution rebuild goes to the worker, so gestures stay
-     * smooth without the blur of missing highlighters.
+     * Draw-path entry point for a highlighter ribbon.
+     *
+     * Never rasterizes on the calling (UI) thread: a missing or stale entry is scheduled
+     * on the cache worker and the stale entry (or null) is returned meanwhile, so the
+     * first frame panning into highlighter ink after idle stays smooth instead of
+     * freezing while ribbons tessellate and upload at the new zoom. Entering content
+     * shows its ribbon once the build lands a frame or two later, like page ink does.
      */
     fun highlighterForDraw(stroke: Stroke, page: Page): HighlighterCacheEntry? {
-        val res = clampedRes(page)
-        val g = stroke.geometry()
-        val opaque = stroke.renderColor.withAlpha(255)
         val existing = hlCaches[stroke]
+        // No cached ribbon geometry: building it here would run StrokeEngine on the draw
+        // frame. Schedule the whole build (geometry included) off-thread instead.
+        if (!stroke.hasGeometry) {
+            scheduleHighlighterLazy(stroke, page)
+            return existing
+        }
+        val res = clampedRes(page)
+        val g = stroke.geometry() // cached, cheap
+        val opaque = stroke.renderColor.withAlpha(255)
         val matches = existing != null && existing.geom === g && existing.opaque == opaque &&
             existing.cuts === stroke.cuts
         if (matches && (zoomingInProgress || abs(existing.res - res) < 1e-6)) return existing
-        if (!matches) return highlighterCacheFor(stroke, page)
         scheduleHighlighter(stroke, page, res, g, opaque)
         return existing
     }
@@ -1469,14 +1539,70 @@ class CanvasState(
     /** Rebuild queue for highlighter ribbons, so gesture frames never rasterize on the UI thread. */
     private val pendingHl = HashSet<Stroke>()
 
+    /**
+     * Schedule a highlighter build whose ribbon geometry is not yet cached, building the
+     * geometry on the worker as well. The draw frame must never run StrokeEngine.
+     */
+    private fun scheduleHighlighterLazy(stroke: Stroke, page: Page) {
+        if (!pendingHl.add(stroke)) return
+        val gen = cacheGen
+        val res = clampedRes(page)
+        val opaque = stroke.renderColor.withAlpha(255)
+        val cuts = stroke.cuts
+        runAsync {
+            // Skip work a zoom or edit already outdated before paying for geometry + raster.
+            if (gen != cacheGen || stroke.cuts !== cuts) {
+                postToMain {
+                    pendingHl.remove(stroke)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
+            val g = runBuild { stroke.geometry() }
+            if (g == null || gen != cacheGen || stroke.cuts !== cuts) {
+                postToMain {
+                    pendingHl.remove(stroke)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
+            val entry = runBuild { buildHighlighter(stroke, page, res, g, opaque) }
+            postToMain {
+                pendingHl.remove(stroke)
+                if (gen == cacheGen && entry != null && stroke.cuts === cuts) {
+                    hlCaches[stroke]?.surface?.recycle()
+                    hlCaches[stroke] = entry
+                } else {
+                    entry?.surface?.recycle()
+                }
+                onCacheReady?.invoke()
+            }
+        }
+    }
+
     private fun scheduleHighlighter(stroke: Stroke, page: Page, res: Double, g: StrokeGeometry, opaque: Rgba) {
         if (!pendingHl.add(stroke)) return
         val gen = cacheGen
         runAsync {
+            // Skip the encode when a zoom or edit already outdated this snapshot; the draw
+            // loop reschedules from the fresh state. Generation-only, so entering content
+            // still builds exactly like upstream.
+            if (gen != cacheGen) {
+                postToMain {
+                    pendingHl.remove(stroke)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
             val entry = runBuild { buildHighlighter(stroke, page, res, g, opaque) }
             postToMain {
                 pendingHl.remove(stroke)
-                if (gen == cacheGen && entry != null) hlCaches[stroke] = entry
+                if (gen == cacheGen && entry != null) {
+                    hlCaches[stroke]?.surface?.recycle()
+                    hlCaches[stroke] = entry
+                } else {
+                    entry?.surface?.recycle()
+                }
                 onCacheReady?.invoke()
             }
         }
@@ -1492,7 +1618,7 @@ class CanvasState(
         r.scale(res, res)
         r.translate(-cover.left, -cover.top)
         stroke.paintHighlighterRibbon(r)
-        return HighlighterCacheEntry(surface, res, g, opaque, cover, stroke.cuts)
+        return HighlighterCacheEntry(surface, res, g, opaque, cover, stroke.cuts, page)
     }
 
     /**
@@ -1533,10 +1659,24 @@ class CanvasState(
         val gen = cacheGen
         val seq = markupSeq // the build reads the markups after this, so it holds every edit up to here
         runAsync {
+            // Same obsolete-build skip as [scheduleInk]: a zoomed or edited-away snapshot is
+            // never paid for, and the draw loop reschedules from the fresh state.
+            if (gen != cacheGen) {
+                postToMain {
+                    pendingBg.remove(page)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
             val entry = runBuild { buildBackground(page, res) }
             postToMain {
                 pendingBg.remove(page)
-                if (gen == cacheGen && entry != null) bgCaches[page] = entry.also { it.seq = seq }
+                if (gen == cacheGen && entry != null) {
+                    bgCaches[page]?.surface?.recycle()
+                    bgCaches[page] = entry.also { it.seq = seq }
+                } else {
+                    entry?.surface?.recycle()
+                }
                 onCacheReady?.invoke() // discarded or not; see [scheduleInk]
             }
         }
@@ -1571,6 +1711,15 @@ class CanvasState(
     private var sharpAgain = false
 
     /**
+     * The settle debounce fired while a sharp build was already in flight. Parked, not
+     * rebuilt at once: the draw loop re-arms the debounce on every inexact frame, so the
+     * settled view still renders, while a mid-pan completion no longer stacks an immediate
+     * rebuild of a viewport already left behind (which encoded, discarded, and repeated for
+     * the whole gesture). Cleared — never rebuilt from — on completion.
+     */
+    private var sharpParked = false
+
+    /**
      * [page]'s markups changed: its background layer is painted afresh on the cache thread and
      * swapped in once done, the old one shown meanwhile, and the sharp viewport likewise. Patching
      * just the region they cover would leave seams: PDFium draws a region's pixels visibly
@@ -1593,14 +1742,35 @@ class CanvasState(
             rebakeAgain += page
             return
         }
+        val gen = cacheGen
         val res = clampedRes(page)
         val seq = markupSeq // the build reads the markups after this, so it holds every edit up to here
         runAsync {
+            // A newer edit or zoom outdated this snapshot while it waited: skip the encode.
+            // A markup edit that landed meanwhile stays signalled via rebakeAgain and is
+            // rescheduled here with the fresh snapshot (the draw loop cannot see markup
+            // staleness: usableFor still matches); a pure zoom is rebuilt by the draw
+            // loop's backgroundForOrSchedule, which sees the resolution mismatch.
+            if (gen != cacheGen) {
+                postToMain {
+                    rebaking.remove(page)
+                    if (rebakeAgain.remove(page)) scheduleRebake(page)
+                    onCacheReady?.invoke()
+                }
+                return@runAsync
+            }
             val fresh = runBuild { buildBackground(page, res) }
             postToMain {
                 rebaking.remove(page)
                 val shown = bgCaches[page]
-                if (fresh != null && shown != null && shown.seq < seq) bgCaches[page] = fresh.also { it.seq = seq }
+                if (fresh != null && shown != null && shown.seq < seq) {
+                    shown.surface.recycle()
+                    bgCaches[page] = fresh.also { it.seq = seq }
+                } else {
+                    // Superseded before install (or nothing to patch onto): release now
+                    // instead of behind the finalizer.
+                    fresh?.surface?.recycle()
+                }
                 if (rebakeAgain.remove(page) && bgCaches[page] != null) scheduleRebake(page)
                 onCacheReady?.invoke()
             }
@@ -1727,7 +1897,11 @@ class CanvasState(
     var paintLiftedUnderText: ((page: Page, r: Renderer) -> Unit)? = null
 
     fun invalidatePage(page: Page) {
-        caches.remove(page)
+        // Release the native pixels at once: at a high max-cache resolution a dropped
+        // 50 MB surface left for the finalizer keeps the GC thrashing behind every edit.
+        // The maps are main-thread only and nothing draws a removed entry afterwards
+        // (blits guard with isRecycled), so this cannot strand a frame.
+        caches.remove(page)?.surface?.recycle()
         staleInk.remove(page)
         if (roomView?.page === page && roomView?.live == false) roomView = null
         cacheGen++
@@ -1748,12 +1922,13 @@ class CanvasState(
     }
 
     fun invalidateBackground(page: Page) {
-        bgCaches.remove(page)
+        bgCaches.remove(page)?.surface?.recycle()
         cacheGen++
         sharpGen++
     }
 
     fun invalidateAllBackgrounds() {
+        for (e in bgCaches.values) e.surface.recycle()
         bgCaches.clear()
         cacheGen++
         sharpGen++
@@ -1766,8 +1941,10 @@ class CanvasState(
      * The wet cache goes too: a stroke baked mid-gesture would otherwise keep its old colours.
      */
     fun invalidateInk() {
+        for (e in caches.values) e.surface.recycle()
         caches.clear()
         staleInk.clear()
+        for (e in hlCaches.values) e.surface.recycle()
         hlCaches.clear()
         unbaked.clear()
         wetInk.clear()
@@ -1789,10 +1966,13 @@ class CanvasState(
 
     fun invalidateAllCaches() {
         roomView = null
+        for (e in caches.values) e.surface.recycle()
         caches.clear()
         staleInk.clear()
+        for (e in bgCaches.values) e.surface.recycle()
         bgCaches.clear()
         unbaked.clear()
+        for (e in hlCaches.values) e.surface.recycle()
         hlCaches.clear()
         wetInk.clear()
         cacheGen++
@@ -1920,13 +2100,38 @@ class CanvasState(
     }
 
     fun dropCachesExcept(visible: Set<Page>) {
-        caches.keys.retainAll(visible)
+        // Evicted surfaces release their native pixels at once instead of waiting out the
+        // finalizer: zooming at a 4096 px cap drops hundreds of MB per settle, and the GC
+        // storm behind it reads as pan/draw latency. Maps are main-thread only and blits
+        // guard with isRecycled, so a removed entry is never drawn again.
+        val inkIt = caches.entries.iterator()
+        while (inkIt.hasNext()) {
+            val e = inkIt.next()
+            if (e.key !in visible) {
+                e.value.surface.recycle()
+                inkIt.remove()
+            }
+        }
         staleInk.retainAll(visible)
-        bgCaches.keys.retainAll(visible)
+        val bgIt = bgCaches.entries.iterator()
+        while (bgIt.hasNext()) {
+            val e = bgIt.next()
+            if (e.key !in visible) {
+                e.value.surface.recycle()
+                bgIt.remove()
+            }
+        }
         if (hlCaches.isNotEmpty()) {
-            val keep = HashSet<Stroke>()
-            for (p in visible) for (it in p.items) if (it is Stroke && it.tool == Tool.HIGHLIGHTER) keep.add(it)
-            hlCaches.keys.retainAll(keep)
+            // Prune by the entry's own page: scanning every visible page's items here cost
+            // O(items) per frame during pan, which hitches once a region holds seconds of ink.
+            val it = hlCaches.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (e.value.page !in visible) {
+                    e.value.surface.recycle()
+                    it.remove()
+                }
+            }
         }
         releaseGeometryExcept(visible)
     }
@@ -2016,7 +2221,8 @@ class CanvasState(
 
     /** True when the current zoom pushes a visible page past [maxCachePx] (its cache is clamped).
      *  Iterates only the drawable row: paginated neighbours never draw, so they must not force
-     *  the sharp path (or its per-frame scan) on. */
+     *  the sharp path (or its per-frame scan) on. Matches [clampedRes], so an Insert-space
+     *  grown page goes sharp exactly when its ungrown paper would. */
     fun isPastResolutionCap(): Boolean {
         val target = zoom * renderScale
         if (target <= 0.0) return false
@@ -2025,7 +2231,7 @@ class CanvasState(
             val pr = pageRects.getOrNull(i) ?: continue
             if (!pr.intersects(visible)) continue
             val page = document.pages.getOrNull(i) ?: continue
-            if (target * max(outerW(page), outerH(page)) > maxCachePx) return true
+            if (clampedRes(page) < target - 1e-9) return true
         }
         return false
     }
@@ -2060,13 +2266,17 @@ class CanvasState(
 
     /** Drop the sharp viewport surface (e.g. once the zoom falls back below the cap). */
     fun clearSharpViewport() {
+        sharpFrame?.let {
+            it.base.recycle()
+            it.ink.recycle()
+        }
         sharpFrame = null
     }
 
-    /** A sharp re-render was asked for while a build is already in flight: run another
-     *  pass when it completes, so a settled view never waits for the next touch to sharpen. */
+    /** The settle debounce fired while a build was already in flight: park it for the draw
+     *  loop's next settle pass instead of stacking an immediate rebuild on completion. */
     internal fun retrySharpViewport() {
-        sharpAgain = true
+        sharpParked = true
     }
 
     /**
@@ -2112,6 +2322,41 @@ class CanvasState(
         val seq = markupSeq
         val withFlow = !flowLifted // snapshot; a session toggle bumps sharpGen and discards this
         runAsync {
+            // The viewport moved on (or an edit landed, or a gesture began) while this build
+            // waited behind earlier encodes: skip the two viewport-sized encodes — whatever
+            // they painted would be discarded at publish. A markup edit stays signalled via
+            // sharpAgain and rebuilds at once below; a moved viewport is rebuilt by the draw
+            // loop's settle debounce, so zoom-settle never pays for the states in between.
+            // (Plain cross-thread reads: stale values at worst waste one encode or delay one
+            // rebuild by a debounce, and the draw loop always reschedules what is still needed.)
+            if (gen != sharpGen || row != currentRow || sx != scrollX || sy != scrollY || z != zoom ||
+                zoomingInProgress || pageFlipAnimating || (!verticalScroll && flipOffsetX != 0.0)
+            ) {
+                postToMain {
+                    pendingSharp = false
+                    pendingSharpEdits.clear()
+                    // The frame this completion (or skip) triggers re-arms the settle
+                    // debounce when the view still needs it, so nothing strands soft.
+                    onCacheReady?.invoke()
+                    if (sharpAgain) {
+                        // A markup edit landed mid-build: rebuild at once for the settled
+                        // view, which already holds the edit.
+                        sharpAgain = false
+                        sharpParked = false
+                        requestSharpViewport()
+                    } else if (sharpParked) {
+                        // A settle render parked while this build ran: with no further frames
+                        // coming, nothing would ever rebuild it, stranding a settled viewport
+                        // soft until the next touch. Rebuild once for the view as it stands;
+                        // the worker still skips the encodes if it already moved on.
+                        sharpParked = false
+                        requestSharpViewport()
+                    } else {
+                        sharpParked = false
+                    }
+                }
+                return@runAsync
+            }
             val built = runBuild {
                 val base = surfaceFactory.create(vw, vh, 1.0).also { it.fill(bg) }
                 val ink = surfaceFactory.create(vw, vh, 1.0).also { it.fill(TRANSPARENT) }
@@ -2124,20 +2369,42 @@ class CanvasState(
                     sx == scrollX && sy == scrollY && z == zoom
                 ) {
                     val (base, ink) = built
+                    // The frame this replaces is never drawn again; release its pixels now.
+                    val old = sharpFrame
                     sharpFrame = SharpFrame(base, ink, sx, sy, z, gen, row, seq)
+                    if (old != null) {
+                        old.base.recycle()
+                        old.ink.recycle()
+                    }
                     // Replay edits committed during the build; the item snapshot predates them.
                     for ((p, rect) in pendingSharpEdits) repairSharpInk(p, rect)
                     onCacheReady?.invoke()
                 } else {
                     // A dying build — or one whose view moved on — must still settle the frame
                     // request below: without another frame the debounced re-render never runs
-                    // and a settled viewport stays soft until the next touch.
+                    // and a settled viewport stays soft until the next touch. Its surfaces are
+                    // released here instead of behind the finalizer.
+                    built?.let { (base, ink) ->
+                        base.recycle()
+                        ink.recycle()
+                    }
                     onCacheReady?.invoke()
                 }
                 pendingSharpEdits.clear()
+                // Edits rebuild at once (no frames may come while settled). A parked settle
+                // request rebuilds once for the view as it stands now — at most one catch-up
+                // behind a completed build, and the worker still skips its encodes if the
+                // view already moved on — instead of stranding a settled viewport soft until
+                // the next touch with no frame left to re-arm the debounce.
                 if (sharpAgain) {
                     sharpAgain = false
+                    sharpParked = false
                     requestSharpViewport()
+                } else if (sharpParked) {
+                    sharpParked = false
+                    requestSharpViewport()
+                } else {
+                    sharpParked = false
                 }
             }
         }
@@ -2345,6 +2612,14 @@ class CanvasState(
 
         /** Gap (viewport px) left above the page top so nothing hides behind the toolbar. */
         const val TOP_GAP = 16.0
+
+        /**
+         * How many long-edge budgets of total pixels a grown page may cache at full
+         * source-based resolution before degrading gracefully: 2 allows a page grown to
+         * twice its source area to stay exactly as sharp, which covers ordinary Insert
+         * space, while hugely grown pages still stay bounded instead of OOMing.
+         */
+        const val MAX_CACHE_AREA_FACTOR = 2.0
 
         /** Minimum interval between math-prefetch sweeps; the draw path wants missing
          *  formulas immediately, so this only throttles redundant re-warming. */

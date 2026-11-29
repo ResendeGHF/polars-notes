@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -101,6 +102,42 @@ class CanvasView @JvmOverloads constructor(
     /** Transparent debug HUD (frame rate / cache / heap), toggled by a four-finger tap. */
     val debugOverlay = DebugOverlay()
 
+    /** True when the GL front-buffer pad is available to take stylus strokes without window repaints. */
+    var frontBufferingActive: () -> Boolean = { false }
+
+    /**
+     * Keep the frame pipeline hot for a moment after real work, so the next gesture never
+     * pays a cold start. Panning (or inking) after seconds idle otherwise stumbles for its
+     * first instants: the Choreographer/vsync registration, the render thread and the
+     * CPU/GPU clocks all ramp from their floor, and at high zoom the first scrolled frames
+     * are the most expensive ones to draw cold. A static frame every [WARM_BEAT_MS] during
+     * [WARM_LINGER_MS] holds everything just warm enough — the same reason the infinite
+     * canvas renders continuously for a linger after work — at the cost of a handful of
+     * identical frames. Self-terminating; cleared on detach.
+     */
+    private var warmUntilMs = 0L
+    private var warmBeatMs = WARM_BEAT_MS
+    private val warmTick: Runnable = Runnable {
+        if (SystemClock.uptimeMillis() < warmUntilMs) {
+            requestRender()
+            // Back off while idle: the steepest clock decay is in the first moments, so
+            // early beats are dense and later ones sparse, for the same handful of frames.
+            warmBeatMs = (warmBeatMs * 2).coerceAtMost(WARM_BEAT_MAX_MS)
+            mainHandler.postDelayed(warmTick, warmBeatMs)
+        }
+    }
+
+    /** Second warm frame a tick after contact, in case DOWN coalesced with the gesture's frames. */
+    private val warmBurst = Runnable { requestRender() }
+
+    /** (Re)start the keep-warm linger: a heartbeat of static frames until it lapses. */
+    private fun keepWarm() {
+        warmUntilMs = SystemClock.uptimeMillis() + WARM_LINGER_MS
+        warmBeatMs = WARM_BEAT_MS
+        mainHandler.removeCallbacks(warmTick)
+        mainHandler.postDelayed(warmTick, warmBeatMs)
+    }
+
     /** Whether the canvas scrollbar is shown (the View menu's per-note toggle). */
     var scrollbarEnabled = false
 
@@ -161,9 +198,17 @@ class CanvasView @JvmOverloads constructor(
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // Warm the frame pipeline on contact: the first MOVE after idle otherwise pays the
-        // Choreographer wake + CPU clock ramp and reads as a hitch. Coalesced to one frame.
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) requestRender()
+        // Warm the frame pipeline on contact for finger/pan/zoom, but skip full Skia repaints
+        // on stylus contact when the GL front-buffer pad is active so they don't compete with it.
+        val stylusFront = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && frontBufferingActive()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && !stylusFront) {
+            requestRender()
+            keepWarm()
+            mainHandler.postDelayed(warmBurst, WARM_BURST_MS)
+        }
+        if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && !stylusFront) {
+            keepWarm()
+        }
         if (sideButton.onTouch(event)) return true
         if (trackScrollbar(event)) return true
         if (trackFourFingerTap(event)) return true
@@ -320,6 +365,16 @@ class CanvasView @JvmOverloads constructor(
                     val quick = e.eventTime - gestureDownMs <= TAP_TIMEOUT_MS
                     if (quick && !fourMoved && gestureMaxPointers == 4) {
                         debugOverlay.toggle()
+                        if (android.os.Build.VERSION.SDK_INT >= 30) {
+                            var ctx: Context? = context
+                            while (ctx is android.content.ContextWrapper) {
+                                if (ctx is android.app.Activity) {
+                                    ctx.window.setPreferMinimalPostProcessing(debugOverlay.enabled)
+                                    break
+                                }
+                                ctx = ctx.baseContext
+                            }
+                        }
                         startDebugTick()
                         requestRender()
                     }
@@ -387,6 +442,8 @@ class CanvasView @JvmOverloads constructor(
         cacheExecutor?.shutdown()
         mainHandler.removeCallbacks(debugTick)
         mainHandler.removeCallbacks(sharpDebounce)
+        mainHandler.removeCallbacks(warmTick)
+        mainHandler.removeCallbacks(warmBurst)
         super.onDetachedFromWindow()
     }
 
@@ -425,6 +482,20 @@ class CanvasView @JvmOverloads constructor(
         // directly instead of scanning every page on every animation frame in a large document.
         val drawable = st.drawablePageRange()
 
+        // Resolve the sharp viewport once: the page loop below and the sharp block after it
+        // must agree, and when it sits exactly over this frame its opaque base already holds
+        // the window background, the paper and the page backgrounds, so blitting the soft
+        // layers again underneath is pure overdraw. Skipped then (their builds are still
+        // scheduled, so pan strips and zoom-outs keep their soft caches); the live passes
+        // and the ink blits stay, so nothing that composites visibly is lost.
+        // A settled room (pen lifted, caches catching up) is static, so a sharp frame of it
+        // is valid and ends the soft window as soon as it lands; only a live room keeps the
+        // sharp path off, since it moves part of a page off what any sharp frame shows.
+        val sharpActive = (room == null || !room.live) && st.isPastResolutionCap() && !st.pageFlipAnimating && st.flipOffsetX == 0.0
+        val sharpBlit = if (sharpActive) st.sharpViewportBlit() else null
+        val sharpExact = sharpBlit != null && sharpBlit.scale == 1.0 && sharpBlit.dx == 0.0 &&
+            sharpBlit.dy == 0.0 && st.rotationDeg == 0
+
         for (i in drawable) {
             val pr = st.pageRects.getOrNull(i) ?: continue
             if (!pr.intersects(visible)) continue
@@ -434,16 +505,26 @@ class CanvasView @JvmOverloads constructor(
                 continue
             }
 
-            r.fillRect(pr, st.paperColor(page))
-            st.backgroundForOrSchedule(page)?.let { blitPageSurface(r, st, page, pr, it.surface) }
+            if (!sharpExact) {
+                r.fillRect(pr, st.paperColor(page))
+                st.backgroundForOrSchedule(page)?.let { blitPageSurface(r, st, page, pr, it.surface) }
+            } else {
+                // Covered, but keep the soft layers building for the strip the next pan
+                // reveals and for the zoom-out that drops back to them.
+                st.backgroundForOrSchedule(page)
+            }
             // A live caret session lifts the flow out of the ink cache; paint it
             // immediate-mode here (under the ink, over the background) so every
             // keystroke shows without waiting for a cache rebuild. Formulas are
             // never cached, so one that finishes setting shows on the next frame.
-            r.withSave {
-                r.clipRect(pr)
-                r.translate(pr.left, pr.top)
-                paintUnderInk(r, st, page, st.displayRectToPage(page, visible.translate(-pr.left, -pr.top)))
+            // Skipped when the sharp frame sits exactly over this frame: its own live
+            // pass below repaints the same regions, so this would only draw twice.
+            if (!sharpExact) {
+                r.withSave {
+                    r.clipRect(pr)
+                    r.translate(pr.left, pr.top)
+                    paintUnderInk(r, st, page, st.displayRectToPage(page, visible.translate(-pr.left, -pr.top)))
+                }
             }
             st.cacheForOrSchedule(page)?.let { blitPageSurface(r, st, page, pr, it.surface) }
         }
@@ -488,9 +569,11 @@ class CanvasView @JvmOverloads constructor(
         // render with the content (so short pans stay sharp) and let the soft cache show only in
         // the strip panning into view; once the view settles we re-render the sharp viewport for
         // the new area. A zoom change drops back to the soft caches until the settle re-render.
-        // Room being drawn moves part of a page off what any sharp frame shows, so the soft caches serve until it settles.
-        if (room == null && st.isPastResolutionCap() && !st.pageFlipAnimating && st.flipOffsetX == 0.0) {
-            val blit = st.sharpViewportBlit()
+        // A live room moves part of a page off what any sharp frame shows, so the soft caches
+        // serve while the pen drags; a settled room is static and takes the sharp frame like the
+        // finished edit it already is.
+        if (sharpActive) {
+            val blit = sharpBlit
             if (blit != null) {
                 val dw = blit.base.width * blit.scale
                 val dh = blit.base.height * blit.scale
@@ -543,7 +626,7 @@ class CanvasView @JvmOverloads constructor(
                 val page = st.document.pages[i]
                 // Page-space visible rect, so off-band highlighters on a tall page skip the composite.
                 val visLocal = st.displayRectToPage(page, visible.translate(-pr.left, -pr.top))
-                if (room != null && room.live && room.page === page) {
+                if (room != null && room.page === page) {
                     drawRoomHighlighters(r, st, page, pr, room)
                     continue
                 }
@@ -683,8 +766,17 @@ class CanvasView @JvmOverloads constructor(
         }
     }
 
-    /** The room page's highlights while the pen drags: each cut at the room like the layers under it. */
+    /**
+     * The room page's highlights while the pen drags: each cut at the room like the layers under
+     * it. Once committed, the room no longer moves: highlights draw whole at their committed
+     * spots instead (anchored ones already drew with the page's fills/over, so they are skipped
+     * here). Built synchronously: an async bake would show moved ink a frame late at its old spot.
+     */
     private fun drawRoomHighlighters(r: AndroidRenderer, st: CanvasState, page: Page, pr: Rect, v: RoomView) {
+        if (!v.live) {
+            drawSettledRoomHighlighters(r, st, page, pr, v)
+            return
+        }
         val far = 1e9
         r.withSave {
             r.clipRect(pr)
@@ -702,6 +794,41 @@ class CanvasView @JvmOverloads constructor(
                 r.withSave {
                     if (v.sideways) r.translate(v.shift, 0.0) else r.translate(0.0, v.shift)
                     r.clipRect(if (v.sideways) Rect.ltrb(v.resume, -far, far, far) else Rect.ltrb(-far, v.resume, far, far))
+                    r.drawRasterBlended(hc.surface, hc.cover, alpha, item.blendMode)
+                }
+            }
+        }
+    }
+
+    /**
+     * The highlights a settled room's page keeps out of its ink cache: composited live like on any
+     * finished page, at their committed positions. Anchored ones already drew with the page's
+     * fills/over — unless the ink layer is fresh, which holds everything but highlights and so
+     * needs no fills — so only the undrawn ones composite here. Built synchronously: an async
+     * bake would show moved ink a frame late at its old spot.
+     */
+    private fun drawSettledRoomHighlighters(r: AndroidRenderer, st: CanvasState, page: Page, pr: Rect, v: RoomView) {
+        val ink = st.rawInkCache(page)
+        val drewOver = ink == null || ink.cover == v.cover
+        r.withSave {
+            r.clipRect(pr)
+            r.translate(pr.left, pr.top)
+            st.applyPageTransform(r, page)
+            for ((k, item) in page.items.withIndex()) {
+                if (item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item)) continue
+                if (drewOver && item in v.anchored) continue // drew with the fills/over
+                val hc = st.highlighterCacheFor(item, page)
+                val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
+                val alpha = item.renderColor.a / 255.0 * faint
+                val covers = coveringTapes(st, page.items, k, item.bounds())
+                val stickyCovers = coveringStickies(st, page, item.bounds())
+                val allCovers = when {
+                    covers != null && stickyCovers != null -> covers + stickyCovers
+                    covers != null -> covers
+                    else -> stickyCovers
+                }
+                r.withSave {
+                    if (allCovers != null) r.clipOutPolygons(allCovers)
                     r.drawRasterBlended(hc.surface, hc.cover, alpha, item.blendMode)
                 }
             }
@@ -765,9 +892,10 @@ class CanvasView @JvmOverloads constructor(
 
     /** Fires once the view has been still for [SHARP_SETTLE_MS], rendering the sharp viewport.
      *  Guarded by [sharpPending] so a continuous pan does not churn remove/post per frame.
-     *  If a build is already in flight the request is parked for its completion instead of
-     *  being dropped: otherwise a settle with no further frames leaves stale soft content
-     *  on screen until the next touch. */
+     *  If a build is already in flight the request is parked for the draw loop's next settle
+     *  pass instead of being dropped: otherwise a settle with no further frames leaves stale
+     *  soft content on screen until the next touch. The parked pass never stacks an
+     *  immediate rebuild behind a discarded pan-frame build. */
     private val sharpDebounce = Runnable {
         sharpPending = false
         val st = state
@@ -971,6 +1099,23 @@ class CanvasView @JvmOverloads constructor(
 
         /** Idle repaint interval (ms) while the debug HUD is visible, so its FPS falls to 0. */
         private const val DEBUG_TICK_MS = 250L
+
+        /**
+         * Keep-warm heartbeat (ms): static frames stay cheap (identical pixels, caches already
+         * built) while holding vsync, the render thread and the clocks off their floor, mirroring
+         * the infinite canvas's linger. Slow enough to cost nothing measurable. Beats back off
+         * while idle, so a long pause still ends instead of drawing forever.
+         */
+        private const val WARM_BEAT_MS = 150L
+
+        /** Slowest keep-warm beat while idling (ms); beats double from [WARM_BEAT_MS] to here. */
+        private const val WARM_BEAT_MAX_MS = 1200L
+
+        /** How long after the last touch static heartbeat frames keep going (ms). */
+        private const val WARM_LINGER_MS = 5000L
+
+        /** Delay (ms) of the second warm frame after contact, past the first vsync. */
+        private const val WARM_BURST_MS = 16L
 
         /** Drawn scrollbar thumb width (dp), matching the side panel's. */
         private const val SCROLLBAR_WIDTH_DP = 8f

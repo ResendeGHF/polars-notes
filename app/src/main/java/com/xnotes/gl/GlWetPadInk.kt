@@ -4,13 +4,16 @@ import android.opengl.GLES30
 import android.util.Log
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InkPass
+import com.xnotes.core.infinite.ItemMesher
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.infinite.PixelRect
 import com.xnotes.core.infinite.WetDamage
 import com.xnotes.core.model.Rgba
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The stroke under the pen, drawn into the front buffer.
@@ -47,11 +50,26 @@ class GlWetPadInk {
         val clip: PixelRect,
     )
 
-    /** Triangles handed over, already meshed. A run is appended once; the tail replaces the last. */
-    private class Batch(val serial: Long, val parts: List<MeshPart>, val settled: Boolean)
+    /** Triangles or raw capsule slices handed over to the pad thread. */
+    private class Batch(
+        val serial: Long,
+        val parts: List<MeshPart>?,
+        val meshWork: (() -> List<MeshPart>)?,
+        val capsuleSlice: ItemMesher.RibbonSlice?,
+        val capsuleColor: Rgba?,
+        val settled: Boolean,
+    )
 
     /** An uploaded slice with the pixels it can reach, so a present that misses it can skip it. */
     private class Piece(val slice: BufferSlice, val bounds: PixelRect?, val pass: InkPass, val color: Rgba)
+
+    /** One viewport-space capsule segment with its pixel bounding box for damage culling. */
+    private class CapsuleSeg(
+        val x0: Float, val y0: Float, val r0: Float,
+        val x1: Float, val y1: Float, val r1: Float,
+        val r: Byte, val g: Byte, val b: Byte, val a: Byte,
+        val left: Int, val top: Int, val right: Int, val bottom: Int,
+    )
 
     private val pending = ConcurrentLinkedQueue<Batch>()
 
@@ -77,12 +95,16 @@ class GlWetPadInk {
     private var current: Session? = null
     private var contextGen = -1
     private var ink: InkShader? = null
+    private var capsuleShader: CapsuleShader? = null
 
     private val runs = GeometryStore()
     private var runPieces: List<Piece> = emptyList()
 
-    private val tail = GeometryStore()
+    private val tail = GeometryStore(orphanOnClear = true, initialVertices = 1024, initialIndices = 3072)
     private var tailPieces: List<Piece> = emptyList()
+
+    private val capsuleRuns = ArrayList<CapsuleSeg>()
+    private val capsuleTail = ArrayList<CapsuleSeg>()
 
     private var scratchFbo = 0
     private var scratchBuffer = 0
@@ -137,6 +159,15 @@ class GlWetPadInk {
     var why = ""
         private set
 
+    /**
+     * Presents that wrote pixels for the live stroke. Written on the render thread, read on the
+     * main thread: the host watches it to bound a wedged pad to a few frames instead of holding
+     * a live stroke invisible for the whole gesture.
+     */
+    @Volatile
+    var drawnPresents = 0L
+        private set
+
     // --- main thread ---
 
     /**
@@ -179,7 +210,7 @@ class GlWetPadInk {
         height: Int,
         clip: PixelRect? = null,
     ): Boolean {
-        val s = frozen ?: return false
+        val s = frozen ?: session ?: return false
         if (s.width != width || s.height != height) return false
         if (s.scrollX != scrollX || s.scrollY != scrollY || s.zoom != zoom) return false
         val box = PixelRect(0, 0, width, height)
@@ -197,13 +228,37 @@ class GlWetPadInk {
     fun appendRun(parts: List<MeshPart>) {
         if (parts.isEmpty()) return
         val s = session ?: return
-        pending.add(Batch(s.serial, parts, settled = true))
+        pending.add(Batch(s.serial, parts, null, null, null, settled = true))
+    }
+
+    /** Ribbon that has stopped moving, meshed on the pad thread. */
+    fun appendRunAsync(work: () -> List<MeshPart>) {
+        val s = session ?: return
+        pending.add(Batch(s.serial, null, work, null, null, settled = true))
+    }
+
+    /** Settled round-nib ribbon rendered via analytic capsule SDF directly into FBO 0. */
+    fun appendCapsules(slice: ItemMesher.RibbonSlice, color: Rgba) {
+        val s = session ?: return
+        pending.add(Batch(s.serial, null, null, slice, color, settled = true))
     }
 
     /** The points still in play, replacing whatever was there. */
     fun setTail(parts: List<MeshPart>) {
         val s = session ?: return
-        pending.add(Batch(s.serial, parts, settled = false))
+        pending.add(Batch(s.serial, parts, null, null, null, settled = false))
+    }
+
+    /** The points still in play, meshed on the pad thread only if not superseded before drain. */
+    fun setTailAsync(work: () -> List<MeshPart>) {
+        val s = session ?: return
+        pending.add(Batch(s.serial, null, work, null, null, settled = false))
+    }
+
+    /** Moving round-nib tail rendered via analytic capsule SDF directly into FBO 0. */
+    fun setTailCapsules(slice: ItemMesher.RibbonSlice, color: Rgba) {
+        val s = session ?: return
+        pending.add(Batch(s.serial, null, null, slice, color, settled = false))
     }
 
     fun end() {
@@ -237,8 +292,15 @@ class GlWetPadInk {
             Log.e(TAG, "wet pad ink shader unavailable", e)
             null
         }
+        capsuleShader = try {
+            CapsuleShader(gen)
+        } catch (e: GlShaderException) {
+            Log.e(TAG, "wet pad capsule shader unavailable", e)
+            null
+        }
         runs.onContextCreated(gen)
         tail.onContextCreated(gen)
+        maxSamples = -1
         scratchFbo = 0
         scratchBuffer = 0
         resolveFbo = 0
@@ -273,18 +335,37 @@ class GlWetPadInk {
 
         val dw = damage.width
         val dh = damage.height
-        peakW = max(peakW, bucket(dw))
-        peakH = max(peakH, bucket(dh))
-        if (!ensureScratch(max(peakW, floorW), max(peakH, floorH), samples)) return false
-
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, scratchFbo)
-        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
-        GLES30.glClearColor(0f, 0f, 0f, 0f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        GLES30.glViewport(0, 0, dw, dh)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
         GLES30.glEnable(GLES30.GL_BLEND)
+
+        val caps = capsuleShader
+        val hasCapsules = capsuleRuns.isNotEmpty() || capsuleTail.isNotEmpty()
+        val hasMeshes = runPieces.isNotEmpty() || tailPieces.isNotEmpty()
+        if (hasCapsules && !hasMeshes && caps != null && caps.contextGen == contextGen) {
+            // Fast path: analytic capsule SDF directly into FBO 0 with zero offscreen FBOs and zero blits.
+            val bottom = surfaceH - damage.bottom
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glScissor(damage.left, bottom, dw, dh)
+            GLES30.glViewport(0, 0, surfaceW, surfaceH)
+            GLES30.glClearColor(0f, 0f, 0f, 0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            drawCapsules(caps, surfaceW, surfaceH)
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+
+            lastDamage = "${dw}x$dh"
+            strokeBox.union(damage)
+            boxLeft = strokeBox.left
+            boxTop = strokeBox.top
+            boxRight = strokeBox.right
+            boxBottom = strokeBox.bottom
+            damage.clear()
+            drawnPresents++
+            return true
+        }
+
         // Separate alpha, unlike the canvas. The canvas draws into an opaque window where the alpha
         // channel is ignored; this is a translucent layer the compositor reads as premultiplied,
         // and the ordinary blend would square the alpha of a sub-pixel stroke and leave its colour
@@ -296,34 +377,80 @@ class GlWetPadInk {
 
         val camChunkX = floor(s.scrollX / GeometryStore.CHUNK_SIZE)
         val camChunkY = floor(s.scrollY / GeometryStore.CHUNK_SIZE)
-        program.begin(
-            camChunkX, camChunkY,
-            s.scrollX - camChunkX * GeometryStore.CHUNK_SIZE,
-            s.scrollY - camChunkY * GeometryStore.CHUNK_SIZE,
-            s.zoom, dw.toDouble(), dh.toDouble(),
-            damage.left.toDouble(), damage.top.toDouble(),
-        )
-        drawBuffer(program, runs, runPieces)
-        drawBuffer(program, tail, tailPieces)
-        program.disableAttributes()
+        val camOffX = s.scrollX - camChunkX * GeometryStore.CHUNK_SIZE
+        val camOffY = s.scrollY - camChunkY * GeometryStore.CHUNK_SIZE
 
-        // Out of a multisampled read GLES3 allows one shape of blit: identical rectangles. So the
-        // resolve lands at the twin's origin, and the twin, which carries no such rule, goes to
-        // wherever on the surface the damage is.
-        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, scratchFbo)
-        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, resolveFbo)
-        GLES30.glBlitFramebuffer(0, 0, dw, dh, 0, 0, dw, dh, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST)
-        GLES30.glInvalidateFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 1, INVALIDATE_COLOR, 0)
+        if (wantedSamples(samples) < 2) {
+            // Direct-to-front-buffer 1x path: scissor and draw straight into FBO 0 with zero
+            // offscreen FBOs and zero blits.
+            val bottom = surfaceH - damage.bottom
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glScissor(damage.left, bottom, dw, dh)
+            GLES30.glViewport(damage.left, bottom, dw, dh)
+            GLES30.glClearColor(0f, 0f, 0f, 0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
-        // The surface counts up from the bottom and the damage counts down from the top.
-        val bottom = surfaceH - damage.bottom
-        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, resolveFbo)
-        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
-        GLES30.glBlitFramebuffer(
-            0, 0, dw, dh,
-            damage.left, bottom, damage.left + dw, bottom + dh,
-            GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST,
-        )
+            program.begin(
+                camChunkX, camChunkY, camOffX, camOffY,
+                s.zoom, dw.toDouble(), dh.toDouble(),
+                damage.left.toDouble(), damage.top.toDouble(),
+            )
+            drawBuffer(program, runs, runPieces)
+            drawBuffer(program, tail, tailPieces)
+            program.disableAttributes()
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        } else {
+            val tileW = minOf(dw, SCRATCH_MAX)
+            val tileH = minOf(dh, SCRATCH_MAX)
+            peakW = max(peakW, bucket(tileW))
+            peakH = max(peakH, bucket(tileH))
+            if (!ensureScratch(max(peakW, floorW), max(peakH, floorH), samples)) return false
+
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+            var ty = damage.top
+            while (ty < damage.bottom) {
+                val th = minOf(SCRATCH_MAX, damage.bottom - ty)
+                var tx = damage.left
+                while (tx < damage.right) {
+                    val tw = minOf(SCRATCH_MAX, damage.right - tx)
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, scratchFbo)
+                    GLES30.glClearColor(0f, 0f, 0f, 0f)
+                    GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+                    GLES30.glViewport(0, 0, tw, th)
+
+                    program.begin(
+                        camChunkX, camChunkY, camOffX, camOffY,
+                        s.zoom, tw.toDouble(), th.toDouble(),
+                        tx.toDouble(), ty.toDouble(),
+                    )
+                    drawBuffer(program, runs, runPieces)
+                    drawBuffer(program, tail, tailPieces)
+                    program.disableAttributes()
+
+                    // Out of a multisampled read GLES3 allows one shape of blit: identical rectangles. So the
+                    // resolve lands at the twin's origin, and the twin, which carries no such rule, goes to
+                    // wherever on the surface the damage tile is.
+                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, scratchFbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, resolveFbo)
+                    GLES30.glBlitFramebuffer(0, 0, tw, th, 0, 0, tw, th, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST)
+                    GLES30.glInvalidateFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 1, INVALIDATE_COLOR, 0)
+
+                    // The surface counts up from the bottom and the damage counts down from the top.
+                    val bottom = surfaceH - (ty + th)
+                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, resolveFbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
+                    GLES30.glBlitFramebuffer(
+                        0, 0, tw, th,
+                        tx, bottom, tx + tw, bottom + th,
+                        GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST,
+                    )
+                    GLES30.glInvalidateFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 1, INVALIDATE_COLOR, 0)
+                    tx += tw
+                }
+                ty += th
+            }
+        }
         lastDamage = "${dw}x$dh"
         strokeBox.union(damage)
         boxLeft = strokeBox.left
@@ -331,6 +458,7 @@ class GlWetPadInk {
         boxRight = strokeBox.right
         boxBottom = strokeBox.bottom
         damage.clear()
+        drawnPresents++
         return true
     }
 
@@ -342,18 +470,35 @@ class GlWetPadInk {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
     }
 
+    /** Scissor-clear only the pixels touched by the last stroke, avoiding a full-screen clear. */
+    fun clearStrokeBox(surfaceW: Int, surfaceH: Int) {
+        val l = strokeBox.left.coerceIn(0, surfaceW)
+        val t = strokeBox.top.coerceIn(0, surfaceH)
+        val r = strokeBox.right.coerceIn(0, surfaceW)
+        val b = strokeBox.bottom.coerceIn(0, surfaceH)
+        if (r <= l || b <= t) return
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glScissor(l, surfaceH - b, r - l, b - t)
+        GLES30.glClearColor(0f, 0f, 0f, 0f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+    }
+
     // --- internals ---
 
     private fun startSession(s: Session) {
         current = s
-        floorW = peakW
-        floorH = peakH
+        floorW = minOf(peakW, SCRATCH_FLOOR_MAX)
+        floorH = minOf(peakH, SCRATCH_FLOOR_MAX)
         peakW = SCRATCH_MIN
         peakH = SCRATCH_MIN
         runs.clear()
         tail.clear()
         runPieces = emptyList()
         tailPieces = emptyList()
+        capsuleRuns.clear()
+        capsuleTail.clear()
         lastTail.clear()
         damage.clear()
         strokeBox.clear()
@@ -373,29 +518,112 @@ class GlWetPadInk {
      * over; anything newer belongs to a present that has not started yet, and waits for it.
      */
     private fun drain(s: Session) {
+        // Coalesce superseded tails: the pointer outruns a present, so most tail batches would
+        // be uploaded only to be replaced before anything shows them. Only the newest tail is
+        // ever presented; older ones never touched the glass and skip straight to it. Runs all
+        // stay: every one of them is shown exactly once.
+        var newestTail: Batch? = null
+        for (b in pending) {
+            if (b.serial == s.serial && !b.settled) newestTail = b
+        }
         while (true) {
             val batch = pending.peek() ?: break
             if (batch.serial > s.serial) break
             pending.poll()
             if (batch.serial < s.serial) continue
             if (batch.settled) {
-                val added = upload(batch.parts, runs, s)
-                if (added.isNotEmpty()) runPieces = runPieces + added
-                for (piece in added) piece.bounds?.let { damage.union(it) }
+                if (batch.capsuleSlice != null && batch.capsuleColor != null) {
+                    addCapsules(batch.capsuleSlice, batch.capsuleColor, s, capsuleRuns, trackTail = false)
+                } else {
+                    val parts = batch.parts ?: batch.meshWork?.invoke() ?: emptyList()
+                    val added = upload(parts, runs, s)
+                    if (added.isNotEmpty()) runPieces = runPieces + added
+                    for (piece in added) piece.bounds?.let { damage.union(it) }
+                }
             } else {
-                tail.clear()
-                tailPieces = upload(batch.parts, tail, s)
-                // The tail is rebuilt from scratch and can retract, so where it *was* has to be
-                // repainted as well as where it is.
-                damage.union(lastTail)
-                lastTail.clear()
-                for (piece in tailPieces) {
-                    val bounds = piece.bounds ?: continue
-                    damage.union(bounds)
-                    lastTail.union(bounds)
+                // Superseded before anything presented it: drop it without paying a mesh or upload.
+                if (batch !== newestTail) continue
+                if (batch.capsuleSlice != null && batch.capsuleColor != null) {
+                    capsuleTail.clear()
+                    tail.clear()
+                    tailPieces = emptyList()
+                    damage.union(lastTail)
+                    lastTail.clear()
+                    addCapsules(batch.capsuleSlice, batch.capsuleColor, s, capsuleTail, trackTail = true)
+                } else {
+                    val parts = batch.parts ?: batch.meshWork?.invoke() ?: emptyList()
+                    // A degenerate end segment meshes to nothing; keep the last good tail so the tip
+                    // never blinks out (explicit clears pass batch.parts = emptyList()).
+                    if (batch.meshWork != null && parts.isEmpty()) continue
+                    capsuleTail.clear()
+                    tail.clear()
+                    tailPieces = upload(parts, tail, s)
+                    // The tail is rebuilt from scratch and can retract, so where it *was* has to be
+                    // repainted as well as where it is.
+                    damage.union(lastTail)
+                    lastTail.clear()
+                    for (piece in tailPieces) {
+                        val bounds = piece.bounds ?: continue
+                        damage.union(bounds)
+                        lastTail.union(bounds)
+                    }
                 }
             }
         }
+    }
+
+    private fun addCapsules(
+        slice: ItemMesher.RibbonSlice,
+        color: Rgba,
+        s: Session,
+        out: ArrayList<CapsuleSeg>,
+        trackTail: Boolean,
+    ) {
+        val n = slice.pointCount
+        if (n <= 0) return
+        val rByte = color.r.toByte()
+        val gByte = color.g.toByte()
+        val bByte = color.b.toByte()
+        val aByte = color.a.toByte()
+        val segs = if (n == 1) 1 else n - 1
+        for (i in 0 until segs) {
+            val j = if (n == 1) 0 else i + 1
+            val x0 = ((slice.cx(i) - s.scrollX) * s.zoom).toFloat()
+            val y0 = ((slice.cy(i) - s.scrollY) * s.zoom).toFloat()
+            val r0 = (slice.hw(i) * s.zoom).toFloat()
+            val x1 = ((slice.cx(j) - s.scrollX) * s.zoom).toFloat()
+            val y1 = ((slice.cy(j) - s.scrollY) * s.zoom).toFloat()
+            val r1 = (slice.hw(j) * s.zoom).toFloat()
+            val pad0 = max(r0, 0.5f) + 2f
+            val pad1 = max(r1, 0.5f) + 2f
+            val left = floor(min(x0 - pad0, x1 - pad1)).toInt()
+            val top = floor(min(y0 - pad0, y1 - pad1)).toInt()
+            val right = ceil(max(x0 + pad0, x1 + pad1)).toInt()
+            val bottom = ceil(max(y0 + pad0, y1 + pad1)).toInt()
+            out.add(CapsuleSeg(x0, y0, r0, x1, y1, r1, rByte, gByte, bByte, aByte, left, top, right, bottom))
+            val box = PixelRect(left, top, right, bottom)
+            damage.union(box)
+            if (trackTail) lastTail.union(box)
+        }
+    }
+
+    private fun drawCapsules(shader: CapsuleShader, surfaceW: Int, surfaceH: Int) {
+        shader.beginBatch()
+        val dl = damage.left
+        val dt = damage.top
+        val dr = damage.right
+        val db = damage.bottom
+        for (i in 0 until capsuleRuns.size) {
+            val c = capsuleRuns[i]
+            if (c.right <= dl || c.left >= dr || c.bottom <= dt || c.top >= db) continue
+            shader.push(c.x0, c.y0, c.r0, c.x1, c.y1, c.r1, c.r, c.g, c.b, c.a)
+        }
+        for (i in 0 until capsuleTail.size) {
+            val c = capsuleTail[i]
+            if (c.right <= dl || c.left >= dr || c.bottom <= dt || c.top >= db) continue
+            shader.push(c.x0, c.y0, c.r0, c.x1, c.y1, c.r1, c.r, c.g, c.b, c.a)
+        }
+        shader.flush(surfaceW, surfaceH)
     }
 
     /** Upload each part and record where it lands, which is both the damage and the cull's box. */
@@ -532,11 +760,17 @@ class GlWetPadInk {
         return size
     }
 
+    /** GL_MAX_SAMPLES for this context; queried once, since it never moves under a context. */
+    private var maxSamples = -1
+
     private fun wantedSamples(samples: Int): Int {
         if (samples < 2) return 0
-        val max = IntArray(1)
-        GLES30.glGetIntegerv(GLES30.GL_MAX_SAMPLES, max, 0)
-        return minOf(samples, max[0].coerceAtLeast(0))
+        if (maxSamples < 0) {
+            val max = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_MAX_SAMPLES, max, 0)
+            maxSamples = max[0].coerceAtLeast(0)
+        }
+        return minOf(samples, maxSamples)
     }
 
     private fun release() {
@@ -556,8 +790,11 @@ class GlWetPadInk {
     private companion object {
         const val TAG = "xnotes.gl"
 
-        /** The largest scratch side, in pixels; a damage wider than this is clamped to it. */
+        /** The largest scratch side, in pixels; a damage wider than this is tiled in chunks of this size. */
         const val SCRATCH_MAX = 1024
+
+        /** Cap on the scratch floor carried over between strokes so one fast flick doesn't bloat later strokes. */
+        const val SCRATCH_FLOOR_MAX = 256
 
         const val SCRATCH_MIN = 16
 

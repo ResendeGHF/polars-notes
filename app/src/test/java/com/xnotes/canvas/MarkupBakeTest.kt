@@ -95,7 +95,9 @@ class MarkupBakeTest {
         st.rebakeBackground(page, listOf(c))
         paints = 0
         runPending()
-        assertEquals(2, paints)
+        // The first paint was outdated by the later edits, so it is skipped; one fresh
+        // paint of the final markup set is all the fork's cache path asks for.
+        assertEquals(1, paints)
         assertTrue(st.unbakedMarkups(page).isEmpty())
     }
 

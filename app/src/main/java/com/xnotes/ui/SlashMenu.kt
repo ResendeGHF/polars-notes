@@ -120,9 +120,11 @@ private fun SlashRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT)
+            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .clip(MaterialTheme.shapes.small)
             .background(if (highlighted) palette.selectionBackground.toComposeColor() else Color.Transparent)
             .clickable(enabled = ready, onClick = onPick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -200,9 +202,11 @@ fun EmojiMenu(editor: Editor) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(ROW_HEIGHT)
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                    .clip(MaterialTheme.shapes.small)
                     .background(if (highlighted) palette.selectionBackground.toComposeColor() else Color.Transparent)
                     .clickable { editor.pickEmoji(query, emoji) }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(emoji, fontSize = 18.sp)

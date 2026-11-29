@@ -431,7 +431,7 @@ internal fun ViewOptionsContent(
         } else if (layout != ExplorerLayout.COLUMNS) {
             OptionBlock(stringResource(R.string.opt_tile_size)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TileSize.entries.forEach { t -> ExplorerChip(t.label, view.tileSize == t, Modifier.widthIn(min = 48.dp)) { onChange(view.copy(tileSize = t)) } }
+                    TileSize.entries.forEach { t -> ExplorerChip(t.name, view.tileSize == t, Modifier.widthIn(min = 48.dp)) { onChange(view.copy(tileSize = t)) } }
                 }
                 if (layout == ExplorerLayout.GRID) {
                     Text(stringResource(R.string.pinch_hint), color = palette.textDim.toComposeColor(), fontSize = 12.sp)

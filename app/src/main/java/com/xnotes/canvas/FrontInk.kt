@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect as AndroidRect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.Window
 import com.xnotes.core.geometry.Pt
@@ -14,7 +15,6 @@ import com.xnotes.core.infinite.GlowSpec
 import com.xnotes.core.infinite.MeshBuilder
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.infinite.PixelRect
-import com.xnotes.core.infinite.StrokeTessellator
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
@@ -75,15 +75,15 @@ class FrontInk(
     /** Points a run holds; a front-buffered stroke uses a much shorter one (see [decide]). */
     private var runPoints = WET_RUN_POINTS
 
-    /** The tail as it was last meshed, which a stroke joining this one has to settle first. */
-    private var tailPart: MeshPart? = null
+    /** Settles the current tail into a run if another stroke joins the pad. */
+    private var tailSettle: (() -> Unit)? = null
 
-    /** Point count the current [tailPart] was meshed from; guards against clearing the tail
+    /** Point count the current [tailSettle] was snapshotted from; guards against clearing the tail
      *  when a degenerate end segment meshes to nothing while the stroke only grew. */
     private var tailPointCount = 0
 
-    /** [tailPart] of the stroke just committed, waiting for a joiner or for the handover. */
-    private var handoverTail: MeshPart? = null
+    /** [tailSettle] of the stroke just committed, waiting for a joiner or for the handover. */
+    private var handoverTailSettle: (() -> Unit)? = null
 
     /** Whether this stroke's route has been chosen. */
     private var decided = false
@@ -91,6 +91,30 @@ class FrontInk(
     /** Whether the pad is painting the stroke under the pen. */
     var live = false
         private set
+
+    /** Per-stroke style constants cached once in [decide] so [wet] skips repeated lookups. */
+    private var strokeTool = com.xnotes.core.tools.Tool.PEN
+    private var strokeColor = com.xnotes.core.model.Rgba(0, 0, 0, 255)
+    private var strokePass = InkPass.OPAQUE
+    private var strokeDashLen = 0.0
+    private var strokeDashGap = 0.0
+    private var strokeBaseWidth = 1.0
+
+    /**
+     * The pad refused this stroke: its presents never reached the glass, so the stroke rides
+     * the ordinary canvas path. Cleared for every new stroke (see [wet]) — a wedge is transient
+     * and the pad is retried then — but never mid-stroke, which would flap and double-draw.
+     */
+    private var padRefused = false
+
+    /** Presents the UI thread has seen land (see [GlWetPad.drawnPresents]). */
+    private var seenPresents = 0L
+
+    /** Event-clock time of the first batch offered for [owner], or -1 while none was offered. */
+    private var offerStartMs = -1L
+
+    /** A batch was offered since the last present landed; arms the watchdog in [wet]. */
+    private var offeredSinceDrawn = false
 
     /** An item whose pixels are still the pad's, and the page whose cache takes it, if any. */
     private class Held(val item: CanvasItem, val page: Page?)
@@ -115,6 +139,10 @@ class FrontInk(
     /** Bumped by anything that outdates a handover in flight, so a stale capture cannot land. */
     private var handoffGen = 0
 
+    /** Reusable capture buffer for [PixelCopy], avoiding per-stroke ARGB_8888 allocations. */
+    private var captureBitmap: Bitmap? = null
+    private var captureInUse = false
+
     /**
      * Whether ink given back to the canvas is still only in its cache and not yet on the glass.
      *
@@ -123,6 +151,12 @@ class FrontInk(
      * of it anyone can see. A wipe inside that window is the blink this whole file exists to avoid.
      */
     private var awaitingPublish = false
+
+    /** Whether the GL front-buffer pad may take a stroke right now (preference on, surface up). */
+    fun isPadAvailable(): Boolean = pad.frontBuffering && pad.ready && pad.hasThread
+
+    /** Whether the user allows front-buffered wet ink at all; the Jetpack fallback obeys the same switch. */
+    fun isFrontBufferingAllowed(): Boolean = pad.frontBuffering
 
     /** What the front buffer is doing, for the debug HUD, or null when there is no pad. */
     val hud: String?
@@ -140,11 +174,8 @@ class FrontInk(
      * The run that has stopped moving is uploaded once and never again; only the few points still
      * in play are rebuilt each present. The two overlap by a point so the quad bridging them
      * belongs to the later one and no gap can open on the join.
-     *
-     * [predicted] is an optional display-only lookahead tip in content space: it is meshed on
-     * top of the tail and replaced by the next real sample, never committed.
      */
-    fun wet(stroke: Stroke?, pageIndex: Int?, predicted: Pt? = null) {
+    fun wet(stroke: Stroke?, pageIndex: Int?) {
         if (stroke == null || pageIndex == null) return abandon()
         val ribbon = stroke.wetRibbon
         // Ink whose runs cannot simply be laid over each other keeps the ordinary path, which
@@ -153,49 +184,110 @@ class FrontInk(
         if (owner !== stroke) {
             abandon()
             owner = stroke
+            // A new stroke retries the pad: a wedge is transient. Mid-stroke the route stays put.
+            // No thread, no retry: stay ordinary from the first sample instead of churning
+            // begin/abandon per MOVE while offers have nowhere to go.
+            padRefused = !pad.hasThread
+            seenPresents = pad.drawnPresents()
+            offerStartMs = -1L
+            offeredSinceDrawn = false
         }
         if (!decided) decide(stroke, pageIndex)
         if (!live) return
+        // The pad thread is gone: offers have nowhere to go, so fall back at once instead of
+        // holding the stroke invisible until the watchdog below fires.
+        if (!pad.hasThread) {
+            abandonToOrdinary()
+            return
+        }
 
-        // The pad shows what the canvas will: inverted runs on an inverted page.
-        val page = state.document.pages.getOrNull(pageIndex)
-        val invert = page?.resolvedInvertColors(state.document) == true
+        val tool = strokeTool
+        val color = strokeColor
+        val pass = strokePass
+        val dashLen = strokeDashLen
+        val dashGap = strokeDashGap
+        val baseW = strokeBaseWidth
+        val useCapsules = tool != com.xnotes.core.tools.Tool.DASHED && !ribbon.hasRails
         val settled = ribbon.settledCount
         if (settled - meshed >= runPoints) {
             val from = (meshed - 1).coerceAtLeast(0)
-            ItemMesher.meshRun(stroke, ribbon, from, settled - from, arc)?.let {
-                pad.appendRun(listOf(if (invert) it.inverted() else it))
+            val runSlice = ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+            if (useCapsules) {
+                pad.appendCapsules(runSlice, color)
+            } else {
+                val runArc = arc
+                pad.appendRunAsync {
+                    val part = ItemMesher.meshSlice(runSlice, tool, color, pass, dashLen, dashGap, baseW, runArc)
+                    if (part != null) listOf(part) else emptyList()
+                }
             }
+            offered()
             for (k in from + 1 until settled) {
                 arc += hypot(ribbon.cx(k) - ribbon.cx(k - 1), ribbon.cy(k) - ribbon.cy(k - 1))
             }
             meshed = settled
         }
         val tailFrom = (meshed - 1).coerceAtLeast(0)
-        val tail = ItemMesher.meshRun(stroke, ribbon, tailFrom, ribbon.pointCount - tailFrom, arc)
-        if (tail != null) {
-            tailPart = tail
-            tailPointCount = ribbon.pointCount
-            val tailParts = ArrayList<MeshPart>(2)
-            tailParts.add(if (invert) tail.inverted() else tail)
-            // Display-only lookahead: a short ribbon from the last real sample to the
-            // predicted tip. Replaced wholesale on the next present; never committed.
-            if (predicted != null) {
-                meshPrediction(stroke, ribbon, predicted, tail)?.let {
-                    tailParts.add(if (invert) it.inverted() else it)
+        val tailCount = ribbon.pointCount - tailFrom
+        if (tailCount > 0) {
+            val tailSlice = ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+            if (useCapsules) {
+                tailSettle = { pad.appendCapsules(tailSlice, color) }
+                tailPointCount = ribbon.pointCount
+                pad.setTailCapsules(tailSlice, color)
+            } else {
+                val tailArc = arc
+                val work: () -> List<MeshPart> = {
+                    val part = ItemMesher.meshSlice(tailSlice, tool, color, pass, dashLen, dashGap, baseW, tailArc)
+                    if (part != null) listOf(part) else emptyList()
                 }
+                tailSettle = { pad.appendRunAsync(work) }
+                tailPointCount = ribbon.pointCount
+                pad.setTailAsync(work)
             }
-            pad.setTail(tailParts)
+            offered()
         } else if (ribbon.pointCount < tailPointCount) {
-            // The stroke shrank under its last present (edit/undo mid-gesture): the old tail
-            // no longer belongs to it and must go. Otherwise keep showing the last good
-            // tail: a degenerate end segment (identical points, zero pressure on lift)
-            // meshes to nothing, and clearing would blink the tip out until the canvas
-            // rebuild lands, which is exactly the end-of-stroke lag.
-            tailPart = null
+            tailSettle = null
             tailPointCount = 0
             pad.setTail(emptyList())
+            offered()
         }
+        // Watchdog: the overlay skips a live stroke, so a pad that stops presenting (wedged
+        // thread, lost surface, dropped EGL) would hold it invisible for the whole gesture.
+        // Bound that to a few frames: fall back to the ordinary canvas path, which paints the
+        // same opaque ink immediately. Only fires when offers went out but no present wrote
+        // pixels for a while; a healthy pad presents every beat, so this never triggers.
+        val drew = pad.drawnPresents()
+        if (drew != seenPresents) {
+            seenPresents = drew
+            offeredSinceDrawn = false
+            // Re-arm from the next offer: the grace below measures unacknowledged offers only,
+            // so a pause mid-gesture never trips on a stale timestamp.
+            offerStartMs = -1L
+        } else if (offeredSinceDrawn && offerStartMs >= 0L) {
+            // Grace in display frames, not wall ms: panels run at different refresh rates, and a
+            // few missed presents mean the same thing on all of them. Floored so a slow first
+            // present on a fast panel never trips it.
+            val graceMs = (pad.framePeriodMs * PRESENT_WATCHDOG_FRAMES).coerceAtLeast(PRESENT_WATCHDOG_MIN_MS)
+            if (SystemClock.uptimeMillis() - offerStartMs >= graceMs) abandonToOrdinary()
+        }
+    }
+
+    /** Note that a batch reached the pad for [owner], arming the watchdog in [wet]. */
+    private fun offered() {
+        if (offerStartMs < 0L) offerStartMs = SystemClock.uptimeMillis()
+        offeredSinceDrawn = true
+    }
+
+    /**
+     * Give this stroke back to the ordinary canvas path: the pad never presented it, so it holds
+     * no pixels of it and there is nothing to hand over or wipe for it. [padRefused] keeps the
+     * rest of the gesture on the canvas instead of flapping back onto a wedged pad.
+     */
+    private fun abandonToOrdinary() {
+        if (!live) return
+        abandon()
+        padRefused = true
     }
 
     /** lightness-invert a meshed run for color inversion (alpha untouched, glow with it). */
@@ -209,40 +301,13 @@ class FrontInk(
     )
 
     /**
-     * Mesh a display-only ribbon from the last committed sample to the predicted tip.
-     * Returns null when there is nothing sensible to draw (degenerate or zero-width).
-     */
-    private fun meshPrediction(
-        stroke: Stroke,
-        ribbon: com.xnotes.core.stroke.RibbonPoints,
-        predicted: Pt,
-        tail: MeshPart,
-    ): MeshPart? {
-        val n = ribbon.pointCount
-        if (n <= 0) return null
-        val hw = ribbon.hw(n - 1)
-        if (!hw.isFinite() || hw <= 0.0) return null
-        val tipX = ribbon.cx(n - 1)
-        val tipY = ribbon.cy(n - 1)
-        if (!tipX.isFinite() || !tipY.isFinite()) return null
-        if (hypot(predicted.x - tipX, predicted.y - tipY) < 1e-6) return null
-        val builder = MeshBuilder()
-        builder.polylineRibbon(
-            listOf(Pt(tipX, tipY), predicted), hw, false,
-            StrokeTessellator.DEFAULT_TOLERANCE,
-        )
-        val mesh = builder.build()
-        if (mesh.isEmpty) return null
-        return MeshPart(mesh, tail.color, tail.pass)
-    }
-
-    /**
      * The pad's pixels have gone, under the stroke being drawn or under ink it was still holding.
      *
      * There is nothing left to hand over and nothing left to wait for, so the stroke goes back on
      * the ordinary path and the canvas takes everything the pad was showing at once.
      */
     fun surfaceLost() {
+        padRefused = false
         abandon()
         settle()
     }
@@ -254,7 +319,7 @@ class FrontInk(
         arc = 0.0
         decided = false
         runPoints = WET_RUN_POINTS
-        tailPart = null
+        tailSettle = null
         tailPointCount = 0
         // Called on the way into every stroke as well, where the pad is not live and a tail may be
         // waiting for this one to join it. Only a stroke actually being dropped goes further.
@@ -277,12 +342,22 @@ class FrontInk(
      */
     private fun decide(stroke: Stroke, pageIndex: Int) {
         decided = true
+        // The watchdog gave up on this stroke: stay on the canvas for the rest of the gesture.
+        if (padRefused) return
         // Turned off for this device, so there is no pad to consult and nothing to time against it.
         if (!pad.frontBuffering) return
-        if (ItemMesher.passFor(stroke) != InkPass.OPAQUE) return
+        val pass = ItemMesher.passFor(stroke)
+        if (pass != InkPass.OPAQUE) return
         // A rotated view is a rotation, and the ink shader has room for a scroll and a zoom.
         if (state.rotationDeg != 0) return
         val page = state.document.pages.getOrNull(pageIndex) ?: return
+        val invert = page.resolvedInvertColors(state.document)
+        strokeTool = stroke.tool
+        strokeColor = if (invert) stroke.renderColor.inverted() else stroke.renderColor
+        strokePass = pass
+        strokeDashLen = stroke.config.dashLength
+        strokeDashGap = stroke.config.dashGap
+        strokeBaseWidth = stroke.config.baseWidth
         val rect = state.pageRects.getOrNull(pageIndex) ?: return
         val zoom = state.zoom
         if (zoom <= 0.0 || !zoom.isFinite()) return
@@ -319,8 +394,8 @@ class FrontInk(
         if (!pad.extendStroke(scrollX, scrollY, zoom, clip)) return false
         // The capture the last stroke started is of a box this one is about to grow past.
         handoffGen++
-        handoverTail?.let { pad.appendRun(listOf(it)) }
-        handoverTail = null
+        handoverTailSettle?.invoke()
+        handoverTailSettle = null
         pad.setTail(emptyList())
         live = true
         runPoints = FRONT_RUN_POINTS
@@ -418,16 +493,15 @@ class FrontInk(
 
     private fun take(held: Held): Boolean {
         if (!live) return false
-        abandonToHold()
         // A capture in flight was started for a run this stroke has since grown.
-        handoffGen++
+        val gen = ++handoffGen
         holds = holds + held
-        capture()
+        abandonToHold(gen)
         return true
     }
 
     /** Stop drawing but keep the pixels: they are the only copy of the stroke until the canvas has it. */
-    private fun abandonToHold() {
+    private fun abandonToHold(gen: Int) {
         owner = null
         meshed = 0
         arc = 0.0
@@ -435,15 +509,22 @@ class FrontInk(
         runPoints = WET_RUN_POINTS
         live = false
         // The tail was never settled into a run, so a stroke that joins this one has to do it.
-        handoverTail = tailPart
-        tailPart = null
+        handoverTailSettle = tailSettle
+        tailSettle = null
         tailPointCount = 0
-        // Present anything still queued before ending the session: the final UP present is
-        // posted right before this end, so without a flush it loses the race and the tip
-        // only appears with the canvas rebuild. Bounded; the canvas path covers a timeout.
-        pad.flushTail()
-        pad.freeze()
         view.setUnbufferedStylus(false)
+        // Flush the final UP tail asynchronously on the pad thread so pen-up never stalls the UI
+        // thread. If another stroke joins before this completes, handoffGen advances and this
+        // callback becomes a no-op.
+        pad.flushTailAsync {
+            if (gen != handoffGen) return@flushTailAsync
+            pad.freeze()
+            // Brief grace window: rapid handwriting (dotting i's, crossing t's) joins the pad
+            // and bumps handoffGen before PixelCopy ever runs, skipping GPU->CPU readback entirely.
+            handler.postDelayed({
+                if (gen == handoffGen) capture()
+            }, CAPTURE_DELAY_MS)
+        }
     }
 
     /**
@@ -452,29 +533,60 @@ class FrontInk(
      * Every failure path ends the same way, because a handover that is merely timed is far better
      * than a stroke that never reaches the canvas.
      */
+    private fun acquireCaptureBitmap(w: Int, h: Int): Bitmap? {
+        val existing = captureBitmap
+        if (!captureInUse && existing != null && !existing.isRecycled) {
+            if (existing.width == w && existing.height == h) return existing
+            val needBytes = w.toLong() * h * 4L
+            if (needBytes <= existing.allocationByteCount) {
+                try {
+                    existing.reconfigure(w, h, Bitmap.Config.ARGB_8888)
+                    return existing
+                } catch (_: IllegalArgumentException) {
+                    // Fall through to allocate a fresh bitmap.
+                }
+            }
+        }
+        return try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                if (!captureInUse) captureBitmap = it
+            }
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
     private fun capture() {
         val box = pad.strokeBox() ?: return finish()
         val window = window() ?: return finish()
         val src = inWindow(window, box) ?: return finish()
-        val shot = try {
-            Bitmap.createBitmap(src.width(), src.height(), Bitmap.Config.ARGB_8888)
-        } catch (e: OutOfMemoryError) {
-            return finish()
-        }
+        val shot = acquireCaptureBitmap(src.width(), src.height()) ?: return finish()
+        val pooled = shot === captureBitmap
+        if (pooled) captureInUse = true
         val gen = handoffGen
         // However the capture goes, the stroke reaches the canvas: late is a blink, never is a lost
         // stroke. One Runnable, held, because a fresh method reference cannot be cancelled.
-        val timeout = Runnable { if (gen == handoffGen) finish() }
+        val timeout = Runnable {
+            if (pooled) captureInUse = false
+            if (gen == handoffGen) finish()
+        }
         handler.postDelayed(timeout, CAPTURE_TIMEOUT_MS)
         try {
             PixelCopy.request(window, src, shot, { result ->
                 handler.removeCallbacks(timeout)
-                if (gen != handoffGen) return@request
-                if (result != PixelCopy.SUCCESS) return@request finish()
-                pad.coverWith(shot, box) { if (gen == handoffGen) finish() }
+                if (gen != handoffGen || result != PixelCopy.SUCCESS) {
+                    if (pooled) captureInUse = false
+                    if (gen == handoffGen) finish()
+                    return@request
+                }
+                pad.coverWith(shot, box) {
+                    if (pooled) captureInUse = false
+                    if (gen == handoffGen) finish()
+                }
             }, handler)
         } catch (e: IllegalArgumentException) {
             handler.removeCallbacks(timeout)
+            if (pooled) captureInUse = false
             finish()
         }
     }
@@ -497,7 +609,7 @@ class FrontInk(
         val items = holds
         if (items.isEmpty()) return false
         holds = emptyList()
-        handoverTail = null
+        handoverTailSettle = null
         // One erased while it was held (a scribble over ink still on the pad) must not come back.
         for (h in items) h.page?.let { page -> if (page.items.any { it === h.item }) state.appendToCache(page, h.item) }
         // Every settle tracks its own publication, whichever path settled: what the caller does
@@ -541,10 +653,22 @@ class FrontInk(
 
         const val FRONT_RUN_POINTS = 8
 
-        /** Samples the pad antialiases live ink with; the canvas itself draws through Skia. */
-        const val SAMPLES = 4
+        /** Samples the pad antialiases live ink with; 2x halves tile/resolve cost on mobile GPUs. */
+        const val SAMPLES = 2
+
+        /** Grace window before starting PixelCopy so rapid consecutive strokes can join the pad (ms). */
+        const val CAPTURE_DELAY_MS = 20L
 
         /** How long the handover waits for the capture before giving the stroke back anyway (ms). */
         const val CAPTURE_TIMEOUT_MS = 120L
+
+        /**
+         * Missed presents before the stroke falls back to the canvas, in display frames.
+         * Counted in frames (not wall ms) so panels at any refresh rate get the same few-frame bound.
+         */
+        const val PRESENT_WATCHDOG_FRAMES = 6L
+
+        /** Floor for the same, in ms, so a slow first present on a fast panel never trips it. */
+        const val PRESENT_WATCHDOG_MIN_MS = 80L
     }
 }

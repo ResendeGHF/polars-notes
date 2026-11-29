@@ -32,6 +32,9 @@ enum class Tool(val id: String) {
     val isStroke: Boolean get() = this == PEN || this == DASHED || this == CALLIGRAPHY ||
         this == SPEED || this == TAPER || this == HIGHLIGHTER
 
+    /** Legacy default alpha scale, kept as a compatibility API. Live alpha now comes from [ToolConfig]. */
+    val alphaScale: Double get() = if (this == HIGHLIGHTER) 0.35 else 1.0
+
     /**
      * Tools the "draw with finger" gate covers: when finger-draw is off, a finger pans
      * instead of activating these (the stroke tools plus select/lasso/shape/eraser/markup). The
@@ -41,9 +44,6 @@ enum class Tool(val id: String) {
     val fingerPansWhenOff: Boolean get() = isStroke ||
         this == SELECT || this == LASSO || this == SCREENSHOT || this == SHAPE || this == ERASER || this == MARKUP ||
         this == TABLE || this == TAPE || this == INSERT_SPACE
-
-    /** Render-time ink alpha scale: the highlighter is translucent (spec 03 §3). */
-    val alphaScale: Double get() = if (this == HIGHLIGHTER) 0.35 else 1.0
 
     companion object {
         fun fromId(id: String?): Tool? = entries.firstOrNull { it.id == id }

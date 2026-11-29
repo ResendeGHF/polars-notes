@@ -32,3 +32,24 @@
 # --- PDFium JNI ---------------------------------------------------------------------------------
 # pdf_jni.cpp reads CancelToken.isCancelled by name while a render runs.
 -keepclassmembers class com.xnotes.platform.CancelToken { boolean isCancelled; }
+
+# --- Onyx BOOX pen SDK (vendored AARs in app/libs) + hidden-API bypass -----------------
+# The entry points are referenced directly, but the SDK reaches its own internals
+# through reflection (and the bypass through JNI), which R8 cannot trace.
+-keep class com.onyx.android.sdk.pen.TouchHelper { *; }
+-keep class com.onyx.android.sdk.pen.RawInputCallback { *; }
+-keep class com.onyx.android.sdk.pen.data.TouchPointList { *; }
+-keep class com.onyx.android.sdk.data.note.TouchPoint { *; }
+-keep class org.lsposed.hiddenapibypass.HiddenApiBypass { *; }
+-dontwarn com.onyx.android.sdk.**
+-dontwarn org.lsposed.hiddenapibypass.**
+
+# --- Jetpack low-latency ink (graphics-core + input-motionprediction) -----------------
+# Small androidx libraries; keep their entry points whole. The front-buffered renderer
+# and the motion predictor reach platform internals (SurfaceControl, system prediction)
+# that R8 cannot trace renames through.
+-keep class androidx.graphics.lowlatency.CanvasFrontBufferedRenderer { *; }
+-keep class androidx.graphics.lowlatency.CanvasFrontBufferedRenderer$Callback { *; }
+-keep class androidx.input.motionprediction.MotionEventPredictor { *; }
+-dontwarn androidx.graphics.lowlatency.**
+-dontwarn androidx.input.motionprediction.**

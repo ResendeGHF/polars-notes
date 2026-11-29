@@ -57,6 +57,17 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     @Volatile
     private var target: Surface? = null
 
+    /**
+     * The display rotation [layer] was opened under, which is the one its buffer is turned to.
+     *
+     * The compositor tells a layer which way the display faces when the layer is made, and the
+     * driver turns the buffer to match when the surface is made. A single buffered surface never
+     * swaps, so neither is looked at again, and a pad left as it was through a rotation has to be
+     * turned by the display on every refresh. Some panels do that by copying the layer first, and
+     * a copy of a front buffer is a frame behind it at best: see [turned]. Main thread only.
+     */
+    private var turn = -1
+
     /** Set when something has arrived that has not been drawn, so offers collapse into one draw. */
     private val dirty = AtomicBoolean(false)
 
@@ -68,6 +79,12 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     @Volatile
     var ready = false
         private set
+
+    /** Whether the pad thread is up, so offers have somewhere to go. */
+    val hasThread: Boolean get() = handler != null
+
+    /** Presents that wrote pixels, so the host can tell live ink is reaching the glass. */
+    fun drawnPresents(): Long = ink.drawnPresents
 
     /**
      * Told on the main thread when every pixel on the pad has gone.
@@ -88,6 +105,10 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     private var single = false
     private var contextGen = 0
     private var traced = 0
+    private var lastFlushNs = 0L
+    private var pacedPending = false
+    private var surfaceClean = false
+    private var hintSession: android.os.PerformanceHintManager.Session? = null
 
     /**
      * The buffer's own size, read back from EGL rather than taken from the callback that asked for
@@ -119,6 +140,17 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     /** One refresh of the panel this is on, which is what the handover is timed by. */
     @Volatile
     private var refreshMs = DEFAULT_REFRESH_MS
+
+    /** Refresh rate hinted on the pad layer while a stroke is live (0f clears the hint when hidden). */
+    @Volatile
+    private var targetRefreshHz = 0f
+
+    /** Static per-stroke HWC crop in surface pixels (e.g. page paper bounds); null = full surface. */
+    @Volatile
+    private var strokeCrop: Rect? = null
+
+    /** The panel's frame period in ms, measured from the display; drives frame-counted waits. */
+    val framePeriodMs: Long get() = refreshMs
 
     /** Whether the surface is live and switched to the front buffer, for the debug readout. */
     @Volatile
@@ -166,11 +198,13 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     // --- main thread ---
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        val t = HandlerThread("xnotes-wet-pad").also { it.start() }
+        val t = HandlerThread("xnotes-wet-pad", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
         thread = t
         handler = Handler(t.looper)
-        val surface = openLayer(holder) ?: holder.surface
+        val frame = holder.surfaceFrame
+        val surface = openLayer(parentLayer(), frame.width(), frame.height()) ?: holder.surface
         target = surface
+        turn = display?.rotation ?: -1
         post { createEgl(surface) }
         // Nothing to show until a pen is down, and a hidden layer is one the compositor does not
         // have to blend every refresh.
@@ -201,20 +235,40 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
      * the driver is still queueing a pad frame crashes inside BLASTBufferQueue. Nothing knows about
      * this layer's queue, so nothing syncs it. Before Android 12 there is no such sync.
      */
-    private fun openLayer(holder: SurfaceHolder): Surface? {
-        if (android.os.Build.VERSION.SDK_INT < 31) return null
-        val parent = surfaceControl?.takeIf { it.isValid } ?: return null
-        val frame = holder.surfaceFrame
+    private fun openLayer(parent: SurfaceControl?, w: Int, h: Int): Surface? {
+        if (android.os.Build.VERSION.SDK_INT < 31 || parent == null) return null
         val child = SurfaceControl.Builder()
             .setName("xnotes-wet-pad")
             .setParent(parent)
-            .setBufferSize(frame.width().coerceAtLeast(1), frame.height().coerceAtLeast(1))
+            .setBufferSize(w.coerceAtLeast(1), h.coerceAtLeast(1))
             .setFormat(android.graphics.PixelFormat.TRANSLUCENT)
             .build()
         // Above the SurfaceView's own layer, which never gets a buffer now.
         SurfaceControl.Transaction().use { it.setLayer(child, 1).apply() }
         layer = child
         return Surface(child)
+    }
+
+    /** The SurfaceView's layer, which [layer] hangs under. The view's, so read on the main thread. */
+    private fun parentLayer(): SurfaceControl? =
+        if (android.os.Build.VERSION.SDK_INT >= 31) surfaceControl?.takeIf { it.isValid } else null
+
+    /**
+     * Whether the display has turned since [layer] was opened, in which case it is opened again.
+     *
+     * Asked when a pen comes down, not when the rotation is announced: the window hears of a
+     * rotation before the compositor has made it, and a layer opened in between is told the old
+     * one. Nobody can write on the turned screen before it is there.
+     */
+    private fun turned(): Boolean {
+        val now = display?.rotation ?: return false
+        if (now == turn) return false
+        turn = now
+        val parent = parentLayer()
+        val w = width
+        val h = height
+        post { rebuild(w, h, parent) }
+        return true
     }
 
     /** Let the layer go, once nothing on the pad's thread can be drawing into it. */
@@ -249,10 +303,21 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         // stands would land wherever the compositor stretched the layer, so this stroke takes the
         // ordinary path and the next one gets the pad back.
         if (width != surfaceW || height != surfaceH) return false
+        // Nor is it turned again after a rotation, and this stroke waits for that the same way.
+        if (turned()) return false
         if (!ink.begin(scrollX, scrollY, zoom, width, height, clip)) return false
+        strokeCrop = clip?.let {
+            Rect(
+                it.left.coerceIn(0, width),
+                it.top.coerceIn(0, height),
+                it.right.coerceIn(0, width),
+                it.bottom.coerceIn(0, height),
+            ).takeUnless { r -> r.isEmpty }
+        }
         // Read here, on the main thread, because the delay the handover needs is one of these and
         // the pad's own thread has no display.
         val hz = display?.refreshRate ?: 0f
+        targetRefreshHz = if (hz > 1f) hz else 0f
         refreshMs = if (hz > 1f) (1000f / hz).toLong().coerceIn(4L, 40L) else DEFAULT_REFRESH_MS
         this.samples = samples
         post {
@@ -260,6 +325,9 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
             // off it, which the canvas has been holding since long before a hand can come back down.
             releaseGen++
             covered = false
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                hintSession?.updateTargetWorkDuration((refreshMs * 1_000_000L).coerceAtLeast(1_000_000L))
+            }
             clearSurface()
             setAutoRefresh(true)
             // Shown before there is ink rather than after: the compositor latches this at the next
@@ -297,9 +365,33 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         offer()
     }
 
+    /** Ribbon that has stopped moving, meshed on the pad thread. */
+    fun appendRunAsync(work: () -> List<MeshPart>) {
+        ink.appendRunAsync(work)
+        offer()
+    }
+
+    /** Settled round-nib ribbon rendered directly via analytic capsule SDF. */
+    fun appendCapsules(slice: com.xnotes.core.infinite.ItemMesher.RibbonSlice, color: com.xnotes.core.model.Rgba) {
+        ink.appendCapsules(slice, color)
+        offer()
+    }
+
     /** The points still under the nib, replacing whatever was there. */
     fun setTail(parts: List<MeshPart>) {
         ink.setTail(parts)
+        offer()
+    }
+
+    /** The points still under the nib, meshed on the pad thread only if not superseded. */
+    fun setTailAsync(work: () -> List<MeshPart>) {
+        ink.setTailAsync(work)
+        offer()
+    }
+
+    /** Moving round-nib tail rendered directly via analytic capsule SDF. */
+    fun setTailCapsules(slice: com.xnotes.core.infinite.ItemMesher.RibbonSlice, color: com.xnotes.core.model.Rgba) {
+        ink.setTailCapsules(slice, color)
         offer()
     }
 
@@ -407,6 +499,15 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         val control = (layer ?: surfaceControl)?.takeIf { it.isValid } ?: return
         SurfaceControl.Transaction().use { t ->
             t.setVisibility(control, visible)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                t.setCrop(control, if (visible) strokeCrop else null)
+                t.setFrameRate(
+                    control,
+                    if (visible) targetRefreshHz else 0f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS,
+                )
+            }
             t.apply()
         }
         showing = visible
@@ -453,24 +554,19 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     }
 
     /**
-     * Present anything still queued, waiting boundedly for the pad thread to run it.
-     * Called at lift before the session ends: the final tail's present is posted right
-     * before the end, so without this it loses the race and is dropped, and the tip
-     * only appears when the canvas rebuild lands. A timeout keeps a wedged pad thread
-     * from ever blocking the UI thread; the canvas path covers that case as before.
+     * Present anything still queued on the pad thread and invoke [onDone] on the main thread
+     * once the final tail has been flushed, without blocking the UI thread on pen-up.
      */
-    fun flushTail(timeoutMs: Long = 50L) {
-        val h = handler ?: return
-        if (!ink.hasPending) return
-        val done = java.util.concurrent.CountDownLatch(1)
-        h.post {
-            try {
-                render()
-            } finally {
-                done.countDown()
-            }
+    fun flushTailAsync(onDone: () -> Unit) {
+        val h = handler
+        if (h == null || !ink.hasPending) {
+            onDone()
+            return
         }
-        runCatching { done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        h.post {
+            render(force = true)
+            mainHandler.post(onDone)
+        }
     }
 
     private fun post(work: () -> Unit) {
@@ -503,6 +599,7 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         GLES30.glViewport(box.left, surfaceH - box.bottom, box.width(), box.height())
         painter.drawUnder(coverTex)
         GLES30.glFlush()
+        surfaceClean = false
         covered = true
     }
 
@@ -542,6 +639,13 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         enterSingleBuffer()
         setAutoRefresh(false)
         measureSurface()
+        if (android.os.Build.VERSION.SDK_INT >= 31 && hintSession == null) {
+            hintSession = runCatching {
+                val mgr = context.getSystemService(android.os.PerformanceHintManager::class.java)
+                val targetNs = (refreshMs * 1_000_000L).coerceIn(4_000_000L, 40_000_000L)
+                mgr?.createHintSession(intArrayOf(android.os.Process.myTid()), targetNs)
+            }.getOrNull()
+        }
         ready = single
     }
 
@@ -594,17 +698,36 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
      */
     private fun resize(w: Int, h: Int) {
         if (w == surfaceW && h == surfaceH) return
+        rebuild(w, h, null)
+    }
+
+    /**
+     * Build the surface again, on a new layer under [parent] when one is given, which is when the
+     * old one is turned the wrong way. Resizing a layer in place puts it back to the rotation it
+     * was opened under, so a turn takes a new one.
+     */
+    private fun rebuild(w: Int, h: Int, parent: SurfaceControl?) {
         // A pad that never came up will not come up for being asked twice.
         if (!ready) return
-        val surface = target ?: return
+        var surface = target ?: return
+        // Down before the host hears, so a stroke it brings straight back is refused.
+        ready = false
         // Every pixel goes with the surface, so nothing on it may be joined or handed over.
         ink.forget()
         mainHandler.post { onSurfaceLost?.invoke() }
         destroyEgl()
-        sizeLayer(w, h)
+        val fresh = parent != null && parent.isValid && layer != null
+        if (fresh) {
+            closeLayer()
+            surface = openLayer(parent, w, h) ?: return fail("no layer to reopen")
+            target = surface
+        } else {
+            sizeLayer(w, h)
+        }
         createEgl(surface)
         setLayerVisible(false)
-        Log.i(TAG, "wet pad surface rebuilt for ${w}x$h, got ${surfaceW}x$surfaceH")
+        val what = if (fresh) "reopened" else "rebuilt"
+        Log.i(TAG, "wet pad surface $what for ${w}x$h, got ${surfaceW}x$surfaceH")
     }
 
     /** SurfaceView sizes its own queue, so the pad's layer is the pad's to size. */
@@ -621,9 +744,27 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
      * while this runs raise it again and are drawn by the next beat rather than queued behind
      * this one. A backlog has to be a backlog of something, and nothing here carries a payload.
      */
-    private fun render() {
+    private fun render(force: Boolean = false) {
+        if (!ready) {
+            dirty.set(false)
+            return
+        }
+        if (!force && lastFlushNs != 0L) {
+            val elapsedNs = System.nanoTime() - lastFlushNs
+            if (elapsedNs < MIN_FLUSH_INTERVAL_NS) {
+                if (!pacedPending) {
+                    pacedPending = true
+                    val waitMs = ((MIN_FLUSH_INTERVAL_NS - elapsedNs) / 1_000_000L).coerceAtLeast(1L)
+                    handler?.postDelayed({
+                        pacedPending = false
+                        render()
+                    }, waitMs)
+                }
+                return
+            }
+        }
         dirty.set(false)
-        if (!ready) return
+        val drawStartNs = System.nanoTime()
         if (!ink.draw(surfaceW, surfaceH, samples)) {
             if (traced < 4) {
                 traced++
@@ -631,11 +772,15 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
             }
             return
         }
+        surfaceClean = false
         samplePresent()
-        // The whole publish step: nothing is queued and nobody is waited on. Some devices only
-        // composite this layer when another one queues a buffer, so the host keeps posting frames
-        // under it while a stroke is live.
+        // The whole publish step: nothing is queued and nobody is waited on.
         GLES30.glFlush()
+        val nowNs = System.nanoTime()
+        lastFlushNs = nowNs
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            hintSession?.reportActualWorkDuration((nowNs - drawStartNs).coerceAtLeast(1L))
+        }
     }
 
     private fun samplePresent() {
@@ -653,9 +798,14 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     }
 
     private fun clearSurface() {
-        if (!ready) return
-        ink.clearSurface()
+        if (!ready || surfaceClean) return
+        if (ink.boxRight > ink.boxLeft && ink.boxBottom > ink.boxTop) {
+            ink.clearStrokeBox(surfaceW, surfaceH)
+        } else {
+            ink.clearSurface()
+        }
         GLES30.glFlush()
+        surfaceClean = true
     }
 
     /**
@@ -680,6 +830,7 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         val mode = IntArray(1)
         EGL14.eglQuerySurface(eglDisplay, eglSurface, EGL_RENDER_BUFFER, mode, 0)
         single = mode[0] == EGL_SINGLE_BUFFER
+        surfaceClean = single
         Log.i(
             TAG,
             "wet pad front buffer: asked single, got " +
@@ -700,6 +851,10 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     }
 
     private fun destroyEgl() {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            runCatching { hintSession?.close() }
+            hintSession = null
+        }
         if (eglDisplay == EGL14.EGL_NO_DISPLAY) return
         EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
@@ -713,6 +868,9 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         cover = null
         coverTex = 0
         covered = false
+        lastFlushNs = 0L
+        pacedPending = false
+        surfaceClean = false
         single = false
         ready = false
         frontBuffered = false
@@ -753,6 +911,9 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         const val EGL_FRONT_BUFFER_AUTO_REFRESH = 0x314C
 
         const val RATE_WINDOW_NS = 500_000_000L
+
+        /** Minimum gap between consecutive glFlush() calls so high-rate digitizers don't back up the GPU queue. */
+        const val MIN_FLUSH_INTERVAL_NS = 2_500_000L
 
         /** Stands in for a refresh until a eglDisplay says otherwise. */
         const val DEFAULT_REFRESH_MS = 17L

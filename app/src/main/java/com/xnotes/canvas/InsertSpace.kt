@@ -50,9 +50,10 @@ internal class InsertSpaceGesture(
     private var remotePreview = false
 
     /**
-     * When set, opening room never grows a page past its template size ([Page.sourceHeight]):
-     * whatever no longer fits paginates onto fresh template-sized pages after the gesture lifts.
-     * Closing room is unaffected, and with it off a page grows without bound, as before.
+     * When set, pages stay exactly at template size ([RoomCut.nominalHeight]): opening room
+     * paginates overflow onto fresh template-sized pages instead of growing, and closing room
+     * tops the page back up with blank paper instead of shrinking. With it off a page grows
+     * (and shrinks) with its room, as before.
      */
     var preservePageSize: Boolean = false
 
@@ -123,6 +124,8 @@ internal class InsertSpaceGesture(
     /**
      * Close all of [b]'s room, as one done edit: what lay in it goes, ink and pictures across its
      * edges are cut there, what cannot be cut stays, and the far band comes back. True when it closed.
+     * With [preservePageSize] the page is topped back up to template height instead of
+     * shrinking below it.
      */
     fun closeRoom(b: RoomButton): Boolean {
         hideRemotePreview()
@@ -138,12 +141,21 @@ internal class InsertSpaceGesture(
         val keep = RoomCut.anchored(page, room.sideways, a, end) + glue.items
         for (item in keep) if (lifted.add(item)) repair(page, item.paintBounds())
         val view = RoomView(page, room.sideways, a, end, a - end, keep, state.footprint(page))
-        val command = RoomCut.close(page, room, a, end)
-        if (command == null) {
-            drop(page)
-            return false
+        if (preservePageSize) {
+            val cmds = RoomCut.closePreservingSize(state.document, b.page, room, a, end)
+            if (cmds.isNullOrEmpty()) {
+                drop(page)
+                return false
+            }
+            history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        } else {
+            val command = RoomCut.close(page, room, a, end)
+            if (command == null) {
+                drop(page)
+                return false
+            }
+            history.push(command)
         }
-        history.push(command)
         state.document.dirty = true
         lifted.clear()
         state.settleRoom(view)
@@ -195,11 +207,18 @@ internal class InsertSpaceGesture(
             drop(page)
             return false
         }
+        // The footprint the on-screen caches were built for, read before the commands below
+        // mutate the model (the page grows/shrinks, items move). The settled view keeps
+        // drawing the old layers cut at the room — exactly the last live frame — until
+        // rebuilds with the new footprint land, so the canvas never shows the pre-edit page.
+        val cover = state.footprint(page)
         val commands = when (k) {
             Kind.OPEN -> openCommit(page)
             else -> room?.let { r ->
                 closeStrip(r)?.let { (a, b) ->
-                    if (b - a >= MIN_CLOSE_MM * mm()) listOf(RoomCut.close(page, r, a, b)!!) else null
+                    if (b - a < MIN_CLOSE_MM * mm()) null
+                    else if (preservePageSize) RoomCut.closePreservingSize(state.document, pageIndex, r, a, b)
+                    else listOf(RoomCut.close(page, r, a, b)!!)
                 }
             }
         }
@@ -211,7 +230,7 @@ internal class InsertSpaceGesture(
         state.document.dirty = true
         lifted.clear()
         follow = GlueFollow.NONE
-        state.settleRoom(RoomView(page, view.sideways, view.split, view.resume, view.shift, keep, state.footprint(page)))
+        state.settleRoom(RoomView(page, view.sideways, view.split, view.resume, view.shift, keep, cover))
         state.clampScroll()
         requestRender()
         val edit = when (k) {
@@ -392,6 +411,8 @@ internal class InsertSpaceGesture(
         val keep = RoomCut.anchored(page, sideways, a, b) + glue.items
         for (item in keep) if (lifted.add(item)) repair(page, item.paintBounds())
         val view = RoomView(page, sideways, a, b, if (open) size else a - b, keep, state.footprint(page))
+        // Peers apply a plain uncapped open/close: the originator's pagination converges
+        // through file sync, like its overflow pages do for local commits.
         val command = if (open) RoomCut.open(page, a, size) else RoomCut.close(page, room!!, a, b)
         if (command == null) {
             drop(page)

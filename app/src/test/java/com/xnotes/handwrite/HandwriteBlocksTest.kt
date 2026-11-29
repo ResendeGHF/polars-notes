@@ -12,11 +12,13 @@ class HandwriteBlocksTest {
     fun `markdown headings lists and quotes become paragraphs`() {
         val blocks = parseMarkdown("# Title\n\n- one\n- two\n\n> quoted\n")
         val paras = blocks.filterIsInstance<HBlock.Para>()
-        assertEquals(3, paras.size)
+        // Each list item is its own paragraph, so title + two items + quote = four.
+        assertEquals(4, paras.size)
         assertEquals(1.5, paras[0].sizeMult, 1e-9)
         assertTrue((paras[0].segments[0] as HSeg.Words).text.contains("Title"))
-        assertTrue((paras[1].segments[0] as HSeg.Words).text.startsWith("• "))
-        assertTrue((paras[2].segments[0] as HSeg.Words).text.startsWith("quoted"))
+        assertTrue((paras[1].segments[0] as HSeg.Words).text.startsWith("• one"))
+        assertTrue((paras[2].segments[0] as HSeg.Words).text.startsWith("• two"))
+        assertTrue((paras[3].segments[0] as HSeg.Words).text.startsWith("quoted"))
     }
 
     @Test

@@ -882,6 +882,17 @@ object InkVectorizer {
                 val cx = cur % w
                 val cy = cur / w
                 path.add(Pt(cx.toDouble(), cy.toDouble()))
+                // A junction another path already consumed is a hard stop. Without this, a
+                // branch can cut the corner diagonally around it and merge a second arm into
+                // the first, turning a three-way junction into two paths.
+                if (hasDir) {
+                    val fx = cx + if (dx > 0.0) 1 else if (dx < 0.0) -1 else 0
+                    val fy = cy + if (dy > 0.0) 1 else if (dy < 0.0) -1 else 0
+                    if (fx != cx || fy != cy) {
+                        val f = fy * w + fx
+                        if (f in skel.indices && skel[f] && visited[f] && arms[f] >= 3) break
+                    }
+                }
                 var best = -1
                 var bestScore = Double.NEGATIVE_INFINITY
                 for (k in 0 until 8) {
@@ -891,7 +902,12 @@ object InkVectorizer {
                     val q = ny * w + nx
                     if (q == back || !skel[q] || visited[q]) continue
                     // Straightest continuation wins; the first step takes any neighbour.
-                    val score = if (!hasDir) 0.0 else dx * (nx - cx) + dy * (ny - cy)
+                    // A small diagonal penalty keeps a branch from cutting the corner into a
+                    // neighbouring arm at a junction, while still letting curves stair-step.
+                    val stepX = nx - cx
+                    val stepY = ny - cy
+                    val straight = if (!hasDir) 0.0 else dx * stepX + dy * stepY
+                    val score = if (stepX != 0 && stepY != 0) straight - 0.25 else straight
                     if (score > bestScore) {
                         bestScore = score
                         best = q

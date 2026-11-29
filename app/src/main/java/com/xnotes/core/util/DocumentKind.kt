@@ -18,6 +18,9 @@ enum class DocumentKind(val extension: String, private val legacyExtensions: Lis
 
     /** The infinite canvas. */
     CANVAS("pcanva", listOf("xcanvas")),
+
+    /** A PDF: a paged notebook too, one that keeps its note inside it once it has been written on. */
+    PDF("pdf"),
     ;
 
     /** The extension with its dot, as it appears at the end of a file name. */
