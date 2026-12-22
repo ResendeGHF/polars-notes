@@ -2953,7 +2953,7 @@ private fun EditorPane(
         com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
     )
     val chatPanelWidth = totalPaneWidth * panelFraction
-    Row(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
     Box(Modifier.weight(1f).fillMaxHeight()) {
     Column(
         Modifier
@@ -3365,10 +3365,13 @@ private fun EditorPane(
     if (editor.chatOpen) {
         val density = LocalDensity.current
         val paneWidthPx = with(density) { totalPaneWidth.toPx() }.coerceAtLeast(1f)
+        // The resize grip belongs to the panel's own surface, so it never reveals the backstage
+        // underneath the editor pane.
         Box(
             Modifier
-                .width(10.dp)
+                .width(16.dp)
                 .fillMaxHeight()
+                .background(palette.panel.toComposeColor())
                 .then(takeFocus)
                 .pointerInput(paneWidthPx) {
                     detectDragGestures(
@@ -3393,7 +3396,14 @@ private fun EditorPane(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+            Box(Modifier.align(Alignment.CenterStart).width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(palette.border.toComposeColor()),
+            )
         }
         com.xnotes.ui.LlmChatPanel(
             editor = editor,
