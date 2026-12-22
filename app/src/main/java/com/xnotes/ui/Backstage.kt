@@ -2477,8 +2477,6 @@ private fun ExplorerSection(
                     if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
                     val singleFile = selection.singleOrNull()?.takeIf { !it.isDir }
                     if (singleFile != null) ExplorerIcon(XnotesIcons.info, stringResource(R.string.file_info), fg) { selection.clear(); inspecting = singleFile }
-                    val singleNote = singleFile?.takeIf { DocumentKind.ofName(it.name) == DocumentKind.NOTE }
-                    if (singleNote != null) ExplorerIcon(XnotesIcons.idea, stringResource(R.string.llm_to_abstract), fg) { selection.clear(); startLlmAbstract(singleNote) }
                     val pair = files.map { it.documentUri }.distinct().takeIf { it.size == 2 && files.size == selection.size }
                     if (pair != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) { selection.clear(); calls.openSplit(pair[0], pair[1]) }
                     ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
@@ -2489,94 +2487,38 @@ private fun ExplorerSection(
 
                     SelectionDivider()
                     ExplorerIcon(XnotesIcons.trash, if (prefs.trashDays == 0) stringResource(R.string.delete) else stringResource(R.string.move_to_trash), fg) { remove(selection.toList()) }
-                    // The rest wait in a menu, so the bar stays short enough to read at a glance.
+                    // The rest live in the same grouped menu as the three-dot button, keeping the bar compact.
                     var moreOpen by remember { mutableStateOf(false) }
-                    var colours by remember { mutableStateOf(false) }
-                    LaunchedEffect(moreOpen) { if (!moreOpen) colours = false }
                     Box {
                         ExplorerIcon(XnotesIcons.more, stringResource(R.string.more), fg) { moreOpen = true }
-                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            if (colours) {
-                                ColorCodeMenuContent { c -> moreOpen = false; recolor(selection.toList(), c); selection.clear() }
-                            } else {
-                                // A lone item gets the rest of its own ⋮ here too, since the gallery, timeline and columns draw none.
-                                val one = selection.singleOrNull()
-                                if (one != null && !one.isDir) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { moreOpen = false; selection.clear(); previewing = one })
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.file_info)) }, onClick = { moreOpen = false; selection.clear(); inspecting = one })
-                                }
-                                DropdownMenuItem(text = { Text(stringResource(R.string.cut)) }, onClick = {
-                                    moreOpen = false
-                                    clipboard = ClipItem(selection.toList(), true)
-                                    selection.clear()
-                                })
-                                DropdownMenuItem(text = { Text(stringResource(R.string.colour_code)) }, onClick = { colours = true })
-                                if (one != null) {
-                                    one.color?.let { c ->
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.name_colour_ellipsis)) }, onClick = { moreOpen = false; selection.clear(); namingColor = c })
-                                    }
-                                    val pinLabel = if (one.isDir) {
-                                        if (editor.isPinned(one.documentUri)) R.string.unpin_from_sidebar else R.string.pin_to_sidebar
-                                    } else {
-                                        if (editor.isNotePinned(one.documentUri)) R.string.unpin_from_top else R.string.pin_to_top
-                                    }
-                                    DropdownMenuItem(text = { Text(stringResource(pinLabel)) }, onClick = {
-                                        moreOpen = false
-                                        selection.clear()
-                                        if (one.isDir) host.menu.togglePin(one) else host.menu.toggleNotePin(one)
-                                    })
-                                    if (!one.isDir) HorizontalDivider(color = palette.border.toComposeColor())
-                                }
-                                DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, enabled = files.size == selection.size, onClick = {
-                                    moreOpen = false
-                                    val uris = files.map { it.documentUri }
-                                    selection.clear()
-                                    if (uris.size == 1) calls.shareFile(uris[0]) else calls.shareFiles(uris)
-                                })
-                                if (one != null && !one.isDir) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.save_copy_ellipsis)) }, onClick = { moreOpen = false; selection.clear(); calls.saveCopyFile(one.documentUri) })
-                                    if (!ReaderKind.isSdocx(one.name)) {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.export_pdf)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFilePdf(one.documentUri) })
-                                    } else {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.convert_to_note)) }, onClick = { moreOpen = false; selection.clear(); convertToNote(one) })
-                                    }
-                                    convertLabel(one)?.let { label ->
-                                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
-                                            moreOpen = false
-                                            selection.clear()
-                                            editor.convertDocument(one.documentUri) { refreshKey++ }
-                                        })
-                                    }
-                                    if (com.xnotes.core.util.DocumentKind.ofName(one.name) == com.xnotes.core.util.DocumentKind.NOTE) {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.llm_to_abstract)) }, onClick = { moreOpen = false; selection.clear(); startLlmAbstract(one) })
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.export_sdocx)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileSdocx(one.documentUri) })
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_latex)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileLatex(one.documentUri) })
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_markdown)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileMarkdown(one.documentUri) })
-                                    }
-                                }
-                                // Notes and canvases can be copied into this notebook's reusable templates.
-                                val templatable = selection.all {
-                                    !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name).let { k ->
-                                        k == com.xnotes.core.util.DocumentKind.NOTE || k == com.xnotes.core.util.DocumentKind.CANVAS
-                                    }
-                                }
-                                if (templatable) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.save_as_template)) }, onClick = {
-                                        moreOpen = false
-                                        val picked = selection.toList()
-                                        selection.clear()
-                                        saveTemplates(picked)
-                                    })
-                                }
-                                // Notes and PDFs merge: a canvas has no pages, a folder no one order.
-                                val notes = selection.filter { !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name).let { k -> k == com.xnotes.core.util.DocumentKind.NOTE || k == com.xnotes.core.util.DocumentKind.PDF } }
-                                if (notes.size >= 2 && notes.size == selection.size) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.merge_ellipsis)) }, onClick = {
-                                        moreOpen = false
-                                        merging = notes.toList()
-                                    })
-                                }
+                        val one = selection.singleOrNull()
+                        if (one != null) {
+                            EntryMenuFor(body, one, moreOpen, onDismiss = { moreOpen = false }, onAction = { selection.clear() })
+                        } else {
+                            val picked = selection.toList()
+                            val pickedFiles = picked.filterNot { it.isDir }
+                            val allFiles = pickedFiles.size == picked.size && pickedFiles.isNotEmpty()
+                            val mergeable = picked.size >= 2 && picked.all { !it.isDir && DocumentKind.ofName(it.name) == DocumentKind.NOTE }
+                            val templatable = picked.all {
+                                !it.isDir && DocumentKind.ofName(it.name).let { k -> k == DocumentKind.NOTE || k == DocumentKind.CANVAS }
                             }
+                            EntryMenu(
+                                expanded = moreOpen,
+                                onDismiss = { moreOpen = false },
+                                onCopy = { clipboard = ClipItem(picked, false) },
+                                onCut = { clipboard = ClipItem(picked, true) },
+                                onDelete = { remove(picked) },
+                                onShare = if (allFiles) ({
+                                    val uris = pickedFiles.map { it.documentUri }
+                                    if (uris.size == 1) calls.shareFile(uris[0]) else calls.shareFiles(uris)
+                                }) else null,
+                                onColor = { c -> recolor(picked, c) },
+                                onMoveTo = { moving = picked },
+                                onMerge = if (mergeable) ({ merging = picked }) else null,
+                                onSaveAsTemplate = if (templatable) ({ saveTemplates(picked) }) else null,
+                                deleteLabel = if (prefs.trashDays == 0) stringResource(R.string.delete) else stringResource(R.string.move_to_trash),
+                                onAction = { selection.clear() },
+                            )
                         }
                     }
                 }
@@ -3244,15 +3186,15 @@ private fun entryDate(entry: BrowseEntry): String =
 /** A colour-coded outline, deepened in the light theme like the accent (dark/oled keep it as stored). */
 private fun codeOutline(c: Rgba, isDark: Boolean): Rgba = if (isDark) c else ColorMath.darkenForLight(c)
 
-/** The per-entry overflow menu. Files get the extra Share/Save-a-copy/Export block (pass [onShare]); folders don't. */
+/** The per-entry overflow menu, grouped into topic submenus so both the three-dot and selection menus stay compact. */
 @Composable
 internal fun EntryMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    onRename: (() -> Unit)?,
-    onCopy: (() -> Unit)?,
-    onCut: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
+    onRename: (() -> Unit)? = null,
+    onCopy: (() -> Unit)? = null,
+    onCut: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onSaveCopy: (() -> Unit)? = null,
     onExportPdf: (() -> Unit)? = null,
@@ -3275,51 +3217,101 @@ internal fun EntryMenu(
     onConvertToNote: (() -> Unit)? = null,
     onImportInto: (() -> Unit)? = null,
     onSaveAsTemplate: (() -> Unit)? = null,
+    onMerge: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
-    /** Google Drive sync's rows for this item, ahead of the delete row; they call the dismiss they are given. */
+    /** Google Drive sync's rows for this item; they call the dismiss they are given. */
     syncRows: (@Composable (() -> Unit) -> Unit)? = null,
+    /** Runs before an action selected from this menu, e.g. clearing the explorer's multi-selection. */
+    onAction: () -> Unit = {},
 ) {
-    val palette = LocalPalette.current
-    // "Colour code" swaps the menu's contents for the swatch picker until a colour (or None) is chosen;
-    // closing the menu resets it so it always reopens on the main list.
+    // Submenus and the colour swatches swap the menu's contents in place, with a back row on top;
+    // closing the menu resets them so it always reopens on the main list.
+    var page by remember { mutableStateOf<String?>(null) }
     var showColors by remember { mutableStateOf(false) }
-    LaunchedEffect(expanded) { if (!expanded) showColors = false }
+    LaunchedEffect(expanded) { if (!expanded) { page = null; showColors = false } }
+    val run: (() -> Unit) -> () -> Unit = { f -> { onDismiss(); onAction(); f() } }
+    val colourRows = listOfNotNull(
+        onColor?.let { EntryMenuRow(stringResource(R.string.colour_code), XnotesIcons.palette) { showColors = true; page = null } },
+        onNameColor?.let { EntryMenuRow(stringResource(R.string.name_colour_ellipsis), XnotesIcons.palette, run(it)) },
+    )
+    val organizeRows = listOfNotNull(
+        onMoveTo?.let { EntryMenuRow(stringResource(R.string.move_to_folder_ellipsis), XnotesIcons.moveToFolder, run(it)) },
+        onCopy?.let { EntryMenuRow(stringResource(R.string.copy), XnotesIcons.copy, run(it)) },
+        onCut?.let { EntryMenuRow(stringResource(R.string.cut), XnotesIcons.cut, run(it)) },
+        onMerge?.let { EntryMenuRow(stringResource(R.string.merge_ellipsis), XnotesIcons.merge, run(it)) },
+    )
+    val convertToNote = onConvertToNote ?: if (convertLabel == R.string.convert_to_note) onConvert else null
+    val useInRows = listOfNotNull(
+        onLlmAbstract?.let { EntryMenuRow(stringResource(R.string.llm_to_abstract), XnotesIcons.idea, run(it)) },
+        onConvertLatex?.let { EntryMenuRow(stringResource(R.string.convert_handwritten_latex), XnotesIcons.edit, run(it)) },
+        onConvertMarkdown?.let { EntryMenuRow(stringResource(R.string.convert_handwritten_markdown), XnotesIcons.edit, run(it)) },
+        onSaveAsTemplate?.let { EntryMenuRow(stringResource(R.string.save_as_template), XnotesIcons.layers, run(it)) },
+        onImportInto?.let { EntryMenuRow(stringResource(R.string.import_into_note), XnotesIcons.importDoc, run(it)) },
+        convertToNote?.let { EntryMenuRow(stringResource(R.string.convert_to_note), XnotesIcons.edit, run(it)) },
+    )
+    val exportRows = listOfNotNull(
+        onSaveCopy?.let { EntryMenuRow(stringResource(R.string.save_copy_ellipsis), XnotesIcons.save, run(it)) },
+        onExportPdf?.let { EntryMenuRow(stringResource(R.string.export_pdf), XnotesIcons.pdf, run(it)) },
+        if (convertLabel == R.string.convert_to_pdf) {
+            onConvert?.let { EntryMenuRow(stringResource(R.string.convert_to_pdf), XnotesIcons.pdfFile, run(it)) }
+        } else null,
+        onExportSdocx?.let { EntryMenuRow(stringResource(R.string.export_sdocx), XnotesIcons.exportDoc, run(it)) },
+        onExportPgp?.let { EntryMenuRow(stringResource(R.string.export_pgp), XnotesIcons.lock, run(it)) },
+    )
+    val groups = listOf(
+        EntryMenuGroup("colour", R.string.colour, XnotesIcons.palette, colourRows),
+        EntryMenuGroup("organize", R.string.menu_organize, XnotesIcons.moveToFolder, organizeRows),
+        EntryMenuGroup("use_in", R.string.use_in, XnotesIcons.layers, useInRows),
+        EntryMenuGroup("export", R.string.menu_export, XnotesIcons.exportDoc, exportRows),
+    )
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (showColors) {
-            ColorCodeMenuContent { c -> onDismiss(); onColor?.invoke(c) }
-        } else {
-            if (onPreview != null) DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { onDismiss(); onPreview() })
-            if (onInfo != null) DropdownMenuItem(text = { Text(stringResource(R.string.file_info)) }, onClick = { onDismiss(); onInfo() })
-            if (onLlmAbstract != null) DropdownMenuItem(text = { Text(stringResource(R.string.llm_to_abstract)) }, onClick = { onDismiss(); onLlmAbstract() })
-            if (onConvertToNote != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_to_note)) }, onClick = { onDismiss(); onConvertToNote() })
-            if (onImportInto != null) DropdownMenuItem(text = { Text(stringResource(R.string.import_into_note)) }, onClick = { onDismiss(); onImportInto() })
-            if (onSaveAsTemplate != null) DropdownMenuItem(text = { Text(stringResource(R.string.save_as_template)) }, onClick = { onDismiss(); onSaveAsTemplate() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { onDismiss(); onRename?.invoke() })
-            if (onMoveTo != null) DropdownMenuItem(text = { Text(stringResource(R.string.move_to_folder_ellipsis)) }, onClick = { onDismiss(); onMoveTo() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.copy)) }, onClick = { onDismiss(); onCopy?.invoke() })
-            DropdownMenuItem(text = { Text(stringResource(R.string.cut)) }, onClick = { onDismiss(); onCut?.invoke() })
-            if (onColor != null) DropdownMenuItem(text = { Text(stringResource(R.string.colour_code)) }, onClick = { showColors = true })
-            if (onNameColor != null) DropdownMenuItem(text = { Text(stringResource(R.string.name_colour_ellipsis)) }, onClick = { onDismiss(); onNameColor() })
-            if (onTogglePin != null) {
-                DropdownMenuItem(text = { Text(if (pinned) stringResource(R.string.unpin_from_sidebar) else stringResource(R.string.pin_to_sidebar)) }, onClick = { onDismiss(); onTogglePin() })
+        val open = groups.firstOrNull { it.id == page }
+        when {
+            showColors -> ColorCodeMenuContent(onBack = { showColors = false }) { c -> onDismiss(); onAction(); onColor?.invoke(c) }
+            open != null -> {
+                MenuBack(stringResource(open.title)) { page = null }
+                for (r in open.rows) MenuItem(r.label, r.icon, onClick = r.action)
             }
-            if (onToggleNotePin != null) {
-                DropdownMenuItem(text = { Text(if (notePinned) stringResource(R.string.unpin_from_top) else stringResource(R.string.pin_to_top)) }, onClick = { onDismiss(); onToggleNotePin() })
-            }
-            syncRows?.invoke(onDismiss)
-            DropdownMenuItem(text = { Text(deleteLabel) }, onClick = { onDismiss(); onDelete?.invoke() })
-            if (onShare != null) {
-                HorizontalDivider(color = palette.border.toComposeColor())
-                DropdownMenuItem(text = { Text(stringResource(R.string.share)) }, onClick = { onDismiss(); onShare() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.save_copy_ellipsis)) }, onClick = { onDismiss(); onSaveCopy?.invoke() })
-                if (convertLabel != null) DropdownMenuItem(text = { Text(stringResource(convertLabel)) }, onClick = { onDismiss(); onConvert?.invoke() })
-                if (onConvertLatex != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_latex)) }, onClick = { onDismiss(); onConvertLatex() })
-                if (onConvertMarkdown != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_markdown)) }, onClick = { onDismiss(); onConvertMarkdown() })
-                if (onExportPgp != null) DropdownMenuItem(text = { Text(stringResource(R.string.export_pgp)) }, onClick = { onDismiss(); onExportPgp() })
+            else -> {
+                var topRows = 0
+                if (onInfo != null) {
+                    MenuItem(stringResource(R.string.file_info), XnotesIcons.info, onClick = run(onInfo)); topRows++
+                }
+                if (onPreview != null) {
+                    MenuItem(stringResource(R.string.preview), XnotesIcons.view, onClick = run(onPreview)); topRows++
+                }
+                if (onShare != null) {
+                    MenuItem(stringResource(R.string.share), XnotesIcons.share, onClick = run(onShare)); topRows++
+                }
+                if (syncRows != null) {
+                    syncRows.invoke { onDismiss(); onAction() }; topRows++
+                }
+                if (topRows > 0) MenuDivider()
+                if (onRename != null) MenuItem(stringResource(R.string.rename), XnotesIcons.edit, onClick = run(onRename))
+                if (onTogglePin != null) {
+                    MenuItem(stringResource(if (pinned) R.string.unpin_from_sidebar else R.string.pin_to_sidebar), XnotesIcons.pin, onClick = run(onTogglePin))
+                }
+                if (onToggleNotePin != null) {
+                    MenuItem(stringResource(if (notePinned) R.string.unpin_from_top else R.string.pin_to_top), XnotesIcons.pin, onClick = run(onToggleNotePin))
+                }
+                // A group with a single entry shows that entry itself rather than a submenu of one.
+                for (g in groups) when (g.rows.size) {
+                    0 -> Unit
+                    1 -> g.rows[0].let { MenuItem(it.label, it.icon, onClick = it.action) }
+                    else -> MenuItem(stringResource(g.title), g.icon, more = true, onClick = { page = g.id })
+                }
+                if (onDelete != null) {
+                    MenuDivider()
+                    MenuItem(deleteLabel, XnotesIcons.trash, danger = true, onClick = run(onDelete))
+                }
             }
         }
     }
 }
+
+private class EntryMenuRow(val label: String, val icon: ImageVector, val action: () -> Unit)
+
+private class EntryMenuGroup(val id: String, val title: Int, val icon: ImageVector, val rows: List<EntryMenuRow>)
 
 /** Step each deeper card down-and-right by this much so the stack reads as a tidy pile. */
 private val DRAG_STACK_STEP = 8.dp

@@ -487,7 +487,13 @@ internal fun convertLabel(e: BrowseEntry): Int? = if (e.isDir) null else when (D
 
 /** An entry's overflow menu, with the file-only block for notes, PDFs and canvases and the pin toggle for folders. */
 @Composable
-internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, onDismiss: () -> Unit) {
+internal fun EntryMenuFor(
+    b: ExplorerBody,
+    e: BrowseEntry,
+    expanded: Boolean,
+    onAction: () -> Unit = {},
+    onDismiss: () -> Unit,
+) {
     val m = b.host.menu
     // Reader files have no share/copy/export block: those flows name and render editable documents.
     val readOnly = ReaderKind.isReadable(e.name)
@@ -498,8 +504,8 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
     val isCanvas = DocumentKind.ofName(e.name) == DocumentKind.CANVAS
     if (e.cloud) {
         androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-            MenuItem(stringResource(R.string.sync_download), XnotesIcons.fromDrive, onClick = { onDismiss(); m.download(e) })
-            MenuItem(stringResource(R.string.sync_delete_from_drive), XnotesIcons.trash, danger = true, onClick = { onDismiss(); m.deleteFromDrive(e) })
+            MenuItem(stringResource(R.string.sync_download), XnotesIcons.fromDrive, onClick = { onDismiss(); onAction(); m.download(e) })
+            MenuItem(stringResource(R.string.sync_delete_from_drive), XnotesIcons.trash, danger = true, onClick = { onDismiss(); onAction(); m.deleteFromDrive(e) })
         }
         return
     }
@@ -541,6 +547,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onSaveAsTemplate = if (isNote || isCanvas) ({ m.saveAsTemplate(e) }) else null,
         deleteLabel = b.deleteLabel,
         syncRows = syncRows,
+        onAction = onAction,
     )
 }
 

@@ -2319,4 +2319,8 @@
     <string name="saved_as_template">Salvo como modelo</string>
     <string name="err_save_template">Não foi possível salvar o modelo.</string>
     <string name="note_templates_empty">Nenhum modelo ainda. Salve uma nota como modelo no menu dela.</string>
+
+    <string name="menu_organize">Organizar</string>
+    <string name="use_in">Usar em</string>
+    <string name="menu_export">Exportar</string>
 </resources>
