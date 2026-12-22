@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1419,23 +1420,35 @@ fun MarkupToolPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * Insert space popup: whether added room may grow the page, or new pages keep its print size.
- * With the toggle on, a page never grows past its template height ([Page.sourceHeight]): the
- * overflow paginates onto fresh template-sized pages when the gesture lifts.
- */
+/** Insert space popup: whether what the cut crosses is split, and on pages the colour new room takes ([rooms]; null on a canvas). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InsertSpaceConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
+fun InsertSpaceConfigPopup(editor: ToolPopupHost, rooms: SwatchStore?, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.INSERT_SPACE) }
-    var preserve by remember { mutableStateOf(base.preservePageSize) }
+    var color by remember { mutableStateOf(base.colorOverride) }
+    var split by remember { mutableStateOf(!base.insertWholeStrokes) }
 
-    fun emit() = editor.updateToolConfig(Tool.INSERT_SPACE, base.copy(preservePageSize = preserve))
+    fun emit() = editor.updateToolConfig(Tool.INSERT_SPACE, base.copy(colorOverride = color, insertWholeStrokes = !split))
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            PopupTitle(stringResource(R.string.title_insert_space))
-            ToggleRow(stringResource(R.string.caption_preserve_page_size), preserve) { preserve = it; emit() }
+    fun pick(next: Rgba?) {
+        color = next
+        emit()
+    }
+
+    ToolMenu(stringResource(R.string.tool_insert_space), onDismiss) {
+        // A canvas has no rooms to colour, only what moves aside.
+        if (rooms != null) PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
+            PanelCaption(stringResource(R.string.caption_colour))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PanelChip(stringResource(R.string.default_choice), color == null) { pick(null) }
+                SwatchCircles(rooms, SwatchRole.PAPER, color) { pick(it) }
+            }
         }
+        MenuCard(listOf<MenuGroup>({ MenuSwitch(stringResource(R.string.caption_split_items), split) { split = it; emit() } }))
     }
 }
 

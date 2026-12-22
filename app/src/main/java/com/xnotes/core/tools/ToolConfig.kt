@@ -142,6 +142,8 @@ data class ToolConfig(
     /** Insert space: keep adding room on fresh pages instead of growing one page past its
      *  template size, so the note keeps printable pages. Only used by [Tool.INSERT_SPACE]. */
     val preservePageSize: Boolean = false,
+    /** Insert space: ink the cut crosses moves or stays whole instead of being cut. Only used by [Tool.INSERT_SPACE]. */
+    val insertWholeStrokes: Boolean = false,
     /** Tape: what a drag lays, a straight strip, a rectangle or a freehand band. Only used by [Tool.TAPE]. */
     val tapeMode: TapeMode = TapeMode.STRAIGHT,
     /** Tape: what is printed on it. Only used by [Tool.TAPE]. */

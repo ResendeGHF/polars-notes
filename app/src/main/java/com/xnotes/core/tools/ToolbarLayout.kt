@@ -72,7 +72,7 @@ enum class ToolbarItem(val id: String) {
     /** The full maths workspace, on both the note bar and the canvas bar. */
     MATH("math"),
 
-    /** Notes only: opens and closes room on a page. Kept late, so a stored bar missing older items too still gets it right after the lasso. */
+    /** Opens and closes room on a note page, or on the canvas. Kept late, so a stored bar missing older items too still gets it right after the lasso. */
     INSERT_SPACE("insert_space");
 
     companion object {
@@ -407,7 +407,7 @@ data class ToolbarLayout(
             ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.TABS,
             ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
-            ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
+            ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
             ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
             ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
@@ -415,7 +415,7 @@ data class ToolbarLayout(
             ToolbarItem.SPACER,
         )
 
-        /** Everything the paged bar can hold: the whole enum bar the two canvas-only additions. Insert space is the note bar's alone. */
+        /** Everything the paged bar can hold: the whole enum bar the two canvas-only additions. */
         val NOTE_ITEMS: Set<ToolbarItem> =
             ToolbarItem.entries.toSet() - setOf(ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP)
 
@@ -444,7 +444,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.LASSO),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.TEXT_BOX),
             listOf(ToolbarItem.IMAGE),
             listOf(ToolbarItem.COLORS),

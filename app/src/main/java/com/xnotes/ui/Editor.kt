@@ -93,6 +93,8 @@ import com.xnotes.core.model.snapshot
 import com.xnotes.core.model.insets
 import com.xnotes.core.model.sourceHeight
 import com.xnotes.core.model.sourceWidth
+import com.xnotes.core.model.paintPaperStrips
+import com.xnotes.core.model.paperStrips
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.model.resolvedInvertColors
 import com.xnotes.core.pal.forInvertedPage
@@ -3390,9 +3392,11 @@ class Editor(
             val page = state.document.pages[i]
             r.withSave {
                 r.clipRect(pr)
-                r.fillRect(pr, state.paperColor(page))
+                val paper = state.paperColor(page)
+                r.fillRect(pr, paper)
                 val cover = state.footprint(page)
                 r.translate(pr.left - cover.left, pr.top - cover.top) // into page space (past the margins)
+                paintPaperStripsFor(r, state.document, page)
                 val local = com.xnotes.core.geometry.Rect.ltrb(
                     (content.left - pr.left).coerceAtLeast(0.0) + cover.left,
                     (content.top - pr.top).coerceAtLeast(0.0) + cover.top,
@@ -3531,10 +3535,7 @@ class Editor(
         if (view.shift <= 0.0 || view.sideways) return
         val page = view.page
         // While the pen drags the page has not grown yet, so it is ruled as it will be.
-        val shown = if (!view.live) page else Page(
-            page.width, page.height + view.shift, pdfPage = page.pdfPage, style = page.style, margins = page.margins,
-            pdfTurn = page.pdfTurn, rooms = com.xnotes.core.model.Rooms.opened(page.rooms, view.split, view.shift),
-        )
+        val shown = state.shownPage(page)
         val cover = state.footprint(shown)
         val region = if (page.pdfPage != null) {
             Rect(cover.left, view.split, cover.w, view.shift)
@@ -5403,7 +5404,22 @@ class Editor(
 
     private fun paintExportRuling(doc: Document, page: Page, r: Renderer) {
         val cover = exportFootprint(doc, page)
+        // [r] is already wrapped for the page's colour inversion, so raw paper and strip colours
+        // go through it and invert with the ruling.
+        val paper = page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+        paintPaperStrips(r, page.paperStrips(doc, paper))
         TemplateLibrary.paint(r, doc, page, cover, cover)
+    }
+
+    /** Paint [page]'s margin and room colours over its paper, inverted with the page's content. */
+    private fun paintPaperStripsFor(r: Renderer, doc: Document, page: Page) {
+        val paper = page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
+        val strips = page.paperStrips(doc, paper)
+        if (strips.isEmpty()) return
+        val painted = if (page.resolvedInvertColors(doc)) {
+            strips.map { com.xnotes.core.model.PaperStrips(it.rects, it.color.inverted()) }
+        } else strips
+        paintPaperStrips(r, painted)
     }
 
     /** [page]'s whole paper in page space, margins included, resolved against [doc] (export/thumbnails). */
@@ -5650,10 +5666,12 @@ class Editor(
         val w = widthPx.coerceAtLeast(1)
         val h = (cover.h * scale).toInt().coerceAtLeast(1)
         val surface = com.xnotes.platform.AndroidRasterSurface.create(w, h)
-        surface.fill(state.paperColor(page))
+        val paper = state.paperColor(page)
+        surface.fill(paper)
         val r = surface.renderer()
         r.scale(scale, scale)
         r.translate(-cover.left, -cover.top)
+        paintPaperStripsFor(r, state.document, page)
         if (!active()) return null
         // Paints the PDF page too, not just the ruling.
         com.xnotes.platform.PdfSource.withPriority(com.xnotes.platform.PdfPriority.THUMBNAIL) {
@@ -6280,6 +6298,7 @@ class Editor(
         val r = surface.renderer().forInvertedPage(doc, page)
         r.scale(scale, scale)
         r.translate(-cover.left, -cover.top)
+        paintPaperStrips(r, page.paperStrips(doc, paper))
         // A pixel per 300 px of tile, so the ruling survives the disk cache's half-size decode.
         TemplateLibrary.paint(r, doc, page, cover, cover, maxOf(1.0, maxOf(w, h) / 300.0) / scale)
         doc.pdfFile?.let { file ->

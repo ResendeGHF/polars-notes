@@ -208,6 +208,16 @@ class SettingsTest {
         assertEquals(false, back.configFor(Tool.HIGHLIGHTER).stabilize)
     }
 
+    @Test fun theInsertSpaceStyleRoundTrips() {
+        val insert = Settings().configFor(Tool.INSERT_SPACE).copy(insertWholeStrokes = true, colorOverride = Rgba(1, 2, 3))
+        val back = Settings.fromJson(Settings(tools = mapOf(Tool.INSERT_SPACE to insert)).toJson()).configFor(Tool.INSERT_SPACE)
+        assertTrue(back.insertWholeStrokes)
+        assertEquals(Rgba(1, 2, 3), back.colorOverride)
+        val legacy = Settings(tools = mapOf(Tool.INSERT_SPACE to insert)).toJson()
+        legacy.getJSONObject("tools").getJSONObject("insert_space").remove("insert_whole_strokes")
+        assertFalse(Settings.fromJson(legacy).configFor(Tool.INSERT_SPACE).insertWholeStrokes)
+    }
+
     @Test fun theMarkupToolsModeAndIntensityRoundTrip() {
         val markup = com.xnotes.core.tools.ToolConfig(markupMode = com.xnotes.core.tools.MarkupMode.SQUIGGLY, markupIntensity = 0.8)
         val back = Settings.fromJson(Settings(tools = mapOf(Tool.MARKUP to markup)).toJson())

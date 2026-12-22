@@ -55,7 +55,7 @@ import kotlin.math.exp
 import kotlin.math.sqrt
 
 /** What the current gesture is doing. */
-enum class CanvasPointerMode { IDLE, PAN, PINCH, DRAW, ERASE, SHAPE, TEXT_BOX, BAND, LASSO, MOVE, RESIZE, ROTATE, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE }
+enum class CanvasPointerMode { IDLE, PAN, PINCH, DRAW, ERASE, SHAPE, TEXT_BOX, BAND, LASSO, MOVE, RESIZE, ROTATE, VERTEX, POLYGON, CONNECT, JOINT, SLIDE, TAPE, INSERT_SPACE }
 
 /**
  * Gestures on the infinite canvas.
@@ -103,6 +103,8 @@ class InfiniteInteraction(
     /** Create a text box from a tap or drag, or edit the box tapped beneath the pointer. */
     private val onCreateTextBox: (Pt, Pt) -> Unit = { _, _ -> },
     private val onEditTextBoxAt: (Pt) -> Boolean = { false },
+    /** Insert space dragged from [from] to [to] on the canvas. */
+    private val onInsertSpace: (Pt, Pt) -> Unit = { _, _ -> },
     /** The shape tool's style, and the active ink colour it draws in. */
     private val shapeConfig: () -> ShapeConfig = { ShapeConfig() },
     private val inkColor: () -> Rgba = { InkPalette.DEFAULT },
@@ -228,6 +230,9 @@ class InfiniteInteraction(
     // A text box uses the same tap-or-drag gesture as the paged editor.
     private var textBoxStart = Pt.ZERO
     private var textBoxEnd = Pt.ZERO
+
+    // The press a canvas Insert space drag opens room from.
+    private var insertSpaceStart = Pt.ZERO
 
     // The shape being dragged out with the shape tool.
     private var pendingShape: ShapeItem? = null
@@ -582,6 +587,7 @@ class InfiniteInteraction(
         stopFling()
         cancelLongPress()
         longPressPrevTool = null
+        bandRect = null
         mode = CanvasPointerMode.IDLE
         dismissPressAt = null
         panVel = Pt.ZERO
@@ -697,6 +703,7 @@ class InfiniteInteraction(
             effective == Tool.SELECT -> beginSelect(vx, vy)
             effective == Tool.LASSO -> beginLasso(vx, vy)
             effective == Tool.TAPE -> beginTape(vx, vy)
+            effective == Tool.INSERT_SPACE -> beginInsertSpace(vx, vy)
             else -> beginPan(vx, vy, fromPenButton = buttonTool == Tool.PAN)
         }
     }
@@ -793,6 +800,10 @@ class InfiniteInteraction(
             if (mode == CanvasPointerMode.DRAW) abandonStroke()
             if (mode == CanvasPointerMode.TEXT_BOX) onPendingShape(null)
             if (mode == CanvasPointerMode.TAPE) abandonTape()
+            if (mode == CanvasPointerMode.INSERT_SPACE) {
+                bandRect = null
+                onSelectionChanged()
+            }
             // A finger erase yields to a pinch: commit what it already removed rather than lose it.
             if (mode == CanvasPointerMode.ERASE) endErase()
             beginPinch(e)
@@ -815,6 +826,7 @@ class InfiniteInteraction(
             CanvasPointerMode.ERASE -> extendErase(e)
             CanvasPointerMode.SHAPE -> extendShape(mv.x, mv.y)
             CanvasPointerMode.TEXT_BOX -> extendTextBox(mv.x, mv.y)
+            CanvasPointerMode.INSERT_SPACE -> extendInsertSpace(mv.x, mv.y)
             CanvasPointerMode.TAPE -> extendTape(mv.x, mv.y)
             CanvasPointerMode.CONNECT -> extendConnector(mv.x, mv.y)
             CanvasPointerMode.JOINT -> extendJoint(mv.x, mv.y)
@@ -876,6 +888,7 @@ class InfiniteInteraction(
         }
         if (mode == CanvasPointerMode.SHAPE) endShape()
         if (mode == CanvasPointerMode.TEXT_BOX) endTextBox(uv.x, uv.y)
+        if (mode == CanvasPointerMode.INSERT_SPACE) endInsertSpace(uv.x, uv.y)
         if (mode == CanvasPointerMode.TAPE) endTape()
         if (mode == CanvasPointerMode.CONNECT) endConnector()
         when (mode) {
@@ -915,6 +928,10 @@ class InfiniteInteraction(
         if (mode == CanvasPointerMode.SHAPE) abandonShape()
         if (mode == CanvasPointerMode.TAPE) abandonTape()
         if (mode == CanvasPointerMode.CONNECT) abandonConnector()
+        if (mode == CanvasPointerMode.INSERT_SPACE) {
+            bandRect = null
+            onSelectionChanged()
+        }
         // A cancelled drag never happened: the model was never touched, so putting the box back and
         // dropping the lift is the whole undo.
         if (mode == CanvasPointerMode.MOVE) {
@@ -1908,6 +1925,32 @@ class InfiniteInteraction(
         } else {
             onCreateTextBox(textBoxStart, textBoxEnd)
         }
+        requestRender()
+    }
+
+    // --- insert space ---
+
+    private fun beginInsertSpace(vx: Double, vy: Double) {
+        clearSelection()
+        insertSpaceStart = viewport.viewportToContent(Pt(vx, vy))
+        bandRect = Rect(insertSpaceStart.x, insertSpaceStart.y, 0.0, 0.0)
+        mode = CanvasPointerMode.INSERT_SPACE
+        setInteractive(false, false)
+        onSelectionChanged()
+        requestRender()
+    }
+
+    private fun extendInsertSpace(vx: Double, vy: Double) {
+        bandRect = Rect.fromPoints(insertSpaceStart, viewport.viewportToContent(Pt(vx, vy)))
+        // The lines are overlay chrome, so the overlay is rebuilt, as a select band's is.
+        onSelectionChanged()
+        requestRender()
+    }
+
+    private fun endInsertSpace(vx: Double, vy: Double) {
+        bandRect = null
+        onInsertSpace(insertSpaceStart, viewport.viewportToContent(Pt(vx, vy)))
+        onSelectionChanged()
         requestRender()
     }
 

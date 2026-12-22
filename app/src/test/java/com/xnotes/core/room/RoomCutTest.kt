@@ -62,6 +62,41 @@ class RoomCutTest {
         assertEquals(640.0, p.height, eps)
     }
 
+    @Test fun newRoomTakesItsColourAndGrownRoomKeepsItsOwn() {
+        val red = Rgba(200, 0, 0)
+        val blue = Rgba(0, 0, 200)
+        val p = page()
+        RoomCut.open(p, 150.0, 40.0, red)
+        assertEquals(listOf(Room(150.0, 40.0, color = red)), p.rooms)
+        RoomCut.open(p, 160.0, 10.0, blue)
+        assertEquals(listOf(Room(150.0, 50.0, color = red)), p.rooms)
+        RoomCut.close(p, p.rooms.single(), 150.0, 170.0)
+        assertEquals(listOf(Room(150.0, 30.0, color = red)), p.rooms)
+    }
+
+    @Test fun piecesCutOffKeepTheItemLink() {
+        val s = line(50.0, 100.0, 200.0).also { it.link = "https://ink" }
+        val pic = ImageItem(ImageData(File("x"), 100, 100), Rect(200.0, 100.0, 100.0, 100.0)).also { it.link = "https://pic" }
+        val p = page(s, pic)
+        RoomCut.open(p, 150.0, 40.0)!!
+        assertEquals(4, p.items.size)
+        assertEquals(listOf("https://ink", "https://ink"), p.items.filterIsInstance<Stroke>().map { it.link })
+        assertEquals(listOf("https://pic", "https://pic"), p.items.filterIsInstance<ImageItem>().map { it.link })
+    }
+
+    @Test fun withWholeStrokesInkTheCutCrossesGoesWithTheSideItsMiddleIsOn() {
+        val mostlyAbove = line(50.0, 100.0, 170.0)
+        val mostlyBelow = line(80.0, 130.0, 260.0)
+        val p = page(mostlyAbove, mostlyBelow)
+        val cmd = RoomCut.open(p, 150.0, 40.0, wholeStrokes = true)!!
+        assertEquals(listOf<CanvasItem>(mostlyAbove, mostlyBelow), p.items)
+        assertTrue(mostlyAbove.cuts.isEmpty() && mostlyBelow.cuts.isEmpty())
+        assertEquals(100.0, firstY(mostlyAbove), eps)
+        assertEquals(170.0, firstY(mostlyBelow), eps)
+        cmd.undo()
+        assertEquals(130.0, firstY(mostlyBelow), eps)
+    }
+
     @Test fun inkTheCutCrossesSplitsIntoTwoPiecesThatKeepEverySample() {
         val s = line(50.0, 100.0, 200.0)
         val p = page(s)

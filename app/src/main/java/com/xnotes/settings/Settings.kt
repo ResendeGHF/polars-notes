@@ -566,6 +566,7 @@ data class Settings(
             .put("erase_markups", c.eraseMarkups)
             .put("scribble_erase", c.scribbleErase)
             .put("preserve_page_size", c.preservePageSize)
+            .put("insert_whole_strokes", c.insertWholeStrokes)
             .put("switch_back_after_select", c.switchBackAfterSelect)
             .put("select_whole_items", c.selectWholeItems)
             .put("select_kinds", JSONArray(c.selectKinds.map { it.id }))
@@ -606,6 +607,7 @@ data class Settings(
                 eraseMarkups = o.optBoolean("erase_markups", d.eraseMarkups),
                 scribbleErase = o.optBoolean("scribble_erase", d.scribbleErase),
                 preservePageSize = o.optBoolean("preserve_page_size", d.preservePageSize),
+                insertWholeStrokes = o.optBoolean("insert_whole_strokes", d.insertWholeStrokes),
                 switchBackAfterSelect = o.optBoolean("switch_back_after_select", d.switchBackAfterSelect),
                 selectWholeItems = o.optBoolean("select_whole_items", d.selectWholeItems),
                 selectKinds = o.optJSONArray("select_kinds")?.let { a ->

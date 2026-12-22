@@ -669,7 +669,11 @@ class InteractionController(
     /** Tool armed just before the text tool, to return to once an edit is committed. */
     private var toolBeforeText: Tool? = null
     /** Insert space's gesture, its live room and what it lifts out of the page's cache. */
-    private val insertSpace = InsertSpaceGesture(state, history, { requestRender() }) { page, rect -> repairRegion(page, rect) }
+    private val insertSpace = InsertSpaceGesture(
+        state, history, { requestRender() },
+        { configFor(Tool.INSERT_SPACE).colorOverride },
+        { configFor(Tool.INSERT_SPACE).insertWholeStrokes },
+    ) { page, rect -> repairRegion(page, rect) }
         .also { g ->
             g.onLocalPreview = { pi, sideways, split, resume, shift -> onRoomPreview?.invoke(pi, sideways, split, resume, shift) }
             g.onLocalCommit = { onRoomCommitted?.invoke(it) }

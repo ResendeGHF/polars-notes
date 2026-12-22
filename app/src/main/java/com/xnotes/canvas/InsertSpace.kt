@@ -9,9 +9,10 @@ import com.xnotes.core.history.History
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.GlueFollow
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Room
 import com.xnotes.core.model.Rooms
-import com.xnotes.core.model.sourceHeight
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
@@ -24,13 +25,17 @@ import java.util.IdentityHashMap
  * down opens room there, everything past the cut following the pen, and a drag up from inside room
  * closes the strip the pen sweeps (or, on a page turned since, a drag back across a room standing
  * sideways). The page shows the room as the pen goes ([RoomView]) and the edit is made, as one undo
- * step, when it lifts. Room shows as a tinted band while the tool is armed, with a button at its
+ * step, when it lifts. Room shows as dashed edges while the tool is armed, with a button at its
  * top right that closes all of it.
  */
 internal class InsertSpaceGesture(
     private val state: CanvasState,
     private val history: History,
     private val requestRender: () -> Unit,
+    /** The colour new room takes, or null for the page's own. */
+    private val roomColor: () -> Rgba?,
+    /** Whether ink the cut crosses moves or stays whole instead of being cut. */
+    private val wholeStrokes: () -> Boolean,
     /** Repaint [Page]'s cache over a rect: an item went in or out of [lifted]. */
     private val repair: (Page, Rect) -> Unit,
 ) {
@@ -57,7 +62,8 @@ internal class InsertSpaceGesture(
      */
     var preservePageSize: Boolean = false
 
-    private enum class Kind { WAITING, OPEN, CLOSE, NOTHING }
+    /** OPEN_UP: room opened by dragging up, between the pen and the press, shown as lines until the pen lifts. */
+    private enum class Kind { WAITING, OPEN, OPEN_UP, CLOSE, NOTHING }
 
     private var kind: Kind? = null
     private var pageIndex = -1
@@ -66,6 +72,10 @@ internal class InsertSpaceGesture(
     private var room: Room? = null
     private var follow = GlueFollow.NONE
     private var moving: Set<CanvasItem> = emptySet()
+    private var whole = false
+    /** Whole ink across the cut that moves: drawn live, shifted by [crossShift] while the pen drags. */
+    private var crossers: List<CanvasItem> = emptyList()
+    private var crossShift = 0.0
     private var hover: Pair<Int, Pt>? = null
     private val autoscroll = TextHandles(state)
     private var penViewport: Pt? = null
@@ -141,21 +151,16 @@ internal class InsertSpaceGesture(
         val keep = RoomCut.anchored(page, room.sideways, a, end) + glue.items
         for (item in keep) if (lifted.add(item)) repair(page, item.paintBounds())
         val view = RoomView(page, room.sideways, a, end, a - end, keep, state.footprint(page))
-        if (preservePageSize) {
-            val cmds = RoomCut.closePreservingSize(state.document, b.page, room, a, end)
-            if (cmds.isNullOrEmpty()) {
-                drop(page)
-                return false
-            }
-            history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
+        val commands: List<Command> = if (preservePageSize) {
+            RoomCut.closePreservingSize(state.document, b.page, room, a, end).orEmpty()
         } else {
-            val command = RoomCut.close(page, room, a, end)
-            if (command == null) {
-                drop(page)
-                return false
-            }
-            history.push(command)
+            listOfNotNull(RoomCut.close(page, room, a, end))
         }
+        if (commands.isEmpty()) {
+            drop(page)
+            return false
+        }
+        history.push(if (commands.size == 1) commands[0] else CompositeCommand(commands))
         state.document.dirty = true
         lifted.clear()
         state.settleRoom(view)
@@ -190,6 +195,10 @@ internal class InsertSpaceGesture(
                 // Held near the top or bottom edge the page scrolls on, so room can open further than the screen shows.
                 if (state.verticalScroll) autoscroll.autoscroll(viewport) { v -> drag(state.viewportToContent(v), v) }
             }
+            Kind.OPEN_UP -> {
+                requestRender()
+                if (state.verticalScroll) autoscroll.autoscroll(viewport) { v -> drag(state.viewportToContent(v), v) }
+            }
             else -> Unit
         }
     }
@@ -201,28 +210,34 @@ internal class InsertSpaceGesture(
         val view = state.roomView
         autoscroll.stopAutoscroll()
         follow.restore()
+        unshift()
         val keep = lifted.toList()
         kind = null
+        if (page != null && k == Kind.OPEN_UP) return openUp(page)
         if (page == null || (k != Kind.OPEN && k != Kind.CLOSE) || view == null) {
             drop(page)
             return false
         }
-        // The footprint the on-screen caches were built for, read before the commands below
-        // mutate the model (the page grows/shrinks, items move). The settled view keeps
-        // drawing the old layers cut at the room — exactly the last live frame — until
-        // rebuilds with the new footprint land, so the canvas never shows the pre-edit page.
-        val cover = state.footprint(page)
-        val commands = when (k) {
-            Kind.OPEN -> openCommit(page)
-            else -> room?.let { r ->
-                closeStrip(r)?.let { (a, b) ->
-                    if (b - a < MIN_CLOSE_MM * mm()) null
-                    else if (preservePageSize) RoomCut.closePreservingSize(state.document, pageIndex, r, a, b)
-                    else listOf(RoomCut.close(page, r, a, b)!!)
+        val commands: List<Command> = when (k) {
+            Kind.OPEN -> {
+                val size = openSize()
+                if (size < minRoom()) emptyList()
+                else if (preservePageSize) {
+                    val idx = state.document.pages.indexOfFirst { it === page }
+                    if (idx < 0) emptyList() else RoomCut.openPreservingSize(state.document, idx, press.y, size, view.color, whole).orEmpty()
+                } else {
+                    listOfNotNull(RoomCut.open(page, press.y, size, view.color, whole))
                 }
             }
+            else -> room?.let { r ->
+                closeStrip(r)?.let { (a, b) ->
+                    if (b - a < MIN_CLOSE_MM * mm()) emptyList()
+                    else if (preservePageSize) RoomCut.closePreservingSize(state.document, pageIndex, r, a, b).orEmpty()
+                    else listOfNotNull(RoomCut.close(page, r, a, b))
+                }
+            }.orEmpty()
         }
-        if (commands.isNullOrEmpty()) {
+        if (commands.isEmpty()) {
             drop(page)
             return false
         }
@@ -230,7 +245,7 @@ internal class InsertSpaceGesture(
         state.document.dirty = true
         lifted.clear()
         follow = GlueFollow.NONE
-        state.settleRoom(RoomView(page, view.sideways, view.split, view.resume, view.shift, keep, cover))
+        state.settleRoom(RoomView(page, view.sideways, view.split, view.resume, view.shift, keep, view.cover, color = view.color))
         state.clampScroll()
         requestRender()
         val edit = when (k) {
@@ -249,19 +264,33 @@ internal class InsertSpaceGesture(
         return true
     }
 
-    /**
-     * Commit an OPEN drag: normally one [RoomCut.open], or, with [preservePageSize], one open
-     * plus pagination of whatever no longer fits the page's template size onto fresh pages.
-     * Either way a single undo step; the returned commands already ran.
-     */
-    private fun openCommit(page: Page): List<com.xnotes.core.history.Command>? {
-        val size = openSize()
-        if (size < minRoom()) return null
-        if (!preservePageSize) return listOfNotNull(RoomCut.open(page, press.y, size))
-        val doc = state.document
-        val idx = doc.pages.indexOfFirst { it === page }
-        if (idx < 0) return null
-        return RoomCut.openPreservingSize(doc, idx, press.y, size)
+    /** The room an upward drag opened: from the pen, no higher than the page's top, down to the press. */
+    private fun upRoom(): Pair<Double, Double> {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return press.y to 0.0
+        val size = (press.y - pen.y.coerceAtLeast(0.0)).coerceIn(0.0, RoomCut.maxOpen(page, state.document))
+        return press.y - size to size
+    }
+
+    private fun openUp(page: Page): Boolean {
+        val (at, size) = upRoom()
+        val commands: List<Command> = if (size < minRoom()) emptyList() else if (preservePageSize) {
+            val idx = state.document.pages.indexOfFirst { it === page }
+            if (idx < 0) emptyList() else RoomCut.openPreservingSize(state.document, idx, at, size, roomColor(), wholeStrokes()).orEmpty()
+        } else {
+            listOfNotNull(RoomCut.open(page, at, size, roomColor(), wholeStrokes()))
+        }
+        drop(page)
+        if (commands.isEmpty()) return false
+        history.push(if (commands.size == 1) commands[0] else CompositeCommand(commands))
+        state.document.dirty = true
+        state.relayout()
+        state.invalidatePage(page)
+        state.clampScroll()
+        requestRender()
+        val cap = RoomCut.nominalHeight(page, state.document)
+        val end = if (preservePageSize) minOf(at + size, cap) else at + size
+        if (end - at > Rooms.EPS) onLocalCommit?.invoke(com.xnotes.canvas.RoomEdit(pageIndex, false, open = true, at, end))
+        return true
     }
 
     /** Give up the drag: nothing changes. */
@@ -269,8 +298,14 @@ internal class InsertSpaceGesture(
         if (kind == null) return
         autoscroll.stopAutoscroll()
         follow.restore()
+        unshift()
         kind = null
         drop(state.document.pages.getOrNull(pageIndex))
+    }
+
+    private fun unshift() {
+        for (s in crossers) s.translate(0.0, -crossShift)
+        crossShift = 0.0
     }
 
     private fun drop(page: Page?) {
@@ -287,7 +322,7 @@ internal class InsertSpaceGesture(
         onLocalPreviewDone?.invoke()
     }
 
-    /** Which way the drag goes, once it has gone far enough to tell: down opens, back across room closes it. */
+    /** Which way the drag goes, once it has gone far enough to tell: down opens, up opens, back across room closes it. */
     private fun decide(page: Page) {
         val slop = InteractionController.TAP_SLOP / state.zoom
         val dx = pen.x - press.x
@@ -299,6 +334,7 @@ internal class InsertSpaceGesture(
         kind = when {
             kotlin.math.abs(dy) >= kotlin.math.abs(dx) && dy > 0 -> Kind.OPEN
             kotlin.math.abs(dy) >= kotlin.math.abs(dx) && down != null -> { room = down; Kind.CLOSE }
+            kotlin.math.abs(dy) >= kotlin.math.abs(dx) -> Kind.OPEN_UP
             kotlin.math.abs(dx) > kotlin.math.abs(dy) && dx < 0 && across != null -> { room = across; Kind.CLOSE }
             else -> Kind.NOTHING
         }
@@ -308,11 +344,14 @@ internal class InsertSpaceGesture(
             else -> return
         }
         val sideways = kind == Kind.CLOSE && room!!.sideways
-        val fates = RoomCut.fates(page, sideways, a, b)
+        whole = kind == Kind.OPEN && wholeStrokes()
+        val fates = RoomCut.fates(page, sideways, a, b, whole)
         moving = Collections.newSetFromMap<CanvasItem>(IdentityHashMap()).also { set -> page.items.filterTo(set) { fates[it] == RoomCut.Fate.MOVES } }
+        crossers = if (whole) moving.filter { it is Stroke && it.bounds().top < a } else emptyList()
+        crossShift = 0.0
         follow = GlueFollow.of(moving, page.items, { it in page.items }, rigid = false)
-        // The connectors it places move from the first frame, so they leave the cache from where they are now.
-        for (c in follow.items) if (lifted.add(c)) repair(page, c.paintBounds())
+        // The connectors it places, and whole ink across the cut, move from the first frame, so they leave the cache from where they are now.
+        for (c in follow.items + crossers) if (lifted.add(c)) repair(page, c.paintBounds())
     }
 
     /** The room the pen has opened so far, down the page. */
@@ -332,14 +371,14 @@ internal class InsertSpaceGesture(
 
     private fun show(page: Page) {
         val r = room
-        val (sideways, split, resume, shift) = when (kind) {
+        val quad = when (kind) {
             Kind.OPEN -> Quad(false, press.y, press.y, openSize())
             else -> {
                 val (a, b) = closeStrip(r ?: return) ?: return
                 Quad(r.sideways, a, b, a - b)
             }
         }
-        showPreview(page, sideways, split, resume, shift)
+        showPreview(page, quad.sideways, quad.split, quad.resume, quad.shift)
     }
 
     /**
@@ -351,17 +390,26 @@ internal class InsertSpaceGesture(
         val dx = if (sideways) shift else 0.0
         val dy = if (sideways) 0.0 else shift
         follow.follow(Affine.translateBy(dx, dy)) { if (it in moving) Affine.translateBy(dx, dy) else null }
-        val anchored = RoomCut.anchored(page, sideways, split, resume)
+        val localWhole = !remote && whole
+        if (localWhole) {
+            for (s in crossers) s.translate(0.0, dy - crossShift)
+            crossShift = dy
+        }
+        val anchored = RoomCut.anchored(page, sideways, split, resume, localWhole)
         val now = Collections.newSetFromMap<CanvasItem>(IdentityHashMap()).also {
             it.addAll(anchored)
             it.addAll(follow.items)
+            if (localWhole) it.addAll(crossers)
         }
         val gone = lifted.filter { it !in now }
         val came = now.filter { it !in lifted }
         lifted.removeAll(gone.toSet())
         lifted.addAll(came)
         for (item in gone + came) repair(page, item.paintBounds())
-        state.roomView = RoomView(page, sideways, split, resume, shift, now.toList(), state.footprint(page))
+        state.roomView = RoomView(
+            page, sideways, split, resume, shift, now.toList(), state.footprint(page),
+            color = if (remote) null else roomColor(),
+        )
         state.relayout()
         requestRender()
         if (!remote) onLocalPreview?.invoke(state.document.pages.indexOf(page), sideways, split, resume, shift)
@@ -433,12 +481,11 @@ internal class InsertSpaceGesture(
     private fun minRoom(): Double = MIN_ROOM_MM * mm()
 
     /**
-     * In content space: the room on the pages in view as tinted bands with dashed edges, the line a
-     * hovering pen would cut along, and the cut under the pen while it drags.
+     * In content space: the room on the pages in view as dashed lines where it starts and ends, the
+     * line a hovering pen would cut along, and the cut under the pen while it drags.
      */
     fun drawOverlay(r: Renderer, visible: Rect) {
         val accent = state.palette.accent
-        val tint = accent.withAlpha(BAND_ALPHA)
         val edge = Pen(
             accent, 1.2, cosmetic = true, dashed = true,
             dashOn = com.xnotes.core.infinite.OverlayTessellator.DASH_ON_DP * state.devicePxPerDp,
@@ -460,12 +507,20 @@ internal class InsertSpaceGesture(
             }
             for (room in rooms) {
                 val band = if (room.sideways) Rect(room.at, cover.top, room.size, cover.h) else Rect(cover.left, room.at, cover.w, room.size)
-                val box = state.fromPageSpaceRect(i, band).let { b -> intersect(b, pr) } ?: continue
-                r.fillRect(box, tint)
+                if (intersect(state.fromPageSpaceRect(i, band), pr) == null) continue
                 val a = state.fromPageSpaceRect(i, if (room.sideways) Rect(room.at, cover.top, 0.0, cover.h) else Rect(cover.left, room.at, cover.w, 0.0))
                 val b = state.fromPageSpaceRect(i, if (room.sideways) Rect(room.end, cover.top, 0.0, cover.h) else Rect(cover.left, room.end, cover.w, 0.0))
                 for (line in listOf(a, b)) r.strokePolyline(listOf(line.topLeft, Pt(line.right, line.bottom)), edge)
             }
+        }
+        if (kind == Kind.OPEN_UP) {
+            val f = state.footprint(state.document.pages.getOrNull(pageIndex) ?: return)
+            val (at, size) = upRoom()
+            for (y in listOf(at, at + size)) {
+                val line = state.fromPageSpaceRect(pageIndex, Rect(f.left, y, f.w, 0.0))
+                r.strokePolyline(listOf(line.topLeft, Pt(line.right, line.bottom)), edge)
+            }
+            return
         }
         val solid = Pen(accent, 1.6, cosmetic = true)
         val at = when {
@@ -513,10 +568,10 @@ internal class InsertSpaceGesture(
     /** The room's height beside the pen while it drags. */
     private fun drawLabel(r: Renderer) {
         val k = kind
-        if (k != Kind.OPEN && k != Kind.CLOSE) return
+        if (k != Kind.OPEN && k != Kind.OPEN_UP && k != Kind.CLOSE) return
         val v = penViewport ?: return
         val page = state.document.pages.getOrNull(pageIndex) ?: return
-        val height = liveRooms(page).firstOrNull { room ->
+        val height = if (k == Kind.OPEN_UP) upRoom().second else liveRooms(page).firstOrNull { room ->
             when (k) {
                 Kind.OPEN -> !room.sideways && press.y >= room.at - 1e-6 && press.y <= room.end + 1e-6
                 else -> this.room?.let { it.sideways == room.sideways && kotlin.math.abs(it.at - room.at) < 1e-6 } == true
@@ -556,9 +611,6 @@ internal class InsertSpaceGesture(
 
         /** Closing less than this closes nothing. */
         const val MIN_CLOSE_MM = 0.1
-
-        /** The tint room shows in while the tool is armed. */
-        const val BAND_ALPHA = 36
 
         /** How far from the pen its label sits, in dp. */
         const val LABEL_OFFSET_DP = 18.0

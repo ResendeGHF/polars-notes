@@ -190,6 +190,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onCommitShape = { commitItem(it) },
         onCreateTextBox = { from, to -> createTextBox(from, to) },
         onEditTextBoxAt = { at -> editTextBoxAt(at) },
+        onInsertSpace = { from, to -> insertSpace(from, to) },
         shapeConfig = { shapeConfig },
         inkColor = { inkColor },
         detectShapes = { detectShapes },
@@ -1786,6 +1787,53 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         newTextBoxDraft = host
     }
 
+    /** Open the room an Insert space drag from [from] to [to] marked, as one undo step; connectors glued to what moves follow. */
+    private fun insertSpace(from: Pt, to: Pt) {
+        val slop = com.xnotes.canvas.InteractionController.TAP_SLOP / viewport.zoom
+        if (maxOf(kotlin.math.abs(to.x - from.x), kotlin.math.abs(to.y - from.y)) < slop) return
+        val split = !configFor(Tool.INSERT_SPACE).insertWholeStrokes
+        val axes = listOf(true to to.x - from.x, false to to.y - from.y)
+        fun fate(item: CanvasItem, sideways: Boolean, d: Double): com.xnotes.core.infinite.CanvasInsertSpace.Fate {
+            val (lo, hi) = com.xnotes.core.room.RoomCut.reach(item, sideways)
+            // A grouped item is never cut, so its group does not come apart in pieces.
+            val cuttable = item.group == null && (item is Stroke || item is ImageItem)
+            return com.xnotes.core.infinite.CanvasInsertSpace.fate(lo, hi, if (sideways) from.x else from.y, d, cuttable, split)
+        }
+        // Glued connectors are left to follow what they are glued to.
+        val items = document.items.filterNot { it is com.xnotes.core.model.ConnectorItem && (it.start.target != null || it.end.target != null) }.toMutableList()
+        val touched = items.filter { item -> axes.any { (sideways, d) -> fate(item, sideways, d) != com.xnotes.core.infinite.CanvasInsertSpace.Fate.STAYS } }
+        if (touched.isEmpty()) return
+        // Built before anything changes, as it notes where each glued connector started.
+        val follow = selection.followOf(touched, rigid = false, pin = true)
+        val before = java.util.IdentityHashMap<CanvasItem, com.xnotes.core.model.GeometrySnapshot>()
+        for (item in touched) before[item] = item.snapshotGeometry()
+        val pieces = ArrayList<CanvasItem>()
+        // One axis after the other: moving across leaves what lies down the page as it was, and the pieces of the first cut meet the second.
+        for ((sideways, d) in axes) {
+            if (d == 0.0) continue
+            val dx = if (sideways) d else 0.0
+            val dy = if (sideways) 0.0 else d
+            for (item in items.toList()) when (fate(item, sideways, d)) {
+                com.xnotes.core.infinite.CanvasInsertSpace.Fate.STAYS -> Unit
+                com.xnotes.core.infinite.CanvasInsertSpace.Fate.MOVES -> item.translate(dx, dy)
+                com.xnotes.core.infinite.CanvasInsertSpace.Fate.CUT -> {
+                    val (near, far) = com.xnotes.core.room.RoomCut.split(item, sideways, if (sideways) from.x else from.y) ?: continue
+                    pieces += far
+                    items += far
+                    (if (d > 0) far else near).translate(dx, dy)
+                }
+            }
+        }
+        for (piece in pieces) document.add(piece)
+        follow.follow(com.xnotes.core.geometry.Affine.IDENTITY)
+        val changed = touched + follow.items
+        document.itemsChanged(changed)
+        val transform = selection.commandFor(changed, touched.map { before[it]!! } + follow.startSnapshots)
+        history.push(if (pieces.isEmpty()) transform else CompositeCommand(listOf(AddCanvasItems(document, pieces), transform)))
+        markDirty()
+        refresh()
+    }
+
     /** Tapping a previously typed box reopens it, like the notebook's Text Box tool. */
     private fun editTextBoxAt(at: Pt): Boolean {
         val reach = 8.0 / viewport.zoom
@@ -2859,8 +2907,17 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             for (p in marks + hot) bounds = (bounds ?: Rect(p.x, p.y, 0.0, 0.0)).union(Rect(p.x - pad, p.y - pad, 2 * pad, 2 * pad))
         }
         interaction.bandRect?.let {
-            parts += OverlayTessellator.band(it, zoom, accent, lodTol, devicePxPerDp)
-            bounds = it.outset(4.0 / zoom)
+            if (interaction.mode == CanvasPointerMode.INSERT_SPACE) {
+                // The lines run across the view and stop short of its sides.
+                val view = viewport.visibleContentRect()
+                val m = INSERT_LINE_INSET_DP * devicePxPerDp / zoom
+                val span = Rect(view.left + m, view.top + m, (view.w - 2 * m).coerceAtLeast(0.0), (view.h - 2 * m).coerceAtLeast(0.0))
+                parts += OverlayTessellator.spaceLines(it, span, zoom, accent, lodTol, devicePxPerDp)
+                bounds = view
+            } else {
+                parts += OverlayTessellator.band(it, zoom, accent, lodTol, devicePxPerDp)
+                bounds = it.outset(4.0 / zoom)
+            }
         }
         val margin = OverlayTessellator.FRAME_MARGIN_PX / zoom
         val connectorChrome = interaction.connectorChrome()
@@ -4088,6 +4145,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     companion object {
         /** Zoom step for the keyboard, matching a comfortable notch of a pinch. */
         const val ZOOM_STEP = 1.25
+
+        /** How far the Insert space lines stop short of the view's sides, in dp. */
+        const val INSERT_LINE_INSET_DP = 24.0
 
         /** Settle refinements stop scanning after this many items: zoomed out, the rest are
          *  sub-pixel and refining them is pure main-thread jank. */

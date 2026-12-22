@@ -40,6 +40,7 @@ private val CANVAS_TOOL_OF: Map<ToolbarItem, Tool> = mapOf(
     ToolbarItem.SHAPE to Tool.SHAPE,
     ToolbarItem.TEXT_BOX to Tool.TEXT_BOX,
     ToolbarItem.TAPE to Tool.TAPE,
+    ToolbarItem.INSERT_SPACE to Tool.INSERT_SPACE,
 )
 
 /**
@@ -89,6 +90,7 @@ fun InfiniteToolbar(
         Tool.SELECT to XnotesIcons.select,
         Tool.LASSO to XnotesIcons.lasso,
         Tool.TAPE to XnotesIcons.tape,
+        Tool.INSERT_SPACE to XnotesIcons.insertSpace,
     )
     var stylesOpen by remember { mutableStateOf(false) }
     var eraserOpen by remember { mutableStateOf(false) }
@@ -97,6 +99,7 @@ fun InfiniteToolbar(
     var penOpen by remember { mutableStateOf<Tool?>(null) }
     var selectOpen by remember { mutableStateOf<Tool?>(null) }
     var tapeOpen by remember { mutableStateOf(false) }
+    var insertOpen by remember { mutableStateOf(false) }
     // Which swatch has the colour picker open, as on the paged bar: tapping the armed swatch again
     // opens it, so the five colours are both the ink and the way to change it.
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
@@ -124,7 +127,7 @@ fun InfiniteToolbar(
                             Box {
                                 // Tapping the armed tool again opens its settings, as the paged bar does.
                                 val armed = editor.tool == tool
-                                val configurable = tool.isStroke || tool == Tool.ERASER || tool == Tool.SHAPE || tool == Tool.SELECT || tool == Tool.TAPE
+                                val configurable = tool.isStroke || tool == Tool.ERASER || tool == Tool.SHAPE || tool == Tool.SELECT || tool == Tool.TAPE || tool == Tool.INSERT_SPACE
                                 ToolbarIcon(
                                     icon,
                                     stringResource(tool.labelRes),
@@ -136,6 +139,7 @@ fun InfiniteToolbar(
                                         tool == Tool.SHAPE && editor.tool == tool -> shapeOpen = true
                                         (tool == Tool.SELECT || tool == Tool.LASSO) && editor.tool == tool -> selectOpen = tool
                                         tool == Tool.TAPE && editor.tool == tool -> tapeOpen = true
+                                        tool == Tool.INSERT_SPACE && editor.tool == tool -> insertOpen = true
                                         tool.isStroke && editor.tool == tool -> penOpen = tool
                                         else -> editor.armTool(tool)
                                     }
@@ -149,6 +153,7 @@ fun InfiniteToolbar(
                                     selectOpen = next
                                 }) { selectOpen = null }
                                 if (tool == Tool.TAPE && tapeOpen) TapeConfigPopup(editor) { tapeOpen = false }
+                                if (tool == Tool.INSERT_SPACE && insertOpen) InsertSpaceConfigPopup(editor, rooms = null) { insertOpen = false }
                                 if (penOpen == tool) ToolConfigPopup(editor, tool) { penOpen = null }
                             }
                         }

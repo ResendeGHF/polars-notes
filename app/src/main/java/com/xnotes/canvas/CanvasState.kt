@@ -11,7 +11,10 @@ import com.xnotes.core.audio.InkFade
 import com.xnotes.core.model.PageLayers
 import com.xnotes.core.model.PageTemplates
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.Rooms
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.paintPaperStrips
+import com.xnotes.core.model.paperStrips
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.insets
 import com.xnotes.core.model.sourceHeight
@@ -86,6 +89,8 @@ class RoomView(
     val anchored: List<CanvasItem>,
     val cover: Rect,
     val live: Boolean = true,
+    /** The colour room opening here takes, or null for the page's own. */
+    val color: Rgba? = null,
 ) {
     /** Anchored items drawn under the ink: dropped colour, which lies under the lines it fills. */
     val fills: List<CanvasItem> get() = anchored.filter { it is com.xnotes.core.model.ShapeItem && it.isFill }
@@ -316,7 +321,7 @@ class CanvasState(
      * mutated the model), so the settled frames stay pixel-identical to the last live one.
      */
     fun settleRoom(view: RoomView) {
-        roomView = RoomView(view.page, view.sideways, view.split, view.resume, view.shift, view.anchored, view.cover, live = false)
+        roomView = RoomView(view.page, view.sideways, view.split, view.resume, view.shift, view.anchored, view.cover, live = false, color = view.color)
         // Stale until a rebuild holding the room lands, even when the footprint did not move
         // (a same-size room): without this the old cache reads as current and the room would
         // pop in only when something else rebuilds the page.
@@ -324,6 +329,37 @@ class CanvasState(
         cacheGen++
         sharpGen++
         relayout()
+    }
+
+    /** [page] as the room under the pen shows it: grown or shrunk by it, its rooms as the edit will leave them. */
+    fun shownPage(page: Page): Page {
+        val v = roomView ?: return page
+        if (!v.live || v.page !== page || v.shift == 0.0) return page
+        val rooms = if (v.shift > 0.0) {
+            Rooms.opened(page.rooms, v.split, v.shift, v.sideways, v.color)
+        } else {
+            Rooms.at(page.rooms, (v.split + v.resume) / 2, v.sideways)?.let { Rooms.closed(page.rooms, it, v.split, v.resume) } ?: page.rooms
+        }
+        return Page(
+            page.width + if (v.sideways) v.shift else 0.0, page.height + if (v.sideways) 0.0 else v.shift,
+            pdfPage = page.pdfPage, style = page.style, margins = page.margins, pdfTurn = page.pdfTurn, rooms = rooms,
+        ).also { it.cover = page.cover }
+    }
+
+    /** Fill [page]'s paper over [pr]: its own colour, then its margins and room in theirs, laid out as [shown]. */
+    fun fillPaper(r: Renderer, page: Page, pr: Rect, shown: Page = shownPage(page)) {
+        val inverted = page.resolvedInvertColors(document)
+        val raw = effectivePageColor(page) ?: palette.paper
+        r.fillRect(pr, if (inverted) raw.inverted() else raw)
+        val strips = shown.paperStrips(document, raw)
+        if (strips.isEmpty()) return
+        val painted = if (inverted) strips.map { com.xnotes.core.model.PaperStrips(it.rects, it.color.inverted()) } else strips
+        r.save()
+        r.clipRect(pr)
+        r.translate(pr.left, pr.top)
+        applyPageTransform(r, page)
+        paintPaperStrips(r, painted)
+        r.restore()
     }
 
     /** True once [page]'s caches hold what a settled [roomView] drew, so it can go. */
@@ -2427,7 +2463,7 @@ class CanvasState(
         ri.translate(o.x, o.y)
         ri.scale(z, z)
         for (d in draws) {
-            rb.fillRect(d.pr, paperColor(d.page))
+            fillPaper(rb, d.page, d.pr, d.page)
             val rbx = contentRenderer(rb, d.page)
             rbx.save()
             rbx.clipRect(d.pr)
