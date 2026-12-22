@@ -95,8 +95,6 @@ internal fun PageEnd(s: PrefsState, c: PrefCategory) {
 @Composable
 internal fun SubPage(s: PrefsState, sub: PrefSub, onBack: () -> Unit) {
     when (sub) {
-        PrefSub.NOTE_TOOLBAR -> ToolbarArrangePage(s.editor, canvas = false, onBack)
-        PrefSub.CANVAS_TOOLBAR -> ToolbarArrangePage(s.editor, canvas = true, onBack)
         PrefSub.COLOUR_NAMES -> ColourNamesPage(s.editor, onBack)
         PrefSub.WORKSPACES -> ToolbarPreferencesPane(s.editor, onBack)
     }
@@ -390,13 +388,6 @@ private fun toolbarGroups(s: PrefsState): List<PrefGroup> {
                     steps = InkPalette.MAX_SWATCHES - 2,
                 ) { e.applyToolbarColorCount(Math.round(it)) },
             ),
-        ),
-        PrefGroup(
-            listOf(
-                navItem(stringResource(R.string.pref_note_toolbar), toolbarSummary(e.toolbarLayout)) { s.open(PrefCategory.TOOLBAR, PrefSub.NOTE_TOOLBAR) },
-                navItem(stringResource(R.string.pref_canvas_toolbar), toolbarSummary(e.canvasToolbarLayout)) { s.open(PrefCategory.TOOLBAR, PrefSub.CANVAS_TOOLBAR) },
-            ),
-            caption = stringResource(R.string.pref_tools),
         ),
     ) + toolbarForkGroups(s)
 }
@@ -822,6 +813,9 @@ private fun homeGroups(s: PrefsState): List<PrefGroup> {
         PrefGroup(
             listOf(
                 choiceItem(stringResource(R.string.pref_home_opens_to), opens, p.homeOpensTo) { s.updateHome(p.copy(homeOpensTo = it)) },
+                choiceItem(stringResource(R.string.pref_default_layout), layouts, e.explorerView.layout, info = stringResource(R.string.pref_home_explorer_help)) {
+                    e.setDefaultLayout(it)
+                },
                 checksItem(
                     stringResource(R.string.pref_sidebar_sections),
                     sections.map { (label, on, _) -> label to on },

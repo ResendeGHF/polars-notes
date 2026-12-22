@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -301,6 +302,9 @@ private val RAIL_WIDTH = 80.dp
 private val PANE_GUTTER = 16.dp
 private val DRAWER_WIDTH = 296.dp
 
+/** The sidebar's sheet floats this far off the screen's edges, as the floating toolbar does. */
+private val SHEET_MARGIN = 8.dp
+
 /** Manifest peeks resolved together per batch while metadata fills in behind the listing. */
 private const val META_BATCH = 16
 
@@ -454,21 +458,24 @@ private fun BackstageContent(
                 enter = slideInHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), initialOffsetX = { -it }),
                 exit = if (animateClose) slideOutHorizontally(animationSpec = tween(SIDEBAR_ANIM_MS), targetOffsetX = { -it }) else ExitTransition.None,
             ) {
-                BackstageSidebar(Modifier.width(DRAWER_WIDTH), editor, nav, dismissDrawer)
+                // Flush with the screen's edge, so only its open side is rounded.
+                val shape = MaterialTheme.shapes.large.copy(topStart = CornerSize(0.dp), bottomStart = CornerSize(0.dp))
+                BackstageSidebar(
+                    Modifier.width(DRAWER_WIDTH).background(palette.menuBg.toComposeColor(), shape).clip(shape).padding(vertical = SHEET_MARGIN),
+                    editor, nav, dismissDrawer,
+                )
             }
         }
     } else {
-        // The main pane jumps to its final width at once while only the panel's own box
-        // animates (clip-revealed): resizing the grid on every animation frame remeasured
-        // and rescaled every tile — in Gallery/Grid that meant hundreds of bitmap rescales
-        // per frame. Neither direction recomposes or remeasures the explorer now.
-        val targetW = if (railed) RAIL_WIDTH else SIDEBAR_WIDTH
-        val gapW by animateDpAsState(targetW, tween(SIDEBAR_ANIM_MS), label = "sidebarWidth")
+        // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
+        // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
+        // The width is read only in layout, so neither direction recomposes anything.
+        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, tween(SIDEBAR_ANIM_MS), label = "sidebarWidth")
         Box(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
             // A navigation surface is always on screen here, so the panes never need their own menu button.
             BackstageMain(
                 Modifier.fillMaxSize().layout { measurable, constraints ->
-                    val inset = targetW.roundToPx().coerceIn(0, constraints.maxWidth)
+                    val inset = width.value.roundToPx().coerceIn(0, constraints.maxWidth)
                     val w = constraints.maxWidth - inset
                     val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                     layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
@@ -477,29 +484,24 @@ private fun BackstageContent(
                 calls, createMode, { createMode = it }, onImportCodeTheme, onImportFont, onBackup, link, { selectView(BackstageView.PREFERENCES) },
                 onCloseTabsForDeletion, { selectView(BackstageView.SYNC) },
             )
-            // The gap animates and the panel content follows its width, so labels reflow
-            // instead of clipping mid-glyph; only a few rows ever remeasure, and the explorer
-            // beside it never moves until the toggle lands. Both stay composed so a fold
-            // never pays to build one; only the current one is measured and placed.
+            // Both stay composed so a fold never pays to build one; only the current one is measured and placed.
+            // The sheet floats over the desk with rounded corners and inset pill rows.
             Layout(
                 content = {
-                    BackstageRail(Modifier.width(RAIL_WIDTH), nav) { setRailed(false) }
-                    BackstageSidebar(Modifier.width(SIDEBAR_WIDTH), editor, nav) { setRailed(true) }
+                    BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
+                    BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN), editor, nav) { setRailed(true) }
                 },
                 modifier = Modifier
                     .fillMaxHeight()
                     .layout { measurable, constraints ->
-                        val w = gapW.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val w = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
                         val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                         layout(w, placeable.height) { placeable.place(0, 0) }
                     }
-                    .background(palette.panel.toComposeColor())
-                    .clipToBounds(),
+                    .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
+                    .floatingBar(),
             ) { measurables, constraints ->
-                val gapPx = gapW.roundToPx().coerceIn(0, constraints.maxWidth)
-                val shown = measurables[if (railed) 0 else 1].measure(
-                    Constraints.fixedWidth(gapPx.coerceAtLeast(0)).copy(minHeight = constraints.maxHeight, maxHeight = constraints.maxHeight)
-                )
+                val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
                 layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
             }
         }
@@ -550,20 +552,20 @@ private class SidebarNav(
     val showAbout: Boolean,
 )
 
-/** The full sidebar: a pane on wide screens, a slide-over drawer on phones. */
+/** The full sidebar, drawn on the surface its caller gives it: a floating sheet on wide screens, a slide-over drawer on phones. */
 @Composable
 private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav, onCollapse: () -> Unit) {
     val palette = LocalPalette.current
-    Column(modifier.fillMaxHeight().background(palette.panel.toComposeColor()).padding(vertical = 12.dp)) {
+    Column(modifier.fillMaxHeight().padding(vertical = 8.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 2.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Notes",
+                stringResource(R.string.app_name),
                 color = palette.text.toComposeColor(),
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = 18.sp,
             )
             Spacer(Modifier.weight(1f))
             Tooltip(stringResource(R.string.collapse_sidebar)) {
@@ -572,7 +574,7 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             nav.recent?.let { on -> Command(XnotesIcons.home, stringResource(R.string.home), selected = on) { nav.onRecent() } }
             Command(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
@@ -624,12 +626,12 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
     }
 }
 
-/** The sidebar collapsed to icons on wide screens; its menu button expands it back. */
+/** The sidebar collapsed to icons on wide screens, on the same floating sheet; its menu button expands it back. */
 @Composable
 private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> Unit) {
     val palette = LocalPalette.current
     Column(
-        modifier.fillMaxHeight().background(palette.panel.toComposeColor()).padding(vertical = 12.dp),
+        modifier.fillMaxHeight().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Tooltip(stringResource(R.string.expand_sidebar), side = TipSide.RIGHT) {
@@ -637,7 +639,7 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
                 Icon(XnotesIcons.menu, stringResource(R.string.expand_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
             nav.recent?.let { on -> RailItem(XnotesIcons.home, stringResource(R.string.home), selected = on) { nav.onRecent() } }
             RailItem(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
@@ -763,11 +765,9 @@ private fun Command(
     val palette = LocalPalette.current
     Row(
         Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .then(if (selected) Modifier.background(palette.selectionBackground.toComposeColor()) else Modifier)
+            .sidebarRow(selected)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 18.dp),
+            .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor()
@@ -865,7 +865,7 @@ private fun RailItem(
     val pill = MaterialTheme.shapes.large
     val item = @Composable {
         Column(
-            Modifier.width(RAIL_WIDTH).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(top = if (labelled) 6.dp else 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(top = if (labelled) 6.dp else 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Painted, not clipped, so a badge in [mark] may run past the pill.
@@ -903,7 +903,7 @@ private fun SidebarLabel(text: String) {
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.4.sp,
-        modifier = Modifier.padding(start = 18.dp, top = 16.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp),
     )
 }
 
@@ -916,17 +916,15 @@ private fun ColorCommand(color: Rgba, name: String, selected: Boolean, onClick: 
     Box {
         Row(
             Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .then(if (selected) Modifier.background(palette.selectionBackground.toComposeColor()) else Modifier)
+                .sidebarRow(selected)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
-                .padding(horizontal = 18.dp),
+                .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(codeOutline(color, palette.isDark).toComposeColor()))
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Text(
                 name,
                 color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
@@ -970,15 +968,13 @@ private fun PinnedCommand(label: String, selected: Boolean, onClick: () -> Unit,
     Box {
         Row(
             Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .then(if (selected) Modifier.background(palette.selectionBackground.toComposeColor()) else Modifier)
+                .sidebarRow(selected)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
-                .padding(start = 32.dp, end = 18.dp),
+                .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(XnotesIcons.folder, null, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Text(
                 label,
                 color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
@@ -996,7 +992,7 @@ private fun PinnedCommand(label: String, selected: Boolean, onClick: () -> Unit,
 
 @Composable
 private fun RailDivider() {
-    HorizontalDivider(color = LocalPalette.current.border.toComposeColor(), modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+    HorizontalDivider(color = LocalPalette.current.border.toComposeColor(), modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 8.dp))
 }
 
 /** One row of the explorer's "Sort by" menu: a check and direction arrow mark the active field. */
