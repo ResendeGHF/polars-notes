@@ -10,7 +10,7 @@ import com.xnotes.platform.PdfiumDocument
 
 /**
  * A translucent, non-interactive debug HUD pinned to the top-right of the canvas,
- * toggled by a four-finger tap (detected in [CanvasView]). It reports the live frame
+ * toggled by the Show debug menu gesture (four fingers unless changed). It reports the live frame
  * rate, page-cache occupancy and Java heap use.
  *
  * Frame timing is sampled in [CanvasView.onDraw]; while the HUD is up a low-rate idle ticker keeps
@@ -27,6 +27,12 @@ class DebugOverlay {
 
     /** What stabilization did to the last stroke; installed by the host. */
     var steadyHud: () -> List<String> = { emptyList() }
+
+    /** Seconds autoscroll needs to reach the end of the note, or null while it is off; installed by the host. */
+    var autoScrollHud: () -> Double? = { null }
+
+    /** What the tabs off screen hold against their budget, or null with one tab open; installed by the host. */
+    var tabsHud: () -> String? = { null }
 
     fun toggle() {
         enabled = !enabled
@@ -102,12 +108,14 @@ class DebugOverlay {
                 addAll(steady)
                 add("")
             }
+            autoScrollHud()?.let { add("end in     %.1fs".format(it)) }
             add("%.0f fps   %.1f ms".format(fps, frameMs))
             add("cache res  $res")
             add("visible    ${snap.visiblePages} pg")
             add("ink cache  ${snap.inkPages} pg")
             add("bg  cache  ${snap.bgPages} pg")
             add("cache mem  %.1f MB".format(snap.bytes / MB))
+            tabsHud()?.let { add("tabs  $it") }
             add("heap  %.0f / %.0f MB".format(heapUsedMb, heapMaxMb))
             add("pss    %.0f MB".format(pssMb))
             add("native %.0f MB".format(nativeMb))
@@ -176,7 +184,7 @@ class DebugOverlay {
         private const val PAD_Y = 18.0
         private const val HINT_GAP = 10.0
 
-        private const val HINT = "four finger tap to dismiss"
+        private const val HINT = "repeat the gesture to dismiss"
         private val FONT = FontSpec(15.0, bold = true)
         private val HINT_FONT = FontSpec(11.0)
         private val PANEL_BG = Rgba(0, 0, 0, 170)

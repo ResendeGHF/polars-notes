@@ -37,7 +37,8 @@ object SettingsBackup {
 
     /** The same among the preferences: performance switches, and paths to this device's own files. */
     private val DEVICE_PREFS = setOf(
-        "cache_memory_mb", "max_cache_resolution", "disable_front_buffering", "start_fullscreen", "code_theme_path", "code_theme_name", "page_template_pdf",
+        "cache_memory_mb", "max_cache_resolution", "tab_memory_mb", "disable_front_buffering", "start_fullscreen", "code_theme_path", "code_theme_name", "page_template_pdf",
+        "sync_downloads", "sync_interval", "sync_paused", "sync_wifi_only",
     )
 
     private const val CODE_THEME = "theme/code.toml"

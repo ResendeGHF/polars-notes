@@ -67,6 +67,9 @@ class TextItem(
     )
     @Volatile private var measuredHeight: MeasuredHeight? = null
 
+    /** Drop the cached text measurement so a theme or font change reflows the box. */
+    fun reflow() { measuredHeight = null }
+
     /** Height the current text needs at the current width (empty ⇒ one line). */
     fun contentHeight(): Double {
         val currentText = text

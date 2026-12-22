@@ -61,13 +61,13 @@ import kotlin.math.roundToInt
 private enum class CanvasPage(val depth: Int) { HOME(0), STYLES(1), WAYPOINTS(1) }
 
 @Composable
-internal fun CanvasSettingsButton(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit) {
+internal fun CanvasSettingsButton(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, tabs: OpenTabs? = null) {
     var open by remember { mutableStateOf(false) }
     SettingsButton(open, { open = it }) {
         var page by remember { mutableStateOf(CanvasPage.HOME) }
         PanelPages(page, { it.depth }) { p ->
             when (p) {
-                CanvasPage.HOME -> CanvasHome(editor, fullscreen, onToggleFullscreen) { page = it }
+                CanvasPage.HOME -> CanvasHome(editor, fullscreen, onToggleFullscreen, tabs) { page = it }
                 CanvasPage.STYLES -> CanvasStylesPage(editor) { page = CanvasPage.HOME }
                 CanvasPage.WAYPOINTS -> WaypointsPage(editor, onJumped = { open = false }) { page = CanvasPage.HOME }
             }
@@ -76,7 +76,7 @@ internal fun CanvasSettingsButton(editor: InfiniteEditor, fullscreen: Boolean, o
 }
 
 @Composable
-private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (CanvasPage) -> Unit) {
+private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, tabs: OpenTabs?, go: (CanvasPage) -> Unit) {
     PanelCard {
         PanelCaption(stringResource(R.string.title_zoom))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,7 +92,7 @@ private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFull
         Spacer(Modifier.height(8.dp))
         FitTile(stringResource(R.string.fit_all), XnotesIcons.fitAll, Modifier.fillMaxWidth(), enabled = !editor.zoomLocked, shortcut = Keys.FIT_ALL) { editor.zoomToFit() }
     }
-    Spacer(Modifier.height(10.dp))
+    PanelGap()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f)) { onToggleFullscreen() }
         QuickTile(
@@ -102,8 +102,9 @@ private fun CanvasHome(editor: InfiniteEditor, fullscreen: Boolean, onToggleFull
             editor.minimapVisible,
             Modifier.weight(1f),
         ) { editor.toggleMinimap() }
+        if (tabs != null && tabTileShown(tabs)) HideTabsTile(tabs, Modifier.weight(1f))
     }
-    Spacer(Modifier.height(10.dp))
+    PanelGap()
     PanelCard(padding = PaddingValues(0.dp)) {
         val bg = editor.document.background
         NavRow(stringResource(R.string.title_styles), stringResource(patternLabel(bg.pattern)), onClick = { go(CanvasPage.STYLES) }) {

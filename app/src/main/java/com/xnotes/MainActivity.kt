@@ -88,7 +88,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -118,6 +120,12 @@ import com.xnotes.ui.ToolbarAround
 import com.xnotes.ui.ToolbarDragSurface
 import com.xnotes.ui.WorkspaceFloatingBars
 import com.xnotes.ui.NoteTabBar
+import com.xnotes.ui.glass.glassSource
+import com.xnotes.ui.ZoomPill
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import androidx.compose.ui.graphics.toArgb
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.XnotesTheme
@@ -228,6 +236,7 @@ class MainActivity : ComponentActivity() {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ed.awaitInitialListing() }
                 ready = true
                 ed.prewarmBackstage()
+                com.xnotes.platform.sync.SyncEngine.appReturned() // Drive sync, when connected, checks at launch
             }
 
             // Import every new PDF found in the notes tree, silently, once the editor has loaded.
@@ -237,8 +246,14 @@ class MainActivity : ComponentActivity() {
                 if (ready && autoImportRoot != null) ed.autoImportPdfs()
             }
 
+            LaunchedEffect(ed.palette.desk, ed.palette.isDark) {
+                tintSystemBars(ed.palette.desk.toComposeColor().toArgb(), light = !ed.palette.isDark)
+            }
             XnotesTheme(ed.palette, ed.cornerStyle) {
-                CompositionLocalProvider(com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook) {
+                CompositionLocalProvider(
+                    com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook,
+                    com.xnotes.ui.glass.LocalGlassLook provides ed.glassLook,
+                ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (ready) {
                             EditorScreen(
@@ -395,6 +410,18 @@ class MainActivity : ComponentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    /** The status and navigation bars in the theme's desk colour. */
+    private fun tintSystemBars(color: Int, light: Boolean) {
+        @Suppress("DEPRECATION")
+        window.statusBarColor = color
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = color
+        WindowInsetsControllerCompat(window, window.decorView).run {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
         }
     }
 
@@ -1810,27 +1837,48 @@ private fun EditorScreen(
         // the snackbar; Home stays put and the keyboard slides over it. A floating keyboard reports no
         // inset. Insets are consumed below so inner imePadding only adds what the bars don't cover.
         val contentInsets = if (fullscreen) WindowInsets(0, 0, 0, 0) else WindowInsets.systemBars
+        val keepScreenOn = remember(editor.prefsVersion) { editor.preferences.keepScreenOn }
+        val windowView = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.DisposableEffect(keepScreenOn) {
+            windowView.keepScreenOn = keepScreenOn
+            onDispose { windowView.keepScreenOn = false }
+        }
+        // The tray's Preferences sheet belongs to the note under it; leaving for Home takes it away.
+        LaunchedEffect(editor.openPanes.isEmpty()) {
+            if (editor.openPanes.isEmpty()) editor.tray.preferencesOpen = false
+        }
         Scaffold(
+            modifier = Modifier.onFocusChanged { editor.focusHeld = it.hasFocus },
             snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))) },
             contentWindowInsets = contentInsets,
         ) { inner ->
-            Column(modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
+            androidx.compose.runtime.CompositionLocalProvider(com.xnotes.ui.LocalToolbarHidden provides com.xnotes.ui.toolbarAway(editor)) {
+            Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(contentInsets)) {
+            Column(modifier = Modifier.fillMaxSize()) {
                 // Keep the bar mounted as long as a pane is open, even before the first tab
                 // metadata lands. Adding or removing it later would resize the editor under the
                 // pointer and shift the page/canvas viewport mid-gesture.
-                if (editor.openPanes.isNotEmpty() && editor.tabsVisible) {
-                    com.xnotes.ui.NoteTabBar(
-                        tabs = noteTabs,
-                        // Selection follows workspace state immediately on close, even while
-                        // the replacement document is still loading into its editor pane.
-                        activeUri = noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY),
-                        onSelect = { uri ->
-                            // A tab already assigned to the second pane must reopen there, not in
-                            // the primary pane.
-                            activateTab(uri, secondary = noteTabs.secondaryUri == uri && noteTabs.primaryUri != uri)
-                        },
-                        onClose = ::closeTab,
-                    )
+                if (editor.openPanes.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().height(42.dp).background(editor.palette.panel.toComposeColor()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (editor.tabsVisible) {
+                            Box(Modifier.weight(1f)) {
+                                com.xnotes.ui.NoteTabBar(
+                                    tabs = noteTabs,
+                                    activeUri = noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY),
+                                    onSelect = { uri ->
+                                        activateTab(uri, secondary = noteTabs.secondaryUri == uri && noteTabs.primaryUri != uri)
+                                    },
+                                    onClose = ::closeTab,
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        com.xnotes.ui.TrayCells(editor)
+                    }
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     // BASE LAYER: backstage is the root of the stack — always present underneath.
@@ -2125,6 +2173,25 @@ private fun EditorScreen(
                     }
                 }
             }
+            if (editor.tray.preferencesOpen) {
+                com.xnotes.ui.PreferencesSheet(
+                    editor,
+                    top = if (editor.openPanes.isNotEmpty()) 42.dp else 0.dp,
+                    onImportCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) },
+                    onImportFont = { importFontLauncher.launch(arrayOf("*/*")) },
+                    onBackup = { export ->
+                        if (export) exportSettingsLauncher.launch("xnotes-settings-${java.time.LocalDate.now()}.zip")
+                        else importSettingsLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    },
+                    onOpenSync = {
+                        editor.tray.preferencesOpen = false
+                        backstageView = com.xnotes.ui.BackstageView.SYNC
+                        guardedAll { editor.goHomeAll() }
+                    },
+                )
+            }
+            }
+            }
         }
         // A PDF another app has written to since xnotes last did: which version it opens as is asked first.
         listOfNotNull(editor, editor.secondary).forEach { pane ->
@@ -2418,6 +2485,11 @@ private fun EditorScreen(
             if (saving) { delay(160); showSaving = saving } else showSaving = false
         }
         if (showSaving && saving) SavingDialog()
+        // A conflict on the note just opened or just left is asked about there; Later leaves it on the Sync page.
+        val syncAsk by remember {
+            com.xnotes.platform.sync.SyncEngine.state.map { it.ask }.distinctUntilChanged().flowOn(kotlinx.coroutines.Dispatchers.Default)
+        }.collectAsState(com.xnotes.platform.sync.SyncEngine.state.value.ask)
+        syncAsk?.let { path -> com.xnotes.ui.SyncQuestionSheet(editor, path) { com.xnotes.platform.sync.SyncEngine.later() } }
     }
 
 
@@ -2459,6 +2531,14 @@ private class ExportProgress(val done: Int, val total: Int, val counting: String
         /** What a document of [kind] counts on its way out. */
         fun countingFor(kind: com.xnotes.core.util.DocumentKind): String =
             if (kind == com.xnotes.core.util.DocumentKind.CANVAS) "item" else "page"
+    }
+}
+
+/** Tells [onTouch] of every touch that reaches the page itself, watched on the way in and never consumed. */
+private fun Modifier.onPageTouch(editor: Editor, onTouch: () -> Unit): Modifier = pointerInput(editor) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onTouch()
     }
 }
 
@@ -2783,11 +2863,22 @@ private fun EditorPane(
     val palette = LocalPalette.current
     val focusRequester = remember { FocusRequester() }
     val focused = app.active === editor
-    val chrome = remember(editor) { com.xnotes.ui.ReadingChrome() }
     SideEffect { editor.openInPane = { uri -> actions.onOpenFile(editor, uri) } }
     // This pane owns the keyboard while it is the focused one; (re)grab it as that changes.
     LaunchedEffect(focused, editor.noteOpen) {
         if (focused && editor.noteOpen) runCatching { focusRequester.requestFocus() }
+    }
+    // Focus that lands nowhere (a field closing, a tab switch, a return to the app) comes back here.
+    val focusLost = LocalWindowInfo.current.isWindowFocused && !app.focusHeld
+    LaunchedEffect(focused, editor.noteOpen, focusLost) {
+        if (focused && editor.noteOpen && focusLost) runCatching { focusRequester.requestFocus() }
+    }
+    // A touch on the page takes the keyboard back from a field, unless the page is taking typing itself.
+    val pageTakesKeys = {
+        val canvas = editor.canvasOpen
+        val typing = if (canvas) editor.infinite.editingField != null || editor.infinite.surfaces.hasFocus()
+        else editor.editingField != null || editor.surfaces.hasFocus()
+        if (!typing) runCatching { focusRequester.requestFocus() }
     }
     val takeFocus = Modifier.pointerInput(editor) {
         awaitPointerEventScope {
@@ -2816,7 +2907,18 @@ private fun EditorPane(
     val cover = with(density) { androidx.compose.foundation.layout.PaddingValues.Absolute(
         insets.left.toFloat().toDp(), insets.top.toFloat().toDp(),
         insets.right.toFloat().toDp(), insets.bottom.toFloat().toDp()) }
-    CompositionLocalProvider(com.xnotes.ui.LocalToolbarCover provides cover) {
+    val glassShown = !editor.canvasOpen && com.xnotes.ui.glass.LocalGlassLook.current.shown
+    val floatingPanel = com.xnotes.ui.LocalToolbarLook.current.floating
+    val panelPx = if (!floatingPanel && editor.sidebarVisible) with(LocalDensity.current) { com.xnotes.ui.SIDE_PANEL_WIDTH.toPx().toDouble() } else 0.0
+    SideEffect { editor.setPanelCover(panelPx) }
+    val glassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
+    val paneWindow = androidx.compose.ui.platform.LocalView.current
+    val glassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
+    CompositionLocalProvider(
+        com.xnotes.ui.LocalToolbarCover provides cover,
+        com.xnotes.ui.glass.LocalGlassBackdrop provides glassBackdrop.takeIf { glassShown },
+        com.xnotes.ui.glass.LocalGlassMenus provides glassMenus.takeIf { !editor.canvasOpen },
+    ) {
     // The colour drag is drawn over the pane, not as another column child: a full-height child
     // measured before the weighted canvas takes the whole pane and the surfaces collapse to black.
     Box(modifier.onGloballyPositioned { paneBounds = it.boundsInRoot() }) {
@@ -2842,13 +2944,14 @@ private fun EditorPane(
             )
         }
         if (editor.canvasOpen) {
+            CompositionLocalProvider(com.xnotes.ui.glass.LocalGlassLook provides com.xnotes.ui.glass.GlassLook()) {
             val canvas = editor.infinite
             if (sharedOcclusion != null) {
                 // Shared mode: the workspace bar lives in SplitHost; this pane is a bare canvas.
                 Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     AndroidView(
                         factory = { detached(canvas.surfaces) },
-                        modifier = Modifier.fillMaxSize().externalDropTarget(canvas.externalDrop).onGloballyPositioned { bounds = it.boundsInRoot() },
+                        modifier = Modifier.fillMaxSize().externalDropTarget(canvas.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
                         update = { canvas.view.publish() },
                     )
                     canvas.editingField?.let { field ->
@@ -2922,7 +3025,7 @@ private fun EditorPane(
                     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                         AndroidView(
                             factory = { detached(canvas.surfaces) },
-                            modifier = Modifier.fillMaxSize().externalDropTarget(canvas.externalDrop).onGloballyPositioned { bounds = it.boundsInRoot() },
+                            modifier = Modifier.fillMaxSize().externalDropTarget(canvas.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
                             update = { canvas.view.publish() },
                         )
                         canvas.editingField?.let { field ->
@@ -2948,6 +3051,7 @@ private fun EditorPane(
                         com.xnotes.ui.TextStyleBar(canvas)
                         com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                         com.xnotes.ui.PenMenu(canvas)
+                        ZoomPill(canvas)
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
@@ -2955,26 +3059,15 @@ private fun EditorPane(
                     }
                 }
             }
+            }
         } else {
             if (sharedOcclusion != null) {
                 // Shared mode: bare document surface; the workspace bar lives in SplitHost.
-                Row(modifier = Modifier.fillMaxSize()) {
-                    if (editor.sidebarVisible) {
-                        com.xnotes.ui.SidePanel(
-                            editor,
-                            onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
-                            onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
-                            onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
-                            onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
-                            onInsertPages = { kind, at -> actions.onInsertPages(editor, kind, at) },
-                            onImportTemplate = actions.onImportTemplate,
-                            onTemplateFromImage = actions.onTemplateFromImage,
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
                         AndroidView(
                             factory = { detached(editor.surfaces) },
-                            modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onGloballyPositioned { bounds = it.boundsInRoot() },
+                            modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
                             update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
                         )
                         editor.editingField?.let { field ->
@@ -3001,11 +3094,27 @@ private fun EditorPane(
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
                         com.xnotes.ui.SlashMenu(editor)
+                        com.xnotes.ui.EmojiMenu(editor)
                         com.xnotes.ui.FlowTableMenu(editor)
                         com.xnotes.ui.TableChrome(editor)
                         ZoomLockHint(editor)
+                        ZoomPill(editor)
                         PdfLinkBackButtons(editor)
                         CanvasToastPill(editor)
+                    }
+                    if (editor.sidebarVisible) {
+                        val clear = Modifier.padding(com.xnotes.ui.LocalToolbarCover.current)
+                        com.xnotes.ui.SidePanel(
+                            editor,
+                            onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
+                            onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
+                            onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
+                            onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
+                            onInsertPages = { kind, at -> actions.onInsertPages(editor, kind, at) },
+                            onImportTemplate = actions.onImportTemplate,
+                            onTemplateFromImage = actions.onTemplateFromImage,
+                            modifier = if (floatingPanel) clear.padding(8.dp) else clear,
+                        )
                     }
                 }
             } else {
@@ -3066,23 +3175,11 @@ private fun EditorPane(
                     )
                 }
                 ToolbarAround(bar, onCover = editor::setToolbarCover, suppressBar = primary?.geometry?.floating == true, barLayout = primary?.layout, barGeometry = primary?.geometry, workspace = activeWorkspace, dockedContent = secondaryBar) { floatingBar ->
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (editor.sidebarVisible) {
-                            com.xnotes.ui.SidePanel(
-                                editor,
-                                onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
-                                onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
-                                onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
-                                onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
-                                onInsertPages = { kind, at -> actions.onInsertPages(editor, kind, at) },
-                                onImportTemplate = actions.onImportTemplate,
-                                onTemplateFromImage = actions.onTemplateFromImage,
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f).fillMaxHeight().clipToBounds().endsPageSelection(editor)) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
                             AndroidView(
                                 factory = { detached(editor.surfaces) },
-                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onGloballyPositioned { bounds = it.boundsInRoot() },
+                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
                                 update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
                             )
                             editor.editingField?.let { field ->
@@ -3117,11 +3214,27 @@ private fun EditorPane(
                             com.xnotes.ui.StickyColorPopup(editor)
                             com.xnotes.ui.MathStudioInstanceDialog(editor)
                             com.xnotes.ui.SlashMenu(editor)
+                            com.xnotes.ui.EmojiMenu(editor)
                             com.xnotes.ui.FlowTableMenu(editor)
                             com.xnotes.ui.TableChrome(editor)
                             ZoomLockHint(editor)
+                            ZoomPill(editor)
                             PdfLinkBackButtons(editor)
                             CanvasToastPill(editor)
+                        }
+                        if (editor.sidebarVisible) {
+                            val clear = Modifier.padding(com.xnotes.ui.LocalToolbarCover.current)
+                            com.xnotes.ui.SidePanel(
+                                editor,
+                                onSharePages = { pages, asPdf -> actions.onSharePages(editor, pages, asPdf) },
+                                onSavePagesAsPdf = { pages -> actions.onSavePagesAsPdf(editor, pages) },
+                                onSavePagesAsImages = { pages -> actions.onSavePagesAsImages(editor, pages) },
+                                onInsertPdf = { after -> actions.onInsertPdf(editor, after) },
+                                onInsertPages = { kind, at -> actions.onInsertPages(editor, kind, at) },
+                                onImportTemplate = actions.onImportTemplate,
+                                onTemplateFromImage = actions.onTemplateFromImage,
+                                modifier = if (floatingPanel) clear.padding(8.dp) else clear,
+                            )
                         }
                     }
                 }
@@ -3134,6 +3247,7 @@ private fun EditorPane(
             com.xnotes.ui.TextBoxFormatBar(editor)
         }
     }
+        if (!editor.canvasOpen) com.xnotes.ui.glass.GlassMenuLayer(glassMenus)
         com.xnotes.ui.ColorDropOverlay(if (editor.canvasOpen) editor.infinite else editor)
     }
     }

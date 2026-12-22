@@ -66,7 +66,7 @@ enum class ToolbarItem(val id: String) {
     /** The full maths workspace, on both the note bar and the canvas bar. */
     MATH("math"),
 
-    /** Notes only: opens and closes room on a page. Last, so a stored bar missing older items too still gets it right after the lasso. */
+    /** Notes only: opens and closes room on a page. Kept late, so a stored bar missing older items too still gets it right after the lasso. */
     INSERT_SPACE("insert_space");
 
     companion object {
@@ -338,15 +338,19 @@ data class ToolbarLayout(
      *  after it; anything else is appended to the last section. */
     fun withMissingItemsAppended(among: Set<ToolbarItem> = NOTE_ITEMS): ToolbarLayout {
         var layout = this
-        for (item in ToolbarItem.entries) {
-            if (item !in among || item == ToolbarItem.SPACER) continue
-            if (layout.sections.any { s -> s.entries.any { it.item == item } }) continue
-            layout = layout.insertMissing(item)
+        for (ownPass in listOf(false, true)) {
+            for (item in ToolbarItem.entries) {
+                if (item !in among || item == ToolbarItem.SPACER) continue
+                if ((item in OWN_SECTION) != ownPass) continue
+                if (layout.sections.any { s -> s.entries.any { it.item == item } }) continue
+                layout = layout.insertMissing(item)
+            }
         }
         return layout
     }
 
     private fun insertMissing(item: ToolbarItem): ToolbarLayout {
+        if (item in OWN_SECTION) return copy(sections = sections + ToolbarSection(listOf(ToolbarEntry(item, visible = true))))
         val anchor = if (item == ToolbarItem.TEXT_BOX && sections.none { s -> s.entries.any { it.item == ToolbarItem.TEXT } })
             ToolbarItem.SHAPE else INSERT_AFTER[item]
         val entry = ToolbarEntry(item, visible = true)
@@ -380,6 +384,9 @@ data class ToolbarLayout(
             ToolbarItem.READER to ToolbarItem.PAN,
             ToolbarItem.MATH to ToolbarItem.SHAPE,
         )
+
+        /** Later-added items that join a stored bar as a section of their own at its end. */
+        private val OWN_SECTION = setOf(ToolbarItem.SEARCH)
 
         /**
          * The two bars hold different things, so each has its own set and neither can be handed the

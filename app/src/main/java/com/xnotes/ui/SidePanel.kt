@@ -1,5 +1,19 @@
 package com.xnotes.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+
+import com.xnotes.ui.glass.GlassSides
+import androidx.compose.ui.graphics.RectangleShape
+import com.xnotes.ui.glass.drawGlassBead
+import com.xnotes.ui.glass.glass
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -15,6 +29,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +96,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xnotes.settings.ToolbarPosition
 import com.xnotes.R
 import com.xnotes.core.model.Page
 import com.xnotes.ui.icons.XnotesIcons
@@ -93,8 +109,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
-/** The side panel's tabs. */
-enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, SEARCH }
+/** How wide the side panel is, docked or floating. */
+internal val SIDE_PANEL_WIDTH = 224.dp
+
+/** The side panel's tabs; [SEARCH] is not a tab but the panel taken over by search, from the toolbar. */
+enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, ANNOTATIONS, SEARCH }
+
+/** The tabs along the panel's top: Annotations only on a note with a PDF. */
+private fun shownTabs(editor: Editor): List<SidePanelTab> =
+    listOfNotNull(SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf })
 
 /**
  * The side panel. The Pages tab shows page thumbnails with a per-page three-dot menu (add / copy /
@@ -112,9 +135,10 @@ fun SidePanel(
     onInsertPages: (PageInsert, Int) -> Unit = { _, _ -> },
     onImportTemplate: () -> Unit = {},
     onTemplateFromImage: (com.xnotes.core.template.TemplateKind) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
-    val tab = editor.sidePanelTab
+    val tab = editor.sidePanelTab.let { if (it == SidePanelTab.ANNOTATIONS && !editor.hasPdf) SidePanelTab.PAGES else it }
     var pickingCover by remember { mutableStateOf(false) }
     if (pickingCover) {
         NewNoteScreen(
@@ -133,23 +157,29 @@ fun SidePanel(
             },
         )
     }
+    // The panel follows the toolbar: a sheet floating over the page beside a floating bar, a strip
+    // docked along the page's edge beside a docked one. Either lies over the page, so keeps its touches.
+    val sheet = MaterialTheme.shapes.large
+    val glassy = com.xnotes.ui.glass.glassHere()
+    val frame = when {
+        LocalToolbarLook.current.floating -> Modifier.floatingBar(sheet)
+        glassy -> Modifier.glass(RectangleShape, sheet = true, sides = GlassSides.only(ToolbarPosition.RIGHT), lifted = false)
+        else -> Modifier.background(palette.panel.toComposeColor()).dockedEdge(ToolbarPosition.RIGHT)
+    }
     Column(
-        Modifier
-            .width(224.dp)
+        modifier
+            .width(SIDE_PANEL_WIDTH)
             .fillMaxHeight()
-            .background(palette.panel.toComposeColor()),
+            .then(frame)
+            .keepsTouches(),
     ) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            SegIcon(XnotesIcons.thumbnails, stringResource(R.string.pages), tab == SidePanelTab.PAGES) { editor.sidePanelTab = SidePanelTab.PAGES }
-            SegIcon(XnotesIcons.contents, stringResource(R.string.contents), tab == SidePanelTab.CONTENTS) { editor.sidePanelTab = SidePanelTab.CONTENTS }
-            SegIcon(XnotesIcons.bookmark, stringResource(R.string.bookmarks), tab == SidePanelTab.BOOKMARKS) { editor.sidePanelTab = SidePanelTab.BOOKMARKS }
-            SegIcon(XnotesIcons.search, stringResource(R.string.search), tab == SidePanelTab.SEARCH, shortcut = Keys.SEARCH) { editor.sidePanelTab = SidePanelTab.SEARCH }
-        }
+        if (tab == SidePanelTab.SEARCH) SearchHeader(editor) else PanelTabs(editor, tab)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (tab) {
                 SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPages) { pickingCover = true }
                 SidePanelTab.CONTENTS -> ContentsTab(editor)
                 SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                SidePanelTab.ANNOTATIONS -> AnnotationsTab(editor)
                 SidePanelTab.SEARCH -> SearchTab(editor)
             }
         }
@@ -159,17 +189,87 @@ fun SidePanel(
     }
 }
 
+/** Search's own head in place of the tabs: its name, and a close that gives the panel its tabs back. */
 @Composable
-private fun SegIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, selected: Boolean, shortcut: String? = null, onClick: () -> Unit) {
+private fun SearchHeader(editor: Editor) {
     val palette = LocalPalette.current
-    Tooltip(desc, shortcut = shortcut) {
-        IconButton(onClick = onClick) {
-            Icon(
-                icon,
-                contentDescription = desc,
-                tint = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
-                modifier = Modifier.size(20.dp),
-            )
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.search),
+            color = palette.text.toComposeColor(),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Tooltip(stringResource(R.string.close_search)) {
+            IconButton(onClick = { editor.closeSearch() }, modifier = Modifier.size(40.dp)) {
+                Icon(XnotesIcons.close, stringResource(R.string.close_search), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+}
+
+/** The tabs along the panel's top; the chosen one sits in a pill that glides over to each new pick. */
+@Composable
+private fun PanelTabs(editor: Editor, current: SidePanelTab) {
+    val palette = LocalPalette.current
+    val tabs = shownTabs(editor)
+    var cell by remember { mutableStateOf(0f) }
+    val at = tabs.indexOf(current).coerceAtLeast(0)
+    val glide = rememberGlide(if (cell > 0f) cell * (at + 0.5f) else null)
+    val shape = MaterialTheme.shapes.small
+    val fill = palette.selectionBackground.toComposeColor()
+    val bead = com.xnotes.ui.glass.glassHere()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .padding(horizontal = 8.dp)
+            .onSizeChanged { cell = it.width / tabs.size.toFloat() }
+            .drawBehind {
+                if (glide.visible == 0f) return@drawBehind
+                val w = TAB_PILL_W.toPx().coerceAtMost(cell)
+                val h = TAB_PILL_H.toPx()
+                val faded = fill.copy(alpha = fill.alpha * glide.visible)
+                translate(glide.start(w), (size.height - h) / 2f) {
+                    if (bead) drawGlassBead(Offset.Zero, Size(w + glide.stretch, h), faded, palette.isDark)
+                    else drawOutline(shape.createOutline(Size(w + glide.stretch, h), layoutDirection, this), faded)
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PanelTab(editor, SidePanelTab.PAGES, XnotesIcons.thumbnails, stringResource(R.string.pages))
+        PanelTab(editor, SidePanelTab.CONTENTS, XnotesIcons.contents, stringResource(R.string.contents))
+        PanelTab(editor, SidePanelTab.BOOKMARKS, XnotesIcons.bookmark, stringResource(R.string.bookmarks))
+        if (SidePanelTab.ANNOTATIONS in tabs) PanelTab(editor, SidePanelTab.ANNOTATIONS, XnotesIcons.markup, stringResource(R.string.annotations))
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+}
+
+/** The pill behind the chosen tab. */
+private val TAB_PILL_W = 52.dp
+private val TAB_PILL_H = 32.dp
+
+@Composable
+private fun RowScope.PanelTab(editor: Editor, tab: SidePanelTab, icon: ImageVector, label: String, shortcut: String? = null) {
+    val palette = LocalPalette.current
+    val selected = editor.sidePanelTab == tab
+    val tint by animateColorAsState(
+        (if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+        tween(GLIDE_TINT_MS),
+        label = "tabTint",
+    )
+    // No ripple: the pill is the feedback, as on the toolbar.
+    Tooltip(label, Modifier.weight(1f).height(40.dp), shortcut = shortcut) {
+        Box(
+            Modifier.selectable(selected, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { editor.sidePanelTab = tab },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1004,14 +1104,94 @@ private fun BookmarksTab(editor: Editor) {
     if (showAdd) {
         val defaultLabel = stringResource(R.string.page_n, editor.pageIndex + 1)
         var label by remember { mutableStateOf(defaultLabel) }
-        AlertDialog(
-            onDismissRequest = { showAdd = false },
-            title = { Text(stringResource(R.string.add_bookmark)) },
-            text = { OutlinedTextField(value = label, onValueChange = { label = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = { editor.addBookmark(label.ifBlank { defaultLabel }); showAdd = false }) { Text(stringResource(R.string.add)) }
-            },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text(stringResource(R.string.cancel)) } },
+        val add = { editor.addBookmark(label.ifBlank { defaultLabel }); showAdd = false }
+        SheetDialog(
+            title = stringResource(R.string.add_bookmark),
+            onDismiss = { showAdd = false },
+            foot = { ConfirmButtons(stringResource(R.string.add), { showAdd = false }, onConfirm = add) },
+        ) {
+            DialogField(label, { label = it }, onDone = add)
+        }
+    }
+}
+
+/** Every text markup in the note, page by page: the marked text, its note when it has one, and its page. */
+@Composable
+private fun AnnotationsTab(editor: Editor) {
+    val palette = LocalPalette.current
+    val marks = remember(editor.contentVersion) {
+        editor.pagesSnapshot().flatMapIndexed { i, page -> page.markups.map { i to it } }
+    }
+    if (marks.isEmpty()) {
+        EmptyHint(stringResource(R.string.no_annotations))
+        return
+    }
+    LazyColumn(Modifier.fillMaxWidth()) {
+        // Keyed by place: a copied page carries its markups with their ids, so an id can show twice.
+        itemsIndexed(marks) { i, (page, mark) ->
+            if (i > 0) Box(Modifier.padding(start = 26.dp, end = 8.dp).fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+            AnnotationRow(mark, page, here = page == editor.pageIndex) { editor.goToPage(page) }
+        }
+    }
+}
+
+/** One markup: a bar in its colour, the text it marks, its note, and its page. */
+@Composable
+private fun AnnotationRow(mark: com.xnotes.core.model.TextMarkup, page: Int, here: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val accent = palette.accent.toComposeColor()
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick).padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(mark.color.toComposeColor()))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                mark.text.replace('\n', ' ').trim(),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            mark.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    note,
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        Text(
+            "${page + 1}",
+            color = if (here) accent else palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            style = tabular(),
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+/** One bookmark: its ribbon, filled when it marks the page in view, its label and page, and its menu. */
+@Composable
+private fun BookmarkRow(editor: Editor, mark: com.xnotes.core.model.Bookmark, here: Boolean, onRename: () -> Unit) {
+    val palette = LocalPalette.current
+    val accent = palette.accent.toComposeColor()
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clickable { editor.goToPage(mark.page) }.padding(start = 14.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (here) XnotesIcons.bookmarkFilled else XnotesIcons.bookmark, null, tint = accent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            mark.label,
+            color = if (here) accent else palette.text.toComposeColor(),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -1041,3 +1221,6 @@ internal fun EmptyHint(text: String) {
         Text(text, color = LocalPalette.current.textDim.toComposeColor(), fontSize = 12.sp)
     }
 }
+
+@Composable
+private fun tabular(): TextStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")

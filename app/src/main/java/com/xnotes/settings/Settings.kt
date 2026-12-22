@@ -51,6 +51,9 @@ data class PinnedFolder(val uri: String, val name: String)
 data class Settings(
     /** Global View-menu defaults; per-note [com.xnotes.canvas.ViewOverrides] shadow them. */
     val viewDefaults: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings(),
+    /** View-menu defaults for the light theme and for the dark/OLED theme; only their PDF filters differ. */
+    val viewDefaultsLight: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings.factory(dark = false),
+    val viewDefaultsDark: com.xnotes.canvas.ViewSettings = com.xnotes.canvas.ViewSettings.factory(dark = true),
     val tools: Map<Tool, ToolConfig> = emptyMap(),
     val shapeConfig: ShapeConfig = ShapeConfig(),
     /** The toolbar swatches while the app is dark, and while it is light; slot for slot partners. */
@@ -64,6 +67,8 @@ data class Settings(
     val toolbarWorkspaces: ToolbarWorkspaces? = null,
     /** Named snapshots of the note and canvas toolbar profiles. */
     val toolbarWorkspacePresets: List<ToolbarWorkspacePreset> = emptyList(),
+    /** Whether canvases show the minimap; one switch for every canvas. */
+    val canvasMinimap: Boolean = true,
     val activeColor: Int = 0,
     /** The tool armed when the app was last paused, re-armed on the next launch. */
     val lastTool: Tool = Tool.DEFAULT,
@@ -159,6 +164,14 @@ data class Settings(
         return copy(swatches = swatches + (role to current.toMutableList().also { it[index] = color }))
     }
 
+    /** The View defaults for the [dark] (dark/OLED) or light theme. */
+    fun viewDefaultsFor(dark: Boolean): com.xnotes.canvas.ViewSettings = if (dark) viewDefaultsDark else viewDefaultsLight
+
+    /** Save [vs] as the [dark] theme's View defaults; the other theme takes its layout too. */
+    fun withViewDefaults(dark: Boolean, vs: com.xnotes.canvas.ViewSettings): Settings =
+        if (dark) copy(viewDefaults = vs, viewDefaultsDark = vs, viewDefaultsLight = viewDefaultsLight.withLayoutOf(vs))
+        else copy(viewDefaults = vs, viewDefaultsLight = vs, viewDefaultsDark = viewDefaultsDark.withLayoutOf(vs))
+
     fun toJson(): JSONObject {
         val toolsObj = JSONObject()
         for (tool in ToolDefaults.persistedTools) {
@@ -174,6 +187,7 @@ data class Settings(
             .put("canvas_toolbar_layout", toolbarLayoutJson(canvasToolbarLayout))
             .apply { toolbarWorkspaces?.let { put("toolbar_workspaces", ToolbarWorkspaceJson.write(it)) } }
             .put("toolbar_workspace_presets", ToolbarWorkspacePresetsJson.write(toolbarWorkspacePresets))
+            .put("canvas_minimap", canvasMinimap)
             .put("active_color", activeColor)
             .put("last_tool", lastTool.id)
             .put("recent_colors", JSONArray().apply { recentColors.forEach { put(rgbaArr(it)) } })
@@ -199,6 +213,8 @@ data class Settings(
             .apply { if (!newTable.isFactory) put("new_table", tableDefaultsJson(newTable)) }
             .put("prefs", prefs.toJson())
             .put("view_defaults", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaults))
+            .put("view_defaults_light", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaultsLight, com.xnotes.canvas.ViewSettings.factory(dark = false)))
+            .put("view_defaults_dark", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaultsDark, com.xnotes.canvas.ViewSettings.factory(dark = true)))
             .put("finger_draw_auto_checked", fingerDrawAutoChecked)
             .put("pdf_notifications_asked", pdfNotificationsAsked)
     }
@@ -232,10 +248,19 @@ data class Settings(
                     ToolbarLayout.CANVAS_ITEMS,
                     ToolbarLayout.CANVAS_DEFAULT,
                 )
+            val legacyDefaults = o.optJSONObject("view_defaults")
+                ?.let { com.xnotes.platform.ViewSettingsJson.read(it) }
+                ?: legacyViewDefaults(o.optJSONObject("prefs"))
+            val lightDefaults = o.optJSONObject("view_defaults_light")
+                ?.let { com.xnotes.platform.ViewSettingsJson.read(it, com.xnotes.canvas.ViewSettings.factory(dark = false)) }
+                ?: com.xnotes.canvas.ViewSettings.factory(dark = false).withLayoutOf(legacyDefaults)
+            val darkDefaults = o.optJSONObject("view_defaults_dark")
+                ?.let { com.xnotes.platform.ViewSettingsJson.read(it, com.xnotes.canvas.ViewSettings.factory(dark = true)) }
+                ?: com.xnotes.canvas.ViewSettings.factory(dark = true).withLayoutOf(legacyDefaults)
             return Settings(
-                viewDefaults = o.optJSONObject("view_defaults")
-                    ?.let { com.xnotes.platform.ViewSettingsJson.read(it) }
-                    ?: legacyViewDefaults(o.optJSONObject("prefs")),
+                viewDefaults = legacyDefaults,
+                viewDefaultsLight = lightDefaults,
+                viewDefaultsDark = darkDefaults,
                 tools = tools,
                 shapeConfig = shape,
                 toolbarColorsDark = darkColors,
@@ -245,6 +270,7 @@ data class Settings(
                 canvasToolbarLayout = canvasPrimaryLayout,
                 toolbarWorkspaces = toolbarWorkspaces,
                 toolbarWorkspacePresets = ToolbarWorkspacePresetsJson.read(o.optJSONArray("toolbar_workspace_presets")),
+                canvasMinimap = o.optBoolean("canvas_minimap", true),
                 activeColor = o.optInt("active_color", 0).coerceIn(0, InkPalette.MAX_SWATCHES - 1),
                 // Only tools the toolbar can arm come back; a transient one (e.g. TEXT_BOX) would
                 // leave the bar showing a tool the user never picked.
@@ -535,6 +561,7 @@ data class Settings(
             .put("dashed", c.dashed).put("dash_length", c.dashLength).put("dash_gap", c.dashGap)
             .put("n", c.n).put("head_start", c.headStart.id).put("head_end", c.headEnd.id)
             .put("perfect", c.perfect)
+            .apply { if (c.fromCentre) put("from_centre", true) }
             .put("shape_page", c.shapePage)
             .put("connector_page", c.connectorPage)
 
@@ -557,6 +584,7 @@ data class Settings(
                 dashGap = o.optDouble("dash_gap", 8.0),
                 n = o.optInt("n", 0),
                 perfect = o.optBoolean("perfect", false),
+                fromCentre = o.optBoolean("from_centre", false),
                 headStart = com.xnotes.core.shapes.Head.fromId(o.optString("head_start", chip.headStart.id)),
                 headEnd = com.xnotes.core.shapes.Head.fromId(o.optString("head_end", chip.headEnd.id)),
                 shapePage = o.optInt("shape_page", com.xnotes.core.shapes.ShapePresets.pageOf(chip)),

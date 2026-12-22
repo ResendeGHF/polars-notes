@@ -349,7 +349,9 @@ class FlowTextController(
                     viewport.distanceTo(lastTapViewport) < DOUBLE_TAP_SLOP
                 lastTapAtMs = timeMs
                 lastTapViewport = viewport
+                val carry = typingStyle()
                 if (active) placeCaret(hit.pos) else startSession(FlowRange.caret(hit.pos))
+                carryOnto(hit.pos.para, carry)
                 requestIme()
                 if (isDouble) {
                     selection = wordRangeAt(flow(), hit.pos)
@@ -385,14 +387,32 @@ class FlowTextController(
         val f = frame() ?: return
         var count = f.emptyLinesToReach(pi, local.y, slotHeight())
         if (flow().paragraphs.isEmpty() && count <= 0) count = 1
+        val carry = typingStyle()
         if (!active) startSession(FlowRange.caret(flow().endPos()))
         if (count <= 0) {
             placeCaret(flow().endPos())
+            carryOnto(flow().endPos().para, carry)
             return
         }
         flushBurst()
         val (cmd, caret) = FlowEditor(flow()).appendEmptyLines(count)
         commitEdit(cmd, caret)
+        carryOnto(caret.para, carry)
+    }
+
+    /** The look typing would take now: the armed pick, else the text at the caret, else the flow's last character. */
+    private fun typingStyle(): CharStyle {
+        val f = flow()
+        val s = (if (active) pendingStyle ?: FlowEditor(f).charStyleAt(selection.end) else FlowEditor(f).charStyleAt(f.endPos()))
+        return CharStyle(bold = s.bold, italic = s.italic, color = s.color, sizePt = s.sizePt, face = s.face)
+    }
+
+    /** An empty prose line the caret lands on types in [style], so a new line keeps the colour and font in use. */
+    private fun carryOnto(para: Int, style: CharStyle) {
+        val p = flow().paragraphs.getOrNull(para) ?: return
+        if (p.length != 0 || p.codeLang != null || p.headingLevel > 0 || style == CharStyle.DEFAULT) return
+        pendingStyle = style
+        requestRender()
     }
 
     fun placeCaret(pos: FlowPos) {

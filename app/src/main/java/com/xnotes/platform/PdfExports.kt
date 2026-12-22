@@ -153,6 +153,9 @@ object PdfExports {
 
     fun isWaiting(uri: String): Boolean = ready && store.get(keyOf(uri))?.waits == true
 
+    /** Whether any PDF's pages are behind its note, so an export is due or running. */
+    fun anyWaiting(): Boolean = ready && store.all().any { it.waits }
+
     /** The file at [uri] is gone. */
     fun gone(uri: String) {
         if (!ready) return
@@ -189,6 +192,14 @@ object PdfExports {
         val key = keyOf(uri)
         held.remove(key)
         if (afterMs > 0L) notBefore[key] = SystemClock.elapsedRealtime() + afterMs else notBefore.remove(key)
+    }
+
+    /** The note at [uri], let go with a delay, is to be held again unless that delay has run out. True when it is held. */
+    fun holdAgain(uri: String): Boolean {
+        val at = notBefore[keyOf(uri)] ?: return false
+        if (at <= SystemClock.elapsedRealtime()) return false
+        hold(uri)
+        return true
     }
 
     // --- running ---

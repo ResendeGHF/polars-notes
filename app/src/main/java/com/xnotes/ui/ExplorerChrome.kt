@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -517,6 +518,37 @@ private fun CheckOption(on: Boolean, title: String, hint: String, onClick: () ->
             Text(title, color = palette.text.toComposeColor(), fontSize = 14.sp)
             Text(hint, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
         }
+    }
+}
+
+/** A value on a raised field, ringed in the accent while its list is open; Preferences shares it. */
+@Composable
+internal fun PickerField(
+    value: String,
+    icon: ImageVector?,
+    open: Boolean,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    Row(
+        modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(panelColors().raised)
+            .border(1.dp, if (open) palette.accent.toComposeColor() else Color.Transparent, shape)
+            .clickable(enabled = enabled, role = Role.DropdownList, onClick = onClick)
+            .padding(start = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+        leading?.invoke()
+        Text(value, color = (if (enabled) palette.text else palette.disabled).toComposeColor(), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Icon(if (open) XnotesIcons.chevronUp else XnotesIcons.chevronDown, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
     }
 }
 

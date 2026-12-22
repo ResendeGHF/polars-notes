@@ -1,0 +1,734 @@
+package com.xnotes.ui
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.xnotes.core.shapes.ConnectorPresets
+import com.xnotes.core.shapes.ShapePresets
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.xnotes.R
+import com.xnotes.canvas.StylusCalibrator
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.model.Orientation
+import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.Rgba
+import com.xnotes.settings.ExplorerLayout
+import com.xnotes.core.util.NameTemplate
+import com.xnotes.platform.MathOcr
+import com.xnotes.settings.Preferences
+import com.xnotes.settings.MaterialStyle
+import com.xnotes.settings.CornerStyle
+import com.xnotes.settings.MaterialColourMode
+import com.xnotes.settings.SwatchRole
+import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.toComposeColor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** One-tap filename templates offered beside the free-text field. */
+private val NAME_TEMPLATE_PRESETS = listOf(
+    NameTemplate.DEFAULT,
+    "note_YYYY-MM-DD",
+    "note_YYYY-MM-DD_HH-mm",
+)
+private val penButtonOptions = listOf("eraser" to R.string.tool_eraser, "pan" to R.string.tool_pan, "select" to R.string.tool_select, "none" to R.string.none)
+private val tapGestureOptions = listOf(
+    "none" to R.string.none,
+    "undo" to R.string.undo,
+    "redo" to R.string.redo,
+    "toggle_pan" to R.string.toggle_pan,
+    "toggle_eraser" to R.string.toggle_eraser,
+    "toggle_lasso" to R.string.toggle_lasso,
+    "toggle_previous" to R.string.toggle_previous,
+    "tool_settings" to R.string.open_tool_settings,
+)
+
+
+/** Pick the handwriting language and download or delete its model; downloaded ones get a check. */
+@Composable
+private fun HandwritingLanguageControls(selected: String, onSelect: (String) -> Unit) {
+    val palette = LocalPalette.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var downloaded by remember { mutableStateOf(emptySet<String>()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun act(action: () -> Unit) {
+        busy = true
+        error = null
+        scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching(action).onFailure { error = it.message ?: it.toString() }
+                runCatching { com.xnotes.platform.HandwritingOcr.downloadedLanguages() }.onSuccess { downloaded = it }
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { act {} }
+    val tags = com.xnotes.platform.HandwritingOcr.LANGUAGES.let { if (selected in it) it else listOf(selected) + it }
+    val options = tags.map {
+        val locale = java.util.Locale.forLanguageTag(it)
+        it to locale.getDisplayName(java.util.Locale.ENGLISH).replaceFirstChar(Char::titlecase)
+    }
+    if (options.isEmpty()) return
+    val isDownloaded = selected in downloaded
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OptionDropdown(options, selected, downloaded, onSelect)
+        TextButton(enabled = !busy && !isDownloaded, onClick = { act { com.xnotes.platform.HandwritingOcr.ensureModelDownloaded(selected) } }) {
+            Text(stringResource(if (busy) R.string.working else R.string.download), fontSize = 13.sp)
+        }
+        TextButton(enabled = !busy && isDownloaded, onClick = { act { com.xnotes.platform.HandwritingOcr.deleteModel(selected) } }) {
+            Text(stringResource(R.string.delete), fontSize = 13.sp)
+        }
+    }
+    error?.let { Text(stringResource(R.string.failed_reason, it), color = palette.danger.toComposeColor(), fontSize = 12.sp) }
+}
+
+/** Stylus parallax correction: guided calibration plus manual fine-tune, applied live to pen input. */
+@Composable
+private fun StylusCalibrationSettings(prefs: Preferences, update: (Preferences) -> Unit) {
+    val palette = LocalPalette.current
+    var calibrating by remember { mutableStateOf(false) }
+    var testStrokes by remember { mutableStateOf(listOf<List<Offset>>()) }
+    fun round1(v: Float): Double =
+        (v * 10f).roundToInt() / 10.0
+    FieldLabel(stringResource(R.string.pref_stylus_calibrate))
+    Text(
+        stringResource(R.string.pref_stylus_calibrate_help),
+        color = palette.textDim.toComposeColor(),
+        fontSize = 12.sp,
+    )
+    Text(
+        stringResource(
+            R.string.pref_stylus_offset,
+            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetXDp),
+            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetYDp),
+        ),
+        color = palette.text.toComposeColor(),
+        fontSize = 13.sp,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { calibrating = true }) { Text(stringResource(R.string.stylus_calibrate_now), fontSize = 13.sp) }
+        TextButton(
+            enabled = prefs.stylusOffsetXDp != 0.0 || prefs.stylusOffsetYDp != 0.0,
+            onClick = { update(prefs.copy(stylusOffsetXDp = 0.0, stylusOffsetYDp = 0.0)) },
+        ) { Text(stringResource(R.string.stylus_calibrate_reset), fontSize = 13.sp) }
+    }
+    FieldLabel(
+        stringResource(
+            R.string.pref_stylus_offset_x,
+            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetXDp),
+        ),
+    )
+    Slider(
+        value = prefs.stylusOffsetXDp.toFloat().coerceIn(-StylusCalibrator.TUNE_RANGE_DP.toFloat(), StylusCalibrator.TUNE_RANGE_DP.toFloat()),
+        onValueChange = {
+            update(prefs.copy(stylusOffsetXDp = round1(it).coerceIn(-StylusCalibrator.MAX_OFFSET_DP, StylusCalibrator.MAX_OFFSET_DP)))
+        },
+        valueRange = -StylusCalibrator.TUNE_RANGE_DP.toFloat()..StylusCalibrator.TUNE_RANGE_DP.toFloat(),
+        modifier = Modifier.width(280.dp),
+    )
+    FieldLabel(
+        stringResource(
+            R.string.pref_stylus_offset_y,
+            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetYDp),
+        ),
+    )
+    Slider(
+        value = prefs.stylusOffsetYDp.toFloat().coerceIn(-StylusCalibrator.TUNE_RANGE_DP.toFloat(), StylusCalibrator.TUNE_RANGE_DP.toFloat()),
+        onValueChange = {
+            update(prefs.copy(stylusOffsetYDp = round1(it).coerceIn(-StylusCalibrator.MAX_OFFSET_DP, StylusCalibrator.MAX_OFFSET_DP)))
+        },
+        valueRange = -StylusCalibrator.TUNE_RANGE_DP.toFloat()..StylusCalibrator.TUNE_RANGE_DP.toFloat(),
+        modifier = Modifier.width(280.dp),
+    )
+    Text(
+        stringResource(R.string.stylus_calibrate_test_help),
+        color = palette.textDim.toComposeColor(),
+        fontSize = 12.sp,
+    )
+    StylusTestPad(
+        offsetDp = Pt(prefs.stylusOffsetXDp, prefs.stylusOffsetYDp),
+        strokes = testStrokes,
+        onStrokes = { testStrokes = it },
+        modifier = Modifier.fillMaxWidth().height(160.dp),
+    )
+    Row {
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = { testStrokes = emptyList() }) { Text(stringResource(R.string.clear), fontSize = 13.sp) }
+    }
+    if (calibrating) {
+        StylusCalibrationDialog(
+            onApply = { x, y -> update(prefs.copy(stylusOffsetXDp = x, stylusOffsetYDp = y)) },
+            onDismiss = { calibrating = false },
+        )
+    }
+}
+
+/**
+ * Download or delete the handwritten-maths model: a formula recognizer that reads whole
+ * complex expressions (fractions, integrals, derivatives, multi-variable physics notation)
+ * into LaTeX, offline after the one download. Without it Convert to math still works via
+ * the built-in structural pass, which suits simpler formulas.
+ */
+@Composable
+private fun MathAddonControls() {
+    val context = LocalContext.current
+    val palette = LocalPalette.current
+    LaunchedEffect(Unit) { MathOcr.refresh(context) }
+    val state by MathOcr.state.collectAsState()
+    var confirmDelete by remember { mutableStateOf(false) }
+    val sizeMb = MathOcr.DOWNLOAD_BYTES / 1_000_000
+    Text(
+        "An on-device formula model that turns selected handwritten mathematics into LaTeX, including complex expressions. Download it once; it works offline after.",
+        color = palette.textDim.toComposeColor(),
+        fontSize = 12.sp,
+    )
+    when (val s = state) {
+        MathOcr.State.Missing ->
+            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Download ($sizeMb MB)", fontSize = 13.sp) }
+        is MathOcr.State.Downloading -> {
+            Column {
+                LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${s.done / 1_000_000} of ${s.total / 1_000_000} MB", color = palette.text.toComposeColor(), fontSize = 12.sp)
+                    TextButton(onClick = { MathOcr.cancelDownload(context) }) { Text(stringResource(R.string.cancel), fontSize = 13.sp) }
+                }
+            }
+        }
+        MathOcr.State.Installed ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Downloaded", color = palette.text.toComposeColor(), fontSize = 12.sp)
+                TextButton(onClick = { confirmDelete = true }) { Text("Delete", fontSize = 13.sp) }
+            }
+        is MathOcr.State.Failed -> {
+            Text("Download failed: ${s.message}", color = palette.danger.toComposeColor(), fontSize = 12.sp)
+            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Retry", fontSize = 13.sp) }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete the math model?") },
+            text = { Text("Convert to math falls back to the built-in pass until you download it again ($sizeMb MB).") },
+            confirmButton = { TextButton(onClick = { MathOcr.delete(context); confirmDelete = false }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/**
+ * The vision-model provider used by "Convert handwritten to LaTeX": Gemini, any
+ * OpenAI-compatible endpoint (ChatGPT, OpenRouter, Pollinations, ...), Claude, or a
+ * custom endpoint speaking the OpenAI chat format (a self-hosted model or another
+ * online service). The API key is kept in private app storage, never in the
+ * exported settings; custom endpoints may leave it empty when the server needs none.
+ */
+@Composable
+private fun LatexAiControls(prefs: com.xnotes.settings.Preferences, update: (com.xnotes.settings.Preferences) -> Unit) {
+    val context = LocalContext.current
+    val palette = LocalPalette.current
+    val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
+    var apiKey by remember { mutableStateOf(com.xnotes.platform.LatexAiKeys.get(context)) }
+    var showKey by remember { mutableStateOf(false) }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Chip("Gemini", provider == com.xnotes.platform.LatexAiProvider.GEMINI) { update(prefs.copy(latexAiProvider = "gemini")) }
+        Chip("OpenAI-compatible", provider == com.xnotes.platform.LatexAiProvider.OPENAI) { update(prefs.copy(latexAiProvider = "openai")) }
+        Chip("Claude", provider == com.xnotes.platform.LatexAiProvider.ANTHROPIC) { update(prefs.copy(latexAiProvider = "anthropic")) }
+        Chip(stringResource(R.string.latex_ai_custom), provider == com.xnotes.platform.LatexAiProvider.CUSTOM) { update(prefs.copy(latexAiProvider = "custom")) }
+    }
+    OutlinedTextField(
+        value = prefs.latexAiModel,
+        onValueChange = { update(prefs.copy(latexAiModel = it)) },
+        singleLine = true,
+        placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultModel(provider)) },
+        label = { Text(stringResource(R.string.latex_ai_model)) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+        modifier = Modifier.width(280.dp),
+    )
+    if (provider == com.xnotes.platform.LatexAiProvider.OPENAI || provider == com.xnotes.platform.LatexAiProvider.CUSTOM) {
+        OutlinedTextField(
+            value = prefs.latexAiBaseUrl,
+            onValueChange = { update(prefs.copy(latexAiBaseUrl = it)) },
+            singleLine = true,
+            placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultBaseUrl(provider)) },
+            label = { Text(stringResource(R.string.latex_ai_base_url)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            modifier = Modifier.width(280.dp),
+        )
+    }
+    OutlinedTextField(
+        value = apiKey,
+        onValueChange = { apiKey = it; com.xnotes.platform.LatexAiKeys.put(context, it) },
+        singleLine = true,
+        label = { Text(stringResource(R.string.latex_ai_api_key)) },
+        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showKey = !showKey }) {
+                Text(stringResource(if (showKey) R.string.latex_ai_hide_key else R.string.latex_ai_show_key))
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        modifier = Modifier.width(280.dp),
+    )
+}
+
+/** Export every setting to a zip, or adopt one, for a new device or a fresh install. */
+@Composable
+private fun BackupSection(editor: Editor) {
+    val palette = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var confirmImport by remember { mutableStateOf<android.net.Uri?>(null) }
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { editor.exportSettings(it) } != null }.getOrDefault(false)
+            }
+            editor.message = context.getString(if (ok) R.string.settings_exported else R.string.err_export_settings)
+        }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> confirmImport = uri }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionTitle(stringResource(R.string.pref_backup))
+        Text(stringResource(R.string.pref_backup_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+        Row {
+            TextButton(onClick = { exportLauncher.launch("notes-settings.zip") }) { Text(stringResource(R.string.export_settings), fontSize = 13.sp) }
+            TextButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text(stringResource(R.string.import_settings), fontSize = 13.sp) }
+        }
+    }
+    confirmImport?.let { uri ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmImport = null },
+            title = { Text(stringResource(R.string.import_settings)) },
+            text = { Text(stringResource(R.string.import_settings_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmImport = null
+                    scope.launch {
+                        val ok = runCatching {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openInputStream(uri) }
+                                ?.use { editor.importSettings(it) } ?: false
+                        }.getOrDefault(false)
+                        editor.message = context.getString(if (ok) R.string.settings_imported else R.string.err_import_settings)
+                    }
+                }) { Text(stringResource(R.string.replace)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** Find and rewrite the notes that still hold shapes from earlier notes versions. */
+@Composable
+private fun PortSection(editor: Editor) {
+    val palette = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<com.xnotes.platform.NotePorter.Found>?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.pref_port_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+        Row {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                status = context.getString(R.string.port_scanning)
+                scope.launch {
+                    val scanned = runCatching { editor.scanForkShapes() }.getOrNull()
+                    found = scanned
+                    status = when {
+                        scanned == null -> context.getString(R.string.port_no_root)
+                        scanned.isEmpty() -> context.getString(R.string.port_none)
+                        else -> context.getString(R.string.port_found, scanned.size, scanned.sumOf { it.shapes })
+                    }
+                    busy = false
+                }
+            }) { Text(stringResource(R.string.port_scan), fontSize = 13.sp) }
+            val todo = found
+            if (!todo.isNullOrEmpty()) {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        val result = editor.portForkShapes(
+                            todo,
+                            isOpen = { uri -> editor.hasOpen(uri) || editor.secondary?.hasOpen(uri) == true },
+                            onProgress = { done, total -> scope.launch { status = context.getString(R.string.port_progress, done, total) } },
+                        )
+                        status = listOfNotNull(
+                            context.getString(R.string.port_done, result.ported.size, result.failed.size, result.skipped.size),
+                            result.failed.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.port_failed_list, it.joinToString(", ")) },
+                            result.skipped.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.port_skipped_list, it.joinToString(", ")) },
+                            result.backupDir?.let { context.getString(R.string.port_backups, it.path) },
+                        ).joinToString("\n")
+                        found = null
+                        busy = false
+                        editor.relistTree()
+                    }
+                }) { Text(stringResource(R.string.port_run), fontSize = 13.sp) }
+            }
+        }
+        status?.let { Text(it, color = palette.textDim.toComposeColor(), fontSize = 12.sp) }
+    }
+}
+
+
+
+/** The content y the sections panel marks the section above. */
+internal fun sectionLine(scroll: Int, maxScroll: Int, height: Float, top: Float): Float =
+    scroll + top + (height - top - (maxScroll - scroll)).coerceAtLeast(0f)
+
+/** The scroll at which [sectionLine] reaches a section starting at [y]: [y] itself, or less near the end. */
+internal fun scrollForSection(y: Int, maxScroll: Int, height: Float, top: Float): Int =
+    if (maxScroll - y >= height - top) y
+    else ((y + maxScroll - height + top) / 2f).roundToInt().coerceIn(0, maxScroll)
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = LocalPalette.current.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(text, color = LocalPalette.current.accent.toComposeColor(), fontSize = 13.sp)
+}
+
+
+/** A chip that toggles membership, marked with a check when on; padded like [Chip] so both are one height. */
+@Composable
+internal fun CheckChip(label: String, on: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val fg = (if (on) palette.selectionForeground else palette.text).toComposeColor()
+    Row(
+        Modifier
+            .clip(MaterialTheme.shapes.small)
+            .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
+            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .semantics { this.selected = on }
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            if (on) XnotesIcons.check else XnotesIcons.plus, null,
+            tint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+            modifier = Modifier.size(16.dp),
+        )
+        Text(label, color = fg, fontSize = 14.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Box(
+        Modifier
+            .clip(MaterialTheme.shapes.small)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
+            .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .semantics { this.selected = selected }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            fontSize = 14.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onChange(!checked) }) {
+        Checkbox(checked = checked, onCheckedChange = onChange)
+        Spacer(Modifier.width(2.dp))
+        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp)
+    }
+}
+
+/**
+ * One side of a custom page, in millimetres. The field keeps whatever is typed so a number can be
+ * cleared and retyped; only a value that parses inside the settable range reaches the preference.
+ */
+@Composable
+private fun MillimetreField(label: String, value: Double, onChange: (Double) -> Unit) {
+    var text by remember { mutableStateOf(formatMm(value)) }
+    // Adopt an outside change (Reset to defaults) without ever rewriting what is being typed.
+    LaunchedEffect(value) { if (text.trim().toDoubleOrNull() != value) text = formatMm(value) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { raw ->
+            text = raw
+            parseMm(raw)?.let(onChange)
+        },
+        singleLine = true,
+        label = { Text(label, fontSize = 12.sp) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        modifier = Modifier.width(136.dp),
+    )
+}
+
+@Composable
+internal fun OptionDropdown(options: List<Pair<String, String>>, selectedId: String, checked: Set<String> = emptySet(), onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val palette = LocalPalette.current
+    val label = options.firstOrNull { it.first == selectedId }?.second ?: options.first().second
+    Box {
+        Row(
+            Modifier
+                .clip(MaterialTheme.shapes.small)
+                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+                .clickable { expanded = true }
+                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, color = palette.text.toComposeColor(), fontSize = 14.sp)
+            Spacer(Modifier.width(6.dp))
+            Icon(XnotesIcons.chevronDown, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, lbl) ->
+                DropdownMenuItem(
+                    text = { Text(lbl) },
+                    trailingIcon = if (id in checked) {
+                        { Icon(XnotesIcons.check, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp)) }
+                    } else null,
+                    onClick = { onSelect(id); expanded = false },
+                )
+            }
+        }
+    }
+}
+
+// --- fork-specific Preferences pages, laid out with the app's shared preference cards ---
+
+@Composable
+internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
+    val p = s.prefs
+    return listOf(
+        PrefGroup(
+            listOf(
+                PrefItem(stringResource(R.string.pref_ocr_handwriting_language)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrefLabel(stringResource(R.string.pref_ocr_handwriting_language))
+                        HandwritingLanguageControls(p.ocrLanguage) { s.update(p.copy(ocrLanguage = it)) }
+                    }
+                },
+                PrefItem("Handwritten math (Convert to math)") {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrefLabel("Handwritten math (Convert to math)")
+                        MathAddonControls()
+                    }
+                },
+            ),
+            caption = stringResource(R.string.pref_ocr),
+        ),
+        PrefGroup(
+            listOf(
+                PrefItem(stringResource(R.string.latex_ai_section)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrefLabel(stringResource(R.string.latex_ai_section), stringResource(R.string.latex_ai_help))
+                        LatexAiControls(p, s::update)
+                    }
+                },
+            ),
+            caption = stringResource(R.string.latex_ai_section),
+        ),
+    )
+}
+
+@Composable
+internal fun securityGroups(s: PrefsState): List<PrefGroup> {
+    val e = s.editor
+    return listOf(
+        PrefGroup(
+            listOf(
+                PrefItem(stringResource(R.string.pref_encryption)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrefLabel(stringResource(R.string.pref_encryption))
+                        EncryptionSettings(e)
+                    }
+                },
+                PrefItem(stringResource(R.string.pref_port)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrefLabel(stringResource(R.string.pref_port))
+                        PortSection(e)
+                    }
+                },
+            ),
+            caption = stringResource(R.string.pref_encryption),
+        ),
+    )
+}
+
+@Composable
+internal fun stylusCalibrationItem(s: PrefsState): PrefItem {
+    val p = s.prefs
+    return PrefItem(stringResource(R.string.pref_stylus_calibrate)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StylusCalibrationSettings(p, s::update)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HiddenShapesControl(p: Preferences, update: (Preferences) -> Unit) {
+    val hidden = p.hiddenShapes
+    fun toggle(key: String) {
+        update(p.copy(hiddenShapes = if (key in hidden) hidden - key else hidden + key))
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.pref_hidden_shapes_help), color = LocalPalette.current.textDim.toComposeColor(), fontSize = 12.sp)
+        for (page in ShapePresets.pages) {
+            val pageShown = page.key !in hidden
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { toggle(page.key) }) {
+                RowCheck(pageShown)
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(pageLabel(page)), color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp)
+            }
+            if (pageShown) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (preset in page.presets) {
+                        KindChip(ShapeIcons.of(preset), chipLabel(preset), selected = preset.key !in hidden, latex = chipLatex(preset)) { toggle(preset.key) }
+                    }
+                }
+            }
+        }
+        for (page in ConnectorPresets.pages) {
+            val pageShown = page.key !in hidden
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { toggle(page.key) }) {
+                RowCheck(pageShown)
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(connectorPageLabel(page)), color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp)
+            }
+            if (pageShown) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (preset in page.presets) {
+                        KindChip(ShapeIcons.connector(preset), stringResource(connectorLabel(preset.key)), selected = preset.key !in hidden) { toggle(preset.key) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun toolbarForkGroups(s: PrefsState): List<PrefGroup> {
+    val p = s.prefs
+    return listOf(
+        PrefGroup(
+            listOf(
+                navItem(
+                    stringResource(R.string.toolbar_configure),
+                    stringResource(R.string.toolbar_workspace_intro),
+                    icon = XnotesIcons.sliders,
+                ) { s.open(PrefCategory.TOOLBAR, PrefSub.WORKSPACES) },
+                PrefItem("Split view toolbars") {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrefLabel("Split view toolbars")
+                        SplitToolbarPreferences(p, s::updateHome)
+                    }
+                },
+            ),
+            caption = stringResource(R.string.pref_toolbar),
+        ),
+        PrefGroup(
+            listOf(
+                PrefItem(stringResource(R.string.pref_hidden_shapes), stringResource(R.string.pref_hidden_shapes_help)) {
+                    HiddenShapesControl(p) { s.updateHome(it) }
+                },
+            ),
+            caption = stringResource(R.string.pref_hidden_shapes),
+            info = stringResource(R.string.pref_hidden_shapes_help),
+        ),
+    )
+}

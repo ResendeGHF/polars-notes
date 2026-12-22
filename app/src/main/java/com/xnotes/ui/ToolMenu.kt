@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import com.xnotes.R
+import com.xnotes.core.tools.ToolConversions
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
@@ -84,14 +85,13 @@ internal fun ToolMenu(
     action: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // The app's shared DropdownMenu has no shape/colour parameters (the fork kept its own Popups),
-    // so open material's directly with the panel's sheet, as this menu did upstream.
-    androidx.compose.material3.DropdownMenu(
+    DropdownMenu(
         expanded = true,
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = focusable),
         shape = MaterialTheme.shapes.large,
         containerColor = panelColors().sheet,
+        inWindow = true,
     ) {
         // Sized text keeps material's 24sp line otherwise, which the fixed rows clip.
         ProvideTextStyle(LocalTextStyle.current.copy(lineHeight = 1.3.em)) {
@@ -172,14 +172,14 @@ internal fun MenuRow(label: String, content: @Composable RowScope.() -> Unit) {
 
 /**
  * A slider under its [label] and value. One a switch opens is its [child] and sits close under it.
- * A stepped slider lands on its stops, so the value shown is the value given.
+ * It lands on whole numbers unless given another [step], so the value shown is the value given.
  */
 @Composable
 internal fun MenuSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    step: Float = 0f,
+    step: Float = 1f,
     child: Boolean = false,
     onChangeFinished: (() -> Unit)? = null,
     onChange: (Float) -> Unit,
@@ -196,6 +196,34 @@ internal fun MenuSlider(
             steps = if (step > 0f) (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0) else 0,
             // Stops this fine would draw as a speckled track; the value already names each one.
             colors = if (step > 0f) menuNoTicks else SliderDefaults.colors(),
+            modifier = Modifier.fillMaxWidth().height(32.dp),
+        )
+    }
+}
+
+/** An ink width slider: it lands only on [stops], spread evenly along the track, and names the width drawn. */
+@Composable
+internal fun WidthSlider(
+    label: String,
+    value: Double,
+    stops: DoubleArray,
+    onChangeFinished: (() -> Unit)? = null,
+    onChange: (Double) -> Unit,
+) {
+    val at = ToolConversions.nearestStop(stops, value)
+    val number = "%.1f".format(stops[at]).trimEnd('0').trimEnd('.', ',')
+    Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 8.dp)) {
+        PanelCaption(label) { CaptionValue(number) }
+        Slider(
+            value = at.toFloat(),
+            onValueChange = { i ->
+                val next = i.roundToInt().coerceIn(0, stops.lastIndex)
+                if (next != at) onChange(stops[next])
+            },
+            onValueChangeFinished = onChangeFinished,
+            valueRange = 0f..stops.lastIndex.toFloat(),
+            steps = (stops.size - 2).coerceAtLeast(0),
+            colors = NoTicks,
             modifier = Modifier.fillMaxWidth().height(32.dp),
         )
     }
@@ -325,7 +353,7 @@ internal fun MenuStepper(
         modifier
             .height(36.dp)
             .clip(shape)
-            .background(palette.bg.toComposeColor())
+            .background(panelColors().well)
             .border(1.dp, palette.border.toComposeColor(), shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {

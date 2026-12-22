@@ -98,6 +98,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+            <!-- The "Back to xnotes" link on the page the browser shows after Google sign-in. It carries nothing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xnotes-sync" android:host="signed-in" />
+            </intent-filter>
         </activity>
 
         <!-- The other icons, off until one is picked. The default launcher is MainActivity itself. -->
@@ -221,6 +228,11 @@
 
         <service
             android:name=".platform.PdfExportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".platform.sync.SyncService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

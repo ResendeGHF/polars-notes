@@ -39,8 +39,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,7 +101,7 @@ import kotlinx.coroutines.delay
 
 /*
  * What a read-only note shows in place of its toolbar: islands on the floating bar's pill, over
- * the page. Home and the side panel, the title and the gear along the top; the page arrows, the
+ * the page. Home, the side panel and search, and the gear, along the top; the page arrows, the
  * page number and a scrubber along the bottom. A tap on the page shows or hides all but the gear,
  * and moving the page hides them.
  */
@@ -115,10 +115,6 @@ private val PANEL_GAP = 8.dp
 
 /** The widest the bottom island grows. */
 private val BOTTOM_MAX = 560.dp
-
-/** The title drops out once less than this is left between the top corners, and keeps this clear of them. */
-private val TITLE_MIN = 120.dp
-private val TITLE_GAP = 10.dp
 
 /** How far the top and the bottom islands drift toward their edge as they fade. */
 private val TOP_DRIFT = 6.dp
@@ -154,7 +150,6 @@ private const val THUMB_REST_MS = 90L
 private const val THUMB_PX = 300
 
 private const val HOME = "home"
-private const val TITLE = "title"
 private const val GEAR = "gear"
 
 /*
@@ -162,7 +157,6 @@ private const val GEAR = "gear"
  * the outline is published as entries rather than entry/page pairs. These shims keep the islands
  * driven by the fork's own canvas callbacks and PDF outline.
  */
-private val Editor.readOnly: Boolean get() = readerMode
 
 private class IslandGestureHooks {
     var press: (() -> Unit)? = null
@@ -172,15 +166,15 @@ private class IslandGestureHooks {
 
 private val islandGestureHooks = WeakHashMap<Editor, IslandGestureHooks>()
 
-private var Editor.onCanvasPress: (() -> Unit)?
+internal var Editor.onCanvasPress: (() -> Unit)?
     get() = islandGestureHooks[this]?.press
     set(value) { islandGestureHooks.getOrPut(this) { IslandGestureHooks() }.press = value }
 
-private var Editor.onCanvasTap: (() -> Unit)?
+internal var Editor.onCanvasTap: (() -> Unit)?
     get() = islandGestureHooks[this]?.tap
     set(value) { islandGestureHooks.getOrPut(this) { IslandGestureHooks() }.tap = value }
 
-private var Editor.onCanvasDrag: (() -> Unit)?
+internal var Editor.onCanvasDrag: (() -> Unit)?
     get() = islandGestureHooks[this]?.drag
     set(value) { islandGestureHooks.getOrPut(this) { IslandGestureHooks() }.drag = value }
 
@@ -226,7 +220,10 @@ private fun fade(reading: Boolean, shown: Boolean, ms: Int, easing: Easing): Ani
     else -> tween(HIDE_MS, easing = EaseIn)
 }
 
-/** The islands over a read-only note's pages; nothing while the note is written in. */
+/**
+ * The islands over a read-only note's pages; nothing while the note is written in, nor while its
+ * pane is not [focused] under the bar a split shares.
+ */
 @Composable
 internal fun BoxScope.ReadingIslands(
     editor: Editor,
@@ -237,18 +234,20 @@ internal fun BoxScope.ReadingIslands(
     onHome: () -> Unit,
     onClose: (() -> Unit)?,
     refocus: () -> Unit,
+    focused: Boolean = true,
 ) {
     val reading = editor.readOnly
-    LaunchedEffect(reading) {
+    LaunchedEffect(reading, focused) {
         chrome.awake = true
         chrome.scrubPage = -1
         chrome.typing = false
     }
-    // A tap on the pages shows or hides the islands, unless it only put the page field away; moving them hides the islands.
+    val focusedNow by rememberUpdatedState(focused)
+    // A tap on the pages shows or hides the islands, unless it only put the page field away or focused the pane; moving them hides the islands.
     DisposableEffect(editor) {
         var heldAtPress = false
         editor.onCanvasPress = {
-            heldAtPress = chrome.held
+            heldAtPress = chrome.held || !focusedNow
             chrome.typing = false
         }
         editor.onCanvasTap = { if (editor.readOnly && !heldAtPress) chrome.awake = !chrome.awake }
@@ -260,7 +259,7 @@ internal fun BoxScope.ReadingIslands(
         val priorDrag = editor.controller.onUserMovedView
         editor.controller.onTap = { at ->
             hooks.tap?.invoke()
-            priorTap?.invoke(at)
+            priorTap?.invoke(at) ?: false
         }
         editor.controller.onUserMovedView = {
             hooks.drag?.invoke()
@@ -274,12 +273,14 @@ internal fun BoxScope.ReadingIslands(
             editor.onCanvasDrag = null
         }
     }
-    val shown = reading && chrome.awake
+    val present = reading && focused
+    val shown = present && chrome.awake
     val alpha = animateFloatAsState(if (shown) 1f else 0f, fade(reading, shown, SHOW_MS, EaseOut), label = "islandsAlpha")
     val drift = animateFloatAsState(if (shown) 0f else 1f, fade(reading, shown, SHOW_DRIFT_MS, Settle), label = "islandsDrift")
-    val gear = animateFloatAsState(if (reading) 1f else 0f, if (reading) tween(SHOW_MS, easing = EaseOut) else snap(), label = "gearAlpha")
+    val gear = animateFloatAsState(if (present) 1f else 0f, if (reading) tween(SHOW_MS, easing = EaseOut) else snap(), label = "gearAlpha")
     // Once faded out they leave, so a touch where they stood reaches the page.
     val gone by remember { derivedStateOf { alpha.value == 0f } }
+    val gearGone by remember { derivedStateOf { gear.value == 0f } }
     if (!reading) return
     val up = shown || !gone
 
@@ -298,9 +299,10 @@ internal fun BoxScope.ReadingIslands(
             TopIslands {
                 if (up) {
                     HomeIsland(editor, chrome, onHome, Modifier.layoutId(HOME).drifting(alpha, drift, -TOP_DRIFT))
-                    TitleIsland(editor, Modifier.layoutId(TITLE).drifting(alpha, drift, -TOP_DRIFT))
                 }
-                GearIsland(editor, chrome, fullscreen, onToggleFullscreen, onImportTemplate, onClose, Modifier.layoutId(GEAR).graphicsLayer { this.alpha = gear.value })
+                if (present || !gearGone) {
+                    GearIsland(editor, chrome, fullscreen, onToggleFullscreen, onImportTemplate, onClose, Modifier.layoutId(GEAR).graphicsLayer { this.alpha = gear.value })
+                }
             }
             if (up) {
                 BottomIsland(editor, chrome, chapters, Modifier.drifting(alpha, drift, BOTTOM_DRIFT), refocus) { c ->
@@ -323,10 +325,7 @@ private fun Modifier.drifting(alpha: State<Float>, drift: State<Float>, toward: 
     translationY = toward.toPx() * drift.value
 }
 
-/**
- * The row along the top: the home island at the start, the gear at the end, and between them the
- * title, centred and given what room is left, or left out when that is too little.
- */
+/** The row along the top: the home island at the start, the gear at the end. */
 @Composable
 private fun TopIslands(islands: @Composable () -> Unit) {
     Layout(
@@ -336,13 +335,9 @@ private fun TopIslands(islands: @Composable () -> Unit) {
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val home = measurables.firstOrNull { it.layoutId == HOME }?.measure(loose)
         val end = measurables.firstOrNull { it.layoutId == GEAR }?.measure(loose)
-        val side = maxOf(home?.width ?: 0, end?.width ?: 0) + TITLE_GAP.roundToPx()
-        val room = constraints.maxWidth - 2 * side
-        val title = if (room >= TITLE_MIN.roundToPx()) measurables.firstOrNull { it.layoutId == TITLE }?.measure(loose.copy(maxWidth = room)) else null
-        val height = maxOf(home?.height ?: 0, end?.height ?: 0, title?.height ?: 0)
+        val height = maxOf(home?.height ?: 0, end?.height ?: 0)
         layout(constraints.maxWidth, height) {
             home?.place(0, 0)
-            title?.place((constraints.maxWidth - title.width) / 2, 0)
             end?.place(constraints.maxWidth - end.width, 0)
         }
     }
@@ -359,7 +354,7 @@ private fun Island(modifier: Modifier = Modifier, content: @Composable RowScope.
 }
 
 /** Holds a touch that lands on an island between its buttons, so the page under it stays put. */
-private fun Modifier.keepsTouches(): Modifier = pointerInput(Unit) {
+internal fun Modifier.keepsTouches(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
 
@@ -369,6 +364,7 @@ private fun HomeIsland(editor: Editor, chrome: ReadingChrome, onHome: () -> Unit
         Island(modifier) {
             ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home), onClick = onHome)
             ToolbarIcon(XnotesIcons.sidebar, stringResource(R.string.side_panel), active = editor.sidebarVisible, shortcut = Keys.SIDEBAR) { editor.toggleSidebar() }
+            ToolbarIcon(XnotesIcons.search, stringResource(R.string.search), active = editor.searchOpen, shortcut = Keys.SEARCH) { editor.toggleSearch() }
             AudioPlayback.session?.takeIf { it.owner === editor }?.let { session -> PlaybackChip(session) { chrome.playerOpen = it } }
         }
     }
@@ -410,7 +406,7 @@ private fun GearIsland(
             }
             if (onClose != null) {
                 Separator()
-                ToolbarIcon(XnotesIcons.close, stringResource(R.string.close_pane), onClick = onClose)
+                ToolbarIcon(XnotesIcons.close, stringResource(LocalClosePaneLabel.current), onClick = onClose)
             }
         }
     }

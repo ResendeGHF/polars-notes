@@ -274,17 +274,17 @@ class ToolbarLayoutTest {
     }
 
     @Test fun removeMiddleSectionMergesIntoPrevious() {
-        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.TITLE), sec(ToolbarItem.SIDEBAR), sec(ToolbarItem.PEN)))
+        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.UNDO), sec(ToolbarItem.SIDEBAR), sec(ToolbarItem.PEN)))
         val r = l.removeSection(1)
         assertEquals(2, r.sections.size)
-        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.UNDO, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
     }
 
     @Test fun removeFirstSectionMergesIntoNext() {
-        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.TITLE), sec(ToolbarItem.SIDEBAR)))
+        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.UNDO), sec(ToolbarItem.SIDEBAR)))
         val r = l.removeSection(0)
         assertEquals(1, r.sections.size)
-        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.HOME, ToolbarItem.UNDO, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
     }
 
     @Test fun removeLastRemainingSectionIsNoOp() {
@@ -342,16 +342,16 @@ class ToolbarLayoutTest {
     }
 
     @Test fun moveItemWithinSectionClampsForwardTarget() {
-        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR)))
+        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.UNDO, ToolbarItem.SIDEBAR)))
         val r = l.moveItem(0, 0, 0, 2)
-        assertEquals(listOf(ToolbarItem.TITLE, ToolbarItem.HOME, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.UNDO, ToolbarItem.HOME, ToolbarItem.SIDEBAR), r.sections[0].entries.map { it.item })
     }
 
     @Test fun moveItemAcrossSections() {
-        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.TITLE), sec(ToolbarItem.SIDEBAR)))
+        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.UNDO), sec(ToolbarItem.SIDEBAR)))
         val r = l.moveItem(0, 1, 1, 0)
         assertEquals(listOf(ToolbarItem.HOME), r.sections[0].entries.map { it.item })
-        assertEquals(listOf(ToolbarItem.TITLE, ToolbarItem.SIDEBAR), r.sections[1].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.UNDO, ToolbarItem.SIDEBAR), r.sections[1].entries.map { it.item })
     }
 
     @Test fun movingOneToolIntoEmptyRegionCreatesASectionWithoutChangingOtherTools() {
@@ -387,7 +387,7 @@ class ToolbarLayoutTest {
     }
 
     @Test fun toggleVisibleFlipsOnlyTarget() {
-        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.TITLE)))
+        val l = ToolbarLayout(listOf(sec(ToolbarItem.HOME, ToolbarItem.UNDO)))
         val r = l.toggleVisible(0, 0)
         assertFalse(r.sections[0].entries[0].visible)
         assertTrue(r.sections[0].entries[1].visible)
@@ -397,7 +397,7 @@ class ToolbarLayoutTest {
         val l = ToolbarLayout(
             listOf(
                 sec(ToolbarItem.HOME),
-                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.TITLE, visible = false))),
+                ToolbarSection(listOf(ToolbarEntry(ToolbarItem.UNDO, visible = false))),
                 ToolbarSection(emptyList()),
                 sec(ToolbarItem.PEN),
             ),
@@ -515,5 +515,12 @@ class ToolbarLayoutTest {
         assertTrue(ToolbarItem.INSERT_SPACE !in ToolbarLayout.CANVAS_DEFAULT.items())
         val canvas = ToolbarLayout.fromRaw(listOf(listOf("lasso" to true, "insert_space" to true)), ToolbarLayout.CANVAS_ITEMS, ToolbarLayout.CANVAS_DEFAULT)
         assertTrue(ToolbarItem.INSERT_SPACE !in canvas.items())
+    }
+
+    @Test fun searchJoinsAStoredNoteBarLastInASectionOfItsOwn() {
+        val note = ToolbarLayout.fromRaw(listOf(listOf("pen" to true), listOf("undo" to true, "redo" to true)))
+        assertEquals(listOf(ToolbarItem.SEARCH), note.sections.last().entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.UNDO, ToolbarItem.REDO), note.sections[1].entries.map { it.item }.filter { it == ToolbarItem.UNDO || it == ToolbarItem.REDO })
+        assertTrue(ToolbarItem.SEARCH !in ToolbarLayout.CANVAS_ITEMS)
     }
 }

@@ -1,6 +1,6 @@
 package com.xnotes.platform
 
-import com.xnotes.canvas.ViewOverrides
+import com.xnotes.canvas.NoteViewOverrides
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -18,7 +18,7 @@ import org.json.JSONObject
  */
 class ViewStateStore(private val store: JsonStore) {
 
-    class View(val zoom: Double, val scrollX: Double, val scrollY: Double, val overrides: ViewOverrides)
+    class View(val zoom: Double, val scrollX: Double, val scrollY: Double, val overrides: NoteViewOverrides)
 
     private val views: MutableMap<String, View> = load()
 
@@ -38,7 +38,7 @@ class ViewStateStore(private val store: JsonStore) {
                 e.optDouble("zoom", 0.0),
                 e.optDouble("scrollX", 0.0),
                 e.optDouble("scrollY", 0.0),
-                ViewOverridesJson.read(e),
+                ViewOverridesJson.readNote(e),
             )
         }
         return out
@@ -46,7 +46,7 @@ class ViewStateStore(private val store: JsonStore) {
 
     fun get(key: String): View? = synchronized(lock) { views[key] }
 
-    fun put(key: String, zoom: Double, scrollX: Double, scrollY: Double, overrides: ViewOverrides) {
+    fun put(key: String, zoom: Double, scrollX: Double, scrollY: Double, overrides: NoteViewOverrides) {
         synchronized(lock) { views[key] = View(zoom, scrollX, scrollY, overrides) }
         scheduleWrite()
     }
@@ -125,7 +125,7 @@ class ViewStateStore(private val store: JsonStore) {
         val o = JSONObject()
         for ((k, v) in views) {
             val e = JSONObject().put("zoom", v.zoom).put("scrollX", v.scrollX).put("scrollY", v.scrollY)
-            o.put(k, ViewOverridesJson.write(e, v.overrides))
+            o.put(k, ViewOverridesJson.writeNote(e, v.overrides))
         }
         return o
     }

@@ -1,6 +1,15 @@
 package com.xnotes.ui
 
+import com.xnotes.ui.glass.glassHere
+import com.xnotes.ui.glass.drawGlassBead
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -24,7 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -41,10 +49,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,15 +64,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -296,7 +298,6 @@ private fun ToolbarItemView(
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
-
         ToolbarItem.PAGE_NAV -> {
             ToolbarIcon(XnotesIcons.prev, stringResource(R.string.previous_page), shortcut = Keys.PREV_PAGE) { editor.prevPage() }
             var jumpOpen by remember { mutableStateOf(false) }
@@ -382,7 +383,6 @@ private fun ToolButton(
             icon,
             stringResource(tool.labelRes),
             active = armed,
-            glideKey = tool,
             hint = if (armed && configurable) stringResource(R.string.tip_tap_for_settings) else null,
             shortcut = PAGED_TOOL_KEYS[tool],
         ) {
@@ -426,7 +426,7 @@ private val PAGED_TOOL_KEYS = mapOf(
 
 /** Renames the open note: a small prefilled text field; the ".pnote" suffix is implicit. */
 @Composable
-private fun RenameDialog(initial: String, onConfirm: (String) -> Boolean, onDismiss: () -> Unit) {
+internal fun RenameDialog(initial: String, onConfirm: (String) -> Boolean, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     val renameFailed = stringResource(R.string.err_rename_note)
@@ -505,7 +505,7 @@ internal class ToolGlide {
 internal val LocalToolGlide = staticCompositionLocalOf<ToolGlide?> { null }
 
 /** One hop of the glide along the bar: where it set out from and is headed, and how far it may stretch. */
-private class GlideTrip {
+internal class GlideTrip {
     var from = 0f
     var to = 0f
     var fromAcross = 0f
@@ -581,6 +581,55 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
     }
 }
 
+/** A mark gliding along one axis, read while drawing: how faded in, where its centre is and how drawn out. */
+internal class Glide internal constructor(
+    private val trip: GlideTrip,
+    private val progress: Animatable<Float, *>,
+    private val shown: Animatable<Float, *>,
+) {
+    val visible: Float get() = shown.value
+    val center: Float get() = trip.x(progress.value)
+    val stretch: Float get() = trip.drawnOut(progress.value)
+
+    /** Where the mark starts along the axis, [length] long before stretching; the leading side takes most of the stretch, so the tail trails. */
+    fun start(length: Float): Float {
+        val ahead = if (trip.to >= trip.from) GLIDE_LEAD else 1 - GLIDE_LEAD
+        return center - length / 2 - stretch * (1 - ahead)
+    }
+}
+
+/**
+ * Glides to [along] (px) whenever it changes, drawn out in proportion to its speed: the stretch
+ * builds slowly, peaks midway and gathers back as it lands. Null fades the mark out.
+ */
+@Composable
+internal fun rememberGlide(along: Float?): Glide {
+    val density = LocalDensity.current
+    val trip = remember { GlideTrip() }
+    val progress = remember { Animatable(1f) }
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(along) {
+        if (along == null) {
+            shown.animateTo(0f, tween(SELECT_FADE_MS))
+            return@LaunchedEffect
+        }
+        val t = progress.value
+        trip.carry = if (shown.value == 0f) 0f else trip.drawnOut(t)
+        trip.from = if (shown.value == 0f) along else trip.x(t)
+        trip.to = along
+        val hopDp = abs(trip.to - trip.from) / density.density
+        // Longer hops stretch further, levelling off towards the cap rather than hitting it.
+        trip.stretch = with(density) { GLIDE_MAX_STRETCH.toPx() } * (1 - exp(-hopDp / GLIDE_REACH_DP))
+        launch { shown.animateTo(1f, tween(SELECT_FADE_MS)) }
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween((GLIDE_BASE_MS + hopDp * GLIDE_MS_PER_DP).toInt().coerceAtMost(GLIDE_MAX_MS), easing = LinearEasing))
+    }
+    return remember { Glide(trip, progress, shown) }
+}
+
+/** How long a gliding mark's icon takes to turn, so it changes with the mark's arrival rather than ahead of it. */
+internal const val GLIDE_TINT_MS = 2 * SELECT_FADE_MS
+
 private val GLIDE_MAX_STRETCH = 48.dp
 private const val GLIDE_REACH_DP = 120f
 private const val GLIDE_LEAD = 0.65f
@@ -589,9 +638,8 @@ private const val GLIDE_BASE_MS = 80f
 private const val GLIDE_MAX_MS = 300
 
 /**
- * A toolbar button, named by a tooltip when the pen hovers it. With a [glideKey] it is one of the
- * bar's tools and its selection is the bar's gliding circle; otherwise [active] fades in a circle
- * of its own.
+ * A toolbar button, named by a tooltip when the pen hovers it. While [active] it sits in a circle,
+ * which comes and goes at once.
  */
 @Composable
 internal fun ToolbarIcon(
@@ -619,6 +667,8 @@ internal fun ToolbarIcon(
     val fill by animateFloatAsState(if (active && glide == null) 1f else 0f, tween(SELECT_FADE_MS), label = "toolFill")
     if (glide != null) DisposableEffect(glide, glideKey) { onDispose { glide.centers.remove(glideKey) } }
     val circle = palette.selectionBackground.toComposeColor()
+    // As glass a button's own mark is the same bead the gliding one is.
+    val bead = glassHere()
     // No ripple: the circle is the feedback, and a white flash over it reads as a glitch.
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -642,7 +692,12 @@ internal fun ToolbarIcon(
                             }
                         },
                     )
-                    .drawBehind { if (fill > 0f) drawCircle(circle.copy(alpha = circle.alpha * fill)) },
+                    .drawBehind {
+                        if (fill > 0f) {
+                            val c = circle.copy(alpha = circle.alpha * fill)
+                            if (bead) drawGlassBead(Offset.Zero, size, c, palette.isDark) else drawCircle(c)
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(bar.icon).graphicsLayer { scaleX = press; scaleY = press })
@@ -651,11 +706,14 @@ internal fun ToolbarIcon(
     }
 }
 
-/** Closes this pane of a split, leaving the other one to fill the window. Shown on both toolbars. */
+/** What a pane's ✕ says it does: with tabs it takes the pane's tab out of the split, without it closes the pane. */
+internal val LocalClosePaneLabel = androidx.compose.runtime.staticCompositionLocalOf { R.string.close_pane }
+
+/** Closes this pane of a split, or takes its tab out of it, leaving the other to fill the window. Shown on both toolbars. */
 @Composable
 internal fun ClosePaneButton(onClose: () -> Unit) {
     Rule()
-    ToolbarIcon(XnotesIcons.close, stringResource(R.string.close_pane), onClick = onClose)
+    ToolbarIcon(XnotesIcons.close, stringResource(LocalClosePaneLabel.current), onClick = onClose)
 }
 
 /** A toolbar ink swatch; given a [drag] host and its [ink], it can also be pulled off the bar onto the page to fill. */

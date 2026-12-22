@@ -3,47 +3,41 @@ package com.xnotes.ui
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
-import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.MaterialStyle
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
@@ -53,24 +47,10 @@ import com.xnotes.ui.theme.toComposeColor
 private data class ColourPreset(@param:StringRes val name: Int, val accent: Rgba, val surface: Rgba? = null)
 private fun rgb(value: Int) = Rgba.fromArgb(value or (0xff shl 24))
 
-private val singleColourSize = 32.dp
-private val singleColourSpacing = 4.dp
-
-private val singleTonePresets = listOf(
-    ColourPreset(R.string.hue_red, Preferences.DEFAULT_MATERIAL_SINGLE),
-    ColourPreset(R.string.hue_pink, rgb(0xe91e63)),
-    ColourPreset(R.string.hue_purple, rgb(0x9c27b0)),
-    ColourPreset(R.string.material_indigo, rgb(0x3f51b5)),
-    ColourPreset(R.string.hue_blue, rgb(0x2196f3)),
-    ColourPreset(R.string.hue_teal, rgb(0x009688)),
-    ColourPreset(R.string.hue_green, rgb(0x4caf50)),
-    ColourPreset(R.string.material_amber, rgb(0xffc107)),
-)
-
-// Row one wears the launcher icons' colours; then Base2Tone D3 accents and B3 surfaces (assets/licenses/base2tone.txt).
-private val dualTonePresets = listOf(
-    ColourPreset(R.string.material_bubblegum, Preferences.DEFAULT_MATERIAL_DUAL, Preferences.DEFAULT_MATERIAL_SURFACE),
-    ColourPreset(R.string.material_rose, rgb(0xff6b8e), rgb(0xf5f0e4)),
+// Row one wears the launcher icons' colours, Cobalt aside; then Base2Tone D3 accents and B3 surfaces (assets/licenses/base2tone.txt).
+private val colourPresets = listOf(
+    ColourPreset(R.string.material_bubblegum, Preferences.DEFAULT_MATERIAL_ACCENT, Preferences.DEFAULT_MATERIAL_SURFACE),
+    ColourPreset(R.string.material_cobalt, rgb(0x2f6fe4), rgb(0x1b275f)),
     ColourPreset(R.string.material_lime, rgb(0xc8f55a), rgb(0x7a5cff)),
     ColourPreset(R.string.material_aqua, rgb(0x7df4ea), rgb(0x2fa6b3)),
     ColourPreset(R.string.material_morning, rgb(0x9a7c42), rgb(0x3d75e6)),
@@ -83,146 +63,99 @@ private val dualTonePresets = listOf(
     ColourPreset(R.string.material_desert, rgb(0xe58748), rgb(0x957e50)),
 )
 
-@Composable
-internal fun MaterialColourPicker(prefs: Preferences, update: (Preferences) -> Unit) {
-    val palette = LocalPalette.current
-    val dual = prefs.materialMode == MaterialColourMode.DUAL
-    val accent = if (dual) prefs.materialDualSeed else prefs.materialSingleSeed
-    val coloured = prefs.materialStyle != MaterialStyle.MONOCHROME
-    val tinted = coloured && prefs.materialStyle != MaterialStyle.RAINBOW
-    val presets = if (dual) dualTonePresets else singleTonePresets
-    val selected = presets.firstOrNull { it.accent == accent && (!dual || it.surface == prefs.materialSurfaceSeed) }
-    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (dual) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.material_colour_presets), color = palette.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                val name = selected?.name ?: R.string.material_custom
-                Text(stringResource(name), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns = when { maxWidth >= 480.dp -> 4; maxWidth >= 360.dp -> 3; else -> 2 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    presets.chunked(columns).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { preset ->
-                                PresetChoice(preset, preset == selected, coloured, Modifier.weight(1f)) {
-                                    update(prefs.copy(materialDualSeed = preset.accent, materialSurfaceSeed = requireNotNull(preset.surface)))
-                                }
-                            }
-                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
-            }
-        } else {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(singleColourSpacing)) {
-                presets.forEach { preset ->
-                    SingleColourChoice(preset, preset == selected, coloured) {
-                        update(prefs.copy(materialSingleSeed = preset.accent))
-                    }
-                }
-            }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val accentField: @Composable (Modifier) -> Unit = { modifier ->
-                CustomColourField(
-                    stringResource(R.string.pref_accent_colour), accent, coloured, modifier, compact = !dual,
-                ) { update(if (dual) prefs.copy(materialDualSeed = it) else prefs.copy(materialSingleSeed = it)) }
-            }
-            val surfaceField: @Composable (Modifier) -> Unit = { modifier ->
-                CustomColourField(
-                    stringResource(R.string.material_surface_colour), prefs.materialSurfaceSeed, tinted, modifier,
-                ) { update(prefs.copy(materialSurfaceSeed = it)) }
-            }
-            if (dual && maxWidth >= 400.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    accentField(Modifier.weight(1f))
-                    surfaceField(Modifier.weight(1f))
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val singleWidth = singleColourSize * singleTonePresets.size + singleColourSpacing * (singleTonePresets.size - 1)
-                    accentField(if (dual) Modifier.fillMaxWidth() else Modifier.widthIn(max = singleWidth).fillMaxWidth())
-                    if (dual) surfaceField(Modifier.fillMaxWidth())
-                }
-            }
-        }
-        if (dual && !tinted) {
-            Text(stringResource(R.string.material_untinted_surfaces), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-        }
-    }
-}
+/** Whether the theme takes any colour from the accent: the light theme always does, Grayscale never. */
+internal fun accentColours(prefs: Preferences): Boolean = prefs.uiAppearance == "light" || prefs.materialStyle != MaterialStyle.MONOCHROME
 
-@Composable
-private fun SingleColourChoice(preset: ColourPreset, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val name = stringResource(preset.name)
-    val shape = MaterialTheme.shapes.small
-    Box(
-        Modifier.size(singleColourSize).alpha(if (enabled) 1f else 0.4f).clip(shape)
-            .border(2.dp, if (selected) palette.accent.toComposeColor() else Color.Transparent, shape)
-            .semantics { contentDescription = name }
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(4.dp),
-    ) {
-        Box(Modifier.size(24.dp).clip(MaterialTheme.shapes.extraSmall).background(preset.accent.toComposeColor()))
-    }
-}
+/** Whether the surfaces take a tint: not under Clean, which keeps them neutral. */
+internal fun tintedSurfaces(prefs: Preferences): Boolean = accentColours(prefs) && prefs.materialStyle != MaterialStyle.RAINBOW
 
+/**
+ * The colour presets as swatches, each its accent over its surface, then one for a colour of your
+ * own. The light theme takes only the accent, so its swatches show only that.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PresetChoice(preset: ColourPreset, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun ColourPresetsRow(prefs: Preferences, update: (Preferences) -> Unit) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
-    val foreground = if (selected) palette.selectionForeground else palette.text
+    val light = prefs.uiAppearance == "light"
+    val enabled = accentColours(prefs)
+    val selected = colourPresets.firstOrNull { it.accent == prefs.materialAccent && it.surface == prefs.materialSurface }
+    var picking by remember { mutableStateOf(false) }
     Column(
-        modifier.alpha(if (enabled) 1f else 0.4f).clip(shape)
-            .background((if (selected) palette.selectionBackground else palette.surface).toComposeColor())
-            .border(1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), shape)
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 48.dp).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth().height(16.dp).clip(MaterialTheme.shapes.extraSmall), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.weight(1f).height(16.dp).background(preset.accent.toComposeColor()))
-            preset.surface?.let { Box(Modifier.weight(1f).height(16.dp).background(it.toComposeColor())) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrefLabel(stringResource(R.string.pref_colour))
+            Text(stringResource(selected?.name ?: R.string.material_custom), color = palette.textDim.toComposeColor(), fontSize = 12.5.sp)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(preset.name), color = foreground.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (selected) Icon(XnotesIcons.check, null, tint = foreground.toComposeColor(), modifier = Modifier.size(14.dp))
+        FlowRow(
+            Modifier.selectableGroup().alpha(if (enabled) 1f else 0.4f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (preset in colourPresets) {
+                val name = stringResource(preset.name)
+                Swatch(preset == selected, enabled, name, Modifier.drawBehind {
+                    drawRect(preset.accent.toComposeColor())
+                    val surface = preset.surface
+                    if (!light && surface != null) {
+                        drawPath(Path().apply { moveTo(size.width, 0f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }, surface.toComposeColor())
+                    }
+                }) { update(prefs.copy(materialAccent = preset.accent, materialSurface = preset.surface)) }
+            }
+            val custom = selected == null
+            val accent = prefs.materialAccent.toComposeColor()
+            val outline = palette.textDim.toComposeColor()
+            Box {
+                Swatch(custom, enabled, stringResource(R.string.material_custom_colour), Modifier.drawBehind {
+                    if (custom) drawRect(accent)
+                    else drawCircle(outline, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
+                }) { picking = true }
+                if (!custom) {
+                    Icon(XnotesIcons.plus, null, tint = outline, modifier = Modifier.align(Alignment.Center).size(16.dp))
+                }
+                if (picking) ColorPickerPopup(prefs.materialAccent, emptyList(), { picking = false }) { update(prefs.copy(materialAccent = it)) }
+            }
         }
     }
 }
 
+/** One round swatch, [fill] drawn inside its circle, ringed in the accent while [selected]. */
 @Composable
-private fun CustomColourField(
-    label: String, colour: Rgba, enabled: Boolean, modifier: Modifier, compact: Boolean = false, onPick: (Rgba) -> Unit,
-) {
+private fun Swatch(selected: Boolean, enabled: Boolean, label: String, fill: Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.small
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clip(shape)
-                .background(palette.surface.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape)
-                .clickable(enabled = enabled, role = Role.Button) { open = true }
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(Modifier.size(if (compact) 20.dp else 24.dp).clip(MaterialTheme.shapes.extraSmall).background(colour.toComposeColor()))
-            if (compact) {
-                Text(label, color = palette.text.toComposeColor(), fontSize = 12.sp, modifier = Modifier.weight(1f))
-            } else {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(label, color = palette.text.toComposeColor(), fontSize = 12.sp)
-                    Text(
-                        Rgba.toHex(colour).uppercase(),
-                        color = palette.textDim.toComposeColor(), fontSize = 12.sp,
-                    )
-                }
-            }
-            Icon(XnotesIcons.palette, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.border(2.dp, palette.accent.toComposeColor(), CircleShape) else Modifier)
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(5.dp)
+            .clip(CircleShape)
+            .then(fill),
+    )
+}
+
+/** The surface colour: Auto takes the surfaces from the accent; a colour of your own tints them. */
+@Composable
+internal fun SurfaceColourField(prefs: Preferences, update: (Preferences) -> Unit) {
+    val palette = LocalPalette.current
+    val surface = prefs.materialSurface
+    var picking by remember { mutableStateOf(false) }
+    Box {
+        PrefField(
+            if (surface == null) stringResource(R.string.auto) else Rgba.toHex(surface).uppercase(),
+            leading = surface?.let { c ->
+                { Box(Modifier.size(16.dp).clip(CircleShape).background(c.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape)) }
+            },
+        ) { close ->
+            ChoiceMenuItem(surface == null, onClick = { close(); update(prefs.copy(materialSurface = null)) }) { fg -> Text(stringResource(R.string.auto), color = fg) }
+            ChoiceMenuItem(surface != null, onClick = { close(); picking = true }) { fg -> Text(stringResource(R.string.pref_pick_colour), color = fg) }
         }
-        if (open && enabled) ColorPickerPopup(colour, emptyList(), { open = false }, onPick)
+        if (picking) {
+            ColorPickerPopup(surface ?: Preferences.DEFAULT_MATERIAL_SURFACE, emptyList(), { picking = false }) { update(prefs.copy(materialSurface = it)) }
+        }
     }
 }

@@ -1,6 +1,25 @@
 package com.xnotes.ui
 
-import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,136 +27,139 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
-import com.xnotes.canvas.StylusCalibrator
-import com.xnotes.core.geometry.Pt
-import com.xnotes.core.model.Orientation
-import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
-import com.xnotes.settings.ExplorerLayout
-import com.xnotes.core.shapes.ConnectorPresets
-import com.xnotes.core.shapes.ShapePresets
-import com.xnotes.core.util.NameTemplate
-import com.xnotes.platform.MathOcr
 import com.xnotes.settings.Preferences
-import com.xnotes.settings.MaterialStyle
-import com.xnotes.settings.CornerStyle
-import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.SwatchRole
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.nested
 import com.xnotes.ui.theme.toComposeColor
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
-/** One-tap filename templates offered beside the free-text field. */
-private val NAME_TEMPLATE_PRESETS = listOf(
-    NameTemplate.DEFAULT,
-    "note_YYYY-MM-DD",
-    "note_YYYY-MM-DD_HH-mm",
-)
-private val penButtonOptions = listOf("eraser" to R.string.tool_eraser, "pan" to R.string.tool_pan, "select" to R.string.tool_select, "none" to R.string.none)
-private val tapGestureOptions = listOf(
-    "none" to R.string.none,
-    "undo" to R.string.undo,
-    "redo" to R.string.redo,
-    "toggle_pan" to R.string.toggle_pan,
-    "toggle_eraser" to R.string.toggle_eraser,
-    "toggle_lasso" to R.string.toggle_lasso,
-    "toggle_previous" to R.string.toggle_previous,
-    "tool_settings" to R.string.open_tool_settings,
-)
-
-private enum class PrefCategory(val title: Int, val summary: Int) {
-    GENERAL(R.string.pref_general, R.string.pref_general_summary),
-    APPEARANCE(R.string.pref_appearance, R.string.pref_appearance_summary),
-    INPUT(R.string.pref_input, R.string.pref_input_summary),
+/** The categories down the Preferences list, in its order. */
+internal enum class PrefCategory(@StringRes val title: Int, @StringRes val subtitle: Int) {
+    APPEARANCE(R.string.prefcat_appearance, R.string.prefcat_appearance_sub),
+    TOOLBAR(R.string.prefcat_toolbar, R.string.prefcat_toolbar_sub),
+    PEN(R.string.prefcat_pen, R.string.prefcat_pen_sub),
+    TOUCH(R.string.prefcat_touch, R.string.prefcat_touch_sub),
+    NOTES(R.string.prefcat_notes, R.string.prefcat_notes_sub),
+    NEW_NOTES(R.string.prefcat_new_notes, R.string.prefcat_new_notes_sub),
+    TEXT(R.string.prefcat_text, R.string.prefcat_text_sub),
+    HOME(R.string.prefcat_home, R.string.prefcat_home_sub),
+    SYNC(R.string.prefcat_sync, R.string.prefcat_sync_sub),
     OCR(R.string.pref_ocr, R.string.pref_ocr_summary),
-    NEW_NOTES(R.string.pref_new_notes, R.string.pref_new_notes_summary),
-    HOME(R.string.pref_home_explorer, R.string.pref_home_summary),
-    EXPORT_IMPORT(R.string.pref_export_import, R.string.pref_export_import_summary),
-    PERFORMANCE(R.string.pref_performance, R.string.pref_performance_summary),
-    TOOLBAR(R.string.pref_toolbar, R.string.pref_toolbar_summary),
+    SECURITY(R.string.pref_encryption, R.string.pref_security_summary),
+    DEVICE(R.string.prefcat_device, R.string.prefcat_device_sub),
 }
 
+internal val PrefCategory.icon: ImageVector
+    get() = when (this) {
+        PrefCategory.APPEARANCE -> XnotesIcons.theme
+        PrefCategory.TOOLBAR -> XnotesIcons.toolbarPrefs
+        PrefCategory.PEN -> XnotesIcons.stylus
+        PrefCategory.TOUCH -> XnotesIcons.touch
+        PrefCategory.NOTES -> XnotesIcons.bookOpen
+        PrefCategory.NEW_NOTES -> XnotesIcons.filePlus
+        PrefCategory.TEXT -> XnotesIcons.textCode
+        PrefCategory.HOME -> XnotesIcons.folder
+        PrefCategory.SYNC -> XnotesIcons.sync
+        PrefCategory.OCR -> XnotesIcons.textCode
+        PrefCategory.SECURITY -> XnotesIcons.lock
+        PrefCategory.DEVICE -> XnotesIcons.tablet
+    }
+
+/** A page a category's row opens, one level under the category's own. */
+internal enum class PrefSub { NOTE_TOOLBAR, CANVAS_TOOLBAR, COLOUR_NAMES, WORKSPACES }
+
+/** The preferences being edited, and how a page reaches the editor and the rest of the pane. */
+@Stable
+internal class PrefsState(
+    val editor: Editor,
+    val onImportCodeTheme: () -> Unit,
+    val onImportFont: () -> Unit,
+    val onBackup: (export: Boolean) -> Unit,
+    val onOpenSync: () -> Unit,
+    val open: (PrefCategory, PrefSub?) -> Unit,
+) {
+    var prefs by mutableStateOf(editor.preferences)
+
+    /** Apply [p] live, the open note refreshed with it. */
+    fun update(p: Preferences) {
+        prefs = p
+        editor.applyPreferences(p)
+    }
+
+    /** Apply [p] where only the chrome and Home read it, leaving the open note alone. */
+    fun updateHome(p: Preferences) {
+        prefs = p
+        editor.applyHomePreferences(p)
+    }
+
+    /** Apply [p] both ways, for a reset that spans the two. */
+    fun updateAll(p: Preferences) {
+        update(p)
+        editor.applyHomePreferences(p)
+    }
+}
+
+/** Two panes side by side from this width; below it the list and a page take turns. */
+private val TWO_PANES = 720.dp
+
+/** How wide a page's cards grow, so a row never stretches across a wide screen. */
+private val PAGE_MAX = 680.dp
+
 /**
- * Preferences as a backstage pane (spec 10 §8). Edits apply live — each change is
- * pushed straight to the [Editor] (and persisted), so theme/page tweaks are seen
- * immediately, including in the surrounding backstage.
+ * Preferences: the categories, with search over them, beside the chosen category's page. Narrow
+ * (the tray's sheet, a phone) shows the list first, and a category's page slides in over it.
+ * Edits apply live, each pushed straight to the [Editor] and saved.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PreferencesPane(
     editor: Editor,
@@ -148,1130 +170,262 @@ fun PreferencesPane(
     onImportCodeTheme: () -> Unit = {},
     onImportFont: () -> Unit = {},
     onBackup: (export: Boolean) -> Unit = {},
+    onOpenSync: () -> Unit = {},
+    onClose: (() -> Unit)? = null,
     openToolbarEditor: Boolean = false,
 ) {
-    var editingToolbars by remember { mutableStateOf(openToolbarEditor) }
+    var editingToolbars by rememberSaveable { mutableStateOf(openToolbarEditor) }
     if (editingToolbars) {
         ToolbarPreferencesPane(editor, onBack = { editingToolbars = false })
         return
     }
-    val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
-    var prefs by remember { mutableStateOf(editor.preferences) }
-    fun update(p: Preferences) {
-        prefs = p
-        editor.applyPreferences(p)
+    var category by rememberSaveable { mutableStateOf<PrefCategory?>(null) }
+    var sub by rememberSaveable { mutableStateOf<PrefSub?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val s = remember(editor) {
+        PrefsState(editor, onImportCodeTheme, onImportFont, onBackup, onOpenSync) { c, p ->
+            category = c
+            sub = p
+            query = ""
+            focusManager.clearFocus()
+        }
     }
-    // Home, explorer and export settings leave the open note alone, so they skip its canvas refresh.
-    fun updateHome(p: Preferences) {
-        prefs = p
-        editor.applyHomePreferences(p)
-    }
-    var namingColor by remember { mutableStateOf<Rgba?>(null) }
-    namingColor?.let { c -> ColorNameDialog(editor, c) { namingColor = null } }
-    // Follow out-of-pane preference changes too (the .scm import round-trips a picker).
-    LaunchedEffect(editor.prefsVersion) { prefs = editor.preferences }
+    // Follow changes made outside the pane too, such as the code theme a picker brings back.
+    LaunchedEffect(editor.prefsVersion) { s.prefs = editor.preferences }
 
-    val scrollState = rememberScrollState()
-    val search = remember { PrefSearch() }
-    val searchScope = androidx.compose.runtime.rememberCoroutineScope()
-    fun showHit(i: Int) {
-        val hits = search.hits()
-        if (hits.isEmpty()) return
-        search.current = ((i % hits.size) + hits.size) % hits.size
-        val y = hits[search.current].second
-        searchScope.launch { scrollState.animateScrollTo((y - 24f * search.density).roundToInt().coerceAtLeast(0)) }
+    // The leading button of the list's title: close the sheet, back to Home, or bring the sidebar back.
+    val leading: (@Composable () -> Unit)? = when {
+        onClose != null -> { { LeadingButton(XnotesIcons.close, stringResource(R.string.tray_close_preferences), onClose) } }
+        compact -> { { LeadingButton(XnotesIcons.prev, stringResource(R.string.back_to_home), onBackToHome) } }
+        !sidebarOpen -> { { LeadingButton(XnotesIcons.menu, stringResource(R.string.show_sidebar), onShowSidebar) } }
+        else -> null
     }
-    val categorized = prefs.prefsCategories
-    var categoryName by rememberSaveable { mutableStateOf<String?>(null) }
-    val category = categoryName?.let { name -> PrefCategory.entries.firstOrNull { it.name == name } }
-    val searching = search.query.isNotBlank()
-    val all = searching || !categorized
-    fun shown(c: PrefCategory) = all || category == c
-    var sectionsOpen by rememberSaveable { mutableStateOf(!compact && !categorized) }
-    LaunchedEffect(categoryName) { scrollState.scrollTo(0) }
-    androidx.activity.compose.BackHandler(enabled = categorized && category != null) { categoryName = null }
-    var viewport by remember { mutableStateOf(Rect.Zero) }
-    // A tap on empty space dismisses the template field's focus; children consume their own taps.
-    Box(
-        Modifier.fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } },
+
+    // Flat mode for users who turned categories off: every page's settings in one column.
+    if (!s.prefs.prefsCategories && query.isEmpty() && sub == null) {
+        BackHandler(enabled = false) {}
+        PrefScroll("all") {
+            ListTitle(leading)
+            SearchField(query) { query = it }
+            for (c in PrefCategory.entries) {
+                PrefCaption(stringResource(c.title))
+                PrefGroups(prefGroups(s, c))
+            }
+        }
+        return
+    }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } },
     ) {
-    Column(Modifier.fillMaxSize()) {
-        // Leading button inline with the title, at a constant row height so toggling the sidebar never
-        // shifts the settings below: a back arrow to Home on compact, else a hamburger when hidden.
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            val open = if (categorized && !searching) category else null
-            when {
-                open != null -> {
-                    Tooltip(stringResource(R.string.back)) {
-                        IconButton(onClick = { categoryName = null }) {
-                            Icon(XnotesIcons.prev, stringResource(R.string.back), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
+        val wide = maxWidth >= TWO_PANES
+        BackHandler(enabled = query.isNotEmpty()) { query = "" }
+        BackHandler(enabled = query.isEmpty() && (sub != null || (!wide && category != null))) {
+            if (sub != null) sub = null else category = null
+        }
+        if (wide) {
+            val shown = category ?: PrefCategory.APPEARANCE
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(312.dp).fillMaxHeight()) {
+                    ListTitle(leading)
+                    SearchField(query) { query = it }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PrefCategory.entries.forEach { c ->
+                            CategoryRow(c, selected = query.isEmpty() && c == shown, chevron = false) { s.open(c, null) }
                         }
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
-                compact -> {
-                    Tooltip(stringResource(R.string.back_to_home)) {
-                        IconButton(onClick = onBackToHome) {
-                            Icon(XnotesIcons.prev, stringResource(R.string.back_to_home), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
-                        }
-                    }
-                }
-                !sidebarOpen -> {
-                    Tooltip(stringResource(R.string.show_sidebar)) {
-                        IconButton(onClick = onShowSidebar) {
-                            Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
-                        }
+                Spacer(Modifier.width(32.dp))
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    if (query.isNotBlank()) {
+                        PrefScroll("search") { SearchResults(s, query.trim()) }
+                    } else {
+                        PageContent(s, shown, sub, onBack = { sub = null }.takeIf { sub != null })
                     }
                 }
             }
-            if (!categorized || (compact && open != null)) {
-                IconButton(onClick = { sectionsOpen = !sectionsOpen }) {
-                    Icon(XnotesIcons.sidebar, stringResource(R.string.side_panel), tint = (if (sectionsOpen) palette.accent else palette.text).toComposeColor(), modifier = Modifier.size(22.dp))
+        } else {
+            // Each screen keeps the page it shows while it slides away, so the list never flashes into a leaving page.
+            val screen = if (query.isNotBlank() || category == null) null to null else category to sub
+            fun depth(at: Pair<PrefCategory?, PrefSub?>) = when { at.first == null -> 0; at.second == null -> 1; else -> 2 }
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
+                    (slideInHorizontally(tween(220)) { w -> dir * w / 6 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220)) { w -> -dir * w / 6 } + fadeOut(tween(110)))
+                },
+                label = "prefsPage",
+            ) { (c, p) ->
+                if (c == null) {
+                    Column(Modifier.fillMaxSize()) {
+                        ListTitle(leading)
+                        SearchField(query) { query = it }
+                        if (query.isNotBlank()) {
+                            PrefScroll("search") { SearchResults(s, query.trim()) }
+                        } else {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                PrefCategory.entries.forEach { cat -> CategoryRow(cat, selected = false, chevron = true) { s.open(cat, null) } }
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
+                    }
+                } else {
+                    PageContent(s, c, p, onBack = { if (sub != null) sub = null else category = null })
                 }
             }
+        }
+    }
+}
+
+/** The list's title row, at a constant height so the leading button coming and going never shifts it. */
+@Composable
+private fun ListTitle(leading: (@Composable () -> Unit)?) {
+    Row(Modifier.fillMaxWidth().height(76.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (leading != null) {
+            leading()
             Spacer(Modifier.width(4.dp))
-            Text(
-                if (open != null) stringResource(open.title) else stringResource(R.string.preferences),
-                color = palette.text.toComposeColor(),
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-            )
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { search.open = !search.open; if (!search.open) search.query = "" }) {
-                Icon(XnotesIcons.search, stringResource(R.string.search_settings), tint = palette.text.toComposeColor(), modifier = Modifier.size(22.dp))
-            }
         }
-        if (search.open) {
-            val hits = search.hits()
-            FindBar(
-                search.query,
-                { search.query = it; search.current = 0; showHit(0) },
-                if (search.query.isBlank()) "" else if (hits.isEmpty()) "0 / 0" else "${search.current + 1} / ${hits.size}",
-                { showHit(search.current - 1) },
-                { showHit(search.current + 1) },
-                { search.open = false; search.query = "" },
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        search.toContentY = { rootY -> rootY - viewport.top + scrollState.value }
-        search.density = androidx.compose.ui.platform.LocalDensity.current.density
-        val currentSection by remember {
-            derivedStateOf {
-                val line = sectionLine(scrollState.value, scrollState.maxValue, viewport.height, 24f * search.density)
-                search.sections.entries.filter { it.value <= line }.maxByOrNull { it.value }?.key
-            }
-        }
-        val sectionsPanel = @Composable {
-            if (categorized) {
-                val titles = PrefCategory.entries.map { stringResource(it.title) }
-                PrefSectionsPanel(titles, category?.let { titles[it.ordinal] }) { title ->
-                    categoryName = PrefCategory.entries[titles.indexOf(title)].name
-                    if (compact) sectionsOpen = false
-                }
-            } else {
-                PrefSectionsPanel(search.sections.entries.sortedBy { it.value }.map { it.key }, currentSection) { title ->
-                    search.sections[title]?.let { y ->
-                        val to = scrollForSection(y, scrollState.maxValue, viewport.height, 24f * search.density)
-                        searchScope.launch { scrollState.animateScrollTo(to) }
-                    }
-                    if (compact) sectionsOpen = false
-                }
-            }
-        }
-        val panelBeside = if (categorized) category != null && !compact else sectionsOpen && !compact
-        val panelOver = sectionsOpen && compact && (!categorized || category != null)
-        Row(Modifier.fillMaxSize()) {
-        if (panelBeside) {
-            sectionsPanel()
-            Spacer(Modifier.width(16.dp))
-        }
-        Box(Modifier.weight(1f)) {
-        CompositionLocalProvider(LocalPrefSearch provides search) {
-        Column(
-            // Ending at the keyboard's edge scrolls a focused field up out from under it.
-            Modifier.fillMaxSize().imePadding().verticalScroll(scrollState)
-                .onGloballyPositioned { viewport = it.boundsInRoot() },
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (categorized && category == null && !searching) {
-                for (c in PrefCategory.entries) {
-                    Column(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { categoryName = c.name }.padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(stringResource(c.title), color = palette.text.toComposeColor(), fontSize = 16.sp)
-                        Text(stringResource(c.summary), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                    }
-                }
-            }
-            if (shown(PrefCategory.GENERAL)) {
-                SectionTitle(stringResource(R.string.pref_general))
-                CheckRow(stringResource(R.string.pref_start_fullscreen), editor.fullscreen) { editor.setFullscreenPref(it) }
-            }
-            if (shown(PrefCategory.APPEARANCE)) {
-                if (all) HorizontalDivider(color = palette.border.toComposeColor())
-                SectionTitle(stringResource(R.string.pref_appearance))
-            FieldLabel(stringResource(R.string.pref_ui_theme))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.theme_system), prefs.uiAppearance == "system") { update(prefs.copy(uiAppearance = "system")) }
-                Chip(stringResource(R.string.theme_dark), prefs.uiAppearance == "dark") { update(prefs.copy(uiAppearance = "dark")) }
-                Chip(stringResource(R.string.theme_light), prefs.uiAppearance == "light") { update(prefs.copy(uiAppearance = "light")) }
-                Chip(stringResource(R.string.theme_oled), prefs.uiAppearance == "oled") { update(prefs.copy(uiAppearance = "oled")) }
-            }
-            val systemColours = prefs.materialMode == MaterialColourMode.SYSTEM
-            FieldLabel(stringResource(R.string.material_tone))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.material_system_colours), systemColours) {
-                    update(prefs.copy(materialMode = MaterialColourMode.SYSTEM))
-                }
-                Chip(stringResource(R.string.material_single_tone), prefs.materialMode == MaterialColourMode.SINGLE) {
-                    update(prefs.copy(materialMode = MaterialColourMode.SINGLE))
-                }
-                Chip(stringResource(R.string.material_dual_tone), prefs.materialMode == MaterialColourMode.DUAL) {
-                    update(prefs.copy(materialMode = MaterialColourMode.DUAL))
-                }
-            }
-            if (!systemColours) {
-                key(prefs.materialMode) { MaterialColourPicker(prefs, ::update) }
-                CustomMaterialControls(prefs, ::update)
-            } else if (Build.VERSION.SDK_INT < 31) {
-                Text(stringResource(R.string.material_system_fallback), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            }
-            FieldLabel(stringResource(R.string.pref_corners))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((style, label) in listOf(CornerStyle.SHARP to R.string.corners_sharp, CornerStyle.ROUNDED to R.string.corners_rounded, CornerStyle.SOFT to R.string.corners_soft)) {
-                    Chip(stringResource(label), prefs.cornerStyle == style) { updateHome(prefs.copy(cornerStyle = style)) }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_split_categories), prefs.prefsCategories) {
-                updateHome(prefs.copy(prefsCategories = it))
-                if (!it) categoryName = null
-            }
-            TextButton(onClick = { update(Preferences()) }) { Text(stringResource(R.string.reset_to_defaults), fontSize = 13.sp) }
-            }
-
-            if (shown(PrefCategory.EXPORT_IMPORT)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_encryption))
-            EncryptionSettings(editor)
-            }
-
-            if (shown(PrefCategory.INPUT)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_input))
-            CheckRow(stringResource(R.string.pref_finger_draws), prefs.fingerDraws) { update(prefs.copy(fingerDraws = it)) }
-            FieldLabel(stringResource(R.string.pref_zoom_lock_pan))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Chip(stringResource(R.string.pan_single), prefs.zoomLockPan == "single") { update(prefs.copy(zoomLockPan = "single")) }
-                Chip(stringResource(R.string.pan_two), prefs.zoomLockPan == "double") { update(prefs.copy(zoomLockPan = "double")) }
-                Chip(stringResource(R.string.pan_none), prefs.zoomLockPan == "none") { update(prefs.copy(zoomLockPan = "none")) }
-            }
-            CheckRow(stringResource(R.string.pref_detect_shapes), prefs.detectShapes) { update(prefs.copy(detectShapes = it)) }
-            FieldLabel("Snap rotation to 90 degrees")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Chip("On", prefs.snapRotation90) { update(prefs.copy(snapRotation90 = true)) }
-                Chip("Off", !prefs.snapRotation90) { update(prefs.copy(snapRotation90 = false)) }
-            }
-            FieldLabel(stringResource(R.string.pref_pen_button_hold))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                penButtonOptions.forEach { (id, label) ->
-                    Chip(stringResource(label), prefs.penButtonTool == id) { update(prefs.copy(penButtonTool = id)) }
-                }
-            }
-            if (prefs.penButtonTool == "eraser" || prefs.penButtonTool == "pan") {
-                CheckRow(stringResource(R.string.pref_pen_button_hover), prefs.penButtonHover) {
-                    update(prefs.copy(penButtonHover = it))
-                }
-            }
-            val tapOptions = tapGestureOptions.map { (id, res) -> id to stringResource(res) }
-            FieldLabel(stringResource(R.string.pref_two_finger_tap))
-            OptionDropdown(tapOptions, prefs.twoFingerTap) { update(prefs.copy(twoFingerTap = it)) }
-            FieldLabel(stringResource(R.string.pref_three_finger_tap))
-            OptionDropdown(tapOptions, prefs.threeFingerTap) { update(prefs.copy(threeFingerTap = it)) }
-            FieldLabel(stringResource(R.string.pref_stylus_double_tap))
-            OptionDropdown(tapOptions, prefs.stylusDoubleTap) { update(prefs.copy(stylusDoubleTap = it)) }
-            FieldLabel(stringResource(R.string.pref_stylus_button_tap))
-            OptionDropdown(tapOptions, prefs.stylusButtonTap) { update(prefs.copy(stylusButtonTap = it)) }
-            Column(
-                Modifier.searchAnchor(stringResource(R.string.search_keywords_calibrate)),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StylusCalibrationSettings(prefs, ::update)
-            }
-            CheckRow(stringResource(R.string.pref_volume_keys_turn_pages), prefs.volumeKeysTurnPages) { update(prefs.copy(volumeKeysTurnPages = it)) }
-            }
-
-            if (shown(PrefCategory.OCR)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_ocr))
-            FieldLabel(stringResource(R.string.pref_ocr_handwriting_language))
-            HandwritingLanguageControls(prefs.ocrLanguage) { update(prefs.copy(ocrLanguage = it)) }
-            FieldLabel("Handwritten math (Convert to math)")
-            MathAddonControls()
-            FieldLabel(stringResource(R.string.latex_ai_section))
-            Text(
-                stringResource(R.string.latex_ai_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            LatexAiControls(prefs, ::update)
-
-            }
-
-            if (shown(PrefCategory.NEW_NOTES)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_new_notes))
-            FieldLabel(stringResource(R.string.pref_filename_template))
-            Text(
-                stringResource(R.string.pref_filename_template_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            OutlinedTextField(
-                value = prefs.newNoteNameTemplate,
-                onValueChange = { update(prefs.copy(newNoteNameTemplate = it)) },
-                singleLine = true,
-                placeholder = { Text(NameTemplate.DEFAULT) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier.width(280.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NAME_TEMPLATE_PRESETS.forEach { t ->
-                    Chip(t, prefs.newNoteNameTemplate == t) { update(prefs.copy(newNoteNameTemplate = t)) }
-                }
-            }
-            Text(
-                stringResource(R.string.pref_next_note_named, "${editor.newNoteStem(emptySet())}.pnote"),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_page))
-            FieldLabel(stringResource(R.string.pref_default_page_size))
-            SizeDropdown(prefs.defaultPageSize) { it?.let { size -> update(prefs.copy(defaultPageSize = size)) } }
-            if (prefs.defaultPageSize == PageSize.CUSTOM) {
-                // A custom page is taken as typed, so the orientation chips have nothing to say
-                // about it and are left out rather than shown doing nothing.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MillimetreField(stringResource(R.string.width_mm), prefs.customPageWidthMm) {
-                        update(prefs.copy(customPageWidthMm = it))
-                    }
-                    MillimetreField(stringResource(R.string.height_mm), prefs.customPageHeightMm) {
-                        update(prefs.copy(customPageHeightMm = it))
-                    }
-                }
-            } else {
-                FieldLabel(stringResource(R.string.pref_orientation))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip(stringResource(R.string.orientation_portrait), prefs.defaultPageOrientation == Orientation.PORTRAIT) {
-                        update(prefs.copy(defaultPageOrientation = Orientation.PORTRAIT))
-                    }
-                    Chip(stringResource(R.string.orientation_landscape), prefs.defaultPageOrientation == Orientation.LANDSCAPE) {
-                        update(prefs.copy(defaultPageOrientation = Orientation.LANDSCAPE))
-                    }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_hide_page_borders), prefs.hidePageBorders) {
-                update(prefs.copy(hidePageBorders = it))
-            }
-            FieldLabel(stringResource(R.string.pref_side_margin_px, prefs.sideMargin.toInt()))
-            Slider(
-                value = prefs.sideMargin.toFloat(),
-                onValueChange = { update(prefs.copy(sideMargin = it.toDouble())) },
-                valueRange = 0f..64f,
-                modifier = Modifier.width(280.dp),
-            )
-            FieldLabel(stringResource(R.string.pref_page_colour))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SwatchCircles(editor, SwatchRole.PAPER, prefs.pageColor) { update(prefs.copy(pageColor = it)) }
-            }
-            CheckRow(stringResource(R.string.pref_page_colour_follows_theme), prefs.pageColor == null) {
-                update(prefs.copy(pageColor = if (it) null else editor.swatches(SwatchRole.PAPER).first()))
-            }
-            Spacer(Modifier.size(8.dp))
-            TemplateControls(editor, editor.newNoteStyle, editor.newNotePageMm()) { editor.saveNewNoteStyle(it) }
-            CheckRow(stringResource(R.string.pref_invert_colors_by_default), prefs.invertColorsByDefault) {
-                update(prefs.copy(invertColorsByDefault = it))
-            }
-
-            }
-
-            if (shown(PrefCategory.HOME)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_home_explorer))
-            Text(
-                stringResource(R.string.pref_home_explorer_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            FieldLabel(stringResource(R.string.pref_default_layout))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExplorerLayout.entries.forEach { l -> Chip(stringResource(l.labelRes), editor.explorerView.layout == l) { editor.setDefaultLayout(l) } }
-            }
-            FieldLabel(stringResource(R.string.pref_switcher_layouts))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExplorerLayout.entries.forEach { l ->
-                    val on = l in prefs.switcherLayouts
-                    CheckChip(stringResource(l.labelRes), on) {
-                        val next = if (on) prefs.switcherLayouts - l else prefs.switcherLayouts + l
-                        if (next.isNotEmpty()) updateHome(prefs.copy(switcherLayouts = ExplorerLayout.entries.filter { it in next }))
-                    }
-                }
-            }
-            FieldLabel(stringResource(R.string.pref_sidebar_sections))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                @Composable
-                fun section(label: String, on: Boolean, flip: () -> Preferences) =
-                    CheckChip(label, on) { updateHome(flip()) }
-                section(stringResource(R.string.home), prefs.sidebarRecent) { prefs.copy(sidebarRecent = !prefs.sidebarRecent) }
-                section(stringResource(R.string.pinned), prefs.sidebarPinned) { prefs.copy(sidebarPinned = !prefs.sidebarPinned) }
-                section(stringResource(R.string.toolbar_colours), prefs.sidebarColours) { prefs.copy(sidebarColours = !prefs.sidebarColours) }
-                if (prefs.trashDays != 0) section(stringResource(R.string.trash), prefs.sidebarTrash) { prefs.copy(sidebarTrash = !prefs.sidebarTrash) }
-                section(stringResource(R.string.sidebar_files), prefs.sidebarFiles) { prefs.copy(sidebarFiles = !prefs.sidebarFiles) }
-                section(stringResource(R.string.about), prefs.sidebarAbout) { prefs.copy(sidebarAbout = !prefs.sidebarAbout) }
-            }
-            FieldLabel(stringResource(R.string.pref_home_opens_to))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.top_folder), prefs.homeOpensTo == "top") { updateHome(prefs.copy(homeOpensTo = "top")) }
-                Chip(stringResource(R.string.last_folder), prefs.homeOpensTo == "last") { updateHome(prefs.copy(homeOpensTo = "last")) }
-                Chip(stringResource(R.string.recent_and_pinned), prefs.homeOpensTo == "shelves") { updateHome(prefs.copy(homeOpensTo = "shelves")) }
-            }
-            val words = rememberExplorerWords()
-            FieldLabel(stringResource(R.string.pref_dates))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(words.daysAgo(2), prefs.dateStyle == "relative") { updateHome(prefs.copy(dateStyle = "relative")) }
-                Chip("${words.shortWeekday(java.time.DayOfWeek.WEDNESDAY)} ${clockText(words, java.time.LocalTime.of(17, 30), true)}", prefs.dateStyle == "day") { updateHome(prefs.copy(dateStyle = "day")) }
-                Chip(words.dayMonthYear(16, java.time.Month.SEPTEMBER, 2026), prefs.dateStyle == "date") { updateHome(prefs.copy(dateStyle = "date")) }
-            }
-            FieldLabel(stringResource(R.string.pref_tapping_file))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.tap_opens), !prefs.tapPreviews) { updateHome(prefs.copy(tapPreviews = false)) }
-                Chip(stringResource(R.string.tap_previews), prefs.tapPreviews) { updateHome(prefs.copy(tapPreviews = true)) }
-            }
-            FieldLabel(stringResource(R.string.pref_keep_deleted))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip(stringResource(R.string.off), prefs.trashDays == 0) { updateHome(prefs.copy(trashDays = 0)) }
-                Chip(pluralStringResource(R.plurals.days_count, 7, 7), prefs.trashDays == 7) { updateHome(prefs.copy(trashDays = 7)) }
-                Chip(pluralStringResource(R.plurals.days_count, 30, 30), prefs.trashDays == 30) { updateHome(prefs.copy(trashDays = 30)) }
-                Chip(stringResource(R.string.until_emptied), prefs.trashDays == Preferences.TRASH_FOREVER) { updateHome(prefs.copy(trashDays = Preferences.TRASH_FOREVER)) }
-            }
-            if (editor.browseRoot != null) {
-                FieldLabel(stringResource(R.string.pref_colour_names))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    editor.colorNames.entries.sortedBy { it.value.lowercase() }.forEach { (c, name) ->
-                        Row(
-                            Modifier.clip(MaterialTheme.shapes.small).background(palette.surface.toComposeColor())
-                                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                                .clickable { namingColor = c }.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(c, palette)))
-                            Text(name, color = palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1)
-                        }
-                    }
-                    var picking by remember { mutableStateOf(false) }
-                    Box {
-                        CheckChip(stringResource(R.string.name_a_colour), false) { picking = true }
-                        DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
-                            ColorCodeMenuContent { c -> picking = false; if (c != null) namingColor = c }
-                        }
-                    }
-                }
-            }
-            CheckRow(stringResource(R.string.pref_per_folder_views), prefs.perFolderViews) { updateHome(prefs.copy(perFolderViews = it)) }
-            CheckRow(stringResource(R.string.pref_show_folder_counts), prefs.showFolderCounts) { updateHome(prefs.copy(showFolderCounts = it)) }
-            CheckRow(stringResource(R.string.pref_show_extensions), prefs.showExtensions) { updateHome(prefs.copy(showExtensions = it)) }
-            CheckRow(stringResource(R.string.pref_hide_dot_items), prefs.hideDotItems) { editor.setHideDotItems(it) }
-
-            }
-
-            if (shown(PrefCategory.EXPORT_IMPORT)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_pdf_export))
-            CheckRow(stringResource(R.string.pref_pdf_heading_bookmarks), prefs.pdfHeadingBookmarks) {
-                updateHome(prefs.copy(pdfHeadingBookmarks = it))
-            }
-            }
-
-            if (shown(PrefCategory.PERFORMANCE)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_performance))
-            FieldLabel(stringResource(R.string.pref_max_cache_px, prefs.maxCacheResolution))
-            Slider(
-                value = prefs.maxCacheResolution.toFloat(),
-                onValueChange = { update(prefs.copy(maxCacheResolution = Math.round(it))) },
-                valueRange = 1024f..4096f,
-                steps = 5,
-                modifier = Modifier.width(280.dp),
-            )
-            Text(
-                stringResource(R.string.pref_cache_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            CheckRow(stringResource(R.string.pref_disable_front_buffering), prefs.disableFrontBuffering) {
-                update(prefs.copy(disableFrontBuffering = it))
-            }
-            Text(
-                stringResource(R.string.pref_front_buffering_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-
-            }
-
-            if (shown(PrefCategory.APPEARANCE)) {
-            if (editor.treeSitterAvailable) {
-                if (all) HorizontalDivider(color = palette.border.toComposeColor())
-                SectionTitle(stringResource(R.string.pref_code_highlighting))
-
-                val langOptions = editor.scmLanguages().map { it to it }
-                FieldLabel(stringResource(R.string.pref_default_code_language))
-                Text(
-                    stringResource(R.string.pref_code_language_help),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
-                )
-                OptionDropdown(listOf("plain" to stringResource(R.string.code_plain)) + langOptions, prefs.defaultCodeLanguage) {
-                    update(prefs.copy(defaultCodeLanguage = it))
-                }
-
-                FieldLabel(stringResource(R.string.pref_code_theme))
-                Text(
-                    stringResource(R.string.pref_code_theme_help),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
-                )
-                if (editor.hasCustomCodeTheme) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            prefs.codeThemeName ?: stringResource(R.string.custom_theme),
-                            color = palette.text.toComposeColor(),
-                            fontSize = 13.sp,
-                        )
-                        TextButton(onClick = { editor.resetCodeTheme() }) { Text(stringResource(R.string.reset), fontSize = 13.sp) }
-                    }
-                }
-                TextButton(onClick = { onImportCodeTheme() }) { Text(stringResource(R.string.import_theme), fontSize = 13.sp) }
-            }
-
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SectionTitle(stringResource(R.string.pref_fonts))
-            Text(
-                stringResource(R.string.pref_fonts_help),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            TextButton(onClick = { onImportFont() }) { Text(stringResource(R.string.import_font), fontSize = 13.sp) }
-            for (font in editor.customFonts) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        font.label,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 13.sp,
-                        style = TextStyle(fontFamily = font.face.toComposeFamily()),
-                    )
-                    if (font.mono) {
-                        Text(stringResource(R.string.mono_suffix), color = palette.accent.toComposeColor(), fontSize = 11.sp)
-                    }
-                    TextButton(onClick = { editor.removeCustomFont(font.face) }) { Text(stringResource(R.string.remove), fontSize = 12.sp) }
-                }
-            }
-
-            }
-
-            if (shown(PrefCategory.TOOLBAR)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            SplitToolbarPreferences(prefs, ::updateHome)
-            SectionTitle(stringResource(R.string.pref_toolbar))
-            TextButton(onClick = { editingToolbars = true }) {
-                Text(stringResource(R.string.configure_toolbars))
-            }
-            FieldLabel(stringResource(R.string.pref_hidden_shapes))
-            Text(stringResource(R.string.pref_hidden_shapes_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            fun toggleHidden(key: String) {
-                val hidden = prefs.hiddenShapes
-                updateHome(prefs.copy(hiddenShapes = if (key in hidden) hidden - key else hidden + key))
-            }
-            for (page in ShapePresets.pages) {
-                val pageShown = page.key !in prefs.hiddenShapes
-                CheckRow(stringResource(pageLabel(page)), pageShown) { toggleHidden(page.key) }
-                if (pageShown) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for (p in page.presets) KindChip(ShapeIcons.of(p), chipLabel(p), selected = p.key !in prefs.hiddenShapes, latex = chipLatex(p)) { toggleHidden(p.key) }
-                    }
-                }
-            }
-            for (page in ConnectorPresets.pages) {
-                val pageShown = page.key !in prefs.hiddenShapes
-                CheckRow(stringResource(connectorPageLabel(page)), pageShown) { toggleHidden(page.key) }
-                if (pageShown) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for (p in page.presets) KindChip(ShapeIcons.connector(p), stringResource(connectorLabel(p.key)), selected = p.key !in prefs.hiddenShapes) { toggleHidden(p.key) }
-                    }
-                }
-            }
-            }
-
-            if (shown(PrefCategory.EXPORT_IMPORT)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            BackupSection(editor)
-            }
-
-            if (shown(PrefCategory.GENERAL)) {
-            if (all) HorizontalDivider(color = palette.border.toComposeColor())
-            Box(Modifier.searchAnchor(stringResource(R.string.search_keywords_port))) { PortSection(editor) }
-            }
-            Spacer(Modifier.size(8.dp))
-        }
-        }
-        // Phones lay the panel over the settings, so opening it never squeezes the column.
-        if (panelOver) {
-            Box(Modifier.fillMaxSize().background(palette.materialColors.scrim.withAlpha(82).toComposeColor()).clickable { sectionsOpen = false })
-            sectionsPanel()
-        }
-        }
-        }
-    }
+        Text(stringResource(R.string.preferences), color = LocalPalette.current.text.toComposeColor(), fontSize = 24.sp, fontWeight = FontWeight.Medium)
     }
 }
 
-/** Pick the handwriting language and download or delete its model; downloaded ones get a check. */
 @Composable
-private fun HandwritingLanguageControls(selected: String, onSelect: (String) -> Unit) {
+private fun LeadingButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Tooltip(label) {
+        IconButton(onClick = onClick, modifier = Modifier.offset(x = (-6).dp)) {
+            Icon(icon, label, tint = LocalPalette.current.text.toComposeColor(), modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+/** Search over every setting; ringed in the accent while it holds a search. */
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit) {
     val palette = LocalPalette.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var downloaded by remember { mutableStateOf(emptySet<String>()) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun act(action: () -> Unit) {
-        busy = true
-        error = null
-        scope.launch {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching(action).onFailure { error = it.message ?: it.toString() }
-                runCatching { com.xnotes.platform.HandwritingOcr.downloadedLanguages() }.onSuccess { downloaded = it }
-            }
-            busy = false
-        }
-    }
-    LaunchedEffect(Unit) { act {} }
-    val tags = com.xnotes.platform.HandwritingOcr.LANGUAGES.let { if (selected in it) it else listOf(selected) + it }
-    val options = tags.map {
-        val locale = java.util.Locale.forLanguageTag(it)
-        it to locale.getDisplayName(java.util.Locale.ENGLISH).replaceFirstChar(Char::titlecase)
-    }
-    if (options.isEmpty()) return
-    val isDownloaded = selected in downloaded
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OptionDropdown(options, selected, downloaded, onSelect)
-        TextButton(enabled = !busy && !isDownloaded, onClick = { act { com.xnotes.platform.HandwritingOcr.ensureModelDownloaded(selected) } }) {
-            Text(stringResource(if (busy) R.string.working else R.string.download), fontSize = 13.sp)
-        }
-        TextButton(enabled = !busy && isDownloaded, onClick = { act { com.xnotes.platform.HandwritingOcr.deleteModel(selected) } }) {
-            Text(stringResource(R.string.delete), fontSize = 13.sp)
-        }
-    }
-    error?.let { Text(stringResource(R.string.failed_reason, it), color = palette.danger.toComposeColor(), fontSize = 12.sp) }
-}
-
-/** Stylus parallax correction: guided calibration plus manual fine-tune, applied live to pen input. */
-@Composable
-private fun StylusCalibrationSettings(prefs: Preferences, update: (Preferences) -> Unit) {
-    val palette = LocalPalette.current
-    var calibrating by remember { mutableStateOf(false) }
-    var testStrokes by remember { mutableStateOf(listOf<List<Offset>>()) }
-    fun round1(v: Float): Double =
-        (v * 10f).roundToInt() / 10.0
-    FieldLabel(stringResource(R.string.pref_stylus_calibrate))
-    Text(
-        stringResource(R.string.pref_stylus_calibrate_help),
-        color = palette.textDim.toComposeColor(),
-        fontSize = 12.sp,
-    )
-    Text(
-        stringResource(
-            R.string.pref_stylus_offset,
-            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetXDp),
-            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetYDp),
-        ),
-        color = palette.text.toComposeColor(),
-        fontSize = 13.sp,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { calibrating = true }) { Text(stringResource(R.string.stylus_calibrate_now), fontSize = 13.sp) }
-        TextButton(
-            enabled = prefs.stylusOffsetXDp != 0.0 || prefs.stylusOffsetYDp != 0.0,
-            onClick = { update(prefs.copy(stylusOffsetXDp = 0.0, stylusOffsetYDp = 0.0)) },
-        ) { Text(stringResource(R.string.stylus_calibrate_reset), fontSize = 13.sp) }
-    }
-    FieldLabel(
-        stringResource(
-            R.string.pref_stylus_offset_x,
-            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetXDp),
-        ),
-    )
-    Slider(
-        value = prefs.stylusOffsetXDp.toFloat().coerceIn(-StylusCalibrator.TUNE_RANGE_DP.toFloat(), StylusCalibrator.TUNE_RANGE_DP.toFloat()),
-        onValueChange = {
-            update(prefs.copy(stylusOffsetXDp = round1(it).coerceIn(-StylusCalibrator.MAX_OFFSET_DP, StylusCalibrator.MAX_OFFSET_DP)))
-        },
-        valueRange = -StylusCalibrator.TUNE_RANGE_DP.toFloat()..StylusCalibrator.TUNE_RANGE_DP.toFloat(),
-        modifier = Modifier.width(280.dp),
-    )
-    FieldLabel(
-        stringResource(
-            R.string.pref_stylus_offset_y,
-            String.format(java.util.Locale.US, "%+.1f", prefs.stylusOffsetYDp),
-        ),
-    )
-    Slider(
-        value = prefs.stylusOffsetYDp.toFloat().coerceIn(-StylusCalibrator.TUNE_RANGE_DP.toFloat(), StylusCalibrator.TUNE_RANGE_DP.toFloat()),
-        onValueChange = {
-            update(prefs.copy(stylusOffsetYDp = round1(it).coerceIn(-StylusCalibrator.MAX_OFFSET_DP, StylusCalibrator.MAX_OFFSET_DP)))
-        },
-        valueRange = -StylusCalibrator.TUNE_RANGE_DP.toFloat()..StylusCalibrator.TUNE_RANGE_DP.toFloat(),
-        modifier = Modifier.width(280.dp),
-    )
-    Text(
-        stringResource(R.string.stylus_calibrate_test_help),
-        color = palette.textDim.toComposeColor(),
-        fontSize = 12.sp,
-    )
-    StylusTestPad(
-        offsetDp = Pt(prefs.stylusOffsetXDp, prefs.stylusOffsetYDp),
-        strokes = testStrokes,
-        onStrokes = { testStrokes = it },
-        modifier = Modifier.fillMaxWidth().height(160.dp),
-    )
-    Row {
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = { testStrokes = emptyList() }) { Text(stringResource(R.string.clear), fontSize = 13.sp) }
-    }
-    if (calibrating) {
-        StylusCalibrationDialog(
-            onApply = { x, y -> update(prefs.copy(stylusOffsetXDp = x, stylusOffsetYDp = y)) },
-            onDismiss = { calibrating = false },
-        )
-    }
-}
-
-/**
- * Download or delete the handwritten-maths model: a formula recognizer that reads whole
- * complex expressions (fractions, integrals, derivatives, multi-variable physics notation)
- * into LaTeX, offline after the one download. Without it Convert to math still works via
- * the built-in structural pass, which suits simpler formulas.
- */
-@Composable
-private fun MathAddonControls() {
-    val context = LocalContext.current
-    val palette = LocalPalette.current
-    LaunchedEffect(Unit) { MathOcr.refresh(context) }
-    val state by MathOcr.state.collectAsState()
-    var confirmDelete by remember { mutableStateOf(false) }
-    val sizeMb = MathOcr.DOWNLOAD_BYTES / 1_000_000
-    Text(
-        "An on-device formula model that turns selected handwritten mathematics into LaTeX, including complex expressions. Download it once; it works offline after.",
-        color = palette.textDim.toComposeColor(),
-        fontSize = 12.sp,
-    )
-    when (val s = state) {
-        MathOcr.State.Missing ->
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Download ($sizeMb MB)", fontSize = 13.sp) }
-        is MathOcr.State.Downloading -> {
-            Column {
-                LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.done / 1_000_000} of ${s.total / 1_000_000} MB", color = palette.text.toComposeColor(), fontSize = 12.sp)
-                    TextButton(onClick = { MathOcr.cancelDownload(context) }) { Text(stringResource(R.string.cancel), fontSize = 13.sp) }
-                }
-            }
-        }
-        MathOcr.State.Installed ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Downloaded", color = palette.text.toComposeColor(), fontSize = 12.sp)
-                TextButton(onClick = { confirmDelete = true }) { Text("Delete", fontSize = 13.sp) }
-            }
-        is MathOcr.State.Failed -> {
-            Text("Download failed: ${s.message}", color = palette.danger.toComposeColor(), fontSize = 12.sp)
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Retry", fontSize = 13.sp) }
-        }
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete the math model?") },
-            text = { Text("Convert to math falls back to the built-in pass until you download it again ($sizeMb MB).") },
-            confirmButton = { TextButton(onClick = { MathOcr.delete(context); confirmDelete = false }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
-}
-
-/**
- * The vision-model provider used by "Convert handwritten to LaTeX": Gemini, any
- * OpenAI-compatible endpoint (ChatGPT, OpenRouter, Pollinations, ...), Claude, or a
- * custom endpoint speaking the OpenAI chat format (a self-hosted model or another
- * online service). The API key is kept in private app storage, never in the
- * exported settings; custom endpoints may leave it empty when the server needs none.
- */
-@Composable
-private fun LatexAiControls(prefs: com.xnotes.settings.Preferences, update: (com.xnotes.settings.Preferences) -> Unit) {
-    val context = LocalContext.current
-    val palette = LocalPalette.current
-    val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
-    var apiKey by remember { mutableStateOf(com.xnotes.platform.LatexAiKeys.get(context)) }
-    var showKey by remember { mutableStateOf(false) }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Chip("Gemini", provider == com.xnotes.platform.LatexAiProvider.GEMINI) { update(prefs.copy(latexAiProvider = "gemini")) }
-        Chip("OpenAI-compatible", provider == com.xnotes.platform.LatexAiProvider.OPENAI) { update(prefs.copy(latexAiProvider = "openai")) }
-        Chip("Claude", provider == com.xnotes.platform.LatexAiProvider.ANTHROPIC) { update(prefs.copy(latexAiProvider = "anthropic")) }
-        Chip(stringResource(R.string.latex_ai_custom), provider == com.xnotes.platform.LatexAiProvider.CUSTOM) { update(prefs.copy(latexAiProvider = "custom")) }
-    }
-    OutlinedTextField(
-        value = prefs.latexAiModel,
-        onValueChange = { update(prefs.copy(latexAiModel = it)) },
-        singleLine = true,
-        placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultModel(provider)) },
-        label = { Text(stringResource(R.string.latex_ai_model)) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-        modifier = Modifier.width(280.dp),
-    )
-    if (provider == com.xnotes.platform.LatexAiProvider.OPENAI || provider == com.xnotes.platform.LatexAiProvider.CUSTOM) {
-        OutlinedTextField(
-            value = prefs.latexAiBaseUrl,
-            onValueChange = { update(prefs.copy(latexAiBaseUrl = it)) },
-            singleLine = true,
-            placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultBaseUrl(provider)) },
-            label = { Text(stringResource(R.string.latex_ai_base_url)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            modifier = Modifier.width(280.dp),
-        )
-    }
-    OutlinedTextField(
-        value = apiKey,
-        onValueChange = { apiKey = it; com.xnotes.platform.LatexAiKeys.put(context, it) },
-        singleLine = true,
-        label = { Text(stringResource(R.string.latex_ai_api_key)) },
-        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = { showKey = !showKey }) {
-                Text(stringResource(if (showKey) R.string.latex_ai_hide_key else R.string.latex_ai_show_key))
-            }
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-        modifier = Modifier.width(280.dp),
-    )
-}
-
-/** Export every setting to a zip, or adopt one, for a new device or a fresh install. */
-@Composable
-private fun BackupSection(editor: Editor) {
-    val palette = LocalPalette.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var confirmImport by remember { mutableStateOf<android.net.Uri?>(null) }
-    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { editor.exportSettings(it) } != null }.getOrDefault(false)
-            }
-            editor.message = context.getString(if (ok) R.string.settings_exported else R.string.err_export_settings)
-        }
-    }
-    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
-    ) { uri -> confirmImport = uri }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionTitle(stringResource(R.string.pref_backup))
-        Text(stringResource(R.string.pref_backup_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-        Row {
-            TextButton(onClick = { exportLauncher.launch("notes-settings.zip") }) { Text(stringResource(R.string.export_settings), fontSize = 13.sp) }
-            TextButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text(stringResource(R.string.import_settings), fontSize = 13.sp) }
-        }
-    }
-    confirmImport?.let { uri ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmImport = null },
-            title = { Text(stringResource(R.string.import_settings)) },
-            text = { Text(stringResource(R.string.import_settings_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmImport = null
-                    scope.launch {
-                        val ok = runCatching {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openInputStream(uri) }
-                                ?.use { editor.importSettings(it) } ?: false
-                        }.getOrDefault(false)
-                        editor.message = context.getString(if (ok) R.string.settings_imported else R.string.err_import_settings)
-                    }
-                }) { Text(stringResource(R.string.replace)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmImport = null }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
-}
-
-/** Find and rewrite the notes that still hold shapes from earlier notes versions. */
-@Composable
-private fun PortSection(editor: Editor) {
-    val palette = LocalPalette.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var found by remember { mutableStateOf<List<com.xnotes.platform.NotePorter.Found>?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionTitle(stringResource(R.string.pref_port))
-        Text(stringResource(R.string.pref_port_help), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-        Row {
-            TextButton(enabled = !busy, onClick = {
-                busy = true
-                status = context.getString(R.string.port_scanning)
-                scope.launch {
-                    val scanned = runCatching { editor.scanForkShapes() }.getOrNull()
-                    found = scanned
-                    status = when {
-                        scanned == null -> context.getString(R.string.port_no_root)
-                        scanned.isEmpty() -> context.getString(R.string.port_none)
-                        else -> context.getString(R.string.port_found, scanned.size, scanned.sumOf { it.shapes })
-                    }
-                    busy = false
-                }
-            }) { Text(stringResource(R.string.port_scan), fontSize = 13.sp) }
-            val todo = found
-            if (!todo.isNullOrEmpty()) {
-                TextButton(enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch {
-                        val result = editor.portForkShapes(
-                            todo,
-                            isOpen = { uri -> editor.hasOpen(uri) || editor.secondary?.hasOpen(uri) == true },
-                            onProgress = { done, total -> scope.launch { status = context.getString(R.string.port_progress, done, total) } },
-                        )
-                        status = listOfNotNull(
-                            context.getString(R.string.port_done, result.ported.size, result.failed.size, result.skipped.size),
-                            result.failed.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.port_failed_list, it.joinToString(", ")) },
-                            result.skipped.takeIf { it.isNotEmpty() }?.let { context.getString(R.string.port_skipped_list, it.joinToString(", ")) },
-                            result.backupDir?.let { context.getString(R.string.port_backups, it.path) },
-                        ).joinToString("\n")
-                        found = null
-                        busy = false
-                        editor.relistTree()
-                    }
-                }) { Text(stringResource(R.string.port_run), fontSize = 13.sp) }
-            }
-        }
-        status?.let { Text(it, color = palette.textDim.toComposeColor(), fontSize = 12.sp) }
-    }
-}
-
-/**
- * The content y the sections panel marks the section above: [top] below the top of the view, until
- * the last screenful, where it slides down to the bottom as fast as the page scrolls, so the short
- * sections at the end, which can never reach the top, still each get marked, the last at the very end.
- */
-internal fun sectionLine(scroll: Int, maxScroll: Int, height: Float, top: Float): Float =
-    scroll + top + (height - top - (maxScroll - scroll)).coerceAtLeast(0f)
-
-/** The scroll at which [sectionLine] reaches a section starting at [y]: [y] itself, or less near the end. */
-internal fun scrollForSection(y: Int, maxScroll: Int, height: Float, top: Float): Int =
-    if (maxScroll - y >= height - top) y
-    else ((y + maxScroll - height + top) / 2f).roundToInt().coerceIn(0, maxScroll)
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(text, color = LocalPalette.current.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.searchAnchor(text).sectionAnchor(text))
-}
-
-@Composable
-private fun FieldLabel(text: String) {
-    Text(text, color = LocalPalette.current.accent.toComposeColor(), fontSize = 13.sp, modifier = Modifier.searchAnchor(text))
-}
-
-/**
- * The Preferences search: every section title and setting label registers where it sits in the
- * scrolled column, so a query can light up the matches and step the scroll from one to the next.
- */
-private class PrefSearch {
-    var open by mutableStateOf(false)
-    var query by mutableStateOf("")
-    var current by mutableStateOf(0)
-    var toContentY: (Float) -> Float = { it }
-    var density = 1f
-    /** Label text and its top in the column's content, by the label that registered it. Read only
-     *  when searching, so it is a plain map: a scroll repositions labels without recomposing. */
-    val anchors = HashMap<Any, Pair<String, Float>>()
-    /** Section titles and their tops in the column's content, for the sections panel. */
-    val sections = mutableStateMapOf<String, Int>()
-
-    fun matches(text: String): Boolean = query.isNotBlank() && text.contains(query.trim(), ignoreCase = true)
-
-    /** The matching labels, top to bottom. */
-    fun hits(): List<Pair<String, Float>> = anchors.values.filter { matches(it.first) }.sortedBy { it.second }
-}
-
-private val LocalPrefSearch = androidx.compose.runtime.staticCompositionLocalOf<PrefSearch?> { null }
-
-/** Register this label with the Preferences search under [text], and tint it while it matches. */
-@Composable
-private fun Modifier.searchAnchor(text: String): Modifier {
-    val search = LocalPrefSearch.current ?: return this
-    val key = remember { Any() }
-    androidx.compose.runtime.DisposableEffect(key) { onDispose { search.anchors.remove(key) } }
-    val hit = search.matches(text)
-    val tint = LocalPalette.current.accent.withAlpha(if (hit && search.hits().getOrNull(search.current)?.first == text) 90 else 40).toComposeColor()
-    return this
-        .onGloballyPositioned { search.anchors[key] = text to search.toContentY(it.positionInRoot().y) }
-        .then(if (hit) Modifier.background(tint, MaterialTheme.shapes.extraSmall) else Modifier)
-}
-
-/** List this section under [title] in the sections panel, at where it sits in the column. */
-@Composable
-private fun Modifier.sectionAnchor(title: String): Modifier {
-    val search = LocalPrefSearch.current ?: return this
-    androidx.compose.runtime.DisposableEffect(title) { onDispose { search.sections.remove(title) } }
-    return onGloballyPositioned {
-        val y = search.toContentY(it.positionInRoot().y).roundToInt()
-        if (search.sections[title] != y) search.sections[title] = y
-    }
-}
-
-/** The settings' sections, styled like the note's side panel; a tap jumps to that section. */
-@Composable
-private fun PrefSectionsPanel(titles: List<String>, current: String?, onPick: (String) -> Unit) {
-    val palette = LocalPalette.current
-    Column(
-        Modifier
-            .width(224.dp)
-            .fillMaxHeight()
-            .background(palette.panel.toComposeColor())
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
-    ) {
-        for (title in titles) {
-            val selected = title == current
-            Text(
-                title,
-                color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (selected) Modifier.background(palette.selectionBackground.toComposeColor()) else Modifier)
-                    .clickable { onPick(title) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CustomMaterialControls(prefs: Preferences, update: (Preferences) -> Unit) {
-    val palette = LocalPalette.current
-    val styles = listOf(
-        MaterialStyle.TONAL_SPOT to R.string.material_style_soft,
-        MaterialStyle.VIBRANT to R.string.material_style_vivid,
-        MaterialStyle.FIDELITY to R.string.material_style_original,
-        MaterialStyle.EXPRESSIVE to R.string.material_style_playful,
-        MaterialStyle.FRUIT_SALAD to R.string.material_style_fresh,
-        MaterialStyle.RAINBOW to R.string.material_style_clean,
-        MaterialStyle.NEUTRAL to R.string.material_style_muted,
-        MaterialStyle.MONOCHROME to R.string.material_style_grayscale,
-    )
-    FieldLabel(stringResource(R.string.material_style))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        styles.forEach { (style, label) ->
-            Chip(stringResource(label), prefs.materialStyle == style) {
-                update(prefs.copy(materialStyle = style))
-            }
-        }
-    }
-    val description = when (prefs.materialStyle) {
-        MaterialStyle.TONAL_SPOT -> R.string.material_style_soft_description
-        MaterialStyle.VIBRANT -> R.string.material_style_vivid_description
-        MaterialStyle.FIDELITY -> R.string.material_style_original_description
-        MaterialStyle.EXPRESSIVE -> R.string.material_style_playful_description
-        MaterialStyle.FRUIT_SALAD -> R.string.material_style_fresh_description
-        MaterialStyle.RAINBOW -> R.string.material_style_clean_description
-        MaterialStyle.NEUTRAL -> R.string.material_style_muted_description
-        MaterialStyle.MONOCHROME -> R.string.material_style_grayscale_description
-    }
-    Text(stringResource(description), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-    val percent = Math.round(prefs.materialContrast * 100).toInt()
-    FieldLabel(stringResource(R.string.material_contrast, if (percent > 0) "+$percent%" else "$percent%"))
-    Slider(
-        value = prefs.materialContrast.toFloat(),
-        onValueChange = { update(prefs.copy(materialContrast = Math.round(it * 10) / 10.0)) },
-        valueRange = -1f..1f,
-        steps = 19,
-        modifier = Modifier.width(280.dp),
-    )
-}
-
-/** A chip that toggles membership, marked with a check when on; padded like [Chip] so both are one height. */
-@Composable
-internal fun CheckChip(label: String, on: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val fg = (if (on) palette.selectionForeground else palette.text).toComposeColor()
+    val shape = MaterialTheme.shapes.small
     Row(
         Modifier
-            .clip(MaterialTheme.shapes.small)
-            .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .semantics { this.selected = on }
-            .clickable(onClick = onClick)
-            .padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            .padding(bottom = 12.dp)
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(shape)
+            .background(panelColors().card)
+            .border(1.5.dp, if (query.isNotEmpty()) palette.accent.toComposeColor() else Color.Transparent, shape)
+            .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(
-            if (on) XnotesIcons.check else XnotesIcons.plus, null,
-            tint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
-            modifier = Modifier.size(16.dp),
-        )
-        Text(label, color = fg, fontSize = 14.sp, maxLines = 1, softWrap = false)
+        Icon(XnotesIcons.search, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text(stringResource(R.string.pref_search), color = palette.textDim.toComposeColor(), fontSize = 15.sp, maxLines = 1)
+            BasicTextField(
+                value = query,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = TextStyle(color = palette.text.toComposeColor(), fontSize = 15.sp),
+                cursorBrush = SolidColor(palette.accent.toComposeColor()),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            val clear = stringResource(R.string.pref_clear_search)
+            IconButton(onClick = { onChange("") }, modifier = Modifier.size(40.dp)) {
+                Icon(XnotesIcons.close, clear, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+            }
+        } else {
+            Spacer(Modifier.width(10.dp))
+        }
     }
 }
 
+/** A category in the list: its icon, name and what it holds; a chevron when it opens over the list. */
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun CategoryRow(c: PrefCategory, selected: Boolean, chevron: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    Box(
+    Row(
         Modifier
-            .clip(MaterialTheme.shapes.small)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .semantics { this.selected = selected }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .fillMaxWidth()
+            .height(if (chevron) 60.dp else 58.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (selected) panelColors().raised else Color.Transparent)
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .padding(start = 14.dp, end = if (chevron) 18.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Icon(c.icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(c.title), color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(stringResource(c.subtitle), color = palette.textDim.toComposeColor(), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (chevron) Icon(XnotesIcons.next, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** A page's scrolling column, its cards held to [PAGE_MAX]; [id] gives each page its own scroll. */
+@Composable
+private fun PrefScroll(id: Any, content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val narrow = maxWidth < 520.dp
+        val scroll = key(id) { rememberScrollState() }
+        CompositionLocalProvider(LocalPrefNarrow provides narrow) {
+            Column(
+                // Ending at the keyboard's edge scrolls a focused field up out from under it.
+                Modifier.fillMaxSize().imePadding().verticalScroll(scroll),
+            ) {
+                Column(Modifier.widthIn(max = PAGE_MAX).fillMaxWidth().padding(bottom = 48.dp), content = content)
+            }
+        }
+    }
+}
+
+/** The page of [c], or of the [sub] page its row opened. */
+@Composable
+private fun PageContent(s: PrefsState, c: PrefCategory, sub: PrefSub?, onBack: (() -> Unit)?) {
+    if (sub != null) {
+        SubPage(s, sub, onBack ?: {})
+        return
+    }
+    val groups = prefGroups(s, c)
+    PrefScroll(c) {
+        PrefPageTitle(stringResource(c.title), onBack)
+        PrefGroups(groups)
+        PageEnd(s, c)
+    }
+}
+
+/** Every setting whose name or line matches [query], under the category it lives in. */
+@Composable
+private fun SearchResults(s: PrefsState, query: String) {
+    val palette = LocalPalette.current
+    val hits = PrefCategory.entries.mapNotNull { c ->
+        val groups = prefGroups(s, c).mapNotNull { g ->
+            val items = g.items.filter { it.matches(query) }
+            if (items.isEmpty()) null else PrefGroup(items, head = g.head)
+        }
+        if (groups.isEmpty()) null else c to groups
+    }
+    val count = hits.sumOf { (_, groups) -> groups.sumOf { it.items.size } }
+    PrefPageTitle(if (count == 0) stringResource(R.string.pref_no_matches) else pluralStringResource(R.plurals.pref_matches, count, count))
+    CompositionLocalProvider(LocalPrefQuery provides query) {
+        for ((c, groups) in hits) {
+            PrefCaption(stringResource(c.title), onClick = { s.open(c, null) })
+            groups.forEachIndexed { i, g ->
+                if (i > 0) Spacer(Modifier.height(8.dp))
+                PrefCard(g.items, g.head)
+            }
+        }
+    }
+    if (count > 0) {
         Text(
-            label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
-            fontSize = 14.sp,
-            maxLines = 1,
-            softWrap = false,
+            stringResource(R.string.pref_search_hint),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.5.sp,
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp),
         )
     }
 }
@@ -1341,6 +495,83 @@ internal fun ColorPickerDot(
     }
 }
 
+/**
+ * "None, or a colour" as one control: [noneLabel] (Off, Default, Auto) beside the colour, each a
+ * tap away. A tap on the colour while it is chosen opens [picker]. While none is chosen the colour
+ * side shows the one last used here, else [suggested], and a tap brings that back.
+ */
+@Composable
+internal fun ColorOrNone(
+    noneLabel: String,
+    value: Rgba?,
+    suggested: Rgba,
+    onChange: (Rgba?) -> Unit,
+    picker: @Composable (onDismiss: () -> Unit, onPick: (Rgba) -> Unit) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val label = stringResource(R.string.material_custom_colour)
+    var kept by remember { mutableStateOf<Rgba?>(null) }
+    var open by remember { mutableStateOf(false) }
+    val on = value != null
+    val shown = value ?: kept ?: suggested
+    val outer = MaterialTheme.shapes.small
+    val inner = outer.nested(3.dp, LocalDensity.current)
+    val chosen = palette.selectionBackground.toComposeColor()
+    val onChosen = palette.selectionForeground.toComposeColor()
+    Row(
+        Modifier
+            .height(36.dp)
+            .clip(outer)
+            .background(palette.bg.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), outer)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .clip(inner)
+                .background(if (on) Color.Transparent else chosen)
+                .semantics { selected = !on }
+                .clickable(role = Role.RadioButton) {
+                    kept = value ?: kept
+                    onChange(null)
+                }
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                noneLabel,
+                color = if (on) palette.textDim.toComposeColor() else onChosen,
+                fontSize = 13.sp,
+                fontWeight = if (on) FontWeight.Normal else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        Box {
+            Row(
+                Modifier
+                    .width(52.dp)
+                    .fillMaxHeight()
+                    .clip(inner)
+                    .background(if (on) chosen else Color.Transparent)
+                    .semantics {
+                        selected = on
+                        contentDescription = label
+                    }
+                    .clickable(role = Role.RadioButton) { if (on) open = true else onChange(shown) },
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(18.dp).clip(CircleShape).background(shown.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape))
+                if (on) Icon(XnotesIcons.chevronDown, null, tint = onChosen, modifier = Modifier.size(12.dp))
+            }
+            // The picker edits live across several taps, so it stays until a tap outside.
+            if (open) picker({ open = false }, { onChange(it) })
+        }
+    }
+}
+
 /** Where each [SwatchRole]'s circles are kept: the settings file, shared by every row of that role. */
 interface SwatchStore {
     fun swatches(role: SwatchRole): List<Rgba>
@@ -1372,24 +603,19 @@ internal fun SwatchCircles(store: SwatchStore, role: SwatchRole, selected: Rgba?
 /**
  * The colour-code picker shown inside a note/folder's overflow menu: a None row to clear the colour,
  * then the picker's full matrix (pale tints through near-black plus the greyscale row). [onPick] is
- * called with null for None. Rendered directly inside the menu's own dropdown column.
+ * called with null for None. Rendered directly inside the menu's own dropdown column, under a row
+ * leading back to the menu's own rows when it has them ([onBack]).
  */
 @Composable
-internal fun ColorCodeMenuContent(onPick: (Rgba?) -> Unit) {
+internal fun ColorCodeMenuContent(onBack: (() -> Unit)? = null, onPick: (Rgba?) -> Unit) {
     val palette = LocalPalette.current
-    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            Modifier.clip(MaterialTheme.shapes.extraSmall).clickable { onPick(null) }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(20.dp).clip(RoundedCornerShape(2.dp))
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(2.dp)),
-            )
-            Text(stringResource(R.string.none), color = palette.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
-        }
-        FullSwatchGrid { onPick(it) }
-    }
+    if (onBack != null) MenuBack(stringResource(R.string.colour_code), onBack)
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.none)) },
+        onClick = { onPick(null) },
+        leadingIcon = { Box(Modifier.size(18.dp).border(1.5.dp, palette.textDim.toComposeColor(), CircleShape)) },
+    )
+    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)) { FullSwatchGrid { onPick(it) } }
 }
 
 /**
@@ -1400,67 +626,4 @@ internal fun ColorCodeMenuContent(onPick: (Rgba?) -> Unit) {
 @Composable
 internal fun PageColorGridPopup(initial: Rgba?, onDismiss: () -> Unit, onPick: (Rgba) -> Unit) {
     ColorPickerPopup(initial = initial, recents = emptyList(), onDismiss = onDismiss, onPick = onPick)
-}
-
-@Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onChange(!checked) }) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Spacer(Modifier.width(2.dp))
-        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp)
-    }
-}
-
-/**
- * One side of a custom page, in millimetres. The field keeps whatever is typed so a number can be
- * cleared and retyped; only a value that parses inside the settable range reaches the preference.
- */
-@Composable
-private fun MillimetreField(label: String, value: Double, onChange: (Double) -> Unit) {
-    var text by remember { mutableStateOf(formatMm(value)) }
-    // Adopt an outside change (Reset to defaults) without ever rewriting what is being typed.
-    LaunchedEffect(value) { if (text.trim().toDoubleOrNull() != value) text = formatMm(value) }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { raw ->
-            text = raw
-            parseMm(raw)?.let(onChange)
-        },
-        singleLine = true,
-        label = { Text(label, fontSize = 12.sp) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-        modifier = Modifier.width(136.dp),
-    )
-}
-
-@Composable
-internal fun OptionDropdown(options: List<Pair<String, String>>, selectedId: String, checked: Set<String> = emptySet(), onSelect: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val palette = LocalPalette.current
-    val label = options.firstOrNull { it.first == selectedId }?.second ?: options.first().second
-    Box {
-        Row(
-            Modifier
-                .clip(MaterialTheme.shapes.small)
-                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                .clickable { expanded = true }
-                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, color = palette.text.toComposeColor(), fontSize = 14.sp)
-            Spacer(Modifier.width(6.dp))
-            Icon(XnotesIcons.chevronDown, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (id, lbl) ->
-                DropdownMenuItem(
-                    text = { Text(lbl) },
-                    trailingIcon = if (id in checked) {
-                        { Icon(XnotesIcons.check, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp)) }
-                    } else null,
-                    onClick = { onSelect(id); expanded = false },
-                )
-            }
-        }
-    }
 }

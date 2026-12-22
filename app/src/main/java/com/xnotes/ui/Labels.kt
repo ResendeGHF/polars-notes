@@ -103,6 +103,7 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.WAND -> R.string.tool_wand
         ToolbarItem.TAPE -> R.string.tool_tape
         ToolbarItem.INSERT_SPACE -> R.string.tool_insert_space
+        ToolbarItem.SEARCH -> R.string.search
         ToolbarItem.SHAPE -> R.string.tool_shape
         ToolbarItem.RULER -> R.string.tool_ruler
         ToolbarItem.TEXT -> R.string.tool_text
@@ -113,7 +114,6 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.UNDO -> R.string.undo
         ToolbarItem.REDO -> R.string.redo
         ToolbarItem.PAGE_NAV -> R.string.toolbar_page_nav
-        ToolbarItem.SEARCH -> R.string.search
         ToolbarItem.STYLES -> R.string.toolbar_styles
         ToolbarItem.MARGINS -> R.string.toolbar_margins
         ToolbarItem.VIEW -> R.string.toolbar_view

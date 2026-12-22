@@ -2,6 +2,16 @@ package com.xnotes.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
+import com.xnotes.ui.glass.GlassSides
+import com.xnotes.ui.glass.glass
+import com.xnotes.ui.glass.glassHere
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,6 +151,9 @@ private val FLOAT_MARGIN = 8.dp
 /** What a floating bar covers of the canvas, for overlays that must stay out from under it. */
 internal val LocalToolbarCover = compositionLocalOf { PaddingValues(0.dp) }
 
+/** Set while the tray has put the toolbar away. */
+internal val LocalToolbarHidden = compositionLocalOf { false }
+
 /**
  * Lays a pane out with its [bar] along the edge Preferences chose and [content] in the rest. A
  * floating bar is handed to [content] to lay over its canvas instead, and [onCover] learns how many
@@ -271,6 +284,7 @@ internal fun ToolbarFrame(
         content()
         return
     }
+    if (LocalToolbarHidden.current) return
     val look = LocalToolbarLook.current
     val bar = resolvedBarMetrics(look.size, geometry).copy(vertical = look.position.vertical)
     val depth = toolbarDepth(bar, layout)
@@ -280,14 +294,16 @@ internal fun ToolbarFrame(
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.extraLarge
     // Docked, the strip fills its edge; floating, a pill only as long as its tools, up to that edge.
-    val surface = if (!look.floating) {
-        Modifier.background(palette.panel.toComposeColor())
-    } else {
-        Modifier
-            .shadow(6.dp, shape)
-            .clip(shape)
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape)
+    val inner = when (look.position) {
+        ToolbarPosition.TOP -> ToolbarPosition.BOTTOM
+        ToolbarPosition.BOTTOM -> ToolbarPosition.TOP
+        ToolbarPosition.LEFT -> ToolbarPosition.RIGHT
+        ToolbarPosition.RIGHT -> ToolbarPosition.LEFT
+    }
+    val surface = when {
+        look.floating -> Modifier.barPill()
+        glassHere() -> Modifier.glass(RectangleShape, sides = GlassSides.only(inner), lifted = false)
+        else -> Modifier.background(palette.panel.toComposeColor()).dockedEdge(inner)
     }
     val stretch = when {
         bar.vertical -> when {
@@ -345,6 +361,32 @@ internal fun ToolbarFrame(
                 ) { content() }
                 trailing?.invoke()
             }
+        }
+    }
+}
+
+/** The lifted pill a floating toolbar is drawn as, and the format bar that floats with it. */
+@Composable
+internal fun Modifier.barPill(): Modifier {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.large
+    if (glassHere()) return glass(shape).clip(shape)
+    return shadow(6.dp, shape).clip(shape).background(palette.panel.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape)
+}
+
+/** Light docks white strips beside white pages, so a hairline on the strip's [side] facing them keeps the two apart. */
+@Composable
+internal fun Modifier.dockedEdge(side: ToolbarPosition): Modifier {
+    val palette = LocalPalette.current
+    if (palette.isDark) return this
+    val line = palette.border.toComposeColor()
+    return drawBehind {
+        val w = 1.dp.toPx()
+        when (side) {
+            ToolbarPosition.TOP -> drawRect(line, Offset.Zero, Size(size.width, w))
+            ToolbarPosition.BOTTOM -> drawRect(line, Offset(0f, size.height - w), Size(size.width, w))
+            ToolbarPosition.LEFT -> drawRect(line, Offset.Zero, Size(w, size.height))
+            ToolbarPosition.RIGHT -> drawRect(line, Offset(size.width - w, 0f), Size(w, size.height))
         }
     }
 }

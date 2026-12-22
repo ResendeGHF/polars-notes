@@ -92,11 +92,13 @@ private enum class NotePage(val depth: Int) { HOME(0), STYLES(1), MARGINS(1), VI
  * Fork compatibility: the reader is `readerMode` here, and autoscroll is not owned by Editor.
  * The shims below drive the fork's AutoScroll engine per editor so the panel's controls keep working.
  */
-private val Editor.readOnly: Boolean get() = readerMode
-private val Editor.canReadOnly: Boolean get() = true
-private fun Editor.toggleReadOnly() { if (readOnly) exitReader() else enterReader() }
+internal val Editor.readOnly: Boolean get() = readerMode
+internal val Editor.canReadOnly: Boolean get() = true
+internal fun Editor.toggleReadOnly() { if (readOnly) exitReader() else enterReader() }
+internal fun Editor.endReadOnly() { if (readOnly) exitReader() }
+internal val Editor.autoScroll: AutoScroll get() = compatAutoScroll.engine
 
-private class CompatAutoScroll(editor: Editor) {
+internal class CompatAutoScroll(editor: Editor) {
     var on by mutableStateOf(false)
     var speed by mutableIntStateOf(editor.preferences.autoScrollSpeed)
     val engine = AutoScroll(
@@ -111,11 +113,11 @@ private class CompatAutoScroll(editor: Editor) {
 }
 
 private val autoScrollStates = WeakHashMap<Editor, CompatAutoScroll>()
-private val Editor.compatAutoScroll: CompatAutoScroll get() = autoScrollStates.getOrPut(this) { CompatAutoScroll(this) }
-private val Editor.autoScrollOn: Boolean get() = compatAutoScroll.on
-private val Editor.autoScrollSpeed: Int get() = compatAutoScroll.speed
+internal val Editor.compatAutoScroll: CompatAutoScroll get() = autoScrollStates.getOrPut(this) { CompatAutoScroll(this) }
+internal val Editor.autoScrollOn: Boolean get() = compatAutoScroll.on
+internal val Editor.autoScrollSpeed: Int get() = compatAutoScroll.speed
 
-private fun Editor.setAutoScroll(on: Boolean) {
+internal fun Editor.setAutoScroll(on: Boolean) {
     val s = compatAutoScroll
     if (s.on == on) return
     s.on = on
@@ -127,7 +129,7 @@ private fun Editor.setAutoScroll(on: Boolean) {
     }
 }
 
-private fun Editor.pickAutoScrollSpeed(tenths: Int) {
+internal fun Editor.pickAutoScrollSpeed(tenths: Int) {
     val s = compatAutoScroll
     val v = tenths.coerceIn(Preferences.AUTOSCROLL_MIN, Preferences.AUTOSCROLL_MAX)
     if (s.speed == v) return
@@ -145,17 +147,33 @@ internal fun NoteSettingsButton(
     onOpenChange: (Boolean) -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
+    // Margins stay open while the pages are turned, so several can be set in one go.
+    var pinned by remember { mutableStateOf(false) }
+    fun show(v: Boolean) {
+        open = v
+        if (!v) pinned = false
+    }
     PrewarmTemplateThumbs(editor, open)
     DisposableEffect(open) {
         onOpenChange(open)
         onDispose { if (open) onOpenChange(false) }
     }
-    SettingsButton(open, { open = it }) { NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate) { open = false } }
+    SettingsButton(open, ::show, pinned) {
+        NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate, onPage = { pinned = it == NotePage.MARGINS }) { show(false) }
+    }
 }
 
 @Composable
-private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, onImportTemplate: () -> Unit, close: () -> Unit) {
+private fun NotePanel(
+    editor: Editor,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onImportTemplate: () -> Unit,
+    onPage: (NotePage) -> Unit,
+    close: () -> Unit,
+) {
     var page by remember { mutableStateOf(NotePage.HOME) }
+    LaunchedEffect(page) { onPage(page) }
     // Each trip in from the front page reads the page as it is now, since the panel can turn pages.
     var visit by remember { mutableIntStateOf(0) }
     val styles = remember(visit) { StylesState(editor) }
@@ -185,7 +203,7 @@ private fun NotePanel(editor: Editor, fullscreen: Boolean, onToggleFullscreen: (
 private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (NotePage) -> Unit, close: () -> Unit) {
     val vs = editor.viewSettings
     PageCard(editor)
-    Spacer(Modifier.height(10.dp))
+    PanelGap()
     PanelCard {
         val prefs = editor.preferences
         PanelCaption(stringResource(R.string.title_zoom)) {
@@ -210,9 +228,13 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             FitTile(stringResource(R.string.fit_height_short), XnotesIcons.fitHeight, Modifier.weight(1f)) { editor.fitHeight() }
         }
     }
-    Spacer(Modifier.height(10.dp))
+    PanelGap()
+    // Four tiles share the row with Hide tabs, so they take compact insides to keep their names whole.
+    val tabs = editor.tabs
+    val four = tabTileShown(tabs)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f)) { onToggleFullscreen() }
+        QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f), compact = four) { onToggleFullscreen() }
+        if (four) HideTabsTile(tabs, Modifier.weight(1f), compact = true)
         // Turning it either way shuts the panel, so the page is in view as the bar or the islands come.
         val reading = editor.readOnly
         QuickTile(
@@ -222,6 +244,7 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             reading,
             Modifier.weight(1f),
             enabled = reading || editor.canReadOnly,
+            compact = four,
         ) {
             close()
             editor.toggleReadOnly()
@@ -234,9 +257,10 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             editor.autoScrollOn,
             Modifier.weight(1f),
             enabled = vs.verticalScroll,
+            compact = four,
         ) { editor.setAutoScroll(!editor.autoScrollOn) }
     }
-    Spacer(Modifier.height(10.dp))
+    PanelGap()
     PanelCard(padding = PaddingValues(0.dp)) {
         // Styles and Margins change the pages, which a read-only note leaves as they are.
         if (!editor.readOnly) {
@@ -724,6 +748,8 @@ private class MarginsState(editor: Editor) {
 @Composable
 private fun MarginsPage(editor: Editor, s: MarginsState, onBack: () -> Unit) {
     val palette = LocalPalette.current
+    // The panel stays open while the pages turn, so Current page follows the page in view.
+    LaunchedEffect(editor.pageIndex) { s.pageMargins = editor.currentPageMargins }
     val margins = s.margins
     // An unset edge inherits: the current page falls back to the document, the document to none.
     val below = if (s.tab == 1) s.docMargins else null

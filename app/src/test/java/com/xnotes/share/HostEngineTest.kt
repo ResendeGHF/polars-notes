@@ -85,6 +85,7 @@ class HostEngineTest {
         override fun repaintLive(uri: String) {
             liveRepaints += uri
         }
+        override fun applyRemoteViewport(uri: String, page: Int, zoom: Double, scrollX: Double, scrollY: Double) = Unit
         override fun editorState(uri: String): com.xnotes.canvas.CanvasState? = states[uri]
         override fun structureChanged(uri: String) {
             structured += uri

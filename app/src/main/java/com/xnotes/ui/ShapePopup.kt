@@ -72,6 +72,9 @@ fun ShapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
             if (!connecting && chip.counted) CountRow(config) { emit(config.copy(n = it)) }
             if (!connecting && !config.placesCorners) {
                 ToggleRow(stringResource(R.string.caption_perfect), config.perfect) { emit(config.copy(perfect = it)) }
+                if (!chip.kind.isEndpointShape) {
+                    ToggleRow(stringResource(R.string.caption_from_centre), config.fromCentre) { emit(config.copy(fromCentre = it)) }
+                }
             }
             SliderRow(stringResource(R.string.caption_width), config.strokeWidth.toFloat(), 1f..20f, step = ToolConversions.WIDTH_STEP.toFloat()) {
                 emit(config.copy(strokeWidth = it.toDouble()))

@@ -96,7 +96,7 @@ import com.xnotes.ui.theme.Palette
 private const val INK_TAP_DP = 8.0
 
 @Stable
-class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMenuHost, LongPressMenuHost, TextEditHost, ToastHost, ColorDropHost, AudioHost, CropHost {
+class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMenuHost, LongPressMenuHost, TextEditHost, ToastHost, ColorDropHost, AudioHost, CropHost, ZoomPillHost {
 
     private val appContext = context.applicationContext
 
@@ -175,6 +175,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         viewport = view.viewport,
         requestRender = { view.publish() },
         onViewChanged = { onViewChanged() },
+        onPinchEngaged = { zoomPillShown++ },
         setInteractive = { active, linger -> view.setInteractive(active, linger) },
         keepWarm = { view.keepWarm() },
         configFor = { configFor(it) },
@@ -265,12 +266,18 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private var detectShapes = false
 
     /** Live zoom, mirrored into Compose so a readout can follow a pinch frame by frame. */
-    var zoomPercent by mutableStateOf(100)
+    override var zoomPercent by mutableStateOf(100)
         private set
 
     /** Zoom lock: pinch and the zoom buttons stop changing the zoom, as in the paged editor. */
-    var zoomLocked by mutableStateOf(false)
+    override var zoomLocked by mutableStateOf(false)
         private set
+
+    override var zoomPillShown by mutableStateOf(0)
+        private set
+
+    /** A canvas has no fit magnets, so the pill always reads a percentage. */
+    override val zoomFit: Int? get() = null
 
     var title by mutableStateOf("Untitled")
         private set
@@ -296,9 +303,18 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     var minimapVisible by mutableStateOf(true)
         private set
 
+    /** Fired when the user turned the minimap on or off, so the host can remember it for every canvas. */
+    var onMinimapToggled: ((Boolean) -> Unit)? = null
+
     fun toggleMinimap() {
-        minimapVisible = !minimapVisible
-        view.minimapVisible = minimapVisible
+        showMinimap(!minimapVisible)
+        onMinimapToggled?.invoke(minimapVisible)
+    }
+
+    /** Show or hide the minimap without reporting it back; the host's saved choice arrives this way. */
+    fun showMinimap(visible: Boolean) {
+        minimapVisible = visible
+        view.minimapVisible = visible
     }
 
     /**
@@ -318,7 +334,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     var waypoints by mutableStateOf<List<Waypoint>>(emptyList())
         private set
 
-    /** Whether the debug HUD is up; toggled by a four-finger tap, as on the paged canvas. */
+    /** Whether the debug HUD is up; the Show debug menu gesture toggles it, as on the paged canvas. */
     var debugVisible by mutableStateOf(false)
         private set
 
@@ -654,7 +670,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         view.afterLayout = { applyInitialView() }
         view.onContextReady = { renderFailure = view.failure }
         pad.onSurfaceLost = { endFrontInk(); settleHeld() }
-        view.onFourFingerTap = { toggleDebug() }
         view.minimapVisible = minimapVisible
         view.scene = scene
         // Decoding reads a file and can take tens of milliseconds, so it never runs on the render
@@ -1238,12 +1253,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     /**
-     * "Switch back after erasing", as on a note: a lifted drag of the armed eraser re-arms the pen
+     * "Switch back after erasing", as on a note: a lifted drag of the armed eraser re-arms the tool
      * it replaced. A stylus-tip or side-button erase never armed the eraser, so it is left alone.
      */
     private fun maybeSwitchBackAfterErase() {
         if (tool != Tool.ERASER || !toolConfig(Tool.ERASER).switchBackAfterErase) return
-        toolBeforeEraser?.takeIf { it.isStroke }?.let { armTool(it) }
+        toolBeforeEraser?.let { armTool(it) }
     }
 
     /**
@@ -2791,7 +2806,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * buffer, the result is cached as a shift base (see [tryShiftMoveChrome]).
      */
     private fun publishOverlayNow() {
-        val accent = palette?.selectionAccent(view.paperColor) ?: InkPalette.DEFAULT
+        // The canvas has one paper, so the chrome takes one colour that reads on it.
+        val accent = palette?.let { com.xnotes.canvas.ChromeInk.over(document.background.paperColor ?: it.paper, it.accent, it.isDark) } ?: InkPalette.DEFAULT
         val zoom = viewport.zoom
         // Chrome tessellation follows the Lod budget: zoomed out, cap/join discs that would
         // cover fractions of a pixel collapse to a few segments instead of dozens.
@@ -3699,12 +3715,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     fun applyInputPrefs(
         fingerDraws: Boolean,
         penButtonTool: Tool?,
+        penButton2Tool: Tool?,
         zoomLockPan: String,
         detectShapes: Boolean,
+        scrollMomentum: Boolean,
         snapRotation90: Boolean = false,
     ) {
         interaction.fingerDraws = fingerDraws
+        interaction.flingEnabled = scrollMomentum
         interaction.penButtonTool = penButtonTool
+        interaction.penButton2Tool = penButton2Tool
         interaction.zoomLockPan = zoomLockPan
         this.detectShapes = detectShapes
         selection.snapRotation90 = snapRotation90
@@ -3714,7 +3734,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Mirrors prefs.snapRotation90; re-applied to each freshly built selection. */
     private var snapRotation90 = false
 
-    fun toggleZoomLock() {
+    override fun toggleZoomLock() {
         zoomLocked = !zoomLocked
         interaction.zoomLocked = zoomLocked
     }
@@ -3840,6 +3860,17 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         applyInitialView()
         refresh()
         view.publish()
+    }
+
+    /** What the tabs off screen hold against their budget, for the debug HUD; installed by the host. */
+    var tabsHud: () -> String? = { null }
+
+    /** Puts back the undo and zoom lock a tab kept while this canvas was set aside. */
+    fun restoreUndo(stacks: History.Stacks, locked: Boolean) {
+        history.restore(stacks)
+        zoomLocked = locked
+        interaction.zoomLocked = locked
+        refresh()
     }
 
     // --- view ---

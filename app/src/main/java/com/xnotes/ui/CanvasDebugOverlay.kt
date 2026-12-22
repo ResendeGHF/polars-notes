@@ -19,7 +19,7 @@ import com.xnotes.platform.AndroidRenderer
 import kotlinx.coroutines.delay
 
 /**
- * The GL canvas's debug HUD, toggled by a four-finger tap and drawn with the paged HUD's panel.
+ * The GL canvas's debug HUD, toggled by the Show debug menu gesture and drawn with the paged HUD's panel.
  * Composed over the surface rather than drawn in the GL frame, so it cannot perturb what it measures.
  */
 @Composable
@@ -47,6 +47,7 @@ fun CanvasDebugOverlay(editor: InfiniteEditor) {
         add("draws      ${stats.drawCalls}")
         add("geometry   %.0f / %.0f MB".format(stats.liveGeometryBytes / MB, stats.geometryBytes / MB))
         add("textures   ${stats.textures}  %.0f MB".format(stats.textureBytes / MB))
+        editor.tabsHud()?.let { add("tabs  $it") }
         add("heap  %.0f / %.0f MB".format(memory.heapUsedMb, memory.heapMaxMb))
         add("pss    %.0f MB".format(memory.pssMb))
         add("native %.0f MB".format(memory.nativeMb))

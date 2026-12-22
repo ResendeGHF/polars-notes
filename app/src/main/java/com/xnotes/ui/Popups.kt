@@ -8,6 +8,7 @@ import com.hrm.latex.renderer.model.LatexConfig
 import com.hrm.latex.renderer.model.LatexTheme
 import com.xnotes.core.shapes.ShapePreset
 import com.xnotes.core.shapes.ShapePresets
+import com.xnotes.ui.glass.glass
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,12 +29,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -451,8 +457,7 @@ private fun NewPageSizeControls(editor: Editor) {
                     choice?.let { apply(it.copy(customWidthMm = mm)) }
                 }
                 SideField(stringResource(R.string.height_mm), c.customHeightMm, Modifier.weight(1f)) { mm ->
-                    choice?.let { apply(it.copy(customHeightMm = mm)) }
-                }
+                    choice?.let { apply(it.copy(customHeightMm = mm)) }                }
             }
         } else {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1322,8 +1327,7 @@ fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
                     stringResource(R.string.caption_width), width,
                     range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
                 ) { width = it; emit() }
-                ToggleRow(stringResource(R.string.caption_scale), scale) { scale = it; emit() }
-            }
+                ToggleRow(stringResource(R.string.caption_scale), scale) { scale = it; emit() }            }
             Spacer(Modifier.size(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 ModeChip(stringResource(R.string.tape_reveal_all), selected = false) { editor.setAllTapePeeled(true) }
@@ -1497,7 +1501,7 @@ internal fun SliderRow(
     }
 }
 
-private val NoTicks
+internal val NoTicks
     @Composable get() = SliderDefaults.colors(
         activeTickColor = Color.Transparent,
         inactiveTickColor = Color.Transparent,
@@ -1583,20 +1587,36 @@ internal fun DropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    offset: DpOffset = LocalMenuOffset.current,
     properties: PopupProperties = PopupProperties(focusable = LocalMenuFocusable.current),
+    shape: Shape = MaterialTheme.shapes.large,
+    containerColor: Color = LocalPalette.current.menuBg.toComposeColor(),
+    // A menu that does not take focus lets a touch outside it through, which only a popup can do.
+    inWindow: Boolean = properties.focusable,
+    // A pinned menu stays open while the page under it is used, until its caller closes it.
+    pinned: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
     val opened = remember(expanded) { Eyedropper.ended }
     val ended = expanded && Eyedropper.ended != opened
     LaunchedEffect(ended) { if (ended) onDismissRequest() }
+    // A menu that asks for it is drawn inside the pane's window, where glass can see the page.
+    val menus = com.xnotes.ui.glass.reachableMenus()
+    if (inWindow && menus != null) {
+        com.xnotes.ui.glass.GlassMenu(expanded && Eyedropper.target == null && !ended, onDismissRequest, offset, menus, containerColor, pinned) {
+            CompositionLocalProvider(LocalMenuOffset provides DpOffset.Zero, LocalTipSide provides TipSide.BELOW) { content() }
+        }
+        return
+    }
     androidx.compose.material3.DropdownMenu(
         expanded = expanded && Eyedropper.target == null && !ended,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        offset = LocalMenuOffset.current,
-        properties = properties,
-        containerColor = palette.menuBg.toComposeColor(),
+        offset = offset,
+        properties = if (pinned) PopupProperties(focusable = false, dismissOnClickOutside = false) else properties,
+        shape = shape,
+        containerColor = containerColor,
         border = BorderStroke(1.dp, palette.border.toComposeColor()),
     ) {
         // A menu or tip opened from inside this one hangs off its own row, not beside the rail, and
@@ -1608,6 +1628,23 @@ internal fun DropdownMenu(
         ) { content() }
     }
 }
+
+/** A bar's icons sit this far in from its rounded ends. */
+internal val BAR_END = 4.dp
+
+/** The frame of a bar or card floating by what it acts on: the menus' surface and corners, lifted off the page. */
+@Composable
+internal fun Modifier.floatingBar(shape: Shape = MaterialTheme.shapes.large): Modifier {
+    val palette = LocalPalette.current
+    if (com.xnotes.ui.glass.glassHere()) return glass(shape, sheet = true).clip(shape)
+    return shadow(6.dp, shape)
+        .background(palette.menuBg.toComposeColor(), shape)
+        .border(1.dp, palette.border.toComposeColor(), shape)
+        .clip(shape)
+}
+
+/** A menu's rows sit this far in from its edges, so a press or the current choice is a pill. */
+private val MENU_ROW_INSET = 8.dp
 
 /**
  * The app's dialog: material's, pinned to the palette menu surface and given the same hairline
@@ -1703,4 +1740,102 @@ fun FontMenuItems(
             Text(fontLabel(choice.face), color = fg, style = TextStyle(fontFamily = choice.face.toComposeFamily(), fontSize = 14.sp))
         }
     }
+}
+
+/** The app's menu row: rounded and inset from the menu's edges, its icons dim beside its label. */
+@Composable
+internal fun DropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    danger: Boolean = false,
+) {
+    val palette = LocalPalette.current
+    val fg = when {
+        !enabled -> palette.disabled
+        selected -> palette.selectionForeground
+        danger -> palette.danger
+        else -> palette.text
+    }.toComposeColor()
+    val iconTint = if (enabled && !selected && !danger) palette.textDim.toComposeColor() else fg
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .sizeIn(minWidth = 112.dp, maxWidth = 280.dp, minHeight = 42.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(start = 12.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leadingIcon != null) {
+            CompositionLocalProvider(LocalContentColor provides iconTint) {
+                Box(Modifier.padding(end = 12.dp).widthIn(min = 20.dp), contentAlignment = Alignment.Center) { leadingIcon() }
+            }
+        }
+        CompositionLocalProvider(LocalContentColor provides fg) {
+            ProvideTextStyle(TextStyle(fontSize = 14.sp, lineHeight = 20.sp)) {
+                Box(Modifier.weight(1f).padding(vertical = 6.dp)) { text() }
+            }
+        }
+        if (trailingIcon != null) {
+            CompositionLocalProvider(LocalContentColor provides iconTint) {
+                Box(Modifier.padding(start = 12.dp)) { trailingIcon() }
+            }
+        }
+    }
+}
+
+/** A menu action: its [icon] and [label]; [more] marks one that opens further rows. */
+@Composable
+internal fun MenuItem(
+    label: String,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    more: Boolean = false,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        onClick = onClick,
+        leadingIcon = icon?.let { { Icon(it, contentDescription = null, modifier = Modifier.size(18.dp)) } },
+        trailingIcon = if (more) ({ Icon(XnotesIcons.next, contentDescription = null, modifier = Modifier.size(16.dp)) }) else null,
+        enabled = enabled,
+        danger = danger,
+    )
+}
+
+/** The first row of a menu's sub-page: its [label], and the way back to the rows it came from. */
+@Composable
+internal fun MenuBack(label: String, onBack: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, fontWeight = FontWeight.Medium) },
+        onClick = onBack,
+        leadingIcon = { Icon(XnotesIcons.prev, contentDescription = stringResource(R.string.back), modifier = Modifier.size(18.dp)) },
+    )
+}
+
+/** The hairline between a menu's groups. */
+@Composable
+internal fun MenuDivider() {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).height(1.dp).background(LocalPalette.current.border.toComposeColor()))
+}
+
+/** A small heading over a group of a menu's rows. */
+@Composable
+internal fun MenuCaption(text: String) {
+    Text(
+        text,
+        color = LocalPalette.current.textDim.toComposeColor(),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp),
+    )
 }
