@@ -28,6 +28,12 @@ internal object HelperFiles {
                 val merged = HelperMerge.maps(base?.let { map(it, field) }, map(mine, field), map(theirs, field), mineNewer)
                 JSONObject().put("version", 1).put(field, JSONObject().apply { for ((k, v) in merged) put(k, v) }).toString()
             }
+            "metadata.json" -> {
+                val merged = HelperMerge.maps(base?.let(::noteMetaMap), noteMetaMap(mine), noteMetaMap(theirs), mineNewer)
+                JSONObject().put("version", 1).put("notes", JSONObject().apply {
+                    for ((k, v) in merged) put(k, JSONObject(v))
+                }).toString()
+            }
             else -> null
         }
     }.getOrNull()
@@ -40,5 +46,11 @@ internal object HelperFiles {
     private fun map(text: String, field: String): Map<String, String> {
         val o = JSONObject(text).optJSONObject(field) ?: return emptyMap()
         return o.keys().asSequence().associateWith { o.optString(it) }
+    }
+
+    /** Abstract/keywords entries as canonical JSON strings, keyed by file name, for [HelperMerge.maps]. */
+    private fun noteMetaMap(text: String): Map<String, String> {
+        val o = JSONObject(text).optJSONObject("notes") ?: return emptyMap()
+        return o.keys().asSequence().mapNotNull { k -> o.optJSONObject(k)?.let { k to it.toString() } }.toMap()
     }
 }

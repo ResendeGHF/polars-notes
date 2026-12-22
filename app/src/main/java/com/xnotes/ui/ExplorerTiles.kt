@@ -131,6 +131,7 @@ internal class EntryActions(
     val exportPgp: (BrowseEntry) -> Unit,
     val convert: (BrowseEntry) -> Unit = {},
     val preview: (BrowseEntry) -> Unit,
+    val info: (BrowseEntry) -> Unit = {},
     val convertToNote: (BrowseEntry) -> Unit,
     val importInto: (BrowseEntry) -> Unit,
     /** Google Drive sync: a cloud-only note downloaded or deleted from Drive, an item kept out of sync or let back in, and a question answered. */
@@ -530,6 +531,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onNameColor = e.color?.let { c -> { m.nameColor(c) } },
         onMoveTo = { m.moveTo(e) },
         onPreview = if (e.isDir || readOnly || isSdocx) null else ({ m.preview(e) }),
+        onInfo = if (e.isDir) null else ({ m.info(e) }),
         onConvertToNote = if (readOnly || isSdocx) ({ m.convertToNote(e) }) else null,
         onImportInto = if (DocumentKind.ofName(e.name) == DocumentKind.NOTE) ({ m.importInto(e) }) else null,
         deleteLabel = b.deleteLabel,

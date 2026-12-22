@@ -2211,4 +2211,18 @@
     <string name="pref_math_ocr_delete_title">Excluir o modelo de matemática?</string>
     <string name="pref_math_ocr_delete_body">Converter em matemática volta ao processamento interno até você baixá-lo novamente (%1$s MB).</string>
     <string name="pref_split_toolbars">Barras de ferramentas da exibição dividida</string>
+    <!-- File info and note metadata -->
+    <string name="file_info">Informações</string>
+    <string name="file_info_name">Nome</string>
+    <string name="file_info_location">Localização</string>
+    <string name="note_abstract">Resumo</string>
+    <string name="note_keywords">Palavras-chave</string>
+    <string name="note_abstract_empty">Nenhum resumo ainda.</string>
+    <string name="note_keywords_empty">Nenhuma palavra-chave ainda.</string>
+    <string name="set_abstract">Definir resumo</string>
+    <string name="note_meta_title">Resumo e palavras-chave</string>
+    <string name="note_abstract_hint">Descreva o que há nesta nota</string>
+    <string name="note_keywords_hint">ex.: matemática, física, revisão</string>
+    <string name="note_keywords_help">Separe as palavras-chave com vírgulas.</string>
+    <string name="err_note_metadata">Não foi possível salvar os metadados da nota.</string>
 </resources>

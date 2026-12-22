@@ -2313,4 +2313,18 @@
     <string name="pref_math_ocr_delete_title">Delete the math model?</string>
     <string name="pref_math_ocr_delete_body">Convert to math falls back to the built-in pass until you download it again (%1$s MB).</string>
     <string name="pref_split_toolbars">Split view toolbars</string>
+    <!-- File info and note metadata -->
+    <string name="file_info">Info</string>
+    <string name="file_info_name">Name</string>
+    <string name="file_info_location">Location</string>
+    <string name="note_abstract">Abstract</string>
+    <string name="note_keywords">Keywords</string>
+    <string name="note_abstract_empty">No abstract yet.</string>
+    <string name="note_keywords_empty">No keywords yet.</string>
+    <string name="set_abstract">Set Abstract</string>
+    <string name="note_meta_title">Abstract and keywords</string>
+    <string name="note_abstract_hint">Describe what is in this note</string>
+    <string name="note_keywords_hint">e.g. maths, physics, revision</string>
+    <string name="note_keywords_help">Separate keywords with commas.</string>
+    <string name="err_note_metadata">Couldn\'t save the note metadata.</string>
 </resources>

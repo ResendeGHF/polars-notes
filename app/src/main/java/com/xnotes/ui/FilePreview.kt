@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
+import com.xnotes.core.model.NoteMeta
 import com.xnotes.core.model.Rgba
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -62,6 +63,8 @@ internal class PreviewActions(
     val exportPdf: () -> Unit,
     val exportSdocx: (() -> Unit)? = null,
     val color: (Rgba?) -> Unit,
+    /** Opens the shared Abstract & keywords modal for this file. */
+    val setAbstract: () -> Unit,
 )
 
 /**
@@ -98,9 +101,11 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                         DetailRow(stringResource(R.string.sort_size), formatSize(e.size))
                         if (where != null) DetailRow(stringResource(R.string.where_label), where)
                     }
+                    NoteMetaContent(NoteMeta(e.abstractText, e.keywords))
                     Column(Modifier.widthIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreviewButton(XnotesIcons.edit, stringResource(R.string.open), filled = true, onClick = actions.open)
                         PreviewButton(XnotesIcons.split, stringResource(R.string.open_side_by_side), filled = false, enabled = actions.openBeside != null) { actions.openBeside?.invoke() }
+                        PreviewButton(XnotesIcons.edit, stringResource(R.string.set_abstract), filled = false, onClick = actions.setAbstract)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         ExplorerIcon(XnotesIcons.share, stringResource(R.string.share), palette.accent.toComposeColor(), onClick = actions.share)

@@ -154,6 +154,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.model.NoteMeta
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Rgba
 import com.xnotes.platform.PdfOpenError
@@ -1256,6 +1257,8 @@ private fun ExplorerSection(
     var pendingDelete by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var moving by remember(root) { mutableStateOf<List<BrowseEntry>?>(null) }
     var previewing by remember(root) { mutableStateOf<BrowseEntry?>(null) }
+    var inspecting by remember(root) { mutableStateOf<BrowseEntry?>(null) }
+    var editingMeta by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var pgpExport by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var pgpImport by remember(root) { mutableStateOf<ByteArray?>(null) }
     var pgpBusy by remember(root) { mutableStateOf(false) }
@@ -1789,6 +1792,7 @@ private fun ExplorerSection(
                 exportMarkdown = { callsNow.value.exportFileMarkdown(it.documentUri) },
                 exportPgp = { pgpExport = it },
                 preview = { previewing = it },
+                info = { inspecting = it },
                 convertToNote = { convertToNote(it) },
                 importInto = { callsNow.value.importInto(it.documentUri) },
                 download = { e -> fetchCloud(e, open = false) },
@@ -1854,6 +1858,7 @@ private fun ExplorerSection(
             { calls.exportFileSdocx(e.documentUri) }
         } else null,
         color = { c -> recolor(listOf(e), c) },
+        setAbstract = { editingMeta = e },
     )
 
     fun paste(clip: ClipItem) {
@@ -2372,6 +2377,8 @@ private fun ExplorerSection(
                     val files = selection.filterNot { it.isDir }
                     val fg = palette.selectionForeground.toComposeColor()
                     if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
+                    val singleFile = selection.singleOrNull()?.takeIf { !it.isDir }
+                    if (singleFile != null) ExplorerIcon(XnotesIcons.info, stringResource(R.string.file_info), fg) { selection.clear(); inspecting = singleFile }
                     val pair = files.map { it.documentUri }.distinct().takeIf { it.size == 2 && files.size == selection.size }
                     if (pair != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) { selection.clear(); calls.openSplit(pair[0], pair[1]) }
                     ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
@@ -2396,6 +2403,7 @@ private fun ExplorerSection(
                                 val one = selection.singleOrNull()
                                 if (one != null && !one.isDir) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { moreOpen = false; selection.clear(); previewing = one })
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.file_info)) }, onClick = { moreOpen = false; selection.clear(); inspecting = one })
                                 }
                                 DropdownMenuItem(text = { Text(stringResource(R.string.cut)) }, onClick = {
                                     moreOpen = false
@@ -2850,13 +2858,12 @@ private fun ExplorerSection(
                 // Renames touch the open-note binding (Compose state) so run on the main thread.
                 if (editor.renameDocument(entry.documentUri, newName)) {
                     renaming = null
-                    // Carry the colour code to the new name (sidecar is keyed by name), then re-list.
-                    if (entry.color != null) {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { editor.moveItemColor(root, entry.parentDocId, entry.name, newName) }
-                            refreshKey++
+                    // Carry the colour code and metadata to the new name (sidecar is keyed by name), then re-list.
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            if (entry.color != null) editor.moveItemColor(root, entry.parentDocId, entry.name, newName)
+                            editor.moveItemMetadata(root, entry.parentDocId, entry.name, newName)
                         }
-                    } else {
                         refreshKey++
                     }
                 } else {
@@ -2919,6 +2926,37 @@ private fun ExplorerSection(
 
     previewing?.let { e -> FilePreviewDialog(body, e, pathText.takeIf { !flat }, previewActions(e)) { previewing = null } }
 
+    fun saveNoteMeta(target: BrowseEntry, raw: NoteMeta) {
+        val meta = raw.normalized()
+        editingMeta = null
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                editor.setNoteMetadata(root, target.parentDocId, target.name, if (meta.isEmpty) null else meta)
+            }
+            if (!ok) {
+                opError = context.getString(R.string.err_note_metadata)
+                return@launch
+            }
+            fun BrowseEntry.updated(): BrowseEntry =
+                if (documentUri == target.documentUri) copy(abstractText = meta.abstractText, keywords = meta.keywords) else this
+            inspecting = inspecting?.updated()
+            previewing = previewing?.updated()
+            for (i in selection.indices) selection[i] = selection[i].updated()
+            refreshKey++
+        }
+    }
+
+    inspecting?.let { e ->
+        NoteInfoDialog(body, e, onDismiss = { inspecting = null }, onEditMeta = { editingMeta = e })
+    }
+    editingMeta?.let { e ->
+        NoteMetaDialog(
+            initial = NoteMeta(e.abstractText, e.keywords),
+            onDismiss = { editingMeta = null },
+            onSave = { saveNoteMeta(e, it) },
+        )
+    }
+
     pendingDelete?.let { targets ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -2943,6 +2981,7 @@ private fun ExplorerSection(
                                     // Drop its colour entry from the parent sidecar (a deleted folder's
                                     // own sidecar goes with it).
                                     if (e.color != null) editor.setItemColor(root, e.parentDocId, e.name, null)
+                                    if (!e.isDir) editor.setNoteMetadata(root, e.parentDocId, e.name, null)
                                 } else {
                                     ok = false
                                 }
@@ -3093,6 +3132,7 @@ internal fun EntryMenu(
     onNameColor: (() -> Unit)? = null,
     onMoveTo: (() -> Unit)? = null,
     onPreview: (() -> Unit)? = null,
+    onInfo: (() -> Unit)? = null,
     onConvertToNote: (() -> Unit)? = null,
     onImportInto: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
@@ -3109,6 +3149,7 @@ internal fun EntryMenu(
             ColorCodeMenuContent { c -> onDismiss(); onColor?.invoke(c) }
         } else {
             if (onPreview != null) DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { onDismiss(); onPreview() })
+            if (onInfo != null) DropdownMenuItem(text = { Text(stringResource(R.string.file_info)) }, onClick = { onDismiss(); onInfo() })
             if (onConvertToNote != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_to_note)) }, onClick = { onDismiss(); onConvertToNote() })
             if (onImportInto != null) DropdownMenuItem(text = { Text(stringResource(R.string.import_into_note)) }, onClick = { onDismiss(); onImportInto() })
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { onDismiss(); onRename?.invoke() })

@@ -46,6 +46,7 @@ import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.TransferItems
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.model.NoteLinkItem
+import com.xnotes.core.model.NoteMeta
 import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
@@ -202,6 +203,10 @@ data class BrowseEntry(
     val created: Long = 0,
     val parentDocId: String = "",
     val color: Rgba? = null,
+    /** The user's abstract for this file, from the folder sidecar's metadata.json. */
+    val abstractText: String = "",
+    /** The user's keywords for this file, from the folder sidecar's metadata.json. */
+    val keywords: List<String> = emptyList(),
     /** A note only on Google Drive, shown dimmed until it is downloaded; [documentUri] is then [CLOUD_URI] and its sync path. */
     val cloud: Boolean = false,
 ) {
@@ -335,6 +340,9 @@ private const val SETTINGS_ENTRY_MAX = 32L * 1024 * 1024
 
 /** The top folder's sidecar file naming the notes pinned to the top of it. */
 private const val PINS_FILE = "pins.json"
+
+/** Per-folder sidecar file: item name -> {abstract, keywords}, so the metadata travels with the notes. */
+private const val NOTE_META_FILE = "metadata.json"
 
 /** Inside the top folder's sidecar: deleted items, each in a folder of its own with a [TRASH_INFO] beside it. */
 private const val TRASH_DIR = "trash"
@@ -6654,6 +6662,7 @@ class Editor(
         settingsRepo.save(settings)
         browseCache.clear()
         sidecarFileCache.clear()
+        sidecarMetaFileCache.clear()
         rootNameCache.clear()
         colorIndex.clear()
         folderCountStore.clear()
@@ -6778,6 +6787,7 @@ class Editor(
     suspend fun recentEntries(treeUri: String): List<RecentEntry> {
         val tree = android.net.Uri.parse(treeUri)
         val colors = HashMap<String, Map<String, Rgba>>()
+        val notes = HashMap<String, Map<String, NoteMeta>>()
         val folders = HashMap<String, String?>()
         val gone = java.util.Collections.synchronizedList(ArrayList<String>())
         suspend fun entryOf(r: com.xnotes.settings.RecentDoc): RecentEntry? {
@@ -6791,6 +6801,11 @@ class Editor(
                     colors.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarColors(tree, it) }.orEmpty() }
                 }[name]
             }
+            val meta = parent?.let { p ->
+                synchronized(notes) {
+                    notes.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarNoteMeta(tree, it) }.orEmpty() }
+                }[name]
+            }
             val where = parent?.let { p ->
                 synchronized(folders) {
                     folders.getOrPut(p) { queryDisplayName(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, p)) }
@@ -6800,6 +6815,7 @@ class Editor(
                 BrowseEntry(
                     name, uri.toString(), false, stamp.size.coerceAtLeast(0), stamp.modified.coerceAtLeast(0),
                     createdStore.get(documentKey(uri.toString())) ?: 0, parent.orEmpty(), color,
+                    abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
                 ),
                 r.opened, where,
             )
@@ -6882,6 +6898,7 @@ class Editor(
         settingsRepo.save(settings)
         browseCache.clear()
         sidecarFileCache.clear()
+        sidecarMetaFileCache.clear()
         rootNameCache.clear()
         viewStates.clear() // forget every remembered per-note view for the released folder
         createdStore.clear() // and every tracked creation time — the keys only meant anything for that folder
@@ -8296,6 +8313,7 @@ class Editor(
             } ?: return null
             // All that is remembered about the file goes to the new one, and then the old one goes.
             runCatching { moveItemColor(root, parentId, name, newName) }
+            runCatching { moveItemMetadata(root, parentId, name, newName) }
             carryTileAcross(uri, newUri)
             if (state.document.path == uri) {
                 state.document.path = newUri
@@ -8445,13 +8463,27 @@ class Editor(
         val fileName = com.xnotes.core.util.DocumentKind.ofName(name)?.let { name }
             ?: "$name${com.xnotes.core.util.DocumentKind.NOTE.suffix}"
         val uri = currentUri
-        return if (uri != null) {
-            renameDocument(uri, fileName)
-        } else {
+        if (uri == null) {
             state.document.displayName = fileName
             title = state.document.title
-            true
+            return true
         }
+        val oldName = queryDisplayName(android.net.Uri.parse(uri))
+        val ok = renameDocument(uri, fileName)
+        if (ok && oldName != null && oldName != fileName) {
+            val rootUri = browseRoot
+            val parent = parentDocIdOf(uri)
+            if (rootUri != null && parent != null) {
+                autosaveScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { moveItemColor(rootUri, parent, oldName, fileName) }
+                        runCatching { moveItemMetadata(rootUri, parent, oldName, fileName) }
+                    }
+                    treeVersion++
+                }
+            }
+        }
+        return ok
     }
 
     /** Deletes a document (file or folder), then erases every trace of it. IO, call off-thread. */
@@ -8722,16 +8754,20 @@ class Editor(
         return queryDisplayName(newUri) ?: newName
     }
 
-    /** Copies [entries] into [targetParentDocId], colour codes included; returns how many were copied. IO. */
+    /** Copies [entries] into [targetParentDocId], colour codes, abstracts and keywords included; returns how many were copied. IO. */
     fun copyEntriesInto(treeUri: String, entries: List<BrowseEntry>, targetParentDocId: String): Int {
         val colors = HashMap<String, Rgba?>()
+        val metas = HashMap<String, NoteMeta?>()
         var copied = 0
         for (e in entries) {
             val name = copyDocumentAs(treeUri, e.documentUri, targetParentDocId) ?: continue
             copied++
             e.color?.let { colors[name] = it }
+            val meta = NoteMeta(e.abstractText, e.keywords)
+            if (!meta.isEmpty) metas[name] = meta
         }
         setItemColors(treeUri, targetParentDocId, colors)
+        setNoteMetadataChanges(treeUri, targetParentDocId, metas)
         return copied
     }
 
@@ -8743,18 +8779,28 @@ class Editor(
     fun moveEntriesInto(treeUri: String, entries: List<BrowseEntry>, targetParentDocId: String): Int {
         val carried = HashMap<String, Rgba?>()
         val cleared = HashMap<String, HashMap<String, Rgba?>>()
+        val carriedMeta = HashMap<String, NoteMeta?>()
+        val clearedMeta = HashMap<String, HashMap<String, NoteMeta?>>()
         var moved = 0
         for (e in entries) {
             if (e.parentDocId == targetParentDocId) { moved++; continue }
             if (e.isDir && com.xnotes.core.util.DocKeys.within(targetParentDocId, browseDocId(e.documentUri))) continue
             val name = moveDocumentAs(treeUri, e.documentUri, e.name, e.isDir, e.parentDocId, targetParentDocId) ?: continue
             moved++
-            val c = e.color ?: continue
-            carried[name] = c
-            cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+            e.color?.let {
+                carried[name] = it
+                cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+            }
+            val meta = NoteMeta(e.abstractText, e.keywords)
+            if (!meta.isEmpty) {
+                carriedMeta[name] = meta
+                clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+            }
         }
         for ((parent, changes) in cleared) setItemColors(treeUri, parent, changes)
         setItemColors(treeUri, targetParentDocId, carried)
+        for ((parent, changes) in clearedMeta) setNoteMetadataChanges(treeUri, parent, changes)
+        setNoteMetadataChanges(treeUri, targetParentDocId, carriedMeta)
         return moved
     }
 
@@ -10223,6 +10269,7 @@ class Editor(
         applyHomePreferences(preferences.copy(hideDotItems = hide))
         browseCache.clear()
         sidecarFileCache.clear()
+        sidecarMetaFileCache.clear()
         folderCountStore.clear()
         folderListings.clear()
         treeVersion++
@@ -10268,6 +10315,7 @@ class Editor(
             }
         }
         val colors = sidecarDocId?.let { readSidecarColors(tree, it) }.orEmpty()
+        val noteMeta = sidecarDocId?.let { readSidecarNoteMeta(tree, it) }.orEmpty()
         // SAF reports no creation time, so an item seen for the first time is stamped with the earlier of
         // now and its modified time: nothing was created after its last edit, and a fresh item gets now.
         // Vault contents are never stamped: created_times.json would leak their document ids.
@@ -10289,7 +10337,13 @@ class Editor(
             )
         }
         val withCreated = out.map {
-            it.copy(created = createdStore.get(documentKey(it.documentUri)) ?: now, color = colors[it.name])
+            val m = noteMeta[it.name]
+            it.copy(
+                created = createdStore.get(documentKey(it.documentUri)) ?: now,
+                color = colors[it.name],
+                abstractText = m?.abstractText.orEmpty(),
+                keywords = m?.keywords.orEmpty(),
+            )
         }
         val result = withCreated.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
         // Feed the colour index: every coloured entry is learned, uncoloured ones drop
@@ -10437,6 +10491,112 @@ class Editor(
         return ok
     }
 
+    /** metadata.json file id per sidecar dir id, cached like [sidecarFileCache]. */
+    private val sidecarMetaFileCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Reads the user metadata map (item name -> abstract/keywords) from sidecar dir [sidecarDocId]. Forgiving. */
+    private fun readSidecarNoteMeta(tree: android.net.Uri, sidecarDocId: String): Map<String, NoteMeta> {
+        val sealed = sidecarSealed(tree, sidecarDocId)
+        sidecarMetaFileCache[sidecarDocId]?.let { fileId ->
+            val hit = readNoteMetaFile(tree, fileId, sealed)
+            if (hit != null) return hit
+            sidecarMetaFileCache.remove(sidecarDocId)
+        }
+        val fileId = findChildDocId(tree, sidecarDocId, NOTE_META_FILE, dir = false) ?: return emptyMap()
+        sidecarMetaFileCache[sidecarDocId] = fileId
+        return readNoteMetaFile(tree, fileId, sealed) ?: emptyMap()
+    }
+
+    /** The map in metadata.json [fileId], or null when the file cannot be read. */
+    private fun readNoteMetaFile(tree: android.net.Uri, fileId: String, sealed: Boolean): Map<String, NoteMeta>? {
+        val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
+        val text = if (!sealed) {
+            runCatching {
+                appContext.contentResolver.openInputStream(fileUri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            }.getOrNull() ?: return null
+        } else {
+            // Decrypted in memory; null when the folder is locked.
+            openDocumentStream(fileUri.toString())?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return null
+        }
+        return runCatching {
+            val notes = org.json.JSONObject(text).optJSONObject("notes") ?: return emptyMap()
+            val out = HashMap<String, NoteMeta>()
+            val keys = notes.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val o = notes.optJSONObject(name) ?: continue
+                val arr = o.optJSONArray("keywords")
+                val keywords = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optString(it).ifBlank { null } }
+                val meta = NoteMeta(o.optString("abstract"), keywords).normalized()
+                if (!meta.isEmpty) out[name] = meta
+            }
+            out
+        }.getOrNull()
+    }
+
+    /** Overwrites sidecar dir [sidecarDocId]'s metadata.json with [map], creating the file if needed. */
+    private fun writeSidecarNoteMeta(tree: android.net.Uri, sidecarDocId: String, map: Map<String, NoteMeta>): Boolean {
+        var fileId = findChildDocId(tree, sidecarDocId, NOTE_META_FILE, dir = false)
+        if (fileId == null) {
+            val dirUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, sidecarDocId)
+            val created = android.provider.DocumentsContract.createDocument(
+                appContext.contentResolver, dirUri, "application/octet-stream", NOTE_META_FILE,
+            ) ?: return false
+            fileId = android.provider.DocumentsContract.getDocumentId(created)
+        }
+        val notes = org.json.JSONObject()
+        for ((name, raw) in map) {
+            val meta = raw.normalized()
+            if (meta.isEmpty) continue
+            val keywords = org.json.JSONArray()
+            for (k in meta.keywords) keywords.put(k)
+            notes.put(name, org.json.JSONObject().put("abstract", meta.abstractText).put("keywords", keywords))
+        }
+        val obj = org.json.JSONObject().put("version", 1).put("notes", notes)
+        val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+        val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
+        if (sidecarSealed(tree, sidecarDocId)) {
+            // Abstracts and keywords inside an encrypted folder stay encrypted at rest; a locked folder refuses the write.
+            return when (writeSealed(fileUri.toString()) { it.write(bytes) }) {
+                SealedWrite.DONE -> { sidecarMetaFileCache[sidecarDocId] = fileId; true }
+                else -> false
+            }
+        }
+        return runCatching {
+            appContext.contentResolver.openOutputStream(fileUri, "wt")?.use { it.write(bytes) }
+            sidecarMetaFileCache[sidecarDocId] = fileId
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Applies metadata changes (item name -> metadata, null clears it) to [parentDocId]'s sidecar in one write. IO. */
+    fun setNoteMetadataChanges(treeUri: String, parentDocId: String, changes: Map<String, NoteMeta?>): Boolean {
+        val clean = changes.mapValues { (_, m) -> m?.normalized() }.mapValues { (_, m) -> if (m == null || m.isEmpty) null else m }
+        val ok = runCatching {
+            if (clean.isEmpty()) return@runCatching true
+            val tree = android.net.Uri.parse(treeUri)
+            val sidecarId = sidecarDir(tree, parentDocId, create = clean.values.any { it != null })
+                ?: return@runCatching clean.values.all { it == null }
+            val map = readSidecarNoteMeta(tree, sidecarId).toMutableMap()
+            for ((name, meta) in clean) if (meta == null) map.remove(name) else map[name] = meta
+            writeSidecarNoteMeta(tree, sidecarId, map)
+        }.getOrDefault(false)
+        if (ok) runCatching { browseChildren(treeUri, parentDocId) }
+        return ok
+    }
+
+    /** Sets or clears (when [meta] is null or empty) one file's abstract and keywords. IO, call off-thread. */
+    fun setNoteMetadata(treeUri: String, parentDocId: String, itemName: String, meta: NoteMeta?): Boolean =
+        setNoteMetadataChanges(treeUri, parentDocId, mapOf(itemName to meta))
+
+    /** Carries a file's metadata across a rename: moves key [oldName] -> [newName] in [parentDocId]'s sidecar. IO. */
+    fun moveItemMetadata(treeUri: String, parentDocId: String, oldName: String, newName: String): Boolean {
+        val tree = android.net.Uri.parse(treeUri)
+        val sidecarId = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true) ?: return true
+        val meta = readSidecarNoteMeta(tree, sidecarId)[oldName] ?: return true
+        return setNoteMetadataChanges(treeUri, parentDocId, mapOf(oldName to null, newName to meta))
+    }
+
     /** Doc id of [parentDocId]'s hidden sidecar dir, made on demand when [create]; null when absent or on failure. */
     private fun sidecarDir(tree: android.net.Uri, parentDocId: String, create: Boolean): String? {
         findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true)?.let { return it }
@@ -10535,6 +10695,7 @@ class Editor(
         val tree = android.net.Uri.parse(root)
         val rootId = browseRootDocId(root)
         val colours = HashMap<String, Map<String, Rgba>>()
+        val notes = HashMap<String, Map<String, NoteMeta>>()
         val kept = java.util.Collections.synchronizedList(ArrayList<String>())
         suspend fun entryOf(path: String): Pair<String, BrowseEntry>? {
             val id = "$rootId/$path"
@@ -10559,10 +10720,14 @@ class Editor(
                     val colour = synchronized(colours) {
                         colours.getOrPut(parentId) { sidecarDir(tree, parentId, create = false)?.let { readSidecarColors(tree, it) }.orEmpty() }
                     }[name]
+                    val meta = synchronized(notes) {
+                        notes.getOrPut(parentId) { sidecarDir(tree, parentId, create = false)?.let { readSidecarNoteMeta(tree, it) }.orEmpty() }
+                    }[name]
                     val modified = if (!c.isNull(3)) c.getLong(3) else 0L
                     BrowseEntry(
                         name, uri.toString(), false, if (!c.isNull(2)) c.getLong(2) else 0L, modified,
                         created = createdStore.get(documentKey(uri.toString())) ?: modified, parentDocId = parentId, color = colour,
+                        abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
                     )
                 }
             }.getOrNull()
@@ -10842,7 +11007,7 @@ class Editor(
                     stack.addLast(browseDocId(e.documentUri))
                 } else {
                     val display = com.xnotes.core.util.DocumentKind.stripSuffix(e.name)
-                    if (display.contains(needle, ignoreCase = true)) out.add(e)
+                    if (com.xnotes.core.search.NoteSearch.matches(display, NoteMeta(e.abstractText, e.keywords), needle)) out.add(e)
                 }
             }
         }
@@ -10904,6 +11069,7 @@ class Editor(
         val trashed = ArrayList<TrashItem>()
         val failed = ArrayList<BrowseEntry>()
         val cleared = HashMap<String, HashMap<String, Rgba?>>()
+        val clearedMeta = HashMap<String, HashMap<String, NoteMeta?>>()
         for (e in entries) {
             // Vault contents are never written to trash.json (names + paths would leak to disk):
             // report them as failed so the caller offers permanent deletion instead.
@@ -10919,12 +11085,19 @@ class Editor(
                 ) ?: return@runCatching null
                 val wrapperId = android.provider.DocumentsContract.getDocumentId(wrapper)
                 val path = namesTo(treeUri, e.parentDocId).orEmpty()
+                val trashedMeta = NoteMeta(e.abstractText, e.keywords)
                 val info = org.json.JSONObject()
                     .put("version", 1)
                     .put("name", e.name)
                     .put("path", org.json.JSONArray(path))
                     .put("deleted", java.time.Instant.ofEpochMilli(now).toString())
                     .apply { e.color?.let { put("colour", Rgba.toHex(it)) } }
+                    .apply {
+                        if (!trashedMeta.isEmpty) {
+                            put("abstract", trashedMeta.abstractText)
+                            put("keywords", org.json.JSONArray(trashedMeta.keywords))
+                        }
+                    }
                 val moved = if (writeSidecarJson(tree, wrapperId, TRASH_INFO, info)) {
                     runCatching {
                         android.provider.DocumentsContract.moveDocument(
@@ -10951,9 +11124,11 @@ class Editor(
             } else {
                 trashed.add(item)
                 if (e.color != null) cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+                if (e.abstractText.isNotBlank() || e.keywords.isNotEmpty()) clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
             }
         }
         for ((parent, changes) in cleared) setItemColors(treeUri, parent, changes)
+        for ((parent, changes) in clearedMeta) setNoteMetadataChanges(treeUri, parent, changes)
         refreshTrashCount(treeUri)
         return trashed to failed
     }
@@ -10981,11 +11156,14 @@ class Editor(
             val deleted = info?.optString("deleted")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 ?: wrapperName.substringBefore('-').toLongOrNull() ?: 0L
             val path = info?.optJSONArray("path")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } } }.orEmpty()
+            val trashKeywords = info?.optJSONArray("keywords")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifBlank { null } } }.orEmpty()
             val entry = BrowseEntry(
                 name = itemName, documentUri = itemUri, isDir = itemIsDir,
                 size = stamp?.size?.coerceAtLeast(0) ?: 0, modified = stamp?.modified?.coerceAtLeast(0) ?: 0,
                 created = createdStore.get(documentKey(itemUri)) ?: 0, parentDocId = wrapperId,
                 color = info?.optString("colour")?.let { Rgba.fromHex(it) },
+                abstractText = info?.optString("abstract").orEmpty(),
+                keywords = trashKeywords,
             )
             out.add(TrashItem(wrapperId, entry, path, deleted))
         }
@@ -11021,6 +11199,8 @@ class Editor(
         ) ?: return@runCatching false
         onDocumentMoved(item.entry.documentUri, moved.toString(), name.takeIf { it != item.entry.name })
         item.entry.color?.let { setItemColor(treeUri, dest, name, it) }
+        val restoredMeta = NoteMeta(item.entry.abstractText, item.entry.keywords)
+        if (!restoredMeta.isEmpty) setNoteMetadata(treeUri, dest, name, restoredMeta)
         runCatching { android.provider.DocumentsContract.deleteDocument(resolver, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, item.wrapperDocId)) }
         refreshTrashCount(treeUri)
         true
@@ -15536,8 +15716,13 @@ class Editor(
         val isDir = runCatching { appContext.contentResolver.getType(u) }.getOrNull() == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
         val parent = parentDocIdOf(uri) ?: return null
         val tree = android.net.Uri.parse(root)
-        val color = findChildDocId(tree, parent, SIDECAR_DIR, dir = true)?.let { readSidecarColors(tree, it)[name] }
-        return BrowseEntry(name, uri, isDir, parentDocId = parent, color = color)
+        val sidecar = findChildDocId(tree, parent, SIDECAR_DIR, dir = true)
+        val color = sidecar?.let { readSidecarColors(tree, it)[name] }
+        val meta = sidecar?.let { readSidecarNoteMeta(tree, it)[name] }
+        return BrowseEntry(
+            name, uri, isDir, parentDocId = parent, color = color,
+            abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
+        )
     }
 
     /** Puts [file], a version of [name] that sync did not keep, in Trash as though it had been in [folder]. IO. */
