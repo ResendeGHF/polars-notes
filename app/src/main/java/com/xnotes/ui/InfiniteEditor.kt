@@ -251,6 +251,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Per-tool style, with the toolbar's active ink colour folded in at draw time. */
     private val toolConfigs = HashMap<Tool, ToolConfig>()
 
+    /** Bumped when the armed tool's style or colour changes, so the pencilcase redraws. */
+    private var toolConfigTick by mutableStateOf(0)
+
     /** The armed tool, mirrored into Compose so the toolbar can show which one it is. */
     var tool by mutableStateOf(Tool.PEN)
         private set
@@ -2242,7 +2245,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         if (marked != interaction.connecting) publishOverlay()
     }
 
-    private var toolConfigTick by mutableStateOf(0)
 
     /** [pencilcaseSnapshot], read so the pencilcase redraws its selected item when the armed setup changes. */
     val pencilcaseArmed: com.xnotes.core.tools.PencilcaseItem?

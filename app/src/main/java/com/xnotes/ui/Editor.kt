@@ -477,6 +477,9 @@ class Editor(
         set(value) { LiveSettings.set(value) }
     private var pdfSource: com.xnotes.platform.PdfSource? = null
 
+    /** Bumped when the armed tool's style or colour changes, so the pencilcase redraws. Declared before init calls [selectTool]. */
+    private var toolConfigTick by mutableStateOf(0)
+
     /** Whether the open note has a PDF, which the text markup tool needs. Set by the init block, so declared before it. */
     var hasPdf by mutableStateOf(false)
         private set
@@ -13101,7 +13104,6 @@ class Editor(
         saveSettingsSoon()
     }
 
-    private var toolConfigTick by mutableStateOf(0)
 
     /** [pencilcaseSnapshot], read so the pencilcase redraws its selected item when the armed setup changes. */
     val pencilcaseArmed: com.xnotes.core.tools.PencilcaseItem?
