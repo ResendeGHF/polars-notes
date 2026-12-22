@@ -780,6 +780,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.STYLES -> XnotesIcons.sliders
     ToolbarItem.MARGINS -> XnotesIcons.margins
     ToolbarItem.VIEW -> XnotesIcons.view
+    ToolbarItem.SETTINGS -> XnotesIcons.settings
     ToolbarItem.ZOOM -> XnotesIcons.zoomIn
     ToolbarItem.FIT -> XnotesIcons.fit
     ToolbarItem.ZOOM_LOCK -> XnotesIcons.lock

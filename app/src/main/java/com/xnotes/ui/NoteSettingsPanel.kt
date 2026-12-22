@@ -144,6 +144,8 @@ internal fun NoteSettingsButton(
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
+    tabsVisible: Boolean = editor.tabsVisible,
+    onToggleTabs: () -> Unit = editor::toggleTabs,
     onOpenChange: (Boolean) -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
@@ -159,7 +161,7 @@ internal fun NoteSettingsButton(
         onDispose { if (open) onOpenChange(false) }
     }
     SettingsButton(open, ::show, pinned) {
-        NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate, onPage = { pinned = it == NotePage.MARGINS }) { show(false) }
+        NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate, tabsVisible, onToggleTabs, onPage = { pinned = it == NotePage.MARGINS }) { show(false) }
     }
 }
 
@@ -169,6 +171,8 @@ private fun NotePanel(
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
+    tabsVisible: Boolean,
+    onToggleTabs: () -> Unit,
     onPage: (NotePage) -> Unit,
     close: () -> Unit,
 ) {
@@ -186,7 +190,7 @@ private fun NotePanel(
     }
     PanelPages(page, { it.depth }) { p ->
         when (p) {
-            NotePage.HOME -> HomePage(editor, fullscreen, onToggleFullscreen, ::go, close)
+            NotePage.HOME -> HomePage(editor, fullscreen, onToggleFullscreen, tabsVisible, onToggleTabs, ::go, close)
             NotePage.STYLES -> StylesPage(editor, styles, onImportTemplate, onBack = { page = NotePage.HOME }, onCustomize = { page = NotePage.CUSTOMIZE })
             NotePage.CUSTOMIZE -> CustomizePage(editor, styles) { page = NotePage.STYLES }
             NotePage.MARGINS -> MarginsPage(editor, margins) { page = NotePage.HOME }
@@ -200,7 +204,15 @@ private fun NotePanel(
 // Front page
 
 @Composable
-private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFullscreen: () -> Unit, go: (NotePage) -> Unit, close: () -> Unit) {
+private fun ColumnScope.HomePage(
+    editor: Editor,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    tabsVisible: Boolean,
+    onToggleTabs: () -> Unit,
+    go: (NotePage) -> Unit,
+    close: () -> Unit,
+) {
     val vs = editor.viewSettings
     PageCard(editor)
     PanelGap()
@@ -227,14 +239,13 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             FitTile(stringResource(R.string.fit_width_short), XnotesIcons.fitWidth, Modifier.weight(1f), shortcut = Keys.FIT_ALL) { editor.fitWidth() }
             FitTile(stringResource(R.string.fit_height_short), XnotesIcons.fitHeight, Modifier.weight(1f)) { editor.fitHeight() }
         }
+        SavedZooms(editor, editor.zoomPercent, editor.zoomLocked, onPick = editor::setZoom)
     }
     PanelGap()
-    // Four tiles share the row with Hide tabs, so they take compact insides to keep their names whole.
-    val tabs = editor.tabs
-    val four = tabTileShown(tabs)
+    // Four tiles share the row, so they take compact insides to keep their names whole.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f), compact = four) { onToggleFullscreen() }
-        if (four) HideTabsTile(tabs, Modifier.weight(1f), compact = true)
+        QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f), compact = true) { onToggleFullscreen() }
+        HideTabsTile(!tabsVisible, onToggleTabs, Modifier.weight(1f), compact = true)
         // Turning it either way shuts the panel, so the page is in view as the bar or the islands come.
         val reading = editor.readOnly
         QuickTile(
@@ -244,7 +255,7 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             reading,
             Modifier.weight(1f),
             enabled = reading || editor.canReadOnly,
-            compact = four,
+            compact = true,
         ) {
             close()
             editor.toggleReadOnly()
@@ -257,7 +268,7 @@ private fun ColumnScope.HomePage(editor: Editor, fullscreen: Boolean, onToggleFu
             editor.autoScrollOn,
             Modifier.weight(1f),
             enabled = vs.verticalScroll,
-            compact = four,
+            compact = true,
         ) { editor.setAutoScroll(!editor.autoScrollOn) }
     }
     PanelGap()

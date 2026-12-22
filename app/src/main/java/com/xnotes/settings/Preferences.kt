@@ -46,6 +46,8 @@ data class Preferences(
     /** New notes and canvases start with color inversion on. Never touches existing notes. */
     val invertColorsByDefault: Boolean = false,    /** Panning allowed while zoom is locked: "single" (default) | "double" | "none". */
     val zoomLockPan: String = "single",
+    /** Whether the floating zoom bar stays on screen instead of appearing only during a pinch. */
+    val showZoomBar: Boolean = false,
     /** Whether holding a freehand ink stroke still snaps it to a recognized shape. */
     val detectShapes: Boolean = true,
     /** Whether rotating a selection snaps to the nearest 90 degrees. */
@@ -238,6 +240,7 @@ data class Preferences(
         .put("custom_page_height_mm", customPageHeightMm)
         .put("finger_draws", fingerDraws)
         .put("zoom_lock_pan", zoomLockPan)
+        .put("show_zoom_bar", showZoomBar)
         .put("detect_shapes", detectShapes)
         .put("snap_rotation_90", snapRotation90)
         .put("ocr_language", ocrLanguage)
@@ -474,6 +477,7 @@ data class Preferences(
                     .coerceIn(PageSize.CUSTOM_MIN_MM, PageSize.CUSTOM_MAX_MM),
                 fingerDraws = o.optBoolean("finger_draws", false),
                 zoomLockPan = zoomLockPan,
+                showZoomBar = o.optBoolean("show_zoom_bar", false),
                 detectShapes = o.optBoolean("detect_shapes", true),
                 snapRotation90 = o.optBoolean("snap_rotation_90", false),
                 ocrLanguage = o.optString("ocr_language", "pt-BR").takeIf { tag ->

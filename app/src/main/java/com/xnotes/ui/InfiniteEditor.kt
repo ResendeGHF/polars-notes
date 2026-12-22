@@ -276,9 +276,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override var zoomPillShown by mutableStateOf(0)
         private set
 
-    /** A canvas has no fit magnets, so the pill always reads a percentage. */
-    override val zoomFit: Int? get() = null
-
     var title by mutableStateOf("Untitled")
         private set
 
@@ -3805,6 +3802,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     fun zoomBy(factor: Double) {
         if (zoomLocked) return
         viewport.zoomAroundCenter(viewport.zoom * factor)
+        onViewChanged()
+        view.publish()
+    }
+
+    fun setZoom(scale: Float) {
+        if (zoomLocked) return
+        viewport.zoomAroundCenter(scale.toDouble())
         onViewChanged()
         view.publish()
     }

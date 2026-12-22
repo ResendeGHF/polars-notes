@@ -28,6 +28,7 @@ import com.xnotes.core.tools.ToolbarAnchor
 import com.xnotes.core.tools.ToolbarScale
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 
 /**
  * How the in-app explorer orders entries. The chosen key sorts within each group (folders first,
@@ -43,6 +44,15 @@ enum class ExplorerSortKey(val id: String) {
         fun fromId(id: String): ExplorerSortKey = entries.firstOrNull { it.id == id } ?: MODIFIED
     }
 }
+
+/** Saved zooms offered until the user saves their own. */
+val DEFAULT_FAVORITE_ZOOMS = listOf(2f, 4f, 6f)
+
+/** How far apart two zooms may sit and still count as the same jump to the user. */
+const val ZOOM_MATCH_TOLERANCE = 0.005f
+
+/** How many zooms can be saved; past this the largest other one is dropped. */
+const val MAX_FAVORITE_ZOOMS = 12
 
 /** A folder pinned to the home sidebar: its tree document uri and the name to show. */
 data class PinnedFolder(val uri: String, val name: String)
@@ -108,6 +118,8 @@ data class Settings(
     val fingerDrawAutoChecked: Boolean = false,
     /** One-shot flag: the first edit of a PDF has asked whether its saving may show a notification. */
     val pdfNotificationsAsked: Boolean = false,
+    /** Saved zooms from the zoom menu, ascending, shared by every note and canvas. */
+    val favoriteZooms: List<Float> = DEFAULT_FAVORITE_ZOOMS,
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
@@ -118,6 +130,15 @@ data class Settings(
         copy(recentColors = (listOf(c) + recentColors.filter { it != c }).take(24))
 
     fun swatchesFor(role: SwatchRole): List<Rgba> = swatches[role] ?: role.defaults
+
+    /** [zoom] saved if it was not, removed if it was; zooms within [ZOOM_MATCH_TOLERANCE] count as one. */
+    fun toggleFavoriteZoom(zoom: Float): Settings {
+        val held = favoriteZooms.any { abs(it - zoom) <= ZOOM_MATCH_TOLERANCE }
+        val kept = favoriteZooms.filterNot { abs(it - zoom) <= ZOOM_MATCH_TOLERANCE }
+        if (held) return copy(favoriteZooms = kept)
+        val room = kept.sorted().take(MAX_FAVORITE_ZOOMS - 1)
+        return copy(favoriteZooms = (room + zoom).sorted())
+    }
 
     /** Keep legacy primary fields synchronized without materializing legacy-only profiles. */
     fun withToolbarLayout(context: com.xnotes.core.tools.ToolbarContext, layout: ToolbarLayout): Settings {
@@ -217,6 +238,7 @@ data class Settings(
             .put("view_defaults_dark", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaultsDark, com.xnotes.canvas.ViewSettings.factory(dark = true)))
             .put("finger_draw_auto_checked", fingerDrawAutoChecked)
             .put("pdf_notifications_asked", pdfNotificationsAsked)
+            .put("favorite_zooms", JSONArray().apply { favoriteZooms.forEach { put(it.toDouble()) } })
     }
 
     companion object {
@@ -299,7 +321,16 @@ data class Settings(
                 prefs = Preferences.fromJson(o.optJSONObject("prefs")),
                 fingerDrawAutoChecked = o.optBoolean("finger_draw_auto_checked", false),
                 pdfNotificationsAsked = o.optBoolean("pdf_notifications_asked", false),
+                favoriteZooms = favoriteZooms(o.optJSONArray("favorite_zooms")),
             )
+        }
+
+        /** Only a file that never had the key gets the defaults; a list the user emptied stays empty. */
+        private fun favoriteZooms(a: JSONArray?): List<Float> {
+            if (a == null) return DEFAULT_FAVORITE_ZOOMS
+            return (0 until a.length()).mapNotNull { i ->
+                a.optDouble(i, Double.NaN).takeIf { it.isFinite() }?.toFloat()
+            }.take(MAX_FAVORITE_ZOOMS)
         }
 
         /** Each saved role padded or cut to [SwatchRole.COUNT], filling gaps from its defaults. */

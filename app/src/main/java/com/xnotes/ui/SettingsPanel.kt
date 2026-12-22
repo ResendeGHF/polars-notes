@@ -324,6 +324,18 @@ internal fun PanelSwitch(label: String, checked: Boolean, enabled: Boolean = tru
     }
 }
 
+/** A labelled switch on a panel, its label lined up with the captions above it. */
+@Composable
+internal fun PanelToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(40.dp).clickable(role = Role.Switch) { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.weight(1f))
+        CompactSwitch(checked, onChange = onChange)
+    }
+}
+
 /** The hairline between rows of a card, inset from its start. */
 @Composable
 internal fun CardDivider(start: Dp = 16.dp) {
@@ -422,14 +434,11 @@ internal fun QuickTile(
     }
 }
 
-/** Whether the gear offers Hide tabs: tabs are in use, or the strip is hidden. */
-internal fun tabTileShown(tabs: OpenTabs): Boolean = tabs.enabled || tabs.hidden
-
-/** Hides the tab strip or brings it back. */
+/** Hides the tabs/tray strip or brings it back. */
 @Composable
-internal fun HideTabsTile(tabs: OpenTabs, modifier: Modifier = Modifier, compact: Boolean = false) =
-    QuickTile(XnotesIcons.tabs, stringResource(R.string.hide_tabs), stringResource(if (tabs.hidden) R.string.on else R.string.off), tabs.hidden, modifier, compact = compact) {
-        tabs.toggleHidden()
+internal fun HideTabsTile(hidden: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) =
+    QuickTile(XnotesIcons.tabs, stringResource(R.string.hide_tabs), stringResource(if (hidden) R.string.on else R.string.off), hidden, modifier, compact = compact) {
+        onToggle()
     }
 
 /** The zoom stepper: out, the percentage, in. */

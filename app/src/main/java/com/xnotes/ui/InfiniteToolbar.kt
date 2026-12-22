@@ -54,6 +54,9 @@ private val CANVAS_TOOL_OF: Map<ToolbarItem, Tool> = mapOf(
 @Composable
 fun InfiniteToolbar(
     editor: InfiniteEditor,
+    owner: Editor,
+    fullscreen: Boolean = owner.fullscreen,
+    onToggleFullscreen: () -> Unit = {},
     onOpenBackstage: () -> Unit,
     onInsertImage: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
@@ -201,6 +204,15 @@ fun InfiniteToolbar(
                         ToolbarIcon(XnotesIcons.map, stringResource(R.string.toolbar_minimap), active = editor.minimapVisible) {
                             editor.toggleMinimap()
                         }
+
+                    ToolbarItem.SETTINGS -> CanvasSettingsButton(
+                        editor = editor,
+                        owner = owner,
+                        fullscreen = fullscreen,
+                        onToggleFullscreen = onToggleFullscreen,
+                        tabsVisible = tabsVisible,
+                        onToggleTabs = onToggleTabs,
+                    )
 
                     ToolbarItem.ZOOM -> {
                         ToolbarIcon(XnotesIcons.zoomOut, stringResource(R.string.zoom_out), enabled = !editor.zoomLocked, shortcut = Keys.ZOOM_OUT) {

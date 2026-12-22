@@ -51,6 +51,8 @@ enum class ToolbarItem(val id: String) {
     STYLES("styles"),
     MARGINS("margins"),
     VIEW("view"),
+    /** Opens the settings panel: pages, zoom, view toggles and the Styles, Margins and View pages. */
+    SETTINGS("settings"),
     ZOOM("zoom"),
     FIT("fit"),
     ZOOM_LOCK("zoom_lock"),
@@ -376,6 +378,7 @@ data class ToolbarLayout(
             ToolbarItem.TABS to ToolbarItem.SIDEBAR,
             ToolbarItem.TEXT_BOX to ToolbarItem.TEXT,
             ToolbarItem.VIEW to ToolbarItem.STYLES,
+            ToolbarItem.SETTINGS to ToolbarItem.VIEW,
             ToolbarItem.MARGINS to ToolbarItem.STYLES,
             ToolbarItem.WAND to ToolbarItem.LASSO,
             ToolbarItem.TABLE to ToolbarItem.IMAGE,
@@ -404,7 +407,7 @@ data class ToolbarLayout(
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
             ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
-            ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
+            ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
             ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
             ToolbarItem.SPACER,
         )
@@ -428,7 +431,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
             listOf(ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.MARGINS, ToolbarItem.VIEW),
             listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK),
-            listOf(ToolbarItem.FULLSCREEN),
+            listOf(ToolbarItem.FULLSCREEN, ToolbarItem.SETTINGS),
         )
 
         /** Mirrors the hardcoded canvas bar (see InfiniteToolbar.kt). */
@@ -444,7 +447,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
             listOf(ToolbarItem.STYLES, ToolbarItem.CHAT, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP),
-            listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK),
+            listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK, ToolbarItem.SETTINGS),
         )
 
         private fun of(vararg groups: List<ToolbarItem>): ToolbarLayout =

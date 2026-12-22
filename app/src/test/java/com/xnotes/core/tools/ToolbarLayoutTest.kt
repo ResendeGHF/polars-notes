@@ -31,7 +31,7 @@ class ToolbarLayoutTest {
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             d.sections[4].entries.map { it.item },
         )
-        assertEquals(listOf(ToolbarItem.FULLSCREEN), d.sections[10].entries.map { it.item })
+        assertEquals(listOf(ToolbarItem.FULLSCREEN, ToolbarItem.SETTINGS), d.sections[10].entries.map { it.item })
     }
 
     @Test fun distributionIsOptInAndSectionsKeepTheirIndependentRows() {

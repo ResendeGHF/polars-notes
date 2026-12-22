@@ -120,6 +120,7 @@ fun Toolbar(
     onToggleTabs: () -> Unit = {},
     onToggleChat: () -> Unit = { editor.toggleChat() },
     chatOpen: Boolean = editor.chatOpen,
+    fullscreen: Boolean = editor.fullscreen,
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -165,6 +166,7 @@ fun Toolbar(
         onAddStickers = onAddStickers,
         onToggleFullscreen = onToggleFullscreen,
         onImportTemplate = onImportTemplate,
+        fullscreen = fullscreen,
         onOpenMathStudio = onOpenMathStudio,
         onInsertAudio = onInsertAudio,
         onRecordAudio = onRecordAudio,
@@ -199,6 +201,7 @@ fun Toolbar(
             Item(ToolbarEntry(ToolbarItem.ZOOM))
             Item(ToolbarEntry(ToolbarItem.FIT))
             Separator()
+            Item(ToolbarEntry(ToolbarItem.SETTINGS))
             Item(ToolbarEntry(ToolbarItem.FULLSCREEN))
         }
     } else {
@@ -241,6 +244,7 @@ private fun ToolbarItemView(
     onAddStickers: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
+    fullscreen: Boolean,
     onOpenMathStudio: () -> Unit,
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
@@ -333,6 +337,7 @@ private fun ToolbarItemView(
         ToolbarItem.STYLES -> StylesButton(editor, onImportTemplate)
         ToolbarItem.MARGINS -> MarginsButton(editor)
         ToolbarItem.VIEW -> ViewButton(editor, onConfigureToolbars)
+        ToolbarItem.SETTINGS -> NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate, tabsVisible, onToggleTabs)
 
         ToolbarItem.ZOOM -> {
             ToolbarIcon(XnotesIcons.zoomOut, stringResource(R.string.zoom_out), enabled = !editor.zoomLocked, shortcut = Keys.ZOOM_OUT) { editor.zoomOut() }

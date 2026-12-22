@@ -113,9 +113,11 @@ import com.xnotes.platform.FontCatalog
 import com.xnotes.platform.TemplateLibrary
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.SwatchRole
+import com.xnotes.settings.ZOOM_MATCH_TOLERANCE
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -853,6 +855,58 @@ internal fun StyleCaption(text: String) {
         color = LocalPalette.current.textDim.toComposeColor(),
         fontSize = 12.sp,
     )
+}
+
+/** The zooms starred in [owner]'s settings. A star saves or drops the zoom in view, and a chip jumps
+ * back to one with [onPick]. The optional zoom bar shows them on the page. */
+@Composable
+internal fun SavedZooms(owner: Editor, zoomPercent: Int, locked: Boolean, zoomBar: Boolean = true, onPick: (Float) -> Unit) {
+    val current = zoomPercent / 100f
+    val favorites = owner.favoriteZooms
+    val starred = favorites.any { isSameZoom(it, current) }
+    Spacer(Modifier.height(8.dp))
+    PanelCaption(stringResource(R.string.caption_saved_zooms)) {
+        PanelChip(stringResource(R.string.zoom_save, zoomPercent), starred, XnotesIcons.bookmark) { owner.toggleFavoriteZoom(current) }
+    }
+    if (favorites.isNotEmpty()) SavedZoomChips(favorites, current, locked, onPick, owner::toggleFavoriteZoom)
+    if (zoomBar) PanelToggle(stringResource(R.string.zoom_show_bar), owner.showZoomBar, owner::setShowZoomBar)
+}
+
+internal fun isSameZoom(a: Float, b: Float) = abs(a - b) <= ZOOM_MATCH_TOLERANCE
+
+/** The saved zooms as chips: tap one to jump to it, its x to remove it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SavedZoomChips(favorites: List<Float>, current: Float, locked: Boolean, onPick: (Float) -> Unit, onRemove: (Float) -> Unit) {
+    val palette = LocalPalette.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        favorites.forEach { zoom ->
+            val pct = (zoom * 100).roundToInt()
+            val selected = isSameZoom(zoom, current)
+            val fg = (if (selected) palette.selectionForeground else palette.text).toComposeColor()
+            Row(
+                Modifier
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .background((if (selected) palette.selectionBackground else palette.surface).toComposeColor())
+                    .border(1.dp, (if (selected) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.extraSmall),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "$pct%",
+                    color = fg,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable(enabled = !locked) { onPick(zoom) }.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                )
+                Icon(
+                    XnotesIcons.close,
+                    contentDescription = stringResource(R.string.zoom_remove_saved, pct),
+                    tint = fg,
+                    modifier = Modifier.clickable { onRemove(zoom) }.padding(6.dp).size(14.dp),
+                )
+            }
+        }
+    }
 }
 
 /**

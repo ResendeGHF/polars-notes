@@ -121,7 +121,7 @@ import com.xnotes.ui.ToolbarDragSurface
 import com.xnotes.ui.WorkspaceFloatingBars
 import com.xnotes.ui.NoteTabBar
 import com.xnotes.ui.glass.glassSource
-import com.xnotes.ui.ZoomPill
+import com.xnotes.ui.PinchZoomBar
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -2806,6 +2806,9 @@ private fun WorkspaceToolbar(
             androidx.compose.runtime.key(editor, editor.canvasOpen) {
                 if (editor.canvasOpen) {
                     com.xnotes.ui.InfiniteToolbar(editor.infinite,
+                        owner = editor,
+                        fullscreen = actions.fullscreen,
+                        onToggleFullscreen = actions.onToggleFullscreen,
                         onOpenBackstage = actions.onOpenBackstage,
                         onConfigureToolbars = actions.onConfigureToolbars,
                         onInsertImage = { actions.onInsertCanvasImage(editor, null) },
@@ -2823,6 +2826,7 @@ private fun WorkspaceToolbar(
                     )
                 } else {
                     Toolbar(editor, actions.onToggleFullscreen, actions.onOpenBackstage,
+                        fullscreen = actions.fullscreen,
                         onConfigureToolbars = actions.onConfigureToolbars,
                         onInsertImage = { actions.onInsertImage(editor, null) },
                         onAddStickers = actions.onAddStickers,
@@ -2997,6 +3001,7 @@ private fun EditorPane(
                     com.xnotes.ui.TextStyleBar(canvas)
                     com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                     com.xnotes.ui.PenMenu(canvas)
+                    PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
                     com.xnotes.ui.CanvasDebugOverlay(canvas)
                     com.xnotes.ui.StickyColorPopup(editor)
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
@@ -3008,6 +3013,9 @@ private fun EditorPane(
                 val bareBar: @Composable () -> Unit = {
                     com.xnotes.ui.InfiniteToolbar(
                         canvas,
+                        owner = editor,
+                        fullscreen = actions.fullscreen,
+                        onToggleFullscreen = actions.onToggleFullscreen,
                         onOpenBackstage = actions.onOpenBackstage,
                         onConfigureToolbars = actions.onConfigureToolbars,
                         onInsertImage = { actions.onInsertCanvasImage(editor, null) },
@@ -3037,6 +3045,9 @@ private fun EditorPane(
                 val secondaryBar: @Composable (com.xnotes.core.tools.ToolbarBar) -> Unit = { extraBar ->
                     com.xnotes.ui.InfiniteToolbar(
                         canvas,
+                        owner = editor,
+                        fullscreen = actions.fullscreen,
+                        onToggleFullscreen = actions.onToggleFullscreen,
                         onOpenBackstage = actions.onOpenBackstage,
                         onConfigureToolbars = actions.onConfigureToolbars,
                         onInsertImage = { actions.onInsertCanvasImage(editor, null) },
@@ -3083,7 +3094,7 @@ private fun EditorPane(
                         com.xnotes.ui.TextStyleBar(canvas)
                         com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                         com.xnotes.ui.PenMenu(canvas)
-                        ZoomPill(canvas)
+                        PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
@@ -3130,7 +3141,7 @@ private fun EditorPane(
                         com.xnotes.ui.FlowTableMenu(editor)
                         com.xnotes.ui.TableChrome(editor)
                         ZoomLockHint(editor)
-                        ZoomPill(editor)
+                        PinchZoomBar(editor, editor.showZoomBar, editor.favoriteZooms, editor::setZoom, editor::toggleFavoriteZoom)
                         PdfLinkBackButtons(editor)
                         CanvasToastPill(editor)
                     }
@@ -3155,6 +3166,7 @@ private fun EditorPane(
                 val bareBar: @Composable () -> Unit = {
                     Box(Modifier.endsPageSelection(editor)) { Toolbar(
                         editor,
+                        fullscreen = actions.fullscreen,
                         onToggleFullscreen = actions.onToggleFullscreen,
                         onOpenBackstage = actions.onOpenBackstage,
                         onConfigureToolbars = actions.onConfigureToolbars,
@@ -3189,6 +3201,7 @@ private fun EditorPane(
                 val secondaryBar: @Composable (com.xnotes.core.tools.ToolbarBar) -> Unit = { extraBar ->
                     Toolbar(
                         editor,
+                        fullscreen = actions.fullscreen,
                         onToggleFullscreen = actions.onToggleFullscreen,
                         onOpenBackstage = actions.onOpenBackstage,
                         onConfigureToolbars = actions.onConfigureToolbars,
@@ -3254,7 +3267,7 @@ private fun EditorPane(
                             com.xnotes.ui.FlowTableMenu(editor)
                             com.xnotes.ui.TableChrome(editor)
                             ZoomLockHint(editor)
-                            ZoomPill(editor)
+                            PinchZoomBar(editor, editor.showZoomBar, editor.favoriteZooms, editor::setZoom, editor::toggleFavoriteZoom)
                             PdfLinkBackButtons(editor)
                             CanvasToastPill(editor)
                         }

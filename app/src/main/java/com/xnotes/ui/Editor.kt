@@ -437,6 +437,9 @@ private object FileKnowledge {
 /** Recent, shared by both panes of a split so a note opened in either shows up; null until first read from settings. */
 private val sharedRecents = androidx.compose.runtime.mutableStateOf<List<com.xnotes.settings.RecentDoc>?>(null)
 
+/** Saved zooms, shared live by every pane, note and canvas. */
+private val sharedFavoriteZooms = androidx.compose.runtime.mutableStateOf<List<Float>?>(null)
+
 /** Longer side a baked crop is capped to, so a large photo's crop stays fast and never OOMs. */
 private const val CROP_MAX_PX = 2048
 
@@ -959,10 +962,6 @@ class Editor(
     private var lastZoomPercentSent = -1
 
     override var zoomPillShown by mutableStateOf(0)
-        private set
-
-    /** The fit magnet the view sits on, as its short label, or null between them. */
-    override var zoomFit by mutableStateOf<Int?>(null)
         private set
     var pageIndex by mutableStateOf(0)
         private set
@@ -4463,6 +4462,7 @@ class Editor(
     }
 
     private fun applySettings() {
+        sharedFavoriteZooms.value = settings.favoriteZooms
         swatchesDark = resolvedAppearance(settings.prefs) != "light"
         toolbarColors = settings.toolbarColors(swatchesDark)
         otherSwatches = settings.toolbarColors(!swatchesDark)
@@ -5071,11 +5071,6 @@ class Editor(
         if (zp != lastZoomPercentSent) {
             lastZoomPercentSent = zp
             zoomPercent = zp
-        }
-        zoomFit = when {
-            state.fitWidthActive -> R.string.fit_width_short
-            state.fitHeightActive -> R.string.fit_height_short
-            else -> null
         }
         // Fast path while a pinch/pan is in flight: the toolbar readout follows per frame, but
         // link warming, editor-field re-layout and the text bar wait for settle. Warming parses
@@ -13010,6 +13005,11 @@ class Editor(
     fun fitWidth() { state.fitWidth(); afterView() }
     fun fitHeight() { state.fitHeight(); afterView() }
     fun fitPage() { state.fitPage(); afterView() }
+    fun setZoom(scale: Float) {
+        if (zoomLocked) return
+        state.setZoomAnchored(state.clearCenter(), scale.toDouble())
+        afterView()
+    }
     fun prevPage() { state.goToPage(state.prevPageIndex(state.currentPageIndex())); afterView() }
     fun nextPage() { state.goToPage(state.nextPageIndex(state.currentPageIndex())); afterView() }
     fun goToPage(index: Int) { state.goToPage(index); afterView() }
@@ -13017,6 +13017,23 @@ class Editor(
     override fun toggleZoomLock() {
         zoomLocked = !zoomLocked
         state.zoomLocked = zoomLocked
+    }
+
+    /** Saved zooms, ascending. Settings rather than note state, so every note offers the same ones. */
+    val favoriteZooms: List<Float>
+        get() { sharedFavoriteZooms.value; return settings.favoriteZooms }
+
+    val showZoomBar: Boolean
+        get() { prefsVersion; return preferences.showZoomBar }
+
+    fun setShowZoomBar(on: Boolean) = applyHomePreferences(preferences.copy(showZoomBar = on))
+
+    /** Save [zoom] if it is not saved yet, remove it if it is. */
+    fun toggleFavoriteZoom(zoom: Float) {
+        val next = settings.toggleFavoriteZoom(zoom).favoriteZooms
+        settings = settings.copy(favoriteZooms = next)
+        sharedFavoriteZooms.value = next
+        saveSettingsSoon()
     }
 
     fun applyRemoteViewport(page: Int, zoom: Double, scrollX: Double, scrollY: Double) {

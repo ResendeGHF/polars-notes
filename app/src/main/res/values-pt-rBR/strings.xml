@@ -909,6 +909,10 @@
     <string name="unlock_zoom">Desbloquear zoom</string>
     <string name="lock_zoom_fit_width">Bloquear zoom no ajuste à largura</string>
     <string name="lock_zoom">Bloquear zoom</string>
+    <string name="zoom_save">Salvar %1$d%%</string>
+    <string name="caption_saved_zooms">Zooms salvos</string>
+    <string name="zoom_remove_saved">Remover %1$d%%</string>
+    <string name="zoom_show_bar">Mostrar barra de zoom</string>
     <string name="image_copied">Imagem copiada. Cole onde quiser.</string>
     <string name="err_copy_image">Não foi possível copiar a imagem.</string>
     <string name="err_clipboard_no_image">A área de transferência não tem imagem para colar.</string>

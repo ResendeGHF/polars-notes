@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -163,6 +165,14 @@ internal fun MenuSwitch(label: String, checked: Boolean, enabled: Boolean = true
             modifier = Modifier.weight(1f),
         )
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+/** A switch scaled to about a checkbox's height; the box holds the scaled size so the row's end stays put. */
+@Composable
+internal fun CompactSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Box(Modifier.size(39.dp, 24.dp), contentAlignment = Alignment.Center) {
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = Modifier.requiredSize(52.dp, 32.dp).scale(0.75f))
     }
 }
 
