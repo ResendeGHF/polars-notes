@@ -144,7 +144,9 @@ internal fun UnifiedPenDetails(
                     val active = item == current
                     Column(
                         Modifier
-                            .width(64.dp)
+                            // Wide enough for the longest pen names (Calligraphy, Highlighter,
+                            // Marca-texto) to stay on one line instead of breaking mid-word.
+                            .width(88.dp)
                             .clip(MaterialTheme.shapes.medium)
                             .background(if (active) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
                             .border(
@@ -161,7 +163,8 @@ internal fun UnifiedPenDetails(
                         Text(
                             stringResource(item.labelRes),
                             style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2,
+                            maxLines = 1,
+                            softWrap = false,
                             textAlign = TextAlign.Center,
                             overflow = TextOverflow.Ellipsis,
                             color = foreground,
