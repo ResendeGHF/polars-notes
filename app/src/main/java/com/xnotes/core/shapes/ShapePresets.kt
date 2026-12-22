@@ -165,7 +165,53 @@ object ShapePresets {
         },
     )
 
-    val pages: List<ShapePage> = listOf(basic, flowchart, arrows, solidsMath, functions)
+    val uml = ShapePage(
+        "uml_shapes",
+        listOf(
+            ShapePreset("uml_class", UmlKinds.CLASS),
+            ShapePreset("uml_object", ShapeKind.RECTANGLE),
+            ShapePreset("uml_package", UmlKinds.PACKAGE),
+            ShapePreset("uml_module", UmlKinds.MODULE),
+            ShapePreset("uml_actor", UmlKinds.ACTOR),
+            ShapePreset("uml_use_case", UmlKinds.USE_CASE),
+            ShapePreset("uml_lifeline", UmlKinds.LIFELINE),
+            ShapePreset("uml_activation", UmlKinds.ACTIVATION),
+            ShapePreset("uml_frame", UmlKinds.FRAME),
+            ShapePreset("uml_note", UmlKinds.NOTE),
+        ),
+    )
+
+    val circuits = ShapePage(
+        "circuits",
+        listOf(
+            ShapePreset("circuit_resistor", CircuitKinds.RESISTOR),
+            ShapePreset("circuit_capacitor", CircuitKinds.CAPACITOR),
+            ShapePreset("circuit_inductor", CircuitKinds.INDUCTOR),
+            ShapePreset("circuit_diode", CircuitKinds.DIODE),
+            ShapePreset("circuit_led", CircuitKinds.LED),
+            ShapePreset("circuit_dc_source", CircuitKinds.DC_SOURCE),
+            ShapePreset("circuit_ac_source", CircuitKinds.AC_SOURCE),
+            ShapePreset("circuit_fuse", CircuitKinds.FUSE),
+            ShapePreset("circuit_coil", CircuitKinds.COIL),
+            ShapePreset("circuit_transformer", CircuitKinds.TRANSFORMER),
+            ShapePreset("circuit_transistor", CircuitKinds.TRANSISTOR),
+            ShapePreset("circuit_regulator", CircuitKinds.REGULATOR),
+        ),
+    )
+
+    val logic = ShapePage(
+        "logic",
+        listOf(
+            ShapePreset("logic_and", CircuitKinds.AND),
+            ShapePreset("logic_nand", CircuitKinds.NAND),
+            ShapePreset("logic_or", CircuitKinds.OR),
+            ShapePreset("logic_nor", CircuitKinds.NOR),
+            ShapePreset("logic_xor", CircuitKinds.XOR),
+            ShapePreset("logic_not", CircuitKinds.NOT),
+        ),
+    )
+
+    val pages: List<ShapePage> = listOf(basic, flowchart, arrows, solidsMath, functions, uml, circuits, logic)
 
     val all: List<ShapePreset> = pages.flatMap { it.presets }
 

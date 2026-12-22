@@ -61,7 +61,10 @@ object ShapeTessellator {
      */
     fun labelParts(shape: ShapeItem): List<MeshPart> {
         if (shape.labelHidden) return emptyList()
-        return glyphParts(shape.label ?: return emptyList(), shape.labelRect() ?: return emptyList(), Affine.rotateAbout(shape.box.center, shape.rotation))
+        val map = Affine.rotateAbout(shape.box.center, shape.rotation)
+        val rows = shape.labelRows()
+        if (rows != null) return glyphParts(rows, map)
+        return glyphParts(shape.label ?: return emptyList(), shape.labelRect() ?: return emptyList(), map)
     }
 
     /** A connector's label, upright where it sits on the line. */
@@ -147,19 +150,24 @@ object ShapeTessellator {
     }
 
     /** Reflow places cached glyph contours. Signed fans preserve holes and overlapping glyphs. */
-    private fun glyphParts(l: ShapeLabel, frame: Rect, map: Affine): List<MeshPart> {
+    private fun glyphParts(l: ShapeLabel, frame: Rect, map: Affine): List<MeshPart> =
+        glyphParts(listOf(l to frame), map)
+
+    private fun glyphParts(parts: List<Pair<ShapeLabel, Rect>>, map: Affine): List<MeshPart> {
         val placed = ArrayList<PlacedContour>()
         var vertices = 0
         var indexCount = 0
-        for (line in l.measurer.outlineLines(l.text, l.font, frame.w, ShapeLabel.FLAGS)) {
-            val prepared = preparedLine(line.contours)
-            val dx = frame.left + line.origin.x
-            val dy = frame.top + line.origin.y
-            for (contour in prepared.contours) {
-                placed += PlacedContour(contour.mesh, dx + contour.x, dy + contour.y)
+        for ((l, frame) in parts) {
+            for (line in l.measurer.outlineLines(l.text, l.font, frame.w, ShapeLabel.FLAGS)) {
+                val prepared = preparedLine(line.contours)
+                val dx = frame.left + line.origin.x
+                val dy = frame.top + line.origin.y
+                for (contour in prepared.contours) {
+                    placed += PlacedContour(contour.mesh, dx + contour.x, dy + contour.y)
+                }
+                vertices += prepared.vertices
+                indexCount += prepared.indices
             }
-            vertices += prepared.vertices
-            indexCount += prepared.indices
         }
         if (indexCount == 0) return emptyList()
         val positions = DoubleArray(vertices * 2)
@@ -180,7 +188,8 @@ object ShapeTessellator {
             vertexBase += contour.mesh.vertexCount
             indexBase += sourceIndices.size
         }
-        return listOf(MeshPart(MeshData(positions, DoubleArray(positions.size), indices), l.style.rgba, InkPass.NONZERO))
+        val color = parts.first().first.style.rgba
+        return listOf(MeshPart(MeshData(positions, DoubleArray(positions.size), indices), color, InkPass.NONZERO))
     }
 
     private const val CONTOUR_PRECISION = 1024.0
