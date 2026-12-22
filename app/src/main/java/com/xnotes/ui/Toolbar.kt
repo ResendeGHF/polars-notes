@@ -118,6 +118,8 @@ fun Toolbar(
     geometry: ToolbarGeometry? = null,
     tabsVisible: Boolean = true,
     onToggleTabs: () -> Unit = {},
+    onToggleChat: () -> Unit = { editor.toggleChat() },
+    chatOpen: Boolean = editor.chatOpen,
 ) {
     // The five stroke tools use the designed vector drawables (res/drawable/ic_stroke_*),
     // tinted at the call site like every other icon; the rest use the built-in line set.
@@ -169,6 +171,8 @@ fun Toolbar(
         onInsertNoteLink = onInsertNoteLink,
         tabsVisible = tabsVisible,
         onToggleTabs = onToggleTabs,
+        onToggleChat = onToggleChat,
+        activeChat = chatOpen,
     )
     if (editor.readerMode) {
         // The file reader's bar for a note: where you are and how you see it, and the way back to editing.
@@ -243,6 +247,8 @@ private fun ToolbarItemView(
     onInsertNoteLink: () -> Unit = {},
     tabsVisible: Boolean = true,
     onToggleTabs: () -> Unit = {},
+    onToggleChat: () -> Unit = {},
+    activeChat: Boolean = false,
 ) {
     when (val item = entry.item) {
         // Canvas-only items; a stored paged layout can never hold one, so nothing is drawn.
@@ -277,6 +283,8 @@ private fun ToolbarItemView(
             ToolbarIcon(XnotesIcons.sidebar, stringResource(R.string.side_panel), active = editor.sidebarVisible, shortcut = Keys.SIDEBAR) { editor.toggleSidebar() }
         ToolbarItem.TABS ->
             ToolbarIcon(Icons.Outlined.Tab, stringResource(R.string.toolbar_tabs), active = tabsVisible) { onToggleTabs() }
+        ToolbarItem.CHAT ->
+            ToolbarIcon(XnotesIcons.chat, stringResource(R.string.toolbar_chat), active = activeChat) { onToggleChat() }
 
         ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
         ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.PAN,

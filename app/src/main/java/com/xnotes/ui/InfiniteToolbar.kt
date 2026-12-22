@@ -67,6 +67,8 @@ fun InfiniteToolbar(
     geometry: ToolbarGeometry? = null,
     tabsVisible: Boolean = true,
     onToggleTabs: () -> Unit = {},
+    onToggleChat: () -> Unit = {},
+    chatOpen: Boolean = false,
 ) {
     // The stroke tools use the same designed drawables the paged toolbar does, so a pen looks like
     // a pen on either canvas rather than like a generic glyph.
@@ -106,6 +108,7 @@ fun InfiniteToolbar(
                     )
                     ToolbarItem.SPACER -> ToolbarSpacer(entry)
                     ToolbarItem.TABS -> ToolbarIcon(Icons.Outlined.Tab, stringResource(R.string.toolbar_tabs), active = tabsVisible) { onToggleTabs() }
+                    ToolbarItem.CHAT -> ToolbarIcon(XnotesIcons.chat, stringResource(R.string.toolbar_chat), active = chatOpen) { onToggleChat() }
                     ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }
 
                     // A name has no room down a side rail.

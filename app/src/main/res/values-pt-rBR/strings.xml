@@ -826,9 +826,9 @@
     <string name="llm_defaults_section">Modelos padrão</string>
     <string name="llm_models_section">Modelos</string>
     <string name="llm_light_default">Padrão leve</string>
-    <string name="llm_light_default_desc">Reservado para tarefas rápidas e simples (ainda não usado).</string>
+    <string name="llm_light_default_desc">Usado por LLM para resumo.</string>
     <string name="llm_reasoning_default">Padrão de raciocínio</string>
-    <string name="llm_reasoning_default_desc">Usado em Converter manuscrito para LaTeX e Converter manuscrito para Markdown.</string>
+    <string name="llm_reasoning_default_desc">Usado em Converter manuscrito para LaTeX e Converter manuscrito para Markdown e como modelo padrão do chat.</string>
     <string name="llm_add_model">Adicionar modelo</string>
     <string name="llm_new_model">Novo modelo</string>
     <string name="llm_edit_model">Editar modelo</string>
@@ -2286,4 +2286,28 @@
     <string name="pref_llm_trim_formatting_desc">Remove HTML e Markdown verboso antes de inserir texto das notas nos prompts.</string>
     <string name="pref_llm_max_output_tokens">Máximo de tokens de saída</string>
     <string name="pref_llm_max_output_tokens_desc">Limite máximo de tokens que o modelo pode gerar; valores menores economizam 3–4× o custo dos tokens de entrada.</string>
+
+    <string name="toolbar_chat">Chat com IA</string>
+    <string name="llm_chat_title">Chat com IA</string>
+    <string name="llm_chat_close">Fechar chat</string>
+    <string name="llm_chat_model">Modelo</string>
+    <string name="llm_chat_no_model">Nenhum modelo configurado</string>
+    <string name="llm_chat_pages">Páginas</string>
+    <string name="llm_chat_pages_placeholder">1-10, 1,3,5</string>
+    <string name="llm_chat_pages_empty_hint">Vazio não envia páginas.</string>
+    <string name="llm_chat_pages_hint">Páginas: %1$s</string>
+    <string name="llm_chat_pages_pdf_hint">Páginas: %1$s (enviadas em um único PDF)</string>
+    <string name="llm_chat_canvas_no_pages">A tela infinita não tem páginas; a mensagem será enviada sem páginas.</string>
+    <string name="llm_chat_prompt">Mensagem</string>
+    <string name="llm_chat_prompt_placeholder">Pergunte sobre as páginas…</string>
+    <string name="llm_chat_send">Enviar</string>
+    <string name="llm_chat_sending">Pensando…</string>
+    <string name="llm_chat_empty">Faça uma pergunta sobre esta nota. Por padrão, a página atual é anexada.</string>
+    <string name="llm_chat_you">Você</string>
+    <string name="llm_chat_assistant">Assistente</string>
+    <string name="llm_chat_copy_prompt">Copiar prompt</string>
+    <string name="llm_chat_copy_response">Copiar resposta</string>
+    <string name="llm_chat_error">Não foi possível obter uma resposta.</string>
+    <string name="llm_chat_empty_reply">O modelo retornou uma resposta vazia.</string>
+    <string name="llm_chat_missing_model">Escolha primeiro um modelo de IA em Configurações → LaTeX AI.</string>
 </resources>

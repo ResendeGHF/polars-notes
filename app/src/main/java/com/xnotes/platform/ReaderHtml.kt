@@ -40,8 +40,19 @@ object ReaderHtml {
 
     // --- page shell ---
 
+    /** The reader body font size in CSS px; formulas are rasterised at this size so they match the text. */
+    const val BODY_FONT_PX = 17.0
+
     /** Wraps [body] in a full page styled with [c]; [wide] drops the reading-width cap (tables, slides). */
     fun page(body: String, c: Colors, wide: Boolean = false): String = shell(body, c, wide, "")
+
+    /** A compact, transparent-backed page for an assistant chat bubble; keeps [BODY_FONT_PX] for text and maths. */
+    fun chat(body: String, c: Colors): String = shell(body, c, wide = true, """
+        body{max-width:none;padding:0;margin:0;font-size:${BODY_FONT_PX.toInt()}px;line-height:1.5;background:transparent}
+        p:first-child{margin-top:0}
+        p:last-child{margin-bottom:0}
+        pre{white-space:pre-wrap}
+    """.trimIndent())
 
     /** [page] laid out for print: backgrounds kept, nothing clipped by scroll boxes, blocks not split across pages. */
     fun printPage(body: String, c: Colors, wide: Boolean = false): String = shell(body, c, wide, """
@@ -59,7 +70,7 @@ object ReaderHtml {
     private fun shell(body: String, c: Colors, wide: Boolean, extraCss: String): String {
         val css = """
             html{-webkit-text-size-adjust:100%}
-            body{background:${c.background};color:${c.text};font-family:sans-serif;font-size:17px;line-height:1.6;margin:0 auto;padding:18px 18px 72px;${if (wide) "" else "max-width:820px;"}overflow-wrap:break-word;word-wrap:break-word}
+            body{background:${c.background};color:${c.text};font-family:sans-serif;font-size:${BODY_FONT_PX.toInt()}px;line-height:1.6;margin:0 auto;padding:18px 18px 72px;${if (wide) "" else "max-width:820px;"}overflow-wrap:break-word;word-wrap:break-word}
             a{color:${c.accent}}
             h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.2em 0 .5em}
             h1{font-size:1.8em}h2{font-size:1.45em}h3{font-size:1.2em}

@@ -127,6 +127,12 @@ object XnotesIcons {
 
     // A markup's note (Lucide "message-square") and the link under it (Lucide "link").
     val note = icon("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
+    /** AI chat bubble with text lines, and the paper-plane send mark. */
+    val chat = icon(
+        "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+        "M8 8h8", "M8 12h5",
+    )
+    val send = icon("M22 2 11 13", "M22 2l-7 20-4-9-9-4Z")
     val link = icon(
         "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
         "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",

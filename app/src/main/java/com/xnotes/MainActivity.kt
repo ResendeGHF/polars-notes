@@ -2812,6 +2812,8 @@ private fun WorkspaceToolbar(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         layout = layout,
@@ -2829,6 +2831,8 @@ private fun WorkspaceToolbar(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         onInsertAudio = { actions.onInsertAudio(editor) },
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
@@ -2910,6 +2914,25 @@ private fun EditorPane(
     val glassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
     val paneWindow = androidx.compose.ui.platform.LocalView.current
     val glassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
+    val chatMessages = remember(editor) {
+        androidx.compose.runtime.mutableStateListOf<com.xnotes.core.chat.LlmChatMessage>()
+    }
+    var chatDocumentKey by remember(editor) { mutableStateOf(editor.openDocumentUri to editor.canvasOpen) }
+    LaunchedEffect(editor.openDocumentUri, editor.canvasOpen) {
+        val key = editor.openDocumentUri to editor.canvasOpen
+        // Switching to another saved document clears the conversation, but a new note's first
+        // save (null URI becoming a file URI) keeps it.
+        if (chatDocumentKey.first != null && key != chatDocumentKey) chatMessages.clear()
+        chatDocumentKey = key
+    }
+    var chatWidthFraction by remember(editor) {
+        mutableStateOf(
+            editor.preferences.llmChatWidthFraction.coerceIn(
+                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
+                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
+            ),
+        )
+    }
     CompositionLocalProvider(
         com.xnotes.ui.LocalToolbarCover provides cover,
         com.xnotes.ui.glass.LocalGlassBackdrop provides glassBackdrop.takeIf { glassShown },
@@ -2918,6 +2941,15 @@ private fun EditorPane(
     // The colour drag is drawn over the pane, not as another column child: a full-height child
     // measured before the weighted canvas takes the whole pane and the surfaces collapse to black.
     Box(modifier.onGloballyPositioned { paneBounds = it.boundsInRoot() }) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val totalPaneWidth = maxWidth
+    val panelFraction = chatWidthFraction.coerceIn(
+        com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
+        com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
+    )
+    val chatPanelWidth = totalPaneWidth * panelFraction
+    Row(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f).fillMaxHeight()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -2985,6 +3017,8 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         layout = primary?.layout ?: nativeLayout,
                         geometry = primary?.geometry,
                         tabsVisible = app.tabsVisible,
@@ -3011,6 +3045,8 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         layout = extraBar.layout,
                         geometry = extraBar.geometry,
                         tabsVisible = app.tabsVisible,
@@ -3132,6 +3168,8 @@ private fun EditorPane(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
                         layout = primary?.layout ?: nativeLayout,
                         geometry = primary?.geometry,
@@ -3163,6 +3201,8 @@ private fun EditorPane(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onToggleChat = { editor.toggleChat() },
+                        chatOpen = editor.chatOpen,
                         onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
                         layout = extraBar.layout,
                         geometry = extraBar.geometry,
@@ -3242,6 +3282,48 @@ private fun EditorPane(
             com.xnotes.ui.MathKeyboardPanel(editor)
             com.xnotes.ui.TextBoxFormatBar(editor)
         }
+    }
+    }
+    if (editor.chatOpen) {
+        val density = LocalDensity.current
+        val paneWidthPx = with(density) { totalPaneWidth.toPx() }.coerceAtLeast(1f)
+        Box(
+            Modifier
+                .width(10.dp)
+                .fillMaxHeight()
+                .then(takeFocus)
+                .pointerInput(paneWidthPx) {
+                    detectDragGestures(
+                        onDrag = { change, drag ->
+                            change.consume()
+                            chatWidthFraction = (chatWidthFraction - drag.x / paneWidthPx).coerceIn(
+                                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
+                                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
+                            )
+                        },
+                        onDragEnd = {
+                            editor.applyHomePreferences(
+                                editor.preferences.copy(llmChatWidthFraction = chatWidthFraction),
+                            )
+                        },
+                        onDragCancel = {
+                            editor.applyHomePreferences(
+                                editor.preferences.copy(llmChatWidthFraction = chatWidthFraction),
+                            )
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+        }
+        com.xnotes.ui.LlmChatPanel(
+            editor = editor,
+            messages = chatMessages,
+            modifier = Modifier.width(chatPanelWidth).then(takeFocus),
+        )
+    }
+    }
     }
         if (!editor.canvasOpen) com.xnotes.ui.glass.GlassMenuLayer(glassMenus)
         com.xnotes.ui.ColorDropOverlay(if (editor.canvasOpen) editor.infinite else editor)

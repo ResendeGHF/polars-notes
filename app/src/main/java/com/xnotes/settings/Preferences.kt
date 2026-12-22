@@ -92,6 +92,8 @@ data class Preferences(
     val llmTrimFormatting: Boolean = true,
     /** Hard cap on generated output tokens. */
     val llmMaxOutputTokens: Int = 4096,
+    /** Share of the editor pane width used by the side-by-side chat panel. */
+    val llmChatWidthFraction: Float = LLM_CHAT_WIDTH_DEFAULT,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -257,6 +259,7 @@ data class Preferences(
         .put("llm_background_model_role", llmBackgroundModelRole)
         .put("llm_trim_formatting", llmTrimFormatting)
         .put("llm_max_output_tokens", llmMaxOutputTokens)
+        .put("llm_chat_width_fraction", llmChatWidthFraction.toDouble())
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -368,6 +371,11 @@ data class Preferences(
 
         /** [trashDays] for keeping deleted items until Trash is emptied by hand. */
         const val TRASH_FOREVER = -1
+
+        /** Bounds and default for the side-by-side LLM chat panel's share of the pane width. */
+        const val LLM_CHAT_WIDTH_MIN = 0.28f
+        const val LLM_CHAT_WIDTH_MAX = 0.62f
+        const val LLM_CHAT_WIDTH_DEFAULT = 0.42f
 
         /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
@@ -488,6 +496,9 @@ data class Preferences(
                 llmBackgroundModelRole = o.optString("llm_background_model_role", "light").let { if (it == "reasoning") "reasoning" else "light" },
                 llmTrimFormatting = o.optBoolean("llm_trim_formatting", true),
                 llmMaxOutputTokens = o.optInt("llm_max_output_tokens", 4096).coerceIn(128, 8192),
+                llmChatWidthFraction = o.optDouble("llm_chat_width_fraction", LLM_CHAT_WIDTH_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(LLM_CHAT_WIDTH_MIN, LLM_CHAT_WIDTH_MAX)
+                    ?: LLM_CHAT_WIDTH_DEFAULT,
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),

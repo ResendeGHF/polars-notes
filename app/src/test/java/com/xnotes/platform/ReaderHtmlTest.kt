@@ -158,6 +158,19 @@ class ReaderHtmlTest {
     }
 
     @Test
+    fun chatShellKeepsReaderFontSizeForEquations() {
+        val colors = ReaderHtml.Colors("#ffffff", "#000000", "#666666", "#0000ff", "#f0f0f0", "#cccccc")
+        val html = ReaderHtml.chat(
+            "<p>Area</p>" + ReaderHtml.mathHtml("x^2", byteArrayOf(), 12.0, 9.0, 3.0, false),
+            colors,
+        )
+        assertTrue(html, html.contains("font-size:17px"))
+        assertTrue(html, html.contains("background:transparent"))
+        assertTrue(html, html.contains("class=\"math\""))
+        assertTrue(html, html.contains("vertical-align:-3.00px"))
+    }
+
+    @Test
     fun resolvesRelativePartPaths() {
         assertEquals("ppt/media/image1.png", ReaderHtml.resolvePath("ppt/slides", "../media/image1.png"))
         assertEquals("word/media/a.png", ReaderHtml.resolvePath("word", "media/a.png"))

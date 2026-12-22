@@ -743,6 +743,7 @@ class Editor(
             zoomLocked = false
             state.zoomLocked = false
             sidebarVisible = false
+            chatOpen = false
             sidePanelTab = SidePanelTab.PAGES
             return
         }
@@ -751,6 +752,7 @@ class Editor(
         zoomLocked = locked
         state.zoomLocked = locked
         sidebarVisible = tabSidebarVisible[key] ?: false
+        chatOpen = false
         sidePanelTab = tabSidePanelTab[key] ?: SidePanelTab.PAGES
     }
 
@@ -986,6 +988,8 @@ class Editor(
     var renderScale by mutableStateOf(1.0)
         private set
     var sidebarVisible by mutableStateOf(false)
+    /** Whether the side-by-side LLM chat panel is open in this pane. */
+    var chatOpen by mutableStateOf(false)
     /** Whether the workspace tab strip is shown; hiding it frees a row for focused work. */
     var tabsVisible by mutableStateOf(true)
     /** Granted explorer root (a SAF tree URI), or null until the user picks a folder. Shared by
@@ -11507,6 +11511,64 @@ class Editor(
         return vlmConfigFor(backgroundLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT)
     }
 
+    /** User-facing reason the selected chat model cannot run right now, or null when configured. */
+    fun chatModelBlocker(model: LlmModel?): String? =
+        llmConfigBlocker(model, R.string.llm_chat_missing_model)
+
+    /**
+     * Sends one chatbot turn for the open note/canvas using [model] and returns the model's raw
+     * Markdown/LaTeX reply. Selected pages are rendered as images, except when more than
+     * [com.xnotes.core.chat.LlmChat.PDF_PAGE_THRESHOLD] are selected: those pages are exported as
+     * a single PDF before sending. Call off the main thread. Throws a user-readable error.
+     */
+    fun generateLlmChatReply(
+        prompt: String,
+        model: LlmModel,
+        pageIndices: List<Int>,
+    ): String {
+        val blocker = chatModelBlocker(model)
+        if (blocker != null) error(blocker)
+        if (prompt.isBlank()) error("empty prompt")
+        val config = vlmConfigFor(model)
+        val valid = pageIndices.distinct().sorted().filter { it in state.document.pages.indices }
+        val images: List<ByteArray>
+        val pdf: ByteArray?
+        if (valid.isEmpty()) {
+            images = emptyList()
+            pdf = null
+        } else if (com.xnotes.core.chat.LlmChat.attachmentsAsPdf(valid.size)) {
+            images = emptyList()
+            pdf = ByteArrayOutputStream().also { exportPagesToPdf(valid, it) }.toByteArray()
+        } else {
+            images = valid.mapNotNull { chatPageImage(it, config.maxImageDimPx) }
+            pdf = null
+        }
+        return com.xnotes.platform.VlmClient.chat(
+            prompt = prompt,
+            images = images,
+            pdf = pdf,
+            config = config,
+            maxTokens = config.maxOutputTokens,
+        )
+    }
+
+    /** A bounded PNG of live page [index] for the chatbot's page-image attachment (no PDF wrapper). */
+    private fun chatPageImage(index: Int, maxDim: Int): ByteArray? {
+        val page = pageAt(index) ?: return null
+        val cover = state.footprint(page)
+        val longest = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+        val width = (cover.w * (maxDim.coerceIn(256, 2048) / longest)).toInt().coerceAtLeast(1)
+        val bmp = renderThumbnail(page, width, forExport = true) ?: return null
+        return try {
+            ByteArrayOutputStream().use { out ->
+                if (!bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) return null
+                out.toByteArray()
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     /**
      * Converts the note at [srcUri] to a plain-LaTeX `.tex` document in [out]: the whole note is
      * first written as a PDF, then every page is rendered as an image and read by the Reasoning
@@ -13512,6 +13574,10 @@ class Editor(
     fun toggleSidebar() {
         if (!sidebarVisible) sidePanelTab = SidePanelTab.PAGES
         sidebarVisible = !sidebarVisible
+    }
+
+    fun toggleChat() {
+        chatOpen = !chatOpen
     }
 
     fun toggleTabs() {

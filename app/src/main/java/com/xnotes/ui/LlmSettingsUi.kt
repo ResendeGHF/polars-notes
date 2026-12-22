@@ -290,7 +290,7 @@ private fun RoleBadges(isLight: Boolean, isReasoning: Boolean) {
 }
 
 @Composable
-private fun llmModelSummary(model: LlmModel): String {
+internal fun llmModelSummary(model: LlmModel): String {
     val provider = LatexAiProvider.ofId(model.provider)
     val providerLabel = when (provider) {
         LatexAiProvider.GEMINI -> stringResource(R.string.llm_provider_gemini)

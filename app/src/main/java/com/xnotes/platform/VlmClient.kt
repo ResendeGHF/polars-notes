@@ -128,7 +128,7 @@ object VlmClient {
             VlmFormat.LATEX -> VlmLatex.promptFor(pageIndex, pageCount)
             VlmFormat.MARKDOWN -> VlmMarkdown.promptFor(pageIndex, pageCount)
         }
-        val raw = callProvider(png, prompt, config, maxTokens = config.effectiveOutputTokens(4096))
+        val raw = callProvider(listOf(png), null, prompt, config, maxTokens = config.effectiveOutputTokens(4096))
         return when (format) {
             VlmFormat.LATEX -> VlmLatex.sanitize(raw)
             VlmFormat.MARKDOWN -> VlmMarkdown.sanitize(raw)
@@ -143,17 +143,38 @@ object VlmClient {
      */
     fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
         if (config.apiKey.isBlank() && LatexAiConfig.needsApiKey(config.provider)) throw IllegalStateException("missing API key")
-        return callProvider(png, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
+        return callProvider(listOf(png), null, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
     }
 
-    /** Shared transport: prompt + image to whichever provider [config] names. */
-    private fun callProvider(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int): String =
-        when (config.provider) {
-            LatexAiProvider.GEMINI -> callGemini(png, prompt, config, maxTokens)
-            LatexAiProvider.ANTHROPIC -> callAnthropic(png, prompt, config, maxTokens)
-            // Custom endpoints speak the OpenAI chat-completions format by contract.
-            LatexAiProvider.OPENAI, LatexAiProvider.CUSTOM -> callOpenAi(png, prompt, config, maxTokens)
-        }
+    /**
+     * Multi-turn chatbot request: [prompt] plus zero or more page images, or a single PDF made from
+     * the selected pages. Blocks on HTTP; call off the main thread.
+     */
+    fun chat(
+        prompt: String,
+        images: List<ByteArray>,
+        pdf: ByteArray?,
+        config: LatexAiConfig,
+        maxTokens: Int = config.maxOutputTokens,
+    ): String {
+        if (config.apiKey.isBlank() && LatexAiConfig.needsApiKey(config.provider)) throw IllegalStateException("missing API key")
+        if (prompt.isBlank() && images.isEmpty() && pdf == null) throw IllegalStateException("empty request")
+        return callProvider(images, pdf, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
+    }
+
+    /** Shared transport: prompt + image(s) or one PDF to whichever provider [config] names. */
+    private fun callProvider(
+        images: List<ByteArray>,
+        pdf: ByteArray?,
+        prompt: String,
+        config: LatexAiConfig,
+        maxTokens: Int,
+    ): String = when (config.provider) {
+        LatexAiProvider.GEMINI -> callGemini(images, pdf, prompt, config, maxTokens)
+        LatexAiProvider.ANTHROPIC -> callAnthropic(images, pdf, prompt, config, maxTokens)
+        // Custom endpoints speak the OpenAI chat-completions format by contract.
+        LatexAiProvider.OPENAI, LatexAiProvider.CUSTOM -> callOpenAi(images, pdf, prompt, config, maxTokens)
+    }
 
     private fun base64(png: ByteArray): String =
         android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
@@ -191,81 +212,108 @@ object VlmClient {
         return if (!msg.isNullOrEmpty()) "$msg (HTTP $code)" else "request failed (HTTP $code)"
     }
 
-    private fun callGemini(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
+    private fun callGemini(images: List<ByteArray>, pdf: ByteArray?, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.GEMINI) }
         val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.GEMINI) }.trimEnd('/')
+        val parts = JSONArray()
+        parts.put(JSONObject().put("text", prompt))
+        for (png in images) parts.put(JSONObject().put("inline_data", JSONObject()
+            .put("mime_type", "image/png")
+            .put("data", base64(png))))
+        pdf?.let {
+            parts.put(JSONObject().put("inline_data", JSONObject()
+                .put("mime_type", "application/pdf")
+                .put("data", base64(it))))
+        }
         val body = JSONObject()
-            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
-                .put(JSONObject().put("text", prompt))
-                .put(JSONObject().put("inline_data", JSONObject()
-                    .put("mime_type", "image/png")
-                    .put("data", base64(png)))))))
+            .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject()
                 .put("maxOutputTokens", maxTokens)
                 .put("temperature", 0.1))
         val res = post("$base/models/$model:generateContent?key=${config.apiKey}", emptyMap(), body)
-        val parts = res.optJSONArray("candidates")
+        val outParts = res.optJSONArray("candidates")
             ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: throw IllegalStateException("empty Gemini response")
         return buildString {
-            for (i in 0 until parts.length()) append(parts.optJSONObject(i)?.optString("text").orEmpty())
+            for (i in 0 until outParts.length()) append(outParts.optJSONObject(i)?.optString("text").orEmpty())
         }
     }
 
-    private fun callOpenAi(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
+    private fun callOpenAi(images: List<ByteArray>, pdf: ByteArray?, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.OPENAI) }
         val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.OPENAI) }.trimEnd('/')
+        val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+        for (png in images) {
+            content.put(JSONObject()
+                .put("type", "image_url")
+                .put("image_url", JSONObject()
+                    .put("url", "data:image/png;base64,${base64(png)}")
+                    .apply { if (config.imageLowDetail) put("detail", "low") }))
+        }
+        pdf?.let { bytes ->
+            content.put(JSONObject()
+                .put("type", "file")
+                .put("file", JSONObject()
+                    .put("filename", "pages.pdf")
+                    .put("file_data", "data:application/pdf;base64,${base64(bytes)}")))
+        }
         val body = JSONObject()
             .put("model", model)
             .put("temperature", 0.1)
             .put("max_tokens", maxTokens)
             .put("messages", JSONArray().put(JSONObject()
                 .put("role", "user")
-                .put("content", JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", prompt))
-                    .put(JSONObject().put("type", "image_url").put("image_url", JSONObject()
-                        .put("url", "data:image/png;base64,${base64(png)}")
-                        .apply { if (config.imageLowDetail) put("detail", "low") })))))
+                .put("content", content)))
         val headers = if (config.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.apiKey}")
         val res = post("$base/chat/completions", headers, body)
         val message = res.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
             ?: throw IllegalStateException("empty model response")
-        val direct = message.optString("content")
-        if (direct.isNotEmpty()) return direct
-        val parts = message.optJSONArray("content") ?: throw IllegalStateException("empty model response")
-        return buildString {
-            for (i in 0 until parts.length()) {
-                val p = parts.optJSONObject(i)
-                if (p?.optString("type") == "text") append(p.optString("text"))
+        when (val contentValue = message.opt("content")) {
+            is String -> return contentValue
+            is JSONArray -> return buildString {
+                for (i in 0 until contentValue.length()) {
+                    val p = contentValue.optJSONObject(i)
+                    if (p?.optString("type") == "text") append(p.optString("text"))
+                }
             }
         }
+        throw IllegalStateException("empty model response")
     }
 
-    private fun callAnthropic(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
+    private fun callAnthropic(images: List<ByteArray>, pdf: ByteArray?, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.ANTHROPIC) }
         val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.ANTHROPIC) }.trimEnd('/')
+        val content = JSONArray()
+        for (png in images) {
+            content.put(JSONObject().put("type", "image").put("source", JSONObject()
+                .put("type", "base64")
+                .put("media_type", "image/png")
+                .put("data", base64(png))))
+        }
+        pdf?.let { bytes ->
+            content.put(JSONObject().put("type", "document").put("source", JSONObject()
+                .put("type", "base64")
+                .put("media_type", "application/pdf")
+                .put("data", base64(bytes))))
+        }
         val textBlock = JSONObject().put("type", "text").put("text", prompt)
         if (config.promptCache) textBlock.put("cache_control", JSONObject().put("type", "ephemeral"))
+        content.put(textBlock)
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", maxTokens)
             .put("messages", JSONArray().put(JSONObject()
                 .put("role", "user")
-                .put("content", JSONArray()
-                    .put(JSONObject().put("type", "image").put("source", JSONObject()
-                        .put("type", "base64")
-                        .put("media_type", "image/png")
-                        .put("data", base64(png))))
-                    .put(textBlock))))
+                .put("content", content)))
         val res = post(
             "$base/v1/messages",
             mapOf("x-api-key" to config.apiKey, "anthropic-version" to "2023-06-01"),
             body,
         )
-        val content = res.optJSONArray("content") ?: throw IllegalStateException("empty Claude response")
+        val outContent = res.optJSONArray("content") ?: throw IllegalStateException("empty Claude response")
         return buildString {
-            for (i in 0 until content.length()) {
-                val block = content.optJSONObject(i)
+            for (i in 0 until outContent.length()) {
+                val block = outContent.optJSONObject(i)
                 if (block?.optString("type") == "text") append(block.optString("text"))
             }
         }

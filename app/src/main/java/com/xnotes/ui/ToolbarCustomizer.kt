@@ -776,6 +776,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.REDO -> XnotesIcons.redo
     ToolbarItem.PAGE_NAV -> XnotesIcons.prev
     ToolbarItem.SEARCH -> XnotesIcons.search
+    ToolbarItem.CHAT -> XnotesIcons.chat
     ToolbarItem.STYLES -> XnotesIcons.sliders
     ToolbarItem.MARGINS -> XnotesIcons.margins
     ToolbarItem.VIEW -> XnotesIcons.view

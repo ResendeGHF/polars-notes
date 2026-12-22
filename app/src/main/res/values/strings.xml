@@ -880,9 +880,9 @@
     <string name="llm_defaults_section">Default models</string>
     <string name="llm_models_section">Models</string>
     <string name="llm_light_default">Light default</string>
-    <string name="llm_light_default_desc">Reserved for quick, simple tasks (not used yet).</string>
+    <string name="llm_light_default_desc">Used by LLM to Abstract.</string>
     <string name="llm_reasoning_default">Reasoning default</string>
-    <string name="llm_reasoning_default_desc">Used for Convert handwritten to LaTeX and Convert handwritten to Markdown.</string>
+    <string name="llm_reasoning_default_desc">Used for Convert handwritten to LaTeX and Convert handwritten to Markdown, and as the chatbot\'s default model.</string>
     <string name="llm_add_model">Add model</string>
     <string name="llm_new_model">New model</string>
     <string name="llm_edit_model">Edit model</string>
@@ -2388,4 +2388,28 @@
     <string name="pref_llm_trim_formatting_desc">Strip HTML and verbose Markdown before inserting note text into prompts.</string>
     <string name="pref_llm_max_output_tokens">Max output tokens</string>
     <string name="pref_llm_max_output_tokens_desc">Hard cap on tokens the model may generate; lower saves 3–4× the cost of input tokens.</string>
+
+    <string name="toolbar_chat">AI chat</string>
+    <string name="llm_chat_title">AI chat</string>
+    <string name="llm_chat_close">Close chat</string>
+    <string name="llm_chat_model">Model</string>
+    <string name="llm_chat_no_model">No model configured</string>
+    <string name="llm_chat_pages">Pages</string>
+    <string name="llm_chat_pages_placeholder">1-10, 1,3,5</string>
+    <string name="llm_chat_pages_empty_hint">Empty sends no pages.</string>
+    <string name="llm_chat_pages_hint">Pages: %1$s</string>
+    <string name="llm_chat_pages_pdf_hint">Pages: %1$s (sent as one PDF)</string>
+    <string name="llm_chat_canvas_no_pages">Canvas has no pages; the message is sent without pages.</string>
+    <string name="llm_chat_prompt">Message</string>
+    <string name="llm_chat_prompt_placeholder">Ask about the pages…</string>
+    <string name="llm_chat_send">Send</string>
+    <string name="llm_chat_sending">Thinking…</string>
+    <string name="llm_chat_empty">Ask a question about this note. By default the current page is attached.</string>
+    <string name="llm_chat_you">You</string>
+    <string name="llm_chat_assistant">Assistant</string>
+    <string name="llm_chat_copy_prompt">Copy prompt</string>
+    <string name="llm_chat_copy_response">Copy response</string>
+    <string name="llm_chat_error">Could not get a response.</string>
+    <string name="llm_chat_empty_reply">The model returned an empty response.</string>
+    <string name="llm_chat_missing_model">Choose an AI model in Settings → LaTeX AI first.</string>
 </resources>
