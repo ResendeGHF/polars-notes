@@ -440,6 +440,9 @@ private val sharedRecents = androidx.compose.runtime.mutableStateOf<List<com.xno
 /** Saved zooms, shared live by every pane, note and canvas. */
 private val sharedFavoriteZooms = androidx.compose.runtime.mutableStateOf<List<Float>?>(null)
 
+/** The pencilcase as last set here, read only so both panes recompose on a change; the list lives in settings. */
+private val sharedPencilcase = androidx.compose.runtime.mutableStateOf<List<com.xnotes.core.tools.PencilcaseItem>?>(null)
+
 /** Longer side a baked crop is capped to, so a large photo's crop stays fast and never OOMs. */
 private const val CROP_MAX_PX = 2048
 
@@ -4463,6 +4466,7 @@ class Editor(
 
     private fun applySettings() {
         sharedFavoriteZooms.value = settings.favoriteZooms
+        sharedPencilcase.value = settings.pencilcase
         swatchesDark = resolvedAppearance(settings.prefs) != "light"
         toolbarColors = settings.toolbarColors(swatchesDark)
         otherSwatches = settings.toolbarColors(!swatchesDark)
@@ -12447,6 +12451,7 @@ class Editor(
     }
 
     fun selectTool(t: Tool) {
+        toolConfigTick++
         // The markup tool marks a PDF's text: a note without one gets Pan, and the next with one gets it back.
         markupResting = t == Tool.MARKUP && !hasPdf
         val armed = if (markupResting) Tool.PAN else t
@@ -12517,6 +12522,7 @@ class Editor(
     }
 
     fun pickColor(index: Int) {
+        toolConfigTick++
         activeColorIndex = index
         // pickInk also recolours the active text box (editing or selected), so the 5 toolbar
         // swatches double as the text colour control.
@@ -12648,11 +12654,13 @@ class Editor(
     }
 
     fun setShapeKind(kind: com.xnotes.core.shapes.ShapeKind) {
+        toolConfigTick++
         shapeConfig = shapeConfig.choose(com.xnotes.core.shapes.ShapePresets.forKind(kind))
         controller.shapeConfig = shapeConfig
     }
 
     override fun updateShapeConfig(config: ShapeConfig) {
+        toolConfigTick++
         shapeConfig = config
         controller.shapeConfig = config
     }
@@ -12681,6 +12689,7 @@ class Editor(
     override val hostHiddenShapes: Set<String> get() = settings.prefs.hiddenShapes
 
     override fun updateToolConfig(tool: Tool, config: com.xnotes.core.tools.ToolConfig) {
+        toolConfigTick++
         controller.setToolConfig(tool, config.copy(rgba = controller.inkColor))
     }
 
@@ -13034,6 +13043,72 @@ class Editor(
         settings = settings.copy(favoriteZooms = next)
         sharedFavoriteZooms.value = next
         saveSettingsSoon()
+    }
+
+    /** Saved tools, shared by every note and canvas. */
+    val pencilcase: List<com.xnotes.core.tools.PencilcaseItem>
+        get() { sharedPencilcase.value; return settings.pencilcase }
+
+    val showPencilcase: Boolean
+        get() { prefsVersion; return preferences.showPencilcase }
+
+    fun setShowPencilcase(on: Boolean) = applyHomePreferences(preferences.copy(showPencilcase = on))
+
+    val pencilcaseWidthMark: String
+        get() { prefsVersion; return preferences.pencilcaseWidthMark }
+
+    fun setPencilcaseWidthMark(mark: String) = applyHomePreferences(preferences.copy(pencilcaseWidthMark = mark))
+
+    fun clearPencilcase() = setPencilcase(emptyList())
+
+    /** Save [item] at the end of the pencilcase; one already in it is not saved twice. */
+    fun addToPencilcase(item: com.xnotes.core.tools.PencilcaseItem) {
+        if (pencilcase.none { it.copy(name = null) == item }) setPencilcase(pencilcase + item)
+    }
+
+    fun removeFromPencilcase(item: com.xnotes.core.tools.PencilcaseItem) = setPencilcase(pencilcase - item)
+
+    fun renamePencilcaseItem(index: Int, name: String?) =
+        setPencilcase(pencilcase.toMutableList().also { it[index] = it[index].copy(name = name) })
+
+    fun updatePencilcaseItem(index: Int, item: com.xnotes.core.tools.PencilcaseItem) =
+        setPencilcase(pencilcase.toMutableList().also { it[index] = item })
+
+    fun movePencilcaseItem(from: Int, to: Int) = setPencilcase(pencilcase.toMutableList().apply { add(to, removeAt(from)) })
+
+    private fun setPencilcase(list: List<com.xnotes.core.tools.PencilcaseItem>) {
+        settings = settings.copy(pencilcase = list)
+        sharedPencilcase.value = list
+        saveSettingsSoon()
+    }
+
+    private var toolConfigTick by mutableStateOf(0)
+
+    /** [pencilcaseSnapshot], read so the pencilcase redraws its selected item when the armed setup changes. */
+    val pencilcaseArmed: com.xnotes.core.tools.PencilcaseItem?
+        get() { toolConfigTick; activeColorIndex; toolbarColors; return pencilcaseSnapshot() }
+
+    /** The armed tool as a pencilcase item, or null when it is not one the pencilcase holds. */
+    fun pencilcaseSnapshot(): com.xnotes.core.tools.PencilcaseItem? = tool.takeIf { it in com.xnotes.core.tools.PencilcaseItem.TOOLS }
+        ?.let { com.xnotes.core.tools.PencilcaseItem.of(
+            it, controller.configFor(it), shapeConfig, controller.inkColor,
+            com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolWidth),
+        ) }
+
+    /** Arm [item]'s tool with its saved setup and ink; the ink goes through its swatch when one matches. */
+    fun armPencilcase(item: com.xnotes.core.tools.PencilcaseItem) {
+        toolConfigTick++
+        selectTool(item.tool)
+        if (item.tool == Tool.TABLE) {
+            tableToolCols = item.table.cols
+            tableToolRows = item.table.rows
+            tableToolWidth = item.table.width
+        }
+        if (item.tool == Tool.SHAPE) updateShapeConfig(item.shape)
+        else if (item.tool != Tool.TABLE) controller.setToolConfig(item.tool, item.config)
+        if (item.tool == Tool.ERASER) return
+        val swatch = toolbarColors.take(toolbarColorCount).indexOf(item.color)
+        if (swatch >= 0) pickColor(swatch) else controller.inkColor = item.color
     }
 
     fun applyRemoteViewport(page: Int, zoom: Double, scrollX: Double, scrollY: Double) {

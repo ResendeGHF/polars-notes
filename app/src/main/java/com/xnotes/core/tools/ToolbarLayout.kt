@@ -58,6 +58,8 @@ enum class ToolbarItem(val id: String) {
     ZOOM_LOCK("zoom_lock"),
     FULLSCREEN("fullscreen"),
     COLORS("colors"),
+    /** Shows or hides the floating bar of saved tools. */
+    PENCILCASE("pencilcase"),
     /** An invisible, independently sized gap along the toolbar's main axis. */
     SPACER("spacer"),
 
@@ -388,6 +390,7 @@ data class ToolbarLayout(
             ToolbarItem.INSERT_SPACE to ToolbarItem.LASSO,
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
             ToolbarItem.READER to ToolbarItem.PAN,
+            ToolbarItem.PENCILCASE to ToolbarItem.PAN,
             ToolbarItem.MATH to ToolbarItem.SHAPE,
         )
 
@@ -406,7 +409,7 @@ data class ToolbarLayout(
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
-            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
+            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
             ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
             ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
             ToolbarItem.SPACER,
@@ -424,7 +427,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
             listOf(ToolbarItem.COLORS),
@@ -441,7 +444,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.LASSO),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.TEXT_BOX),
             listOf(ToolbarItem.IMAGE),
             listOf(ToolbarItem.COLORS),

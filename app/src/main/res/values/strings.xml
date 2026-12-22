@@ -2429,4 +2429,20 @@
     <string name="menu_organize">Organize</string>
     <string name="use_in">Use in</string>
     <string name="menu_export">Export</string>
+    <string name="toolbar_pencilcase">Pencilcase</string>
+    <string name="pencilcase_save">Save tool to pencilcase</string>
+    <string name="pencilcase_remove">Remove %1$s</string>
+    <string name="pencilcase_remove_items">Remove tools</string>
+    <string name="pencilcase_reorder">Reorder tools</string>
+    <string name="pencilcase_move">Move pencilcase</string>
+    <string name="pencilcase_rename_items">Rename tools</string>
+    <string name="pencilcase_edit_items">Edit tools</string>
+    <string name="pencilcase_rename">Rename tool</string>
+    <string name="pencilcase_show">Show pencilcase</string>
+    <string name="pencilcase_width_mark">Thickness</string>
+    <string name="pencilcase_width_dot">Dot</string>
+    <string name="pencilcase_width_number">Number</string>
+    <string name="pencilcase_clear">Clear all</string>
+    <string name="pencilcase_clear_title">Clear pencilcase?</string>
+    <string name="pencilcase_clear_text">Every saved tool will be removed. This cannot be undone.</string>
 </resources>

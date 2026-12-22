@@ -1290,6 +1290,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** Show a tool the gesture layer armed by itself: a long-press grab, and its release. */
     private fun adoptTool(next: Tool) {
+        toolConfigTick++
         val marked = interaction.connecting
         tool = next
         interaction.tool = next
@@ -2096,12 +2097,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     fun armInkColor(color: Rgba) {
+        toolConfigTick++
         inkColor = color
         restyleLabel { it.copy(rgba = color) }
     }
 
     /** Share future ink between panes without restyling their selected or edited content. */
     internal fun adoptSharedInk(source: ToolPopupHost, color: Rgba) {
+        toolConfigTick++
         toolbarColors = source.hostToolbarColors
         toolbarColorCount = source.hostToolbarColorCount
         activeColorIndex = source.hostActiveColorIndex.coerceIn(0, toolbarColors.lastIndex)
@@ -2111,6 +2114,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Arm swatch [index], the same way the paged toolbar picks its ink; an open label takes it too. */
     fun pickColor(index: Int) {
         if (index !in toolbarColors.indices) return
+        toolConfigTick++
         activeColorIndex = index
         inkColor = toolbarColors[index]
         restyleLabel { it.copy(rgba = toolbarColors[index]) }
@@ -2125,10 +2129,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     fun setToolConfig(forTool: Tool, config: ToolConfig) {
         toolConfigs[forTool] = config
+        toolConfigTick++
     }
 
     fun armShapeConfig(config: ShapeConfig) {
         shapeConfig = config
+        toolConfigTick++
     }
 
     fun configFor(forTool: Tool): ToolConfig {
@@ -2147,6 +2153,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     override fun updateToolConfig(tool: Tool, config: ToolConfig) {
         toolConfigs[tool] = config
+        toolConfigTick++
         onToolStyleChanged?.invoke()
     }
 
@@ -2180,10 +2187,31 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     override fun updateShapeConfig(config: ShapeConfig) {
+        toolConfigTick++
         val marked = interaction.connecting
         shapeConfig = config
         onToolStyleChanged?.invoke()
         if (marked != interaction.connecting) publishOverlay()
+    }
+
+    private var toolConfigTick by mutableStateOf(0)
+
+    /** [pencilcaseSnapshot], read so the pencilcase redraws its selected item when the armed setup changes. */
+    val pencilcaseArmed: com.xnotes.core.tools.PencilcaseItem?
+        get() { toolConfigTick; return pencilcaseSnapshot() }
+
+    /** The armed tool as a pencilcase item, or null when it is not one the pencilcase holds. */
+    fun pencilcaseSnapshot(): com.xnotes.core.tools.PencilcaseItem? = tool.takeIf { it in com.xnotes.core.tools.PencilcaseItem.TOOLS }
+        ?.let { com.xnotes.core.tools.PencilcaseItem.of(it, toolConfig(it), shapeConfig, inkColor) }
+
+    /** Arm [item]'s tool with its saved setup and ink; the ink goes through its swatch when one matches. */
+    fun armPencilcase(item: com.xnotes.core.tools.PencilcaseItem) {
+        if (item.tool == Tool.TABLE || item.tool == Tool.MARKUP) return // a canvas has no tables or PDF text
+        armTool(item.tool)
+        if (item.tool == Tool.SHAPE) updateShapeConfig(item.shape) else updateToolConfig(item.tool, item.config)
+        if (item.tool == Tool.ERASER) return
+        val swatch = toolbarColors.take(toolbarColorCount).indexOf(item.color)
+        if (swatch >= 0) pickColor(swatch) else armInkColor(item.color)
     }
 
     override val hostToolbarColors: List<Rgba> get() = toolbarColors

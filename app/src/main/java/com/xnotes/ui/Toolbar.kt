@@ -364,6 +364,8 @@ private fun ToolbarItemView(
 
         ToolbarItem.FULLSCREEN -> ToolbarIcon(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), shortcut = Keys.FULLSCREEN) { onToggleFullscreen() }
 
+        ToolbarItem.PENCILCASE -> PencilcaseButton(editor)
+
         ToolbarItem.COLORS -> entry.colorIndices(editor.toolbarColorCount).forEach { i ->
             val color = editor.toolbarColors[i]
             Box {

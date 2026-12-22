@@ -48,6 +48,10 @@ data class Preferences(
     val zoomLockPan: String = "single",
     /** Whether the floating zoom bar stays on screen instead of appearing only during a pinch. */
     val showZoomBar: Boolean = false,
+    /** Whether the floating pencilcase bar of saved tools is drawn over the page or canvas. */
+    val showPencilcase: Boolean = false,
+    /** How a saved pen's thickness is marked on its pencilcase button: "none", "dot" or "number". */
+    val pencilcaseWidthMark: String = "number",
     /** Whether holding a freehand ink stroke still snaps it to a recognized shape. */
     val detectShapes: Boolean = true,
     /** Whether rotating a selection snaps to the nearest 90 degrees. */
@@ -241,6 +245,8 @@ data class Preferences(
         .put("finger_draws", fingerDraws)
         .put("zoom_lock_pan", zoomLockPan)
         .put("show_zoom_bar", showZoomBar)
+        .put("show_pencilcase", showPencilcase)
+        .put("pencilcase_width_mark", pencilcaseWidthMark)
         .put("detect_shapes", detectShapes)
         .put("snap_rotation_90", snapRotation90)
         .put("ocr_language", ocrLanguage)
@@ -478,6 +484,8 @@ data class Preferences(
                 fingerDraws = o.optBoolean("finger_draws", false),
                 zoomLockPan = zoomLockPan,
                 showZoomBar = o.optBoolean("show_zoom_bar", false),
+                showPencilcase = o.optBoolean("show_pencilcase", false),
+                pencilcaseWidthMark = o.optString("pencilcase_width_mark", "number").let { if (it == "none" || it == "dot") it else "number" },
                 detectShapes = o.optBoolean("detect_shapes", true),
                 snapRotation90 = o.optBoolean("snap_rotation_90", false),
                 ocrLanguage = o.optString("ocr_language", "pt-BR").takeIf { tag ->

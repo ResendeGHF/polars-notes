@@ -2327,4 +2327,20 @@
     <string name="menu_organize">Organizar</string>
     <string name="use_in">Usar em</string>
     <string name="menu_export">Exportar</string>
+    <string name="toolbar_pencilcase">Estojo</string>
+    <string name="pencilcase_save">Salvar ferramenta no estojo</string>
+    <string name="pencilcase_remove">Remover %1$s</string>
+    <string name="pencilcase_remove_items">Remover ferramentas</string>
+    <string name="pencilcase_reorder">Reordenar ferramentas</string>
+    <string name="pencilcase_move">Mover estojo</string>
+    <string name="pencilcase_rename_items">Renomear ferramentas</string>
+    <string name="pencilcase_edit_items">Editar ferramentas</string>
+    <string name="pencilcase_rename">Renomear ferramenta</string>
+    <string name="pencilcase_show">Mostrar estojo</string>
+    <string name="pencilcase_width_mark">Espessura</string>
+    <string name="pencilcase_width_dot">Ponto</string>
+    <string name="pencilcase_width_number">Número</string>
+    <string name="pencilcase_clear">Limpar tudo</string>
+    <string name="pencilcase_clear_title">Limpar estojo?</string>
+    <string name="pencilcase_clear_text">Todas as ferramentas salvas serão removidas. Isso não pode ser desfeito.</string>
 </resources>

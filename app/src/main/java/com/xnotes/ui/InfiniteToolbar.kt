@@ -235,6 +235,9 @@ fun InfiniteToolbar(
                     ToolbarItem.MATH ->
                         ToolbarIcon(Icons.Outlined.Functions, stringResource(R.string.math_toolbar)) { onOpenMathStudio() }
 
+                    ToolbarItem.PENCILCASE ->
+                        PencilcaseButton(owner)
+
                     // Everything else belongs to the paged bar; a shared toolbar renders it disabled.
                     else -> UnavailableSharedToolbarItem(item)
                 }

@@ -122,6 +122,7 @@ import com.xnotes.ui.WorkspaceFloatingBars
 import com.xnotes.ui.NoteTabBar
 import com.xnotes.ui.glass.glassSource
 import com.xnotes.ui.PinchZoomBar
+import com.xnotes.ui.Pencilcase
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -3002,6 +3003,22 @@ private fun EditorPane(
                     com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                     com.xnotes.ui.PenMenu(canvas)
                     PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
+                    if (editor.showPencilcase) {
+                        Pencilcase(
+                            editor.pencilcase,
+                            canSave = canvas.tool in com.xnotes.core.tools.PencilcaseItem.TOOLS,
+                            onSave = { canvas.pencilcaseSnapshot()?.let(editor::addToPencilcase) },
+                            onPick = canvas::armPencilcase,
+                            selected = canvas.pencilcaseArmed,
+                            canPick = { it.tool != com.xnotes.core.tools.Tool.TABLE && it.tool != com.xnotes.core.tools.Tool.MARKUP },
+                            onRemove = editor::removeFromPencilcase,
+                            onMove = editor::movePencilcaseItem,
+                            onRename = editor::renamePencilcaseItem,
+                            popupHost = canvas,
+                            onEdit = editor::updatePencilcaseItem,
+                            widthMark = editor.pencilcaseWidthMark,
+                        )
+                    }
                     com.xnotes.ui.CanvasDebugOverlay(canvas)
                     com.xnotes.ui.StickyColorPopup(editor)
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
@@ -3095,6 +3112,22 @@ private fun EditorPane(
                         com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                         com.xnotes.ui.PenMenu(canvas)
                         PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
+                        if (editor.showPencilcase) {
+                            Pencilcase(
+                                editor.pencilcase,
+                                canSave = canvas.tool in com.xnotes.core.tools.PencilcaseItem.TOOLS,
+                                onSave = { canvas.pencilcaseSnapshot()?.let(editor::addToPencilcase) },
+                                onPick = canvas::armPencilcase,
+                                selected = canvas.pencilcaseArmed,
+                                canPick = { it.tool != com.xnotes.core.tools.Tool.TABLE && it.tool != com.xnotes.core.tools.Tool.MARKUP },
+                                onRemove = editor::removeFromPencilcase,
+                                onMove = editor::movePencilcaseItem,
+                                onRename = editor::renamePencilcaseItem,
+                                popupHost = canvas,
+                                onEdit = editor::updatePencilcaseItem,
+                                widthMark = editor.pencilcaseWidthMark,
+                            )
+                        }
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
@@ -3142,6 +3175,22 @@ private fun EditorPane(
                         com.xnotes.ui.TableChrome(editor)
                         ZoomLockHint(editor)
                         PinchZoomBar(editor, editor.showZoomBar, editor.favoriteZooms, editor::setZoom, editor::toggleFavoriteZoom)
+                        if (editor.showPencilcase && !editor.readerMode) {
+                            Pencilcase(
+                                editor.pencilcase,
+                                canSave = editor.tool in com.xnotes.core.tools.PencilcaseItem.TOOLS,
+                                onSave = { editor.pencilcaseSnapshot()?.let(editor::addToPencilcase) },
+                                onPick = editor::armPencilcase,
+                                selected = editor.pencilcaseArmed,
+                                canPick = { it.tool != com.xnotes.core.tools.Tool.MARKUP || editor.hasPdf },
+                                onRemove = editor::removeFromPencilcase,
+                                onMove = editor::movePencilcaseItem,
+                                onRename = editor::renamePencilcaseItem,
+                                popupHost = editor,
+                                onEdit = editor::updatePencilcaseItem,
+                                widthMark = editor.pencilcaseWidthMark,
+                            )
+                        }
                         PdfLinkBackButtons(editor)
                         CanvasToastPill(editor)
                     }
@@ -3268,6 +3317,22 @@ private fun EditorPane(
                             com.xnotes.ui.TableChrome(editor)
                             ZoomLockHint(editor)
                             PinchZoomBar(editor, editor.showZoomBar, editor.favoriteZooms, editor::setZoom, editor::toggleFavoriteZoom)
+                            if (editor.showPencilcase && !editor.readerMode) {
+                                Pencilcase(
+                                    editor.pencilcase,
+                                    canSave = editor.tool in com.xnotes.core.tools.PencilcaseItem.TOOLS,
+                                    onSave = { editor.pencilcaseSnapshot()?.let(editor::addToPencilcase) },
+                                    onPick = editor::armPencilcase,
+                                    selected = editor.pencilcaseArmed,
+                                    canPick = { it.tool != com.xnotes.core.tools.Tool.MARKUP || editor.hasPdf },
+                                    onRemove = editor::removeFromPencilcase,
+                                    onMove = editor::movePencilcaseItem,
+                                    onRename = editor::renamePencilcaseItem,
+                                    popupHost = editor,
+                                    onEdit = editor::updatePencilcaseItem,
+                                    widthMark = editor.pencilcaseWidthMark,
+                                )
+                            }
                             PdfLinkBackButtons(editor)
                             CanvasToastPill(editor)
                         }

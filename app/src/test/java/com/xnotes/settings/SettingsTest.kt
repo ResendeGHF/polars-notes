@@ -9,6 +9,7 @@ import com.xnotes.core.tools.ToolbarLayout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -104,6 +105,64 @@ class SettingsTest {
     @Test fun starredZoomsSurviveTheSettingsRoundTrip() {
         val starred = Settings(favoriteZooms = listOf(1.5f, 3f))
         assertEquals(starred.favoriteZooms, Settings.fromJson(starred.toJson()).favoriteZooms)
+    }
+
+    @Test fun pencilcaseItemsSurviveTheSettingsRoundTrip() {
+        val items = listOf(
+            com.xnotes.core.tools.PencilcaseItem(
+                Tool.CALLIGRAPHY,
+                com.xnotes.core.tools.ToolDefaults.configFor(Tool.CALLIGRAPHY).copy(baseWidth = 7.5, neon = true),
+                color = Rgba(10, 20, 30, 255),
+            ),
+            com.xnotes.core.tools.PencilcaseItem(
+                Tool.SHAPE,
+                shape = com.xnotes.core.tools.ShapeConfig(strokeWidth = 5.0, dashed = true),
+                color = Rgba(200, 0, 0, 255),
+            ),
+        )
+        val back = Settings.fromJson(Settings(pencilcase = items).toJson()).pencilcase
+        assertEquals(items.map { it.tool to it.color }, back.map { it.tool to it.color })
+        assertEquals(items[0].config.copy(rgba = back[0].config.rgba), back[0].config)
+        assertEquals(items[1].shape, back[1].shape)
+    }
+
+    @Test fun aSavedPencilcaseItemEqualsItsReloadedCopy() {
+        val pen = com.xnotes.core.tools.PencilcaseItem.of(
+            Tool.PEN,
+            com.xnotes.core.tools.ToolDefaults.configFor(Tool.PEN).copy(rgba = Rgba(1, 2, 3, 255)),
+            com.xnotes.core.tools.ShapeConfig(strokeWidth = 9.0),
+            Rgba(10, 20, 30, 255),
+        ).copy(name = "Fine liner")
+        assertEquals(listOf(pen), Settings.fromJson(Settings(pencilcase = listOf(pen)).toJson()).pencilcase)
+    }
+
+    @Test fun aSavedPencilcaseTableKeepsItsSizeWidthAndColour() {
+        fun table(cols: Int, width: Double) = com.xnotes.core.tools.PencilcaseItem.of(
+            Tool.TABLE,
+            com.xnotes.core.tools.ToolDefaults.configFor(Tool.TABLE),
+            com.xnotes.core.tools.ShapeConfig(),
+            Rgba(10, 20, 30, 255),
+            com.xnotes.canvas.TableToolDefaults(cols = cols, rows = 5, width = width),
+        )
+        val saved = table(2, 4.0)
+        assertEquals(Rgba(10, 20, 30, 255), saved.color)
+        assertNotEquals(saved, table(3, 4.0))
+        assertNotEquals(saved, table(2, 6.0))
+        assertEquals(listOf(saved), Settings.fromJson(Settings(pencilcase = listOf(saved)).toJson()).pencilcase)
+    }
+
+    @Test fun pencilcaseDropsToolsItCannotHold() {
+        val json = Settings().toJson().put("pencilcase", org.json.JSONArray().put(JSONObject().put("tool", "text")).put(JSONObject().put("tool", "nope")))
+        assertEquals(emptyList<Any>(), Settings.fromJson(json).pencilcase)
+    }
+
+    @Test fun thePencilcasePrefsRoundTrip() {
+        assertFalse(Preferences().showPencilcase)
+        assertEquals("number", Preferences().pencilcaseWidthMark)
+        val back = Settings.fromJson(Settings(prefs = Preferences(showPencilcase = true, pencilcaseWidthMark = "dot")).toJson()).prefs
+        assertTrue(back.showPencilcase)
+        assertEquals("dot", back.pencilcaseWidthMark)
+        assertEquals("number", Preferences.fromJson(JSONObject().put("pencilcase_width_mark", "bogus")).pencilcaseWidthMark)
     }
 
     @Test fun aSettingsFileWithoutStarredZoomsFallsBackToTheDefaults() {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.DesignServices
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.Tab
 import androidx.compose.material3.DropdownMenu
@@ -786,6 +787,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.ZOOM_LOCK -> XnotesIcons.lock
     ToolbarItem.FULLSCREEN -> XnotesIcons.fullscreen
     ToolbarItem.COLORS -> XnotesIcons.more
+    ToolbarItem.PENCILCASE -> Icons.Outlined.DesignServices
     ToolbarItem.SPACER -> XnotesIcons.grip
     ToolbarItem.WAYPOINTS -> XnotesIcons.bookmark
     ToolbarItem.MINIMAP -> XnotesIcons.map

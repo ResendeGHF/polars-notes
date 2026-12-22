@@ -1466,7 +1466,7 @@ private fun TableStepButton(label: String, onClick: () -> Unit) {
     ) { Text(label, color = palette.text.toComposeColor(), fontSize = 16.sp) }
 }
 
-private fun markupIcon(mode: MarkupMode): ImageVector = when (mode) {
+internal fun markupIcon(mode: MarkupMode): ImageVector = when (mode) {
     MarkupMode.SELECT -> XnotesIcons.textSelect
     MarkupMode.HIGHLIGHT -> XnotesIcons.highlight
     MarkupMode.UNDERLINE -> XnotesIcons.underline

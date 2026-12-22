@@ -22,6 +22,7 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.tools.PencilcaseItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarWorkspaces
 import com.xnotes.core.tools.ToolbarAnchor
@@ -120,6 +121,8 @@ data class Settings(
     val pdfNotificationsAsked: Boolean = false,
     /** Saved zooms from the zoom menu, ascending, shared by every note and canvas. */
     val favoriteZooms: List<Float> = DEFAULT_FAVORITE_ZOOMS,
+    /** Tools saved in the pencilcase bar, in the order they were added, shared by every note and canvas. */
+    val pencilcase: List<PencilcaseItem> = emptyList(),
 ) {
     fun configFor(tool: Tool): ToolConfig = tools[tool] ?: ToolDefaults.configFor(tool)
 
@@ -239,6 +242,7 @@ data class Settings(
             .put("finger_draw_auto_checked", fingerDrawAutoChecked)
             .put("pdf_notifications_asked", pdfNotificationsAsked)
             .put("favorite_zooms", JSONArray().apply { favoriteZooms.forEach { put(it.toDouble()) } })
+            .put("pencilcase", JSONArray().apply { pencilcase.forEach { put(pencilcaseItemJson(it)) } })
     }
 
     companion object {
@@ -322,7 +326,47 @@ data class Settings(
                 fingerDrawAutoChecked = o.optBoolean("finger_draw_auto_checked", false),
                 pdfNotificationsAsked = o.optBoolean("pdf_notifications_asked", false),
                 favoriteZooms = favoriteZooms(o.optJSONArray("favorite_zooms")),
+                pencilcase = pencilcase(o.optJSONArray("pencilcase")),
             )
+        }
+
+        private fun pencilcaseItemJson(item: PencilcaseItem) = JSONObject()
+            .put("tool", item.tool.id)
+            .put("color", rgbaArr(item.color))
+            .apply { item.name?.let { put("name", it) } }
+            .apply {
+                when (item.tool) {
+                    Tool.SHAPE -> put("shape", shapeConfigJson(item.shape))
+                    Tool.TABLE -> put("table", JSONObject()
+                        .put("cols", item.table.cols)
+                        .put("rows", item.table.rows)
+                        .put("width", item.table.width))
+                    else -> put("config", toolConfigJson(item.config))
+                }
+            }
+
+        /** Items of a tool this version does not know, or cannot save, are dropped. */
+        private fun pencilcase(a: JSONArray?): List<PencilcaseItem> {
+            if (a == null) return emptyList()
+            return (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val tool = Tool.fromId(o.optString("tool"))?.takeIf { it in PencilcaseItem.TOOLS } ?: return@mapNotNull null
+                PencilcaseItem(
+                    tool = tool,
+                    config = o.optJSONObject("config")?.let { toolConfig(it, tool) } ?: ToolDefaults.configFor(tool),
+                    shape = o.optJSONObject("shape")?.let { shapeConfig(it) } ?: ShapeConfig(),
+                    color = rgba(o.optJSONArray("color")) ?: InkPalette.DEFAULT,
+                    table = o.optJSONObject("table")?.let { t ->
+                        val d = PencilcaseItem.DEFAULT_TABLE
+                        d.copy(
+                            cols = t.optInt("cols", d.cols).coerceIn(1, com.xnotes.core.model.TableItem.MAX_LINES),
+                            rows = t.optInt("rows", d.rows).coerceIn(1, com.xnotes.core.model.TableItem.MAX_LINES),
+                            width = t.optDouble("width", d.width).coerceIn(1.0, 12.0),
+                        )
+                    } ?: PencilcaseItem.DEFAULT_TABLE,
+                    name = o.optString("name").takeIf { it.isNotBlank() },
+                )
+            }
         }
 
         /** Only a file that never had the key gets the defaults; a list the user emptied stays empty. */
