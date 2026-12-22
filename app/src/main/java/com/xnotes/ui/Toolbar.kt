@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -794,7 +795,6 @@ private fun NoteInsertMenu(
     onRecordAudio: () -> Unit,
     onInsertNoteLink: () -> Unit = {},
 ) {
-    var stickersOpen by remember { mutableStateOf(false) }
     var handwriteOpen by remember { mutableStateOf(false) }
     InsertButton(
         owner = editor,
@@ -804,77 +804,68 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.traceScan, stringResource(R.string.scan_pages)) { onScanPages() },
             InsertRow(XnotesIcons.paste, stringResource(R.string.paste_image)) { editor.pasteImage() },
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
-            InsertRow(XnotesIcons.link, stringResource(R.string.insert_note_link)) { onInsertNoteLink() },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
             InsertRow(XnotesIcons.fontFace, stringResource(R.string.handwrite_menu)) { handwriteOpen = true },
-            InsertRow(XnotesIcons.sticker, stringResource(R.string.stickers), more = true) { stickersOpen = true },
+            InsertRow(XnotesIcons.sticker, stringResource(R.string.stickers), page = { close -> StickersPage(editor, onAddStickers, close) }),
         ),
         onAudioFromFile = onInsertAudio,
         onRecord = onRecordAudio,
+        linkRows = listOf(InsertRow(XnotesIcons.link, stringResource(R.string.insert_note_link)) { onInsertNoteLink() }),
     ) {
-        if (stickersOpen) StickersMenu(editor, onAddStickers) { stickersOpen = false }
         if (handwriteOpen) TextToStrokesDialog(editor.controller, onDismiss = { handwriteOpen = false }, onMessage = editor::showToast)
     }
 }
 
+private val STICKER_TILE = 80.dp
+private val STICKER_GAP = 6.dp
+
 /**
- * The sticker library popup: a grid of saved images that insert with one tap, so a
- * recurring image never needs the gallery round trip. Stickers live on disk (see
+ * The sticker library, a page of the Insert menu: a grid of saved images that insert with one tap,
+ * so a recurring image never needs the gallery round trip. Stickers live on disk (see
  * [Editor.stickers]); each tile decodes its own small preview off the main thread.
  */
 @Composable
-private fun StickersMenu(editor: Editor, onAddStickers: () -> Unit, onDismiss: () -> Unit) {
-    val palette = LocalPalette.current
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.add_stickers)) },
-            leadingIcon = { Icon(XnotesIcons.plus, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            onClick = onAddStickers,
-        )
-        if (editor.stickers.isEmpty()) {
-            Text(
-                stringResource(R.string.no_stickers),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-        } else {
-            // Both dimensions must be fixed: the menu measures its content by intrinsics, which a
-            // lazy grid cannot answer (it crashes) — a fixed size short-circuits the query.
-            val rows = ((editor.stickers.size + 2) / 3).coerceAtMost(3)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                    .width(72.dp * 3 + 6.dp * 2)
-                    .height(72.dp * rows + 6.dp * (rows - 1)),
-            ) {
-                items(editor.stickers, key = { it.name }) { file ->
-                    StickerTile(
-                        file = file,
-                        onInsert = { editor.insertSticker(file); onDismiss() },
-                        onRemove = { editor.removeSticker(file) },
-                    )
-                }
+private fun StickersPage(editor: Editor, onAddStickers: () -> Unit, onClose: () -> Unit) {
+    PanelCard(padding = PaddingValues(0.dp)) {
+        InsertCardRow(XnotesIcons.plus, stringResource(R.string.add_stickers), onClick = onAddStickers)
+    }
+    if (editor.stickers.isEmpty()) {
+        PanelCaption(stringResource(R.string.no_stickers), Modifier.padding(start = 10.dp))
+        return
+    }
+    PanelCard(padding = PaddingValues(10.dp)) {
+        // The height must be fixed: the menu measures its content by intrinsics, which a lazy grid
+        // cannot answer (it crashes) - a fixed size short-circuits the query.
+        val rows = ((editor.stickers.size + 2) / 3).coerceAtMost(3)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(STICKER_GAP),
+            verticalArrangement = Arrangement.spacedBy(STICKER_GAP),
+            modifier = Modifier.fillMaxWidth().height(STICKER_TILE * rows + STICKER_GAP * (rows - 1)),
+        ) {
+            items(editor.stickers, key = { it.name }) { file ->
+                StickerTile(
+                    file = file,
+                    onInsert = { editor.insertSticker(file); onClose() },
+                    onRemove = { editor.removeSticker(file) },
+                )
             }
-            Text(
-                stringResource(R.string.stickers_hint),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
         }
     }
+    Text(
+        stringResource(R.string.stickers_hint),
+        color = LocalPalette.current.textDim.toComposeColor(),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickerTile(file: java.io.File, onInsert: () -> Unit, onRemove: () -> Unit) {
     val palette = LocalPalette.current
-    val thumbPx = with(LocalDensity.current) { 72.dp.roundToPx() }
+    val thumbPx = with(LocalDensity.current) { STICKER_TILE.roundToPx() }
     val thumb by produceState<ImageBitmap?>(null, file) {
         value = withContext(Dispatchers.IO) {
             ImageDecoder.decodeSampledFile(file.path, thumbPx, thumbPx)?.asImageBitmap()
@@ -882,7 +873,8 @@ private fun StickerTile(file: java.io.File, onInsert: () -> Unit, onRemove: () -
     }
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .fillMaxWidth()
+            .height(STICKER_TILE)
             .clip(MaterialTheme.shapes.small)
             .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
             .combinedClickable(onClick = onInsert, onLongClick = onRemove),

@@ -363,6 +363,7 @@
     <string name="insert_image">Insert image</string>
     <string name="insert_group_image">Image</string>
     <string name="insert_group_audio">Audio</string>
+    <string name="insert_group_link">Link</string>
     <string name="audio_from_file">Audio from file…</string>
     <string name="err_audio_too_big">This audio file is too large to attach.</string>
     <string name="err_audio_unplayable">This audio file cannot be played on this device.</string>
