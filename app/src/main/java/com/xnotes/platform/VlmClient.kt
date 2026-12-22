@@ -10,19 +10,45 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * API keys for whole-note LaTeX export. Kept in a private SharedPreferences file
- * rather than [com.xnotes.settings.Preferences] so settings backups never carry
- * them anywhere.
+ * API keys for saved vision/LLM profiles, keyed by [LlmModel.id][com.xnotes.settings.LlmModel.id].
+ * Kept in a private SharedPreferences file rather than [com.xnotes.settings.Preferences] so
+ * settings backups never carry them anywhere. The pre-multi-model single key is migrated to
+ * the default profile on first access.
  */
 object LatexAiKeys {
     private const val FILE = "latex_ai"
-    private const val KEY = "api_key"
+    private const val LEGACY_KEY = "api_key"
+    private const val PREFIX = "model_key_"
+    private const val DEFAULT_MODEL_ID = "default"
 
-    fun get(context: Context): String =
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+    fun get(context: Context, modelId: String): String {
+        if (modelId.isBlank()) return ""
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        migrateLegacy(prefs)
+        return prefs.getString(PREFIX + modelId, "").orEmpty()
+    }
 
-    fun put(context: Context, value: String) {
-        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, value.trim()).apply()
+    fun put(context: Context, modelId: String, value: String) {
+        if (modelId.isBlank()) return
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        migrateLegacy(prefs)
+        prefs.edit().putString(PREFIX + modelId, value.trim()).apply()
+    }
+
+    fun remove(context: Context, modelId: String) {
+        if (modelId.isBlank()) return
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        migrateLegacy(prefs)
+        prefs.edit().remove(PREFIX + modelId).apply()
+    }
+
+    private fun migrateLegacy(prefs: android.content.SharedPreferences) {
+        if (!prefs.contains(LEGACY_KEY)) return
+        val old = prefs.getString(LEGACY_KEY, "").orEmpty()
+        val edit = prefs.edit()
+        val target = PREFIX + DEFAULT_MODEL_ID
+        if (!prefs.contains(target)) edit.putString(target, old)
+        edit.remove(LEGACY_KEY).apply()
     }
 }
 

@@ -143,6 +143,7 @@ import com.xnotes.platform.AndroidTextMeasurer
 import com.xnotes.settings.ExplorerSortKey
 import com.xnotes.settings.ExplorerView
 import com.xnotes.settings.LiveSettings
+import com.xnotes.settings.LlmModel
 import com.xnotes.settings.SwatchRole
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.CornerStyle
@@ -11432,30 +11433,33 @@ class Editor(
      * key may be blank only where the server needs none.
      */
     fun aiExportBlocker(): String? {
-        val prefs = settings.prefs
-        val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
+        val model = settings.prefs.reasoningLlmModel() ?: return appContext.getString(R.string.latex_ai_missing_reasoning_default)
+        val provider = com.xnotes.platform.LatexAiProvider.ofId(model.provider)
         if (provider == com.xnotes.platform.LatexAiProvider.CUSTOM) {
-            if (prefs.latexAiBaseUrl.isBlank()) return appContext.getString(R.string.latex_ai_missing_endpoint)
-            if (prefs.latexAiModel.isBlank()) return appContext.getString(R.string.latex_ai_missing_model)
+            if (model.baseUrl.isBlank()) return appContext.getString(R.string.latex_ai_missing_endpoint)
+            if (model.model.isBlank()) return appContext.getString(R.string.latex_ai_missing_model)
             return null
         }
-        if (com.xnotes.platform.LatexAiKeys.get(appContext).isBlank()) return appContext.getString(R.string.latex_ai_missing_key)
+        if (com.xnotes.platform.LatexAiConfig.needsApiKey(provider) &&
+            com.xnotes.platform.LatexAiKeys.get(appContext, model.id).isBlank()) {
+            return appContext.getString(R.string.latex_ai_missing_key)
+        }
         return null
     }
 
     /**
      * The vision-model configuration for [aiExportBlocker]-gated calls
-     * ([com.xnotes.platform.VlmClient]): same provider, key, model and endpoint
-     * as whole-note export. Call only when [aiExportBlocker] returns null.
+     * ([com.xnotes.platform.VlmClient]): the Reasoning default profile's provider,
+     * key, model and endpoint. Call only when [aiExportBlocker] returns null.
      */
     fun vlmConfig(): com.xnotes.platform.LatexAiConfig {
         val prefs = settings.prefs
-        val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
+        val model = prefs.reasoningLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT
         return com.xnotes.platform.LatexAiConfig(
-            provider,
-            com.xnotes.platform.LatexAiKeys.get(appContext),
-            prefs.latexAiModel,
-            prefs.latexAiBaseUrl,
+            com.xnotes.platform.LatexAiProvider.ofId(model.provider),
+            com.xnotes.platform.LatexAiKeys.get(appContext, model.id),
+            model.model,
+            model.baseUrl,
         )
     }
 
@@ -11514,9 +11518,7 @@ class Editor(
         val loaded = readXnote(srcUri) ?: error("note could not be read")
         val blocker = aiExportBlocker()
         if (blocker != null) error(blocker)
-        val prefs = settings.prefs
-        val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
-        val config = com.xnotes.platform.LatexAiConfig(provider, com.xnotes.platform.LatexAiKeys.get(appContext), prefs.latexAiModel, prefs.latexAiBaseUrl)
+        val config = vlmConfig()
         val bodies = renderStoredNotePages(loaded, name, config, format, onProgress, isCancelled)
         val markup = assemble(bodies)
         if (markup.isBlank()) error(emptyMessage)

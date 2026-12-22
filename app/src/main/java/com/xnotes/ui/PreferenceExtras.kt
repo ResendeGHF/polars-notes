@@ -76,8 +76,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -291,65 +289,6 @@ private fun MathAddonControls() {
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-}
-
-/**
- * The vision-model provider used by "Convert handwritten to LaTeX": Gemini, any
- * OpenAI-compatible endpoint (ChatGPT, OpenRouter, Pollinations, ...), Claude, or a
- * custom endpoint speaking the OpenAI chat format (a self-hosted model or another
- * online service). The API key is kept in private app storage, never in the
- * exported settings; custom endpoints may leave it empty when the server needs none.
- */
-@Composable
-private fun LatexAiControls(prefs: com.xnotes.settings.Preferences, update: (com.xnotes.settings.Preferences) -> Unit) {
-    val context = LocalContext.current
-    val palette = LocalPalette.current
-    val provider = com.xnotes.platform.LatexAiProvider.ofId(prefs.latexAiProvider)
-    var apiKey by remember { mutableStateOf(com.xnotes.platform.LatexAiKeys.get(context)) }
-    var showKey by remember { mutableStateOf(false) }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Chip("Gemini", provider == com.xnotes.platform.LatexAiProvider.GEMINI) { update(prefs.copy(latexAiProvider = "gemini")) }
-        Chip("OpenAI-compatible", provider == com.xnotes.platform.LatexAiProvider.OPENAI) { update(prefs.copy(latexAiProvider = "openai")) }
-        Chip("Claude", provider == com.xnotes.platform.LatexAiProvider.ANTHROPIC) { update(prefs.copy(latexAiProvider = "anthropic")) }
-        Chip(stringResource(R.string.latex_ai_custom), provider == com.xnotes.platform.LatexAiProvider.CUSTOM) { update(prefs.copy(latexAiProvider = "custom")) }
-    }
-    OutlinedTextField(
-        value = prefs.latexAiModel,
-        onValueChange = { update(prefs.copy(latexAiModel = it)) },
-        singleLine = true,
-        placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultModel(provider)) },
-        label = { Text(stringResource(R.string.latex_ai_model)) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-        modifier = Modifier.width(280.dp),
-    )
-    if (provider == com.xnotes.platform.LatexAiProvider.OPENAI || provider == com.xnotes.platform.LatexAiProvider.CUSTOM) {
-        OutlinedTextField(
-            value = prefs.latexAiBaseUrl,
-            onValueChange = { update(prefs.copy(latexAiBaseUrl = it)) },
-            singleLine = true,
-            placeholder = { Text(com.xnotes.platform.LatexAiConfig.defaultBaseUrl(provider)) },
-            label = { Text(stringResource(R.string.latex_ai_base_url)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-            modifier = Modifier.width(280.dp),
-        )
-    }
-    OutlinedTextField(
-        value = apiKey,
-        onValueChange = { apiKey = it; com.xnotes.platform.LatexAiKeys.put(context, it) },
-        singleLine = true,
-        label = { Text(stringResource(R.string.latex_ai_api_key)) },
-        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            TextButton(onClick = { showKey = !showKey }) {
-                Text(stringResource(if (showKey) R.string.latex_ai_hide_key else R.string.latex_ai_show_key))
-            }
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-        modifier = Modifier.width(280.dp),
-    )
 }
 
 /** Export every setting to a zip, or adopt one, for a new device or a fresh install. */
@@ -616,7 +555,7 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
                 PrefItem(stringResource(R.string.latex_ai_section)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrefLabel(stringResource(R.string.latex_ai_section), stringResource(R.string.latex_ai_help))
-                        LatexAiControls(p, s::update)
+                        LlmSettingsControls(p, s::update)
                     }
                 },
             ),

@@ -54,12 +54,12 @@ data class Preferences(
     val ocrLanguage: String = "pt-BR",
     /** Settings opens as a list of categories. Off keeps every setting in one long list. */
     val prefsCategories: Boolean = true,
-    /** Vision-model provider for whole-note LaTeX export: "gemini" | "openai" (any OpenAI-compatible endpoint) | "anthropic". */
-    val latexAiProvider: String = "gemini",
-    /** Model name sent to the provider; blank falls back to that provider's default. */
-    val latexAiModel: String = "",
-    /** Endpoint base URL for OpenAI-compatible providers; blank falls back to the default. */
-    val latexAiBaseUrl: String = "",
+    /** Saved, named vision/LLM profiles. API keys live separately and never enter settings backups. */
+    val llmModels: List<LlmModel> = listOf(LlmModel.DEFAULT),
+    /** Profile id used for quick, simple tasks (reserved for future lightweight tasks). */
+    val llmLightDefaultId: String = LlmModel.DEFAULT_ID,
+    /** Profile id used for reasoning tasks: handwritten LaTeX and Markdown conversion. */
+    val llmReasoningDefaultId: String = LlmModel.DEFAULT_ID,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -182,6 +182,13 @@ data class Preferences(
     val defaultPageChoice: PageSizeChoice
         get() = PageSizeChoice(defaultPageSize, defaultPageOrientation, customPageWidthMm, customPageHeightMm)
 
+    /** The saved profile matching [id], or the first saved profile when the id is missing/stale. */
+    fun llmModel(id: String?): LlmModel? = llmModels.firstOrNull { it.id == id } ?: llmModels.firstOrNull()
+
+    fun lightLlmModel(): LlmModel? = llmModel(llmLightDefaultId)
+
+    fun reasoningLlmModel(): LlmModel? = llmModel(llmReasoningDefaultId)
+
     fun toJson(): JSONObject = JSONObject()
         .put("ui_appearance", uiAppearance)
         .put("hide_window_decoration", hideWindowDecoration)
@@ -199,9 +206,9 @@ data class Preferences(
         .put("snap_rotation_90", snapRotation90)
         .put("ocr_language", ocrLanguage)
         .put("prefs_categories", prefsCategories)
-        .put("latex_ai_provider", latexAiProvider)
-        .put("latex_ai_model", latexAiModel)
-        .put("latex_ai_base_url", latexAiBaseUrl)
+        .put("llm_models", org.json.JSONArray().apply { llmModels.forEach { put(it.toJson()) } })
+        .put("llm_light_default", llmLightDefaultId)
+        .put("llm_reasoning_default", llmReasoningDefaultId)
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -333,6 +340,31 @@ data class Preferences(
             fun tapAction(key: String, default: String = "none") = o.optString(key, default).let { if (it in tapActions) it else default }
             val legacySeed = Rgba.fromHex(o.optString("material_seed"))
             val legacyDual = o.optBoolean("material_dual_tone", false)
+            val legacyProvider = o.optString("latex_ai_provider", "gemini")
+                .takeIf { it in LlmModel.PROVIDERS } ?: "gemini"
+            val llmModels = if (o.has("llm_models")) {
+                o.optJSONArray("llm_models")?.let { a ->
+                    (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(LlmModel::fromJson) }
+                }.orEmpty().distinctBy { it.id }
+            } else {
+                // Settings written before named models existed carry one implicit profile.
+                listOf(
+                    LlmModel(
+                        id = LlmModel.DEFAULT_ID,
+                        name = "Default",
+                        provider = legacyProvider,
+                        model = o.optString("latex_ai_model", "").trim(),
+                        baseUrl = o.optString("latex_ai_base_url", "").trim(),
+                    ),
+                )
+            }
+            fun llmDefault(key: String): String {
+                val wanted = o.optString(key, "")
+                if (llmModels.any { it.id == wanted }) return wanted
+                return llmModels.firstOrNull()?.id.orEmpty()
+            }
+            val llmLightDefaultId = llmDefault("llm_light_default")
+            val llmReasoningDefaultId = llmDefault("llm_reasoning_default")
             val savedMode = o.optString("material_mode").takeIf { it == "system" || it == "single" || it == "dual" }
             // Single and dual tone are one custom mode now: single tone is the one without a surface colour.
             val singleTone = savedMode == "single" || (savedMode == null && !legacyDual && legacySeed != null)
@@ -389,9 +421,9 @@ data class Preferences(
                     tag.length in 2..16 && tag.all { it.isLetter() || it == '-' }
                 } ?: "pt-BR",
                 prefsCategories = o.optBoolean("prefs_categories", true),
-                latexAiProvider = o.optString("latex_ai_provider", "gemini").takeIf { it == "gemini" || it == "openai" || it == "anthropic" || it == "custom" } ?: "gemini",
-                latexAiModel = o.optString("latex_ai_model", ""),
-                latexAiBaseUrl = o.optString("latex_ai_base_url", ""),
+                llmModels = llmModels,
+                llmLightDefaultId = llmLightDefaultId,
+                llmReasoningDefaultId = llmReasoningDefaultId,
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),

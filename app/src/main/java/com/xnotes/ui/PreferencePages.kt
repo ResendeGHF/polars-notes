@@ -213,9 +213,9 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
         PrefCategory.OCR -> s.update(
             p.copy(
                 ocrLanguage = d.ocrLanguage,
-                latexAiProvider = d.latexAiProvider,
-                latexAiModel = d.latexAiModel,
-                latexAiBaseUrl = d.latexAiBaseUrl,
+                llmModels = d.llmModels,
+                llmLightDefaultId = d.llmLightDefaultId,
+                llmReasoningDefaultId = d.llmReasoningDefaultId,
             ),
         )
         PrefCategory.SECURITY -> Unit

@@ -1,0 +1,80 @@
+package com.xnotes.settings
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LlmModelTest {
+    @Test fun defaultsHaveOneNamedProfileForBothRoles() {
+        val p = Preferences()
+        assertEquals(1, p.llmModels.size)
+        assertEquals(LlmModel.DEFAULT_ID, p.llmModels.first().id)
+        assertEquals(LlmModel.DEFAULT_ID, p.llmLightDefaultId)
+        assertEquals(LlmModel.DEFAULT_ID, p.llmReasoningDefaultId)
+        val loaded = Preferences.fromJson(JSONObject())
+        assertEquals(p.llmModels, loaded.llmModels)
+        assertEquals(p.llmLightDefaultId, loaded.llmLightDefaultId)
+        assertEquals(p.llmReasoningDefaultId, loaded.llmReasoningDefaultId)
+    }
+
+    @Test fun multipleNamedModelsAndDefaultRolesRoundTrip() {
+        val light = LlmModel("llm-light", "Fast local", "custom", "qwen2.5vl:3b", "http://localhost:11434/v1")
+        val reasoning = LlmModel("llm-reasoning", "Math reasoner", "openai", "gpt-5", "https://api.openai.com/v1")
+        val p = Preferences(llmModels = listOf(light, reasoning), llmLightDefaultId = light.id, llmReasoningDefaultId = reasoning.id)
+        val back = Preferences.fromJson(p.toJson())
+        assertEquals(p, back)
+        assertEquals(light, back.lightLlmModel())
+        assertEquals(reasoning, back.reasoningLlmModel())
+        assertFalse(p.toJson().toString().contains("api_key"))
+    }
+
+    @Test fun legacySingleModelSettingsMigrateToTheDefaultProfile() {
+        val legacy = JSONObject()
+            .put("latex_ai_provider", "custom")
+            .put("latex_ai_model", "qwen2.5vl")
+            .put("latex_ai_base_url", "http://192.168.1.10:11434/v1")
+        val p = Preferences.fromJson(legacy)
+        val model = p.llmModels.single()
+        assertEquals(LlmModel.DEFAULT_ID, model.id)
+        assertEquals("custom", model.provider)
+        assertEquals("qwen2.5vl", model.model)
+        assertEquals("http://192.168.1.10:11434/v1", model.baseUrl)
+        assertEquals(model.id, p.llmLightDefaultId)
+        assertEquals(model.id, p.llmReasoningDefaultId)
+        assertEquals(p, Preferences.fromJson(p.toJson()))
+    }
+
+    @Test fun staleDefaultIdsFallBackToTheFirstSavedModel() {
+        val json = JSONObject()
+            .put("llm_models", org.json.JSONArray().put(JSONObject().put("id", "one").put("name", "One").put("provider", "gemini")))
+            .put("llm_light_default", "missing")
+            .put("llm_reasoning_default", "also-missing")
+        val p = Preferences.fromJson(json)
+        assertEquals("one", p.llmLightDefaultId)
+        assertEquals("one", p.llmReasoningDefaultId)
+        assertEquals("One", p.lightLlmModel()?.name)
+    }
+
+    @Test fun badModelEntriesAreIgnoredAndEmptyListIsPreserved() {
+        val json = JSONObject()
+            .put("llm_models", org.json.JSONArray()
+                .put(JSONObject().put("id", "").put("name", "No id"))
+                .put(JSONObject().put("id", "x").put("name", "  ").put("provider", "bogus")))
+        val p = Preferences.fromJson(json)
+        assertEquals(1, p.llmModels.size)
+        val model = p.llmModels.single()
+        assertEquals("x", model.id)
+        assertEquals("Model", model.name)
+        assertEquals("gemini", model.provider)
+        assertEquals("x", p.llmLightDefaultId)
+        assertEquals("x", p.llmReasoningDefaultId)
+        assertTrue(model.toJson().has("base_url"))
+
+        val empty = Preferences.fromJson(JSONObject().put("llm_models", org.json.JSONArray()))
+        assertTrue(empty.llmModels.isEmpty())
+        assertEquals("", empty.llmReasoningDefaultId)
+        assertEquals("", empty.llmLightDefaultId)
+    }
+}
