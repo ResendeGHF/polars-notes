@@ -1,0 +1,10 @@
+Google ML Kit Terms of Service
+
+Google ML Kit Digital Ink Recognition is a proprietary Google SDK.
+Your use of ML Kit is governed by the Google APIs Terms of Service and the ML Kit
+Terms of Service:
+
+  https://developers.google.com/ml-kit/terms
+  https://developers.google.com/terms
+
+The on-device handwriting model is downloaded separately by the user.

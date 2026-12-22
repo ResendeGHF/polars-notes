@@ -1,0 +1,7 @@
+Onyx BOOX SDK — proprietary notice
+
+The Onyx BOOX Android SDK libraries (onyxsdk-base, onyxsdk-device and
+onyxsdk-pen) are proprietary components of Onyx International Inc. They are
+included unmodified so the app can use the BOOX low-latency pen path on Onyx
+e-ink devices. No open-source license is granted by this project for these
+files; their use is subject to Onyx International's SDK terms.

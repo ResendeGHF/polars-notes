@@ -63,3 +63,10 @@ The maintainer may push changes to a pull request, squash it, or reimplement the
 
 By submitting a pull request, you agree that your contribution is licensed under the [MIT License](LICENSE).
 
+Polars also follows the [REUSE](https://reuse.software/) specification so every bundled file has clear licensing information:
+
+- The canonical license texts live in `LICENSES/`.
+- `REUSE.toml` maps project and third-party paths to their copyright notices and SPDX license identifiers. Project-authored files default to MIT; vendored code, fonts, native libraries and bundled data have their own annotations.
+- When you add a third-party file, add its license text to `LICENSES/` and add or update the matching `[[annotations]]` entry in `REUSE.toml` (or put `SPDX-FileCopyrightText` and `SPDX-License-Identifier` comments in the file itself). Update the in-app license list in `app/src/main/java/com/xnotes/ui/OpenSourceLicensesPane.kt` when a bundled component changes.
+- Run `reuse lint` before opening a pull request. The GitHub workflow runs the same check.
+

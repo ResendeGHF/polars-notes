@@ -60,10 +60,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// notes: this fork. xnotes: the original project it's built on.
-private const val N_REPO_URL = "https://github.com/ResendeGHF/xnotes-android"
-private const val UPSTREAM_REPO_URL = "https://github.com/shardulvs/xnotes-android"
-private const val LICENSES_URL = "https://github.com/ResendeGHF/xnotes-android/blob/main/LICENSE"
+private const val POLARS_REPO_URL = "https://github.com/ResendeGHF/polars-notes"
 private const val MIN_FILL_MS = 120L
 
 /**
@@ -76,6 +73,12 @@ private const val MIN_FILL_MS = 120L
 fun AboutPane() {
     val palette = LocalPalette.current
     val ctx = LocalContext.current
+
+    var licensesOpen by remember { mutableStateOf(false) }
+    if (licensesOpen) {
+        OpenSourceLicensesPane(onClose = { licensesOpen = false })
+        return
+    }
 
     var icon by remember { mutableStateOf(AppIcons.current(ctx)) }
     var picking by remember { mutableStateOf(false) }
@@ -107,15 +110,16 @@ fun AboutPane() {
             Text("Polars", color = palette.text.toComposeColor(), fontFamily = NotesBrandFont, fontWeight = FontWeight.Normal, fontSize = 22.sp, letterSpacing = 1.2.sp)
             Spacer(Modifier.height(5.dp))
             Text(
-                "A customized fork of xnotes, a handwriting notes and sketching app for Android",
+                stringResource(R.string.about_fork_tagline),
                 color = palette.textDim.toComposeColor(), fontSize = 13.sp, textAlign = TextAlign.Center,
             )
             if (version.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 // Tap to copy, so a version string is easy to paste into a report.
                 Tooltip(stringResource(R.string.copy_version)) {
+                    val copied = stringResource(R.string.version_copied)
                     Row(
-                        Modifier.clickable { copyVersion(ctx, version) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                        Modifier.clickable { copyVersion(ctx, version, copied) }.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(stringResource(R.string.version_n, version), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
@@ -128,30 +132,24 @@ fun AboutPane() {
             Spacer(Modifier.height(28.dp))
             
             // Draw more attention to open source licenses
-            Text("Legal", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(stringResource(R.string.about_legal), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(14.dp))
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AboutButton(Icons.Outlined.Info, "Open Source Licenses") { 
-                    runCatching {
-                        val intent = Intent().setClassName(ctx.packageName, "com.google.android.gms.oss.licenses.OssLicensesMenuActivity")
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        ctx.startActivity(intent)
-                    }.onFailure {
-                        open(LICENSES_URL)
-                    }
+                AboutButton(Icons.Outlined.Info, stringResource(R.string.about_open_source_licenses)) {
+                    licensesOpen = true
                 }
             }
 
             Spacer(Modifier.height(28.dp))
             
             // Contributors
-            Text("Contributors", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(stringResource(R.string.about_contributors), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(14.dp))
             Text(
-                "ResendeGHF, shardulvs, and the open-source community",
+                stringResource(R.string.about_contributors_names),
                 color = palette.textDim.toComposeColor(), fontSize = 13.sp, textAlign = TextAlign.Center,
             )
 
@@ -163,10 +161,8 @@ fun AboutPane() {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("GitHub Repos: ", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                Text("notes", color = palette.accent.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { open(N_REPO_URL) }.padding(4.dp))
-                Text(" | ", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                Text("xnotes", color = palette.accent.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { open(UPSTREAM_REPO_URL) }.padding(4.dp))
+                Text(stringResource(R.string.about_github_repo), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                Text("Polars", color = palette.accent.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { open(POLARS_REPO_URL) }.padding(4.dp))
             }
         }
     }
@@ -226,11 +222,11 @@ private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -
     }
 }
 
-private fun copyVersion(ctx: Context, version: String) {
+private fun copyVersion(ctx: Context, version: String, copiedMessage: String) {
     runCatching {
         val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clip.setPrimaryClip(ClipData.newPlainText("notes version", "notes $version"))
-        Toast.makeText(ctx, "Version copied", Toast.LENGTH_SHORT).show()
+        clip.setPrimaryClip(ClipData.newPlainText("Polars version", "Polars $version"))
+        Toast.makeText(ctx, copiedMessage, Toast.LENGTH_SHORT).show()
     }
 }
 
