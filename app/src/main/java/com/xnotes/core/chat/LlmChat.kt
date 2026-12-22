@@ -10,12 +10,30 @@ data class LlmChatMessage(
     val role: LlmChatRole,
     val text: String,
     val modelName: String = "",
+    /** Short label for page/image attachments sent with this turn, never the raw image bytes. */
+    val attachmentLabel: String = "",
+)
+
+/** Optimisation context assembled for one chatbot request, all bounded before entering the prompt. */
+data class PromptContext(
+    /** Rolling summary produced by the background model for turns outside the verbatim window. */
+    val summary: String = "",
+    /** Active paragraph/selection from the open note when the user enabled active-selection sending. */
+    val activeSelection: String = "",
+    /** RAG-retrieved note excerpts, already formatted as short titled blocks. */
+    val retrievedChunks: List<String> = emptyList(),
+    /** Lazy-loading catalogue lines (id, title, tags, date); full notes are read through read_note. */
+    val noteMetadata: List<String> = emptyList(),
+    /** Text extracted and cached from attached page images so images need not be resent. */
+    val extractedPages: List<String> = emptyList(),
+    /** When true, older attachment turns become short placeholders instead of being re-sent. */
+    val stripHistoryImages: Boolean = true,
 )
 
 /**
- * Pure, bounded helpers for the in-app LLM chatbot: page-spec parsing and prompt construction.
- * Every user/model string is length-capped before joining so a huge note or history cannot turn
- * into an unbounded request or UI allocation.
+ * Pure, bounded helpers for the in-app LLM chatbot: page-spec parsing, prompt construction,
+ * rolling-summary prompts and image-extraction prompts. Every user/model string is length-capped
+ * before joining so a huge note or history cannot turn into an unbounded request or UI allocation.
  */
 object LlmChat {
     const val MAX_CURRENT_PROMPT_CHARS = 8_000
@@ -24,6 +42,37 @@ object LlmChat {
     const val MAX_PAGES = 10_000
     /** More selected pages than this are sent as one PDF instead of individual images. */
     const val PDF_PAGE_THRESHOLD = 5
+    const val MAX_SUMMARY_CHARS = 1_200
+    const val MAX_SELECTION_CHARS = 6_000
+    const val MAX_RETRIEVED_CHARS = 10_000
+    const val MAX_METADATA_CHARS = 6_000
+    const val MAX_EXTRACTED_CHARS = 8_000
+
+    /**
+     * Static system instructions kept first and identical on every turn so providers that cache
+     * prefixes (Anthropic explicit, OpenAI/Gemini implicit) can reuse the cached prompt.
+     */
+    const val SYSTEM_PROMPT =
+        "You are a helpful assistant inside a handwriting note app. " +
+            "Answer clearly in Markdown and be concise. " +
+            "Write mathematics in LaTeX using \$...\$ inline and \\[...\\] display equations. " +
+            "Attachments and retrieved excerpts come from the user's notes. " +
+            "If a notes catalogue with note ids and a read_note tool is available, call read_note only when " +
+            "the catalogue metadata is not enough to answer; never guess a note's contents. " +
+            "If no page or note content is provided, say so and answer from the conversation or prompt."
+
+    /** Static system instructions for background chat-history summarisation. */
+    const val SUMMARIZER_SYSTEM_PROMPT =
+        "You maintain a compact rolling summary of a chat about the user's notes. " +
+            "Preserve decisions, facts, formulas and open questions. Write at most 110 words of plain text. " +
+            "Do not add commentary or formatting."
+
+    /** Prompt sent with a page image when extracting its readable text and visual description once. */
+    const val IMAGE_EXTRACTION_PROMPT =
+        "Extract the readable content of this note page for later text-only questions. " +
+            "Keep handwriting transcription faithful, keep mathematical expressions in LaTeX, and add a brief " +
+            "visual description of diagrams, drawings or layout that carries meaning. " +
+            "Output concise plain text with 'Text:' and 'Visual:' sections. Do not invent content."
 
     /** Parse the user's 1-based page field ("1-10", "1, 3, 5", empty = none) into valid 0-based pages. */
     fun resolvePages(spec: String, pageCount: Int): List<Int> =
@@ -38,13 +87,25 @@ object LlmChat {
     /** Compact 1-based page label for UI hints, e.g. "2 pages: 1-2". */
     fun describePages(indices: List<Int>): String = NoteLinkItem.specFor(indices)
 
-    /** Build one bounded prompt from the recent chat window and the current [prompt]. */
+    /** Short label stored on a chat turn for its attachments (never the image payload itself). */
+    fun attachmentLabel(indices: List<Int>): String = when {
+        indices.isEmpty() -> ""
+        attachmentsAsPdf(indices.size) -> "pages ${describePages(indices)} as one PDF"
+        else -> "page(s) ${describePages(indices)} as image(s)"
+    }
+
+    /** Bound a summary/model reply string to the rolling-summary budget. */
+    fun clampSummary(text: String): String =
+        text.take(MAX_SUMMARY_CHARS).trim()
+
+    /** Build one bounded user prompt from history, optimisations and the current [prompt]. */
     fun buildPrompt(
         history: List<LlmChatMessage>,
         prompt: String,
         window: Int,
         rollingSummary: Boolean,
         trimFormatting: Boolean,
+        context: PromptContext = PromptContext(),
     ): String {
         val limit = window.coerceIn(2, 20)
         val cleanPrompt = prompt.take(MAX_CURRENT_PROMPT_CHARS).trim()
@@ -55,38 +116,103 @@ object LlmChat {
             return if (trimFormatting) LlmText.trimFormatting(bounded) else bounded
         }
         val out = StringBuilder(512)
-        out.append("You are a helpful assistant inside a handwriting note app. ")
-        out.append("Answer clearly in Markdown. Write mathematics in LaTeX using \$...\$ inline and \\[...\\] display equations. ")
-        out.append("The attached page image(s) or PDF come from the note the user is viewing. ")
-        out.append("If no pages are attached, say that no page was sent and answer from the conversation or prompt.\n")
-        if (rollingSummary && older.isNotEmpty()) {
-            val summary = buildString {
-                var used = 0
-                for (msg in older.takeLast(8)) {
-                    val piece = clean(msg.text).take(400)
-                    if (used + piece.length > 2400) break
-                    if (isNotEmpty()) append(" ")
-                    append(if (msg.role == LlmChatRole.USER) "User: " else "Assistant: ")
-                    append(piece)
-                    used += piece.length + 10
-                }
+        val summary = context.summary.take(MAX_SUMMARY_CHARS).trim().ifEmpty {
+            if (rollingSummary && older.isNotEmpty()) localSummary(older) else ""
+        }
+        if (summary.isNotEmpty()) {
+            out.append("Conversation summary:\n").append(summary).append("\n\n")
+        }
+        val metadata = context.noteMetadata.filter { it.isNotBlank() }
+        if (metadata.isNotEmpty()) {
+            out.append("Available notes (metadata only; call read_note with a note_id when full content is needed):\n")
+            var used = 0
+            for (line in metadata) {
+                if (used + line.length > MAX_METADATA_CHARS) break
+                out.append(line.take(400)).append('\n')
+                used += line.length + 1
             }
-            if (summary.isNotEmpty()) {
-                out.append("\nEarlier conversation summary:\n").append(summary).append('\n')
+            out.append('\n')
+        }
+        val retrieved = context.retrievedChunks.filter { it.isNotBlank() }
+        if (retrieved.isNotEmpty()) {
+            out.append("Relevant note excerpts:\n")
+            var used = 0
+            for (chunk in retrieved) {
+                val body = clean(chunk.take(MAX_MESSAGE_CHARS)).take(2_500)
+                if (used + body.length > MAX_RETRIEVED_CHARS) break
+                out.append(body).append("\n\n")
+                used += body.length + 2
+            }
+        }
+        val selection = context.activeSelection.trim()
+        if (selection.isNotEmpty()) {
+            out.append("Active selection or paragraph in the current note:\n")
+                .append(clean(selection.take(MAX_SELECTION_CHARS)))
+                .append("\n\n")
+        }
+        val extracted = context.extractedPages.filter { it.isNotBlank() }
+        if (extracted.isNotEmpty()) {
+            out.append("Content extracted from attached page images:\n")
+            var used = 0
+            for (page in extracted) {
+                val body = page.take(2_400)
+                if (used + body.length > MAX_EXTRACTED_CHARS) break
+                out.append(body).append("\n\n")
+                used += body.length + 2
             }
         }
         if (recent.isNotEmpty()) {
-            out.append("\nConversation so far:\n")
+            out.append("Conversation so far:\n")
             var used = 0
             for (msg in recent) {
                 val text = clean(msg.text)
-                if (out.length + text.length > MAX_HISTORY_CHARS) break
+                val label = msg.attachmentLabel.trim().take(160)
+                val attachment = if (label.isEmpty()) "" else if (context.stripHistoryImages) {
+                    " [earlier attachment omitted: $label]"
+                } else {
+                    " [earlier attachment: $label]"
+                }
+                if (out.length + text.length + attachment.length > MAX_HISTORY_CHARS) break
                 out.append(if (msg.role == LlmChatRole.USER) "User: " else "Assistant: ")
-                    .append(text).append('\n')
-                used += text.length
+                    .append(text).append(attachment).append('\n')
+                used += text.length + attachment.length
             }
+            out.append('\n')
         }
-        out.append("\nUser: ").append(cleanPrompt)
-        return out.toString().take(MAX_HISTORY_CHARS + MAX_CURRENT_PROMPT_CHARS + 4096)
+        out.append("User: ").append(cleanPrompt)
+        return out.toString().take(MAX_HISTORY_CHARS + MAX_CURRENT_PROMPT_CHARS + 8192)
+    }
+
+    /** Local fallback summary when no background model is configured or the summary call fails. */
+    fun localSummary(messages: List<LlmChatMessage>, maxChars: Int = MAX_SUMMARY_CHARS): String {
+        val out = StringBuilder()
+        for (msg in messages.takeLast(8)) {
+            val piece = msg.text.take(400).replace(Regex("\\s+"), " ").trim()
+            if (piece.isEmpty()) continue
+            if (out.length + piece.length + 10 > maxChars.coerceIn(120, MAX_SUMMARY_CHARS)) break
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(if (msg.role == LlmChatRole.USER) "User: " else "Assistant: ")
+            out.append(piece)
+        }
+        return clampSummary(out.toString())
+    }
+
+    /** User prompt asking the cheap background model to fold [messages] into [previousSummary]. */
+    fun summaryPrompt(previousSummary: String, messages: List<LlmChatMessage>): String {
+        val out = StringBuilder(512)
+        out.append("Update the rolling summary of this conversation.\n")
+        if (previousSummary.isNotBlank()) {
+            out.append("Existing summary: ").append(previousSummary.take(MAX_SUMMARY_CHARS)).append("\n")
+        }
+        out.append("New messages to fold in:\n")
+        var used = 0
+        for (msg in messages) {
+            val text = msg.text.take(2_000)
+            val line = "${if (msg.role == LlmChatRole.USER) "User" else "Assistant"}: $text\n"
+            if (used + line.length > 5_000) break
+            out.append(line)
+            used += line.length
+        }
+        return out.toString()
     }
 }

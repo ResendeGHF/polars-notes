@@ -880,7 +880,7 @@
     <string name="llm_defaults_section">Default models</string>
     <string name="llm_models_section">Models</string>
     <string name="llm_light_default">Light default</string>
-    <string name="llm_light_default_desc">Used by LLM to Abstract.</string>
+    <string name="llm_light_default_desc">Used for background tasks (summaries, image text extraction) and LLM to Abstract.</string>
     <string name="llm_reasoning_default">Reasoning default</string>
     <string name="llm_reasoning_default_desc">Used for Convert handwritten to LaTeX and Convert handwritten to Markdown, and as the chatbot\'s default model.</string>
     <string name="llm_add_model">Add model</string>
@@ -2369,11 +2369,11 @@
     <string name="pref_llm_chat_window">Verbatim chat history</string>
     <string name="pref_llm_chat_window_desc">Recent messages kept word for word before older turns are summarized.</string>
     <string name="pref_llm_rolling_summary">Roll older chat into a summary</string>
-    <string name="pref_llm_rolling_summary_desc">Summarize messages that fall out of the window into one short paragraph.</string>
+    <string name="pref_llm_rolling_summary_desc">Summarize messages that fall out of the window with the background model into one short paragraph.</string>
     <string name="pref_llm_send_selection">Send only active selection</string>
     <string name="pref_llm_send_selection_desc">While editing, send the selected paragraph or highlight instead of the whole note.</string>
     <string name="pref_llm_extract_images">Extract images to text once</string>
-    <string name="pref_llm_extract_images_desc">Cache OCR text and a short visual description so later turns reuse text instead of re-sending images.</string>
+    <string name="pref_llm_extract_images_desc">Convert each page image once through the background vision model and cache its OCR text and visual description; later turns send the text instead of the image.</string>
     <string name="pref_llm_strip_history_images">Strip images from chat history</string>
     <string name="pref_llm_strip_history_images_desc">Replace images in older turns with a short text placeholder.</string>
     <string name="pref_llm_image_max_dim">Max image edge</string>
@@ -2383,11 +2383,13 @@
     <string name="pref_llm_prompt_caching">Prompt caching</string>
     <string name="pref_llm_prompt_caching_desc">Keep static instructions first and enable provider prompt caching where supported.</string>
     <string name="pref_llm_background_model">Background task model</string>
-    <string name="pref_llm_background_model_desc">Model role used for summaries, intent checks and other lightweight tasks.</string>
+    <string name="pref_llm_background_model_desc">Model role used for chat summaries, page-image text extraction, intent checks and other lightweight tasks.</string>
     <string name="pref_llm_trim_formatting">Trim formatting bloat</string>
     <string name="pref_llm_trim_formatting_desc">Strip HTML and verbose Markdown before inserting note text into prompts.</string>
     <string name="pref_llm_max_output_tokens">Max output tokens</string>
     <string name="pref_llm_max_output_tokens_desc">Hard cap on tokens the model may generate; lower saves 3–4× the cost of input tokens.</string>
+    <string name="pref_llm_chat_width">Chat panel width</string>
+    <string name="pref_llm_chat_width_desc">Share of the editor pane used by the side-by-side chat panel. You can also drag its divider.</string>
 
     <string name="toolbar_chat">AI chat</string>
     <string name="llm_chat_title">AI chat</string>

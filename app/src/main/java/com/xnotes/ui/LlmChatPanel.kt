@@ -123,6 +123,8 @@ internal fun LlmChatPanel(
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var rollingSummary by remember { mutableStateOf("") }
+    var summarizedUpTo by remember { mutableStateOf(0) }
     var pageFocused by remember { mutableStateOf(false) }
     var promptFocused by remember { mutableStateOf(false) }
     LaunchedEffect(pageFocused, promptFocused) {
@@ -148,23 +150,46 @@ internal fun LlmChatPanel(
             return
         }
         if (model == null) return
-        val requestPrompt = LlmChat.buildPrompt(
-            history = messages.toList(),
-            prompt = text,
-            window = prefs.llmChatWindow,
-            rollingSummary = prefs.llmRollingSummary,
-            trimFormatting = prefs.llmTrimFormatting,
-        )
+        val history = messages.toList()
         val pages = resolvedPages
+        val label = LlmChat.attachmentLabel(pages)
+        val activeSelection = if (prefs.llmSendActiveSelection) editor.llmActiveSelectionText() else null
         val modelName = model.name.ifBlank { context.getString(R.string.llm_chat_assistant) }
         error = null
         busy = true
         prompt = ""
-        messages.add(LlmChatMessage(LlmChatRole.USER, text))
+        messages.add(LlmChatMessage(LlmChatRole.USER, text, attachmentLabel = label))
         scope.launch {
             val result = runCatching {
+                // Fold turns that fell out of the verbatim window into a cheap-model summary first.
+                val window = prefs.llmChatWindow.coerceIn(2, 20)
+                val olderCount = if (prefs.llmRollingSummary) (history.size - window).coerceAtLeast(0) else 0
+                var summary = rollingSummary
+                if (prefs.llmRollingSummary && olderCount > summarizedUpTo) {
+                    val from = summarizedUpTo.coerceIn(0, history.size)
+                    val to = olderCount.coerceIn(from, history.size)
+                    val dropped = history.subList(from, to)
+                    if (dropped.isNotEmpty()) {
+                        val aiSummary = withContext(Dispatchers.IO) {
+                            editor.summarizeLlmChat(summary, dropped)
+                        }
+                        summary = aiSummary ?: listOf(summary, LlmChat.localSummary(dropped))
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                            .take(LlmChat.MAX_SUMMARY_CHARS)
+                        rollingSummary = summary
+                    }
+                    summarizedUpTo = olderCount
+                }
                 withContext(Dispatchers.IO) {
-                    editor.generateLlmChatReply(requestPrompt, model, pages)
+                    editor.generateLlmChatReply(
+                        prompt = text,
+                        history = history,
+                        summary = if (prefs.llmRollingSummary) summary else "",
+                        activeSelection = activeSelection,
+                        model = model,
+                        pageIndices = pages,
+                    )
                 }
             }
             busy = false
@@ -463,6 +488,9 @@ private fun ChatMessageCard(message: LlmChatMessage, labels: ReaderHtml.Labels) 
     } else {
         stringResource(R.string.llm_chat_you)
     }
+    val shownRole = if (!assistant && message.attachmentLabel.isNotBlank()) {
+        "$roleLabel · ${message.attachmentLabel}"
+    } else roleLabel
     val colors = remember(palette) {
         ReaderHtml.Colors(
             background = Rgba.toHex(palette.surface),
@@ -485,7 +513,7 @@ private fun ChatMessageCard(message: LlmChatMessage, labels: ReaderHtml.Labels) 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                roleLabel,
+                shownRole,
                 color = if (assistant) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,

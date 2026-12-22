@@ -826,7 +826,7 @@
     <string name="llm_defaults_section">Modelos padrão</string>
     <string name="llm_models_section">Modelos</string>
     <string name="llm_light_default">Padrão leve</string>
-    <string name="llm_light_default_desc">Usado por LLM para resumo.</string>
+    <string name="llm_light_default_desc">Usado em tarefas de fundo (resumos, extração de texto de imagens) e em LLM para resumo.</string>
     <string name="llm_reasoning_default">Padrão de raciocínio</string>
     <string name="llm_reasoning_default_desc">Usado em Converter manuscrito para LaTeX e Converter manuscrito para Markdown e como modelo padrão do chat.</string>
     <string name="llm_add_model">Adicionar modelo</string>
@@ -2267,11 +2267,11 @@
     <string name="pref_llm_chat_window">Histórico literal do chat</string>
     <string name="pref_llm_chat_window_desc">Mensagens recentes mantidas palavra por palavra antes de resumir as mais antigas.</string>
     <string name="pref_llm_rolling_summary">Resumir mensagens antigas</string>
-    <string name="pref_llm_rolling_summary_desc">Resume em um parágrafo curto as mensagens que saem da janela.</string>
+    <string name="pref_llm_rolling_summary_desc">Resume com o modelo de fundo as mensagens que saem da janela em um parágrafo curto.</string>
     <string name="pref_llm_send_selection">Enviar apenas a seleção ativa</string>
     <string name="pref_llm_send_selection_desc">Ao editar, envia o parágrafo ou destaque selecionado em vez da nota inteira.</string>
     <string name="pref_llm_extract_images">Extrair imagens para texto uma vez</string>
-    <string name="pref_llm_extract_images_desc">Cacheia o texto OCR e uma breve descrição visual para turnos futuros reutilizarem texto em vez de reenviar imagens.</string>
+    <string name="pref_llm_extract_images_desc">Converte cada imagem de página uma vez pelo modelo de visão de fundo e guarda o texto OCR e a descrição visual; turnos seguintes enviam o texto em vez da imagem.</string>
     <string name="pref_llm_strip_history_images">Remover imagens do histórico do chat</string>
     <string name="pref_llm_strip_history_images_desc">Substitui imagens de turnos antigos por um marcador de texto curto.</string>
     <string name="pref_llm_image_max_dim">Maior lado da imagem</string>
@@ -2281,11 +2281,13 @@
     <string name="pref_llm_prompt_caching">Cache de prompt</string>
     <string name="pref_llm_prompt_caching_desc">Mantém instruções estáticas no início e ativa o cache de prompt do provedor quando compatível.</string>
     <string name="pref_llm_background_model">Modelo para tarefas de fundo</string>
-    <string name="pref_llm_background_model_desc">Papel de modelo usado em resumos, classificação de intenção e outras tarefas leves.</string>
+    <string name="pref_llm_background_model_desc">Papel de modelo usado em resumos do chat, extração de texto de imagens de páginas, classificação de intenção e outras tarefas leves.</string>
     <string name="pref_llm_trim_formatting">Reduzir excesso de formatação</string>
     <string name="pref_llm_trim_formatting_desc">Remove HTML e Markdown verboso antes de inserir texto das notas nos prompts.</string>
     <string name="pref_llm_max_output_tokens">Máximo de tokens de saída</string>
     <string name="pref_llm_max_output_tokens_desc">Limite máximo de tokens que o modelo pode gerar; valores menores economizam 3–4× o custo dos tokens de entrada.</string>
+    <string name="pref_llm_chat_width">Largura do painel do chat</string>
+    <string name="pref_llm_chat_width_desc">Fração do painel do editor usada pelo chat lado a lado. Você também pode arrastar o divisor.</string>
 
     <string name="toolbar_chat">Chat com IA</string>
     <string name="llm_chat_title">Chat com IA</string>

@@ -18,25 +18,69 @@ class LlmChatTest {
         assertTrue(LlmChat.attachmentsAsPdf(6))
     }
 
-    @Test fun promptIncludesMarkdownInstructionAndBoundsHistory() {
+    @Test fun systemPromptCarriesStaticInstructionsAndConciseRule() {
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("Markdown"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("be concise"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("read_note"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("LaTeX"))
+    }
+
+    @Test fun promptIncludesHistoryAndContextSections() {
         val history = listOf(
             LlmChatMessage(LlmChatRole.USER, "hello"),
             LlmChatMessage(LlmChatRole.ASSISTANT, "**hi**", "Model"),
-            LlmChatMessage(LlmChatRole.USER, "old"),
+            LlmChatMessage(LlmChatRole.USER, "old", attachmentLabel = "page 2 as image"),
         )
-        val p = LlmChat.buildPrompt(history, "What is x?", window = 2, rollingSummary = false, trimFormatting = true)
-        assertTrue(p.contains("Markdown"))
+        val context = PromptContext(
+            summary = "We discussed algebra.",
+            activeSelection = "# Current paragraph",
+            retrievedChunks = listOf("Algebra note: **x^2** equals nine"),
+            noteMetadata = listOf("- id=note:1 | title=Algebra | tags=math | date=2026-01-01"),
+            extractedPages = listOf("Page 2:\nText: y=2x"),
+        )
+        val p = LlmChat.buildPrompt(
+            history, "What is x?", window = 2, rollingSummary = true, trimFormatting = true, context = context,
+        )
+        assertTrue(p.contains("Conversation summary"))
+        assertTrue(p.contains("We discussed algebra."))
+        assertTrue(p.contains("Available notes"))
+        assertTrue(p.contains("note:1"))
+        assertTrue(p.contains("Relevant note excerpts"))
+        assertTrue(p.contains("x^2"))
+        assertTrue(p.contains("Active selection"))
+        assertTrue(p.contains("Current paragraph"))
+        assertTrue(p.contains("extracted from attached page images"))
+        assertTrue(p.contains("y=2x"))
+        assertTrue(p.contains("earlier attachment omitted: page 2 as image"))
         assertTrue(p.contains("Conversation so far"))
         assertTrue(p.contains("What is x?"))
         assertFalse(p.contains("hello"))
-        assertTrue(p.length < 10_000)
+        assertTrue(p.length < 12_000)
     }
 
-    @Test fun rollingSummaryKeepsAnOlderContextParagraph() {
+    @Test fun rollingSummaryUsesLocalFallbackWhenContextSummaryMissing() {
         val history = (1..8).map { LlmChatMessage(LlmChatRole.USER, "message $it") }
         val p = LlmChat.buildPrompt(history, "now", window = 2, rollingSummary = true, trimFormatting = true)
-        assertTrue(p.contains("Earlier conversation summary"))
+        assertTrue(p.contains("Conversation summary"))
         assertTrue(p.contains("message 1"))
         assertTrue(p.contains("User: message 8"))
+    }
+
+    @Test fun summaryPromptFoldsPreviousSummaryAndDroppedMessages() {
+        val dropped = listOf(
+            LlmChatMessage(LlmChatRole.USER, "first question"),
+            LlmChatMessage(LlmChatRole.ASSISTANT, "first answer"),
+        )
+        val prompt = LlmChat.summaryPrompt("Earlier fact.", dropped)
+        assertTrue(prompt.contains("Earlier fact."))
+        assertTrue(prompt.contains("User: first question"))
+        assertTrue(prompt.contains("Assistant: first answer"))
+        assertEquals("short", LlmChat.clampSummary("  short  "))
+    }
+
+    @Test fun attachmentLabelsDescribeImagesAndPdf() {
+        assertEquals("", LlmChat.attachmentLabel(emptyList()))
+        assertTrue(LlmChat.attachmentLabel(listOf(0, 1)).contains("image"))
+        assertTrue(LlmChat.attachmentLabel(listOf(0, 1, 2, 3, 4, 5)).contains("PDF"))
     }
 }

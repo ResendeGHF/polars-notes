@@ -646,6 +646,10 @@ class Editor(
     /** The note-link index behind the Graph screen: which files link to which, kept on every save. */
     private val noteLinkIndex = com.xnotes.platform.NoteLinkIndex(appContext)
 
+    /** Local LLM index: RAG chunks/embeddings, lazy note catalogue and cached page-image text. */
+    private val llmRagIndex = com.xnotes.platform.LlmRagIndex(appContext)
+    private var llmIndexBackfillAttempted = false
+
     /** One flow layout + snapshot: repainted from cache threads, so only the published frame is read. */
     private class PublishedFlow(val frame: FlowFrame, val indexOf: Map<Page, Int>)
     private val flowLayout = FlowLayout(textMeasurer, com.xnotes.platform.MathRendering)
@@ -1851,6 +1855,8 @@ class Editor(
             if (res != null) {
                 if (infiniteOrNull?.document === doc) res.fork?.let { adoptCanvasFork(it) }
                 invalidateThumb(res.uri)
+                indexLlmCanvas(res.uri, snapshot, title)
+                res.fork?.let { fork -> indexLlmCanvas(fork.uri, snapshot, fork.name) }
             } else if (wasDirty) {
                 doc.dirty = true // nothing was written; the edits are still unsaved, on screen or set aside
             }
@@ -6140,6 +6146,7 @@ class Editor(
             refreshContent()
             invalidateThumb(uri) // content changed; re-render its tile next time it's shown
             indexLinks(uri, state.document)
+            indexLlmNote(uri, state.document, state.document.displayName ?: state.document.title)
         } catch (e: Throwable) {
             // Throwable, not Exception: an OutOfMemoryError mid-encode must surface a message, not crash.
             message = appContext.getString(R.string.err_save_note)
@@ -6663,6 +6670,8 @@ class Editor(
 
     fun updateBrowseRoot(treeUri: String) {
         colorNames = emptyMap()
+        runCatching { llmRagIndex.clear() }
+        llmIndexBackfillAttempted = false
         settings = settings.copy(browseRoot = treeUri)
         settingsRepo.save(settings)
         browseCache.clear()
@@ -6899,6 +6908,8 @@ class Editor(
         }
         browseRoot?.let { old -> savePins(pinnedFolders.filterNot { isUnderTree(it.uri, old) }) }
         colorNames = emptyMap()
+        runCatching { llmRagIndex.clear() }
+        llmIndexBackfillAttempted = false
         settings = settings.copy(browseRoot = null)
         settingsRepo.save(settings)
         browseCache.clear()
@@ -7140,6 +7151,7 @@ class Editor(
                     runCatching { browseDocId(e.documentUri) }.getOrNull()?.let { stack.add(it) }
                 } else if (com.xnotes.core.util.DocumentKind.ofName(e.name) == com.xnotes.core.util.DocumentKind.NOTE) {
                     runCatching { noteLinkIndex.remove(e.documentUri) }
+                    runCatching { llmRagIndex.removeNote(e.documentUri) }
                 }
             }
         }
@@ -8423,6 +8435,7 @@ class Editor(
             com.xnotes.platform.PdfExports.moved(oldUri, newUri, newName ?: queryDisplayName(android.net.Uri.parse(newUri)).orEmpty())
             invalidateThumb(oldUri)
             runCatching { noteLinkIndex.remap(oldUri, newUri, newName) }
+            runCatching { llmRagIndex.remap(oldUri, newUri, newName) }
         }
         val tree = browseRoot?.let { android.net.Uri.parse(it) } ?: return
         fun follow(uri: String): String? {
@@ -8561,6 +8574,7 @@ class Editor(
         dropRecentsWithin(docUri)
         dropGrantsWithin(docUri)
         runCatching { noteLinkIndex.remove(docUri) }
+        runCatching { llmRagIndex.removeNote(docUri) }
     }
 
     /** Drop recording positions for anything at or under the deleted document id. */
@@ -9251,6 +9265,7 @@ class Editor(
                 rememberStamp(uri)
                 state.lastSaveBytes = fileSizeOf(uri)
                 indexLinks(uri, doc)
+                indexLlmNote(uri, doc, doc.displayName ?: doc.title)
                 return true
             }
             SealedWrite.FAILED -> return false
@@ -9261,6 +9276,7 @@ class Editor(
         // rewrite below is what puts it right, so this must stay ordered this way.
         if (writeNoteInPlace(uri, doc)) {
             indexLinks(uri, doc)
+            indexLlmNote(uri, doc, doc.displayName ?: doc.title)
             return true
         }
         runCatching {
@@ -9300,6 +9316,7 @@ class Editor(
                 // The stamp is read back from the provider; the directory is the temp's, whose bytes the file now is.
                 rememberStamp(uri, entriesIn(tmp))
                 indexLinks(uri, doc)
+                indexLlmNote(uri, doc, doc.displayName ?: doc.title)
                 true
             } finally {
                 tmp.delete()
@@ -9883,7 +9900,10 @@ class Editor(
                 invalidateThumb(res.uri) // file changed on disk; drop the stale tile so the grid re-renders it
                 com.xnotes.platform.PdfExports.kick() // nothing to do while the note is on screen, which holds its file
                 indexLinks(res.uri, snapshot)
-                res.fork?.let { fork -> indexLinks(fork.uri, snapshot, nameOverride = fork.name) }
+                res.fork?.let { fork ->
+                    indexLinks(fork.uri, snapshot, nameOverride = fork.name)
+                    indexLlmNote(fork.uri, snapshot, fork.name)
+                }
             } else if (wasDirty) {
                 doc.dirty = true // nothing was written; the edits are still unsaved, on screen or set aside
                 if (state.document === doc) dirty = true
@@ -10351,6 +10371,22 @@ class Editor(
             )
         }
         val result = withCreated.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
+        // Keep the local LLM note catalogue's titles/tags/dates fresh whenever a plaintext folder is listed.
+        if (!parentSealed) {
+            runCatching {
+                for (e in result) {
+                    if (e.isDir) continue
+                    if (e.abstractText.isBlank() && e.keywords.isEmpty()) continue
+                    llmRagIndex.updateMetadata(
+                        uri = e.documentUri,
+                        title = com.xnotes.core.util.DocumentKind.stripSuffix(e.name),
+                        keywords = e.keywords,
+                        abstractText = e.abstractText,
+                        modified = e.modified,
+                    )
+                }
+            }
+        }
         // Feed the colour index: every coloured entry is learned, uncoloured ones drop
         // their row, all with zero extra IO (the sidecar was just read).
         colorIndex.noteFolder(tree.authority ?: "", parentDocId, result, { e -> documentKey(e.documentUri) }, coveringVault)
@@ -11516,41 +11552,336 @@ class Editor(
         llmConfigBlocker(model, R.string.llm_chat_missing_model)
 
     /**
+     * Background-model helper for rolling chat summaries. Returns null when the background model
+     * is not configured or the call fails, so the caller can fall back to a local summary.
+     */
+    fun summarizeLlmChat(
+        previousSummary: String,
+        messages: List<com.xnotes.core.chat.LlmChatMessage>,
+    ): String? {
+        if (!settings.prefs.llmRollingSummary || messages.isEmpty()) return null
+        if (backgroundVlmBlocker() != null) return null
+        return runCatching {
+            val config = backgroundVlmConfig()
+            val raw = com.xnotes.platform.VlmClient.chat(
+                prompt = com.xnotes.core.chat.LlmChat.summaryPrompt(previousSummary, messages),
+                images = emptyList(),
+                pdf = null,
+                config = config,
+                maxTokens = config.effectiveOutputTokens(512),
+                systemPrompt = com.xnotes.core.chat.LlmChat.SUMMARIZER_SYSTEM_PROMPT,
+            )
+            com.xnotes.core.chat.LlmChat.clampSummary(raw).takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    /**
+     * The user's active paragraph/selection in the open note, or selected text items on the canvas,
+     * for the "send active selection" optimisation. Bounded before leaving the editor.
+     */
+    fun llmActiveSelectionText(): String? {
+        val cap = com.xnotes.core.chat.LlmChat.MAX_SELECTION_CHARS
+        if (canvasOpen) {
+            val selected = infinite.selection.items
+                .mapNotNull { com.xnotes.core.text.NoteText.itemText(it) }
+                .joinToString("\n")
+                .trim()
+            return selected.takeIf { it.isNotEmpty() }?.take(cap)
+        }
+        flowMathSelectionText()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(cap) }
+        if (flowText.active) {
+            val para = state.document.flow.paragraphs.getOrNull(flowText.selection.normalized().start.para)
+            para?.plainText()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(cap) }
+        }
+        editingField?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(cap) }
+        controller.activeTextItem()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(cap) }
+        controller.singleSelectedText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { return it.take(cap) }
+        return null
+    }
+
+    private data class ChatAttachments(
+        val images: List<ByteArray>,
+        val pdf: ByteArray?,
+        val extractedPages: List<String>,
+    )
+
+    private fun currentLlmNoteId(): String =
+        (if (canvasOpen) infinite.document.path else state.document.path) ?: "current"
+
+    private fun currentLlmTitle(): String =
+        if (canvasOpen) infinite.document.title else state.document.title
+
+    private fun currentLlmText(): String =
+        if (canvasOpen) com.xnotes.core.text.NoteText.fromInfinite(infinite.document)
+        else com.xnotes.core.text.NoteText.fromDocument(state.document)
+
+    private fun currentLiveLlmChunks(): List<com.xnotes.core.chat.LlmRag.NoteChunk> {
+        val prefs = settings.prefs
+        val text = currentLlmText()
+        if (text.isBlank()) return emptyList()
+        return com.xnotes.core.chat.LlmRag.chunkNote(
+            noteId = currentLlmNoteId(),
+            title = currentLlmTitle(),
+            text = text,
+            keywords = emptyList(),
+            chunkSize = prefs.llmRagChunkSize,
+            dims = com.xnotes.core.chat.LlmRag.EMBED_DIMS,
+        )
+    }
+
+    /** Rebuild the local RAG row for one saved note (or drop it when embedding-on-save is off). */
+    private fun indexLlmNote(
+        uri: String,
+        doc: Document,
+        title: String,
+        keywords: List<String>? = null,
+        abstractText: String? = null,
+    ) {
+        if (openVaultId != null) return
+        val prefs = settings.prefs
+        if (!prefs.llmEmbedOnSave) {
+            runCatching { llmRagIndex.removeNote(uri) }
+            return
+        }
+        runCatching {
+            llmRagIndex.replaceNote(
+                uri = uri,
+                title = com.xnotes.core.util.Paths.stem(title).ifBlank { title },
+                keywords = keywords,
+                abstractText = abstractText,
+                text = com.xnotes.core.text.NoteText.fromDocument(doc),
+                chunkSize = prefs.llmRagChunkSize,
+            )
+        }
+    }
+
+    private fun indexLlmCanvas(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument, title: String) {
+        if (openVaultId != null) return
+        val prefs = settings.prefs
+        if (!prefs.llmEmbedOnSave) {
+            runCatching { llmRagIndex.removeNote(uri) }
+            return
+        }
+        runCatching {
+            llmRagIndex.replaceNote(
+                uri = uri,
+                title = com.xnotes.core.util.Paths.stem(title).ifBlank { title },
+                keywords = null,
+                abstractText = null,
+                text = com.xnotes.core.text.NoteText.fromInfinite(doc),
+                chunkSize = prefs.llmRagChunkSize,
+            )
+        }
+    }
+
+    /** One-time bounded backfill for notebooks saved before the RAG index existed. IO. */
+    private fun ensureLlmIndexBackfilled() {
+        if (llmIndexBackfillAttempted) return
+        val prefs = settings.prefs
+        if (openVaultId != null || !prefs.llmEmbedOnSave) return
+        if (!llmRagIndex.isEmpty()) return
+        val root = browseRoot ?: return
+        llmIndexBackfillAttempted = true
+        val listed = runCatching { listNoteFiles(root) }.getOrNull() ?: return
+        val deadline = System.currentTimeMillis() + 20_000L
+        for (entry in listed) {
+            if (System.currentTimeMillis() > deadline) break
+            if (com.xnotes.core.util.DocumentKind.ofName(entry.name) != com.xnotes.core.util.DocumentKind.NOTE) continue
+            if (runCatching { isVaultUri(entry.documentUri) }.getOrDefault(false)) continue
+            val doc = runCatching { readXnote(entry.documentUri) }.getOrNull() ?: continue
+            indexLlmNote(
+                uri = entry.documentUri,
+                doc = doc,
+                title = com.xnotes.core.util.DocumentKind.stripSuffix(entry.name),
+                keywords = entry.keywords.takeIf { it.isNotEmpty() },
+                abstractText = entry.abstractText.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    /** Tool callback for lazy loading: read one note's plain text only when the model asks for it. */
+    private fun readLlmNoteText(noteId: String): String {
+        if (noteId.isBlank()) return "Missing note_id."
+        val raw = if (noteId == currentLlmNoteId()) {
+            currentLlmText()
+        } else {
+            if (runCatching { isVaultUri(noteId) }.getOrDefault(false)) {
+                return "That note is inside an encrypted folder and is not indexed."
+            }
+            val doc = runCatching { readXnote(noteId) }.getOrNull()
+            if (doc != null) com.xnotes.core.text.NoteText.fromDocument(doc)
+            else runCatching { llmRagIndex.noteText(noteId) }.getOrNull().orEmpty()
+        }
+        if (raw.isBlank()) return "That note has no extractable text."
+        val prefs = settings.prefs
+        val text = if (prefs.llmTrimFormatting) {
+            com.xnotes.core.text.LlmText.trimFormatting(raw)
+        } else raw
+        return text.take(12_000)
+    }
+
+    /**
      * Sends one chatbot turn for the open note/canvas using [model] and returns the model's raw
-     * Markdown/LaTeX reply. Selected pages are rendered as images, except when more than
-     * [com.xnotes.core.chat.LlmChat.PDF_PAGE_THRESHOLD] are selected: those pages are exported as
-     * a single PDF before sending. Call off the main thread. Throws a user-readable error.
+     * Markdown/LaTeX reply. Applies the configured token-saving optimisations: RAG retrieval,
+     * lazy note tools, active selection, rolling summary, image extraction/cache, static prompt
+     * caching and output caps. Call off the main thread. Throws a user-readable error.
      */
     fun generateLlmChatReply(
         prompt: String,
+        history: List<com.xnotes.core.chat.LlmChatMessage>,
+        summary: String,
+        activeSelection: String?,
         model: LlmModel,
         pageIndices: List<Int>,
     ): String {
         val blocker = chatModelBlocker(model)
         if (blocker != null) error(blocker)
         if (prompt.isBlank()) error("empty prompt")
+        val prefs = settings.prefs
         val config = vlmConfigFor(model)
         val valid = pageIndices.distinct().sorted().filter { it in state.document.pages.indices }
-        val images: List<ByteArray>
-        val pdf: ByteArray?
-        if (valid.isEmpty()) {
-            images = emptyList()
-            pdf = null
-        } else if (com.xnotes.core.chat.LlmChat.attachmentsAsPdf(valid.size)) {
-            images = emptyList()
-            pdf = ByteArrayOutputStream().also { exportPagesToPdf(valid, it) }.toByteArray()
-        } else {
-            images = valid.mapNotNull { chatPageImage(it, config.maxImageDimPx) }
-            pdf = null
+        val attachments = buildChatAttachments(valid, config, prefs)
+        val liveId = currentLlmNoteId()
+        val activeOnly = prefs.llmSendActiveSelection && !activeSelection.isNullOrBlank()
+        // When an active paragraph/selection is being sent, do not also inject the current note's
+        // other chunks: that is the point of the selection optimisation.
+        val currentChunks = if (prefs.llmUseRag && !activeOnly) currentLiveLlmChunks() else emptyList()
+        val storedChunks = if (prefs.llmUseRag) {
+            if (prefs.llmEmbedOnSave) ensureLlmIndexBackfilled()
+            runCatching { llmRagIndex.allChunks() }.getOrDefault(emptyList()).filter { it.noteId != liveId }
+        } else emptyList()
+        val query = buildString {
+            append(prompt)
+            if (summary.isNotBlank()) append('\n').append(summary)
         }
-        return com.xnotes.platform.VlmClient.chat(
-            prompt = prompt,
-            images = images,
-            pdf = pdf,
-            config = config,
-            maxTokens = config.maxOutputTokens,
+        val retrieved = if (prefs.llmUseRag) {
+            com.xnotes.core.chat.LlmRag.retrieve(query, storedChunks + currentChunks, prefs.llmRagTopK)
+                .map { "${it.title}:\n${it.text}" }
+        } else emptyList()
+        val metadata = if (prefs.llmLazyNoteTools) {
+            if (prefs.llmEmbedOnSave) ensureLlmIndexBackfilled()
+            val stored = runCatching { llmRagIndex.metadata() }.getOrDefault(emptyList())
+            val known = stored.firstOrNull { it.id == liveId }
+            val current = com.xnotes.core.chat.LlmRag.NotePointer(
+                id = liveId,
+                title = currentLlmTitle(),
+                keywords = known?.keywords.orEmpty(),
+                modified = System.currentTimeMillis(),
+                abstractText = known?.abstractText.orEmpty(),
+            )
+            val pointers = listOf(current) + stored.filter { it.id != liveId }
+            com.xnotes.core.chat.LlmRag.metadataLines(pointers)
+        } else emptyList()
+        val context = com.xnotes.core.chat.PromptContext(
+            summary = summary,
+            activeSelection = activeSelection.orEmpty(),
+            retrievedChunks = retrieved,
+            noteMetadata = metadata,
+            extractedPages = attachments.extractedPages,
+            stripHistoryImages = prefs.llmStripHistoryImages,
         )
+        val userPrompt = com.xnotes.core.chat.LlmChat.buildPrompt(
+            history = history,
+            prompt = prompt,
+            window = prefs.llmChatWindow,
+            rollingSummary = prefs.llmRollingSummary,
+            trimFormatting = prefs.llmTrimFormatting,
+            context = context,
+        )
+        val tools = if (prefs.llmLazyNoteTools) listOf(com.xnotes.platform.VlmClient.readNoteTool()) else emptyList()
+        val handler: ((String, org.json.JSONObject) -> String)? = if (prefs.llmLazyNoteTools) { name, args ->
+            when (name) {
+                "read_note" -> readLlmNoteText(args.optString("note_id").ifBlank { args.optString("id") })
+                else -> "Unknown tool: $name"
+            }
+        } else null
+        return try {
+            com.xnotes.platform.VlmClient.chat(
+                prompt = userPrompt,
+                images = attachments.images,
+                pdf = attachments.pdf,
+                config = config,
+                maxTokens = config.maxOutputTokens,
+                systemPrompt = com.xnotes.core.chat.LlmChat.SYSTEM_PROMPT,
+                tools = tools,
+                toolHandler = handler,
+            )
+        } catch (failure: Throwable) {
+            val message = failure.message.orEmpty().lowercase()
+            val toolsUnsupported = tools.isNotEmpty() && listOf(
+                "tool", "function", "schema", "unsupported", "unknown name", "unknown field", "invalid",
+            ).any { it in message }
+            if (!toolsUnsupported) throw failure
+            // A custom/older endpoint may reject tool definitions; keep the answer flow working
+            // with the already bounded RAG/selection context instead of failing the chat.
+            com.xnotes.platform.VlmClient.chat(
+                prompt = userPrompt,
+                images = attachments.images,
+                pdf = attachments.pdf,
+                config = config,
+                maxTokens = config.maxOutputTokens,
+                systemPrompt = com.xnotes.core.chat.LlmChat.SYSTEM_PROMPT,
+            )
+        }
     }
+
+    /**
+     * Builds this turn's page attachments. <=5 pages are images; >5 become one PDF. When
+     * extraction-once is on, each page image is checked against the local text cache first and, on
+     * first sight, converted by the cheap background vision model so future turns send text.
+     */
+    private fun buildChatAttachments(
+        valid: List<Int>,
+        config: com.xnotes.platform.LatexAiConfig,
+        prefs: com.xnotes.settings.Preferences,
+    ): ChatAttachments {
+        if (valid.isEmpty()) return ChatAttachments(emptyList(), null, emptyList())
+        if (com.xnotes.core.chat.LlmChat.attachmentsAsPdf(valid.size)) {
+            val pdf = ByteArrayOutputStream().also { exportPagesToPdf(valid, it) }.toByteArray()
+            return ChatAttachments(emptyList(), pdf, emptyList())
+        }
+        val pages = valid.mapNotNull { index ->
+            chatPageImage(index, config.maxImageDimPx)?.let { index to it }
+        }
+        if (!prefs.llmExtractImagesOnce) {
+            return ChatAttachments(pages.map { it.second }, null, emptyList())
+        }
+        val backgroundConfig = if (backgroundVlmBlocker() != null) null else backgroundVlmConfig()
+        val owner = currentLlmNoteId()
+        val images = ArrayList<ByteArray>()
+        val extracted = ArrayList<String>()
+        for ((index, png) in pages) {
+            val key = chatImageKey(png)
+            val cached = runCatching { llmRagIndex.imageSummary(key) }.getOrNull()
+            if (!cached.isNullOrBlank()) {
+                extracted += "Page ${index + 1}:\n$cached"
+                continue
+            }
+            if (backgroundConfig != null) {
+                val summary = runCatching {
+                    com.xnotes.platform.VlmClient.askRaw(
+                        png,
+                        com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_PROMPT,
+                        backgroundConfig,
+                        maxTokens = 600,
+                    )
+                }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }?.take(3_000)
+                if (summary != null) {
+                    runCatching { llmRagIndex.putImageSummary(owner, index, key, summary) }
+                    extracted += "Page ${index + 1}:\n$summary"
+                    continue
+                }
+            }
+            images += png
+        }
+        return ChatAttachments(images, null, extracted)
+    }
+
+    /** Content-addressed cache key for a page PNG so unchanged pages reuse extracted text. */
+    private fun chatImageKey(png: ByteArray): String = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(png)
+        android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }.getOrDefault(png.size.toString())
 
     /** A bounded PNG of live page [index] for the chatbot's page-image attachment (no PDF wrapper). */
     private fun chatPageImage(index: Int, maxDim: Int): ByteArray? {
