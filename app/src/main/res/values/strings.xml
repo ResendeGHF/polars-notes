@@ -2267,4 +2267,16 @@
     <string name="pref_security_summary">PGP encryption, older notes</string>
     <string name="pref_snap_rotation">Snap rotation to 90 degrees</string>
     <string name="pref_cache_resolution">Page cache resolution</string>
+
+    <!-- Fork: handwritten math download and split toolbars -->
+    <string name="pref_math_ocr_title">Handwritten math (Convert to math)</string>
+    <string name="pref_math_ocr_help">An on-device formula model that turns selected handwritten mathematics into LaTeX, including complex expressions. Download it once; it works offline after.</string>
+    <string name="pref_math_ocr_download">Download (%1$s MB)</string>
+    <string name="pref_math_ocr_progress">%1$s of %2$s MB</string>
+    <string name="pref_math_ocr_downloaded">Downloaded</string>
+    <string name="pref_math_ocr_download_failed">Download failed: %1$s</string>
+    <string name="pref_math_ocr_retry">Retry</string>
+    <string name="pref_math_ocr_delete_title">Delete the math model?</string>
+    <string name="pref_math_ocr_delete_body">Convert to math falls back to the built-in pass until you download it again (%1$s MB).</string>
+    <string name="pref_split_toolbars">Split view toolbars</string>
 </resources>

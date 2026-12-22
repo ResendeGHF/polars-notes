@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="handwrite_menu">Texto para caligrafia</string>
+    <string name="handwrite_title">Texto para caligrafia</string>
+    <string name="handwrite_hint">Digite texto, use a caixa selecionada ou importe um arquivo…</string>
+    <string name="handwrite_use_selected">Selecionada</string>
+    <string name="handwrite_import_file">Arquivo…</string>
+    <string name="handwrite_import_pdf">PDF…</string>
+    <string name="handwrite_size">Tamanho da letra: %1$d pt</string>
+    <string name="handwrite_replace">Substituir a caixa de texto selecionada</string>
+    <string name="handwrite_convert">Para caligrafia</string>
+    <string name="handwrite_reading">Lendo…</string>
+    <string name="handwrite_tracing">Traçando página %1$d de %2$d…</string>
+    <string name="handwrite_placing">Posicionando caligrafia…</string>
+    <string name="handwrite_added">%1$d de %2$d páginas convertidas</string>
+    <string name="handwrite_pdf_empty">Nenhum conteúdo legível nesse arquivo</string>
+    <string name="handwrite_pdf_skipped">Páginas sem conteúdo legível ignoradas: %1$s</string>
+    <string name="handwrite_empty">Nada para converter</string>
+    <string name="handwrite_failed">Não foi possível posicionar a caligrafia</string>
+    <string name="handwrite_failed_text">Falha ao converter caligrafia: %1$s</string>
+</resources>

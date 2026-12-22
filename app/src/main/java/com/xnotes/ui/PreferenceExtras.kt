@@ -256,38 +256,38 @@ private fun MathAddonControls() {
     var confirmDelete by remember { mutableStateOf(false) }
     val sizeMb = MathOcr.DOWNLOAD_BYTES / 1_000_000
     Text(
-        "An on-device formula model that turns selected handwritten mathematics into LaTeX, including complex expressions. Download it once; it works offline after.",
+        stringResource(R.string.pref_math_ocr_help),
         color = palette.textDim.toComposeColor(),
         fontSize = 12.sp,
     )
     when (val s = state) {
         MathOcr.State.Missing ->
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Download ($sizeMb MB)", fontSize = 13.sp) }
+            TextButton(onClick = { MathOcr.startDownload(context) }) { Text(stringResource(R.string.pref_math_ocr_download, sizeMb), fontSize = 13.sp) }
         is MathOcr.State.Downloading -> {
             Column {
                 LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.done / 1_000_000} of ${s.total / 1_000_000} MB", color = palette.text.toComposeColor(), fontSize = 12.sp)
+                    Text(stringResource(R.string.pref_math_ocr_progress, s.done / 1_000_000, s.total / 1_000_000), color = palette.text.toComposeColor(), fontSize = 12.sp)
                     TextButton(onClick = { MathOcr.cancelDownload(context) }) { Text(stringResource(R.string.cancel), fontSize = 13.sp) }
                 }
             }
         }
         MathOcr.State.Installed ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Downloaded", color = palette.text.toComposeColor(), fontSize = 12.sp)
-                TextButton(onClick = { confirmDelete = true }) { Text("Delete", fontSize = 13.sp) }
+                Text(stringResource(R.string.pref_math_ocr_downloaded), color = palette.text.toComposeColor(), fontSize = 12.sp)
+                TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete), fontSize = 13.sp) }
             }
         is MathOcr.State.Failed -> {
-            Text("Download failed: ${s.message}", color = palette.danger.toComposeColor(), fontSize = 12.sp)
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text("Retry", fontSize = 13.sp) }
+            Text(stringResource(R.string.pref_math_ocr_download_failed, s.message), color = palette.danger.toComposeColor(), fontSize = 12.sp)
+            TextButton(onClick = { MathOcr.startDownload(context) }) { Text(stringResource(R.string.pref_math_ocr_retry), fontSize = 13.sp) }
         }
     }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete the math model?") },
-            text = { Text("Convert to math falls back to the built-in pass until you download it again ($sizeMb MB).") },
-            confirmButton = { TextButton(onClick = { MathOcr.delete(context); confirmDelete = false }) { Text("Delete") } },
+            title = { Text(stringResource(R.string.pref_math_ocr_delete_title)) },
+            text = { Text(stringResource(R.string.pref_math_ocr_delete_body, sizeMb)) },
+            confirmButton = { TextButton(onClick = { MathOcr.delete(context); confirmDelete = false }) { Text(stringResource(R.string.delete)) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
@@ -602,9 +602,9 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
                         HandwritingLanguageControls(p.ocrLanguage) { s.update(p.copy(ocrLanguage = it)) }
                     }
                 },
-                PrefItem("Handwritten math (Convert to math)") {
+                PrefItem(stringResource(R.string.pref_math_ocr_title)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrefLabel("Handwritten math (Convert to math)")
+                        PrefLabel(stringResource(R.string.pref_math_ocr_title))
                         MathAddonControls()
                     }
                 },
@@ -712,9 +712,9 @@ internal fun toolbarForkGroups(s: PrefsState): List<PrefGroup> {
                     stringResource(R.string.toolbar_workspace_intro),
                     icon = XnotesIcons.sliders,
                 ) { s.open(PrefCategory.TOOLBAR, PrefSub.WORKSPACES) },
-                PrefItem("Split view toolbars") {
+                PrefItem(stringResource(R.string.pref_split_toolbars)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrefLabel("Split view toolbars")
+                        PrefLabel(stringResource(R.string.pref_split_toolbars))
                         SplitToolbarPreferences(p, s::updateHome)
                     }
                 },
