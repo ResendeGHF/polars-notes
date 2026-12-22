@@ -618,7 +618,7 @@ internal fun GridFileTile(b: ExplorerBody, e: BrowseEntry) {
         // Only the thumbnail is outlined, so the colour code and selection show on it alone.
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (b.view.thumb == ThumbShape.PAGE) 100f / 141f else 1f)
-                .clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) accent else palette.border.toComposeColor(), shape),
+                .clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) accent else code ?: palette.border.toComposeColor(), shape),
         ) {
             EntryThumb(b.editor, e, b.view.thumb, Modifier.fillMaxSize())
             if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
@@ -633,9 +633,6 @@ internal fun GridFileTile(b: ExplorerBody, e: BrowseEntry) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (code != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OpenMark(b, e)
@@ -682,7 +679,7 @@ internal fun FolderChipTile(b: ExplorerBody, e: BrowseEntry, height: Dp = 60.dp)
             .registered(b, e)
             .clip(shape)
             .background(if (active) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, if (active) accent else palette.border.toComposeColor(), shape)
+            .border(1.dp, if (active) accent else code ?: palette.border.toComposeColor(), shape)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -702,10 +699,6 @@ internal fun FolderChipTile(b: ExplorerBody, e: BrowseEntry, height: Dp = 60.dp)
             }
             val meta = b.metaOverride?.invoke(e) ?: b.counts[e.documentUri]?.let { itemsLabel(b.words, it) }
             if (meta != null) Text(meta, color = if (active) onAccent else palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1)
-        }
-        if (code != null && !active) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-            Spacer(Modifier.width(8.dp))
         }
         if (b.host.isPinned(e)) Icon(XnotesIcons.pin, stringResource(R.string.pinned_to_sidebar), tint = if (active) onAccent else palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
         // Kept in select mode so the chip never changes width; there it only ends the selection.
@@ -743,7 +736,7 @@ internal fun FolderCardTile(b: ExplorerBody, e: BrowseEntry) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (b.view.thumb == ThumbShape.PAGE) 100f / 141f else 1f)
                 .clip(shape).background(palette.surface.toComposeColor())
-                .border(if (active) 2.dp else 1.dp, if (active) accent else palette.border.toComposeColor(), shape),
+                .border(if (active) 2.dp else 1.dp, if (active) accent else code ?: palette.border.toComposeColor(), shape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(XnotesIcons.folder, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(44.dp))
@@ -758,9 +751,6 @@ internal fun FolderCardTile(b: ExplorerBody, e: BrowseEntry) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (code != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(b.metaText(e), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1)
@@ -782,12 +772,14 @@ internal fun ListRow(b: ExplorerBody, e: BrowseEntry, wide: Boolean) {
     val kind = b.kind(e)
     val fg = (if (selected) palette.selectionForeground else palette.text).toComposeColor()
     val dim = if (selected) fg.copy(alpha = 0.72f) else palette.textDim.toComposeColor()
+    val rowShape = MaterialTheme.shapes.small
     Row(
         Modifier
             .fillMaxWidth()
             .height(if (compact) 40.dp else 56.dp)
             .alpha(b.dim(e))
             .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .then(if (code != null) Modifier.border(1.dp, if (selected) palette.accent.toComposeColor() else code, rowShape) else Modifier)
             .registered(b, e)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -822,7 +814,6 @@ internal fun ListRow(b: ExplorerBody, e: BrowseEntry, wide: Boolean) {
                 if (!wide && !compact) Text(listOfNotNull(where, b.metaText(e).ifEmpty { null }).joinToString(" · "), color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 else if (where != null && !compact) Text(where, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (code != null) Box(Modifier.size(8.dp).clip(CircleShape).background(code))
             if (b.host.isPinned(e)) Icon(XnotesIcons.pin, stringResource(R.string.pinned_to_sidebar), tint = dim, modifier = Modifier.size(14.dp))
         }
         if (wide) {
@@ -857,7 +848,7 @@ internal fun GalleryItem(b: ExplorerBody, e: BrowseEntry, shelf: Dp) {
     val img = rememberThumb(b.editor, e, whole = true)
     val ratio = pageRatio(img, if (kind == EntryKind.CANVAS) CANVAS_RATIO else A4_RATIO)
     val code = b.colorOf(e)?.let { codeTint(it, palette) }
-    val edge = if (selected) palette.accent.toComposeColor() else palette.paperBorder.toComposeColor()
+    val edge = if (selected) palette.accent.toComposeColor() else code ?: palette.paperBorder.toComposeColor()
     val pages = b.pages(e)
     Column(
         Modifier
@@ -885,7 +876,6 @@ internal fun GalleryItem(b: ExplorerBody, e: BrowseEntry, shelf: Dp) {
         }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-            if (code != null) Box(Modifier.size(8.dp).clip(CircleShape).background(code))
             OpenMark(b, e, gap = 0.dp)
             Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -921,7 +911,7 @@ internal fun TimelineCard(b: ExplorerBody, e: BrowseEntry, side: Dp) {
             .registered(b, e),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(Modifier.size(side).clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)) {
+        Box(Modifier.size(side).clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else code ?: palette.border.toComposeColor(), shape)) {
             EntryThumb(b.editor, e, ThumbShape.TOP, Modifier.fillMaxSize())
             if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
             if (b.view.showKind) {
@@ -940,9 +930,6 @@ internal fun TimelineCard(b: ExplorerBody, e: BrowseEntry, side: Dp) {
                 Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (code != null) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-                }
                 Text(formatClock(b.words, b.view.timelineTime(e), b.clock24, b.zone), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, maxLines = 1)
                 val where = b.whereOf?.invoke(e)
                 if (where != null) {
@@ -968,7 +955,7 @@ internal fun GalleryFolderChip(b: ExplorerBody, e: BrowseEntry) {
             .registered(b, e)
             .clip(shape)
             .background(if (active) palette.selectionBackground.toComposeColor() else Color.Transparent)
-            .border(1.dp, if (active) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
+            .border(1.dp, if (active) palette.accent.toComposeColor() else code ?: palette.border.toComposeColor(), shape)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -985,9 +972,6 @@ internal fun GalleryFolderChip(b: ExplorerBody, e: BrowseEntry) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SyncMark(b, e)
             Text(b.label(e), color = fg, fontSize = 14.sp, maxLines = 1)
-        }
-        if (code != null && !active) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(code))
         }
         b.counts[e.documentUri]?.let { Text("$it", color = if (active) fg else palette.textDim.toComposeColor(), fontSize = 12.sp) }
     }
@@ -1070,15 +1054,12 @@ private fun RecentCard(b: ExplorerBody, r: RecentEntry, onOpen: (BrowseEntry) ->
         Modifier.width(168.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(e) },
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Box(Modifier.size(168.dp).clip(shape).border(1.dp, palette.border.toComposeColor(), shape)) {
+        Box(Modifier.size(168.dp).clip(shape).border(1.dp, code ?: palette.border.toComposeColor(), shape)) {
             EntryThumb(b.editor, e, ThumbShape.TOP, Modifier.fillMaxSize())
             ThumbBadges(b, e, 6.dp)
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (code != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-            }
             OpenMark(b, e)
             Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1117,7 +1098,7 @@ internal fun PinnedCard(b: ExplorerBody, e: BrowseEntry, whole: Boolean) {
             val (pageW, pageH) = pageFit(pageRatio(img, if (b.kind(e) == EntryKind.CANVAS) CANVAS_RATIO else A4_RATIO), width, width / A4_RATIO)
             val sheet = RoundedCornerShape(3.dp)
             Box(Modifier.size(width, width / A4_RATIO), contentAlignment = Alignment.BottomStart) {
-                Box(Modifier.size(pageW, pageH).clip(sheet).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else palette.paperBorder.toComposeColor(), sheet)) {
+                Box(Modifier.size(pageW, pageH).clip(sheet).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else code ?: palette.paperBorder.toComposeColor(), sheet)) {
                     ThumbImage(img, whole = true, Modifier.fillMaxSize())
                     if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
                     ThumbBadges(b, e, 6.dp)
@@ -1126,7 +1107,7 @@ internal fun PinnedCard(b: ExplorerBody, e: BrowseEntry, whole: Boolean) {
             }
         } else {
             val shape = MaterialTheme.shapes.medium
-            Box(Modifier.size(width).clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)) {
+            Box(Modifier.size(width).clip(shape).border(if (selected) 2.dp else 1.dp, if (selected) palette.accent.toComposeColor() else code ?: palette.border.toComposeColor(), shape)) {
                 EntryThumb(b.editor, e, ThumbShape.TOP, Modifier.fillMaxSize())
                 if (selected) Box(Modifier.fillMaxSize().background(palette.selectionBackground.withAlpha(77).toComposeColor()))
                 ThumbBadges(b, e, 6.dp)
@@ -1135,9 +1116,6 @@ internal fun PinnedCard(b: ExplorerBody, e: BrowseEntry, whole: Boolean) {
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (code != null) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(code))
-            }
             OpenMark(b, e)
             Text(b.label(e), color = palette.text.toComposeColor(), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
