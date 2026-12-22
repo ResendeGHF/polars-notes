@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +74,7 @@ private data class LicenseEntry(
     val copyright: String? = null,
     val bodyAsset: String,
     val noteRes: Int? = null,
+    val url: String? = null,
 )
 
 private data class LicenseSection(
@@ -87,9 +89,30 @@ private val licenseSections = listOf(
             LicenseEntry(
                 name = "Polars",
                 license = "MIT License",
-                copyright = "2026 Shardul Vikram Singh; Polars contributors",
+                copyright = "2026 ResendeGHF — Polars",
                 bodyAsset = "licenses/MIT.txt",
                 noteRes = R.string.license_note_polars,
+            ),
+        ),
+    ),
+    LicenseSection(
+        R.string.licenses_section_community,
+        listOf(
+            LicenseEntry(
+                name = "xnotes-android",
+                license = "MIT License",
+                copyright = "2026 Shardul Vikram Singh",
+                bodyAsset = "licenses/MIT.txt",
+                noteRes = R.string.license_note_xnotes,
+                url = "https://github.com/shardulvs/xnotes-android",
+            ),
+            LicenseEntry(
+                name = "Sponka",
+                license = "MIT License",
+                copyright = "2026 Erik Vanek; 2026 Shardul Vikram Singh",
+                bodyAsset = "licenses/MIT.txt",
+                noteRes = R.string.license_note_sponka,
+                url = "https://github.com/NeDDy3z/Sponka",
             ),
         ),
     ),
@@ -552,6 +575,7 @@ private fun LicenseRow(entry: LicenseEntry, onClick: () -> Unit) {
 private fun LicenseDetail(entry: LicenseEntry, onBack: () -> Unit) {
     val palette = LocalPalette.current
     val ctx = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val body = remember(entry.bodyAsset) {
         runCatching {
             ctx.assets.open(entry.bodyAsset).bufferedReader().use { it.readText() }
@@ -597,6 +621,15 @@ private fun LicenseDetail(entry: LicenseEntry, onBack: () -> Unit) {
                 entry.noteRes?.let {
                     Spacer(Modifier.height(3.dp))
                     Text(stringResource(it), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                }
+                entry.url?.let { url ->
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        url,
+                        color = palette.accent.toComposeColor(),
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { uriHandler.openUri(url) },
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 Column(

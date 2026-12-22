@@ -1133,6 +1133,7 @@
     <string name="about_github_repo">"GitHub repo: "</string>
     <string name="licenses_intro">Libraries, fonts and data bundled with Polars, with the licence each one is used under. Tap an entry to read the full text.</string>
     <string name="licenses_section_app">App</string>
+    <string name="licenses_section_community">Community</string>
     <string name="licenses_section_libraries">Libraries</string>
     <string name="licenses_section_fonts">Fonts</string>
     <string name="licenses_section_native">Native libraries</string>
@@ -1140,7 +1141,9 @@
     <string name="licenses_section_notices">Platform notices</string>
     <string name="licenses_back_to_list">Back to licenses</string>
     <string name="license_text_unavailable">Could not load the license text.</string>
-    <string name="license_note_polars">A customized fork of xnotes, a handwriting notes and sketching app for Android.</string>
+    <string name="license_note_polars">Polars, a handwriting notes and sketching app for Android.</string>
+    <string name="license_note_xnotes">Original project by Shardul Vikram Singh, used as the base of Polars.</string>
+    <string name="license_note_sponka">Sponka by Erik Vanek (NeDDy3z), built on xnotes; its additions are also part of Polars.</string>
     <string name="license_note_androidx">AppCompat, Core, Lifecycle, Activity, Room, Compose UI, Material 3, Material Icons Extended, Graphics Core and Input Motion Prediction.</string>
     <string name="license_note_pdfbox">PDF rendering and export, including PDFBox font support.</string>
     <string name="license_note_commonmark">CommonMark with tables, strikethrough, task lists, autolink, footnotes, front matter and alerts.</string>
