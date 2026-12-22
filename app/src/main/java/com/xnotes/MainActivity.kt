@@ -1858,24 +1858,20 @@ private fun EditorScreen(
                 // Keep the bar mounted as long as a pane is open, even before the first tab
                 // metadata lands. Adding or removing it later would resize the editor under the
                 // pointer and shift the page/canvas viewport mid-gesture.
-                if (editor.openPanes.isNotEmpty()) {
+                if (editor.openPanes.isNotEmpty() && editor.tabsVisible) {
                     Row(
                         Modifier.fillMaxWidth().height(42.dp).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (editor.tabsVisible) {
-                            Box(Modifier.weight(1f)) {
-                                com.xnotes.ui.NoteTabBar(
-                                    tabs = noteTabs,
-                                    activeUri = noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY),
-                                    onSelect = { uri ->
-                                        activateTab(uri, secondary = noteTabs.secondaryUri == uri && noteTabs.primaryUri != uri)
-                                    },
-                                    onClose = ::closeTab,
-                                )
-                            }
-                        } else {
-                            Spacer(Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) {
+                            com.xnotes.ui.NoteTabBar(
+                                tabs = noteTabs,
+                                activeUri = noteTabs.selectedUri(editor.active.pane == com.xnotes.ui.Pane.SECONDARY),
+                                onSelect = { uri ->
+                                    activateTab(uri, secondary = noteTabs.secondaryUri == uri && noteTabs.primaryUri != uri)
+                                },
+                                onClose = ::closeTab,
+                            )
                         }
                         com.xnotes.ui.TrayCells(editor)
                     }
@@ -2176,7 +2172,7 @@ private fun EditorScreen(
             if (editor.tray.preferencesOpen) {
                 com.xnotes.ui.PreferencesSheet(
                     editor,
-                    top = if (editor.openPanes.isNotEmpty()) 42.dp else 0.dp,
+                    top = if (editor.openPanes.isNotEmpty() && editor.tabsVisible) 42.dp else 0.dp,
                     onImportCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) },
                     onImportFont = { importFontLauncher.launch(arrayOf("*/*")) },
                     onBackup = { export ->
