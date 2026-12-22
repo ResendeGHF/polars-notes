@@ -2414,4 +2414,11 @@
     <string name="llm_chat_error">Could not get a response.</string>
     <string name="llm_chat_empty_reply">The model returned an empty response.</string>
     <string name="llm_chat_missing_model">Choose an AI model in Settings → LaTeX AI first.</string>
+
+    <string name="note_templates">Templates</string>
+    <string name="save_as_template">Save as template</string>
+    <string name="use_template">Use template</string>
+    <string name="saved_as_template">Saved as template</string>
+    <string name="err_save_template">Could not save the template.</string>
+    <string name="note_templates_empty">No templates yet. Save a note as a template from its menu.</string>
 </resources>

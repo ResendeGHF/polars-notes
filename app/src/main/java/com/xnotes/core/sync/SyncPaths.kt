@@ -17,6 +17,9 @@ object SyncPaths {
     /** Inside the top folder's sidecar: the template library. */
     const val TEMPLATES = "templates"
 
+    /** Inside the top folder's sidecar: notes and canvases saved as reusable templates. */
+    const val NOTE_TEMPLATES = "note-templates"
+
     /** Inside the top folder's sidecar: the ignore file, in Git's gitignore format. */
     const val IGNORE_FILE = "syncignore"
     const val IGNORE_PATH = "$SIDECAR/$IGNORE_FILE"
@@ -91,14 +94,14 @@ object SyncPaths {
             val n = parts.size
             // A folder's sidecar, which holds its colour codes, and the top folder's template library.
             if (parts[n - 1] == SIDECAR && parts.dropLast(1).none { it.startsWith(".") }) return Kind.FOLDER
-            if (n == 2 && parts[0] == SIDECAR && parts[1] == TEMPLATES) return Kind.FOLDER
+            if (n == 2 && parts[0] == SIDECAR && parts[1] in setOf(TEMPLATES, NOTE_TEMPLATES)) return Kind.FOLDER
             return Kind.OTHER
         }
         val name = parts.last()
         if (plain) return if (DocumentKind.isDocument(name)) Kind.DOCUMENT else Kind.OTHER
         val n = parts.size
         if (n >= 2 && parts[n - 2] == SIDECAR && name in HELPER_FILES && parts.dropLast(2).none { it.startsWith(".") }) return Kind.HELPER
-        if (n == 3 && parts[0] == SIDECAR && parts[1] == TEMPLATES && !name.startsWith(".")) return Kind.TEMPLATE
+        if (n == 3 && parts[0] == SIDECAR && parts[1] in setOf(TEMPLATES, NOTE_TEMPLATES) && !name.startsWith(".")) return Kind.TEMPLATE
         if (n == 2 && parts[0] == SIDECAR && name == IGNORE_FILE) return Kind.HELPER
         return Kind.OTHER
     }

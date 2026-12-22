@@ -28,6 +28,13 @@ class SettingsTest {
         assertEquals(com.xnotes.canvas.ViewSettings(), s.viewDefaults)
     }
 
+    @Test fun sidebarTemplatesSectionPreferenceRoundTrips() {
+        assertTrue(Preferences().sidebarTemplates)
+        val off = Settings(prefs = Preferences(sidebarTemplates = false))
+        assertFalse(Settings.fromJson(off.toJson()).prefs.sidebarTemplates)
+        assertFalse(Preferences.fromJson(JSONObject().put("sidebar_templates", false)).sidebarTemplates)
+    }
+
     @Test fun scrollMomentumIsOnUntilTurnedOff() {
         assertTrue(Settings.fromJson(JSONObject()).prefs.scrollMomentum)
         val off = Settings(prefs = Preferences(scrollMomentum = false))

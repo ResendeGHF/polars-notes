@@ -32,6 +32,9 @@ class SyncPathsTest {
         assertEquals(Kind.HELPER, SyncPaths.kind("Maths/.xnote/metadata.json", false))
         assertEquals(Kind.FOLDER, SyncPaths.kind(".xnote/templates", true))
         assertEquals(Kind.TEMPLATE, SyncPaths.kind(".xnote/templates/Dots.xtemplate", false))
+        assertEquals(Kind.FOLDER, SyncPaths.kind(".xnote/note-templates", true))
+        assertEquals(Kind.TEMPLATE, SyncPaths.kind(".xnote/note-templates/Meeting.pnote", false))
+        assertEquals(Kind.TEMPLATE, SyncPaths.kind(".xnote/note-templates/Ideas.pcanva", false))
     }
 
     @Test fun trashNeverSyncs() {

@@ -135,6 +135,7 @@ internal class EntryActions(
     val llmAbstract: (BrowseEntry) -> Unit = {},
     val convertToNote: (BrowseEntry) -> Unit,
     val importInto: (BrowseEntry) -> Unit,
+    val saveAsTemplate: (BrowseEntry) -> Unit = {},
     /** Google Drive sync: a cloud-only note downloaded or deleted from Drive, an item kept out of sync or let back in, and a question answered. */
     val download: (BrowseEntry) -> Unit = {},
     val deleteFromDrive: (BrowseEntry) -> Unit = {},
@@ -494,6 +495,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
     // export, but converting them to a note is the point of listing them.
     val isSdocx = ReaderKind.isSdocx(e.name)
     val isNote = DocumentKind.ofName(e.name) == DocumentKind.NOTE
+    val isCanvas = DocumentKind.ofName(e.name) == DocumentKind.CANVAS
     if (e.cloud) {
         androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
             MenuItem(stringResource(R.string.sync_download), XnotesIcons.fromDrive, onClick = { onDismiss(); m.download(e) })
@@ -536,6 +538,7 @@ internal fun EntryMenuFor(b: ExplorerBody, e: BrowseEntry, expanded: Boolean, on
         onLlmAbstract = if (isNote) ({ m.llmAbstract(e) }) else null,
         onConvertToNote = if (readOnly || isSdocx) ({ m.convertToNote(e) }) else null,
         onImportInto = if (DocumentKind.ofName(e.name) == DocumentKind.NOTE) ({ m.importInto(e) }) else null,
+        onSaveAsTemplate = if (isNote || isCanvas) ({ m.saveAsTemplate(e) }) else null,
         deleteLabel = b.deleteLabel,
         syncRows = syncRows,
     )

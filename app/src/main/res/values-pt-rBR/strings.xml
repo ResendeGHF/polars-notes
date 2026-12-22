@@ -2312,4 +2312,11 @@
     <string name="llm_chat_error">Não foi possível obter uma resposta.</string>
     <string name="llm_chat_empty_reply">O modelo retornou uma resposta vazia.</string>
     <string name="llm_chat_missing_model">Escolha primeiro um modelo de IA em Configurações → LaTeX AI.</string>
+
+    <string name="note_templates">Modelos</string>
+    <string name="save_as_template">Salvar como modelo</string>
+    <string name="use_template">Usar modelo</string>
+    <string name="saved_as_template">Salvo como modelo</string>
+    <string name="err_save_template">Não foi possível salvar o modelo.</string>
+    <string name="note_templates_empty">Nenhum modelo ainda. Salve uma nota como modelo no menu dela.</string>
 </resources>

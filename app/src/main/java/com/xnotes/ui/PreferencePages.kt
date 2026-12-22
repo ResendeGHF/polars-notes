@@ -189,6 +189,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
             p.copy(
                 homeOpensTo = d.homeOpensTo,
                 sidebarRecent = d.sidebarRecent,
+                sidebarTemplates = d.sidebarTemplates,
                 sidebarPinned = d.sidebarPinned,
                 sidebarColours = d.sidebarColours,
                 sidebarTrash = d.sidebarTrash,
@@ -802,6 +803,7 @@ private fun homeGroups(s: PrefsState): List<PrefGroup> {
     // The sidebar's sections; Trash is one only while deleting keeps things there.
     val sections = buildList {
         add(Triple(stringResource(R.string.recent), p.sidebarRecent) { q: Preferences -> q.copy(sidebarRecent = !q.sidebarRecent) })
+        add(Triple(stringResource(R.string.note_templates), p.sidebarTemplates) { q: Preferences -> q.copy(sidebarTemplates = !q.sidebarTemplates) })
         add(Triple(stringResource(R.string.pinned), p.sidebarPinned) { q: Preferences -> q.copy(sidebarPinned = !q.sidebarPinned) })
         add(Triple(stringResource(R.string.toolbar_colours), p.sidebarColours) { q: Preferences -> q.copy(sidebarColours = !q.sidebarColours) })
         add(Triple(stringResource(R.string.sync), p.sidebarSync) { q: Preferences -> q.copy(sidebarSync = !q.sidebarSync) })
