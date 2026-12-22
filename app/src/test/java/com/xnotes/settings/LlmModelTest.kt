@@ -77,4 +77,57 @@ class LlmModelTest {
         assertEquals("", empty.llmReasoningDefaultId)
         assertEquals("", empty.llmLightDefaultId)
     }
+
+    @Test fun optimizationSettingsRoundTripAndClamp() {
+        val p = Preferences(
+            llmUseRag = false,
+            llmRagChunkSize = 1200,
+            llmRagTopK = 6,
+            llmEmbedOnSave = false,
+            llmLazyNoteTools = false,
+            llmChatWindow = 8,
+            llmRollingSummary = false,
+            llmSendActiveSelection = false,
+            llmExtractImagesOnce = false,
+            llmStripHistoryImages = false,
+            llmImageMaxDimPx = 768,
+            llmImageLowDetail = true,
+            llmPromptCaching = false,
+            llmBackgroundModelRole = "reasoning",
+            llmTrimFormatting = false,
+            llmMaxOutputTokens = 2048,
+        )
+        val back = Preferences.fromJson(p.toJson())
+        assertEquals(false, back.llmUseRag)
+        assertEquals(1200, back.llmRagChunkSize)
+        assertEquals(6, back.llmRagTopK)
+        assertEquals(false, back.llmEmbedOnSave)
+        assertEquals(false, back.llmLazyNoteTools)
+        assertEquals(8, back.llmChatWindow)
+        assertEquals(false, back.llmRollingSummary)
+        assertEquals(false, back.llmSendActiveSelection)
+        assertEquals(false, back.llmExtractImagesOnce)
+        assertEquals(false, back.llmStripHistoryImages)
+        assertEquals(768, back.llmImageMaxDimPx)
+        assertEquals(true, back.llmImageLowDetail)
+        assertEquals(false, back.llmPromptCaching)
+        assertEquals("reasoning", back.llmBackgroundModelRole)
+        assertEquals(false, back.llmTrimFormatting)
+        assertEquals(2048, back.llmMaxOutputTokens)
+
+        val wild = JSONObject()
+            .put("llm_rag_chunk_size", 1)
+            .put("llm_rag_top_k", 999)
+            .put("llm_chat_window", 1)
+            .put("llm_image_max_dim_px", 99999)
+            .put("llm_max_output_tokens", 99999)
+            .put("llm_background_model_role", "bogus")
+        val clamped = Preferences.fromJson(wild)
+        assertEquals(200, clamped.llmRagChunkSize)
+        assertEquals(10, clamped.llmRagTopK)
+        assertEquals(2, clamped.llmChatWindow)
+        assertEquals(2048, clamped.llmImageMaxDimPx)
+        assertEquals(8192, clamped.llmMaxOutputTokens)
+        assertEquals("light", clamped.llmBackgroundModelRole)
+    }
 }

@@ -561,6 +561,83 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
             ),
             caption = stringResource(R.string.latex_ai_section),
         ),
+        PrefGroup(
+            buildList {
+                fun intOptions(base: List<Int>, current: Int, suffix: String = ""): List<Pair<Int, String>> =
+                    (base + current).distinct().sorted().map { it to "$it$suffix" }
+                add(switchItem(stringResource(R.string.pref_llm_use_rag), p.llmUseRag, stringResource(R.string.pref_llm_use_rag_desc)) {
+                    s.update(p.copy(llmUseRag = it))
+                })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_rag_chunk_size),
+                    intOptions(listOf(200, 400, 800, 1200, 1600, 2400, 4000), p.llmRagChunkSize),
+                    p.llmRagChunkSize,
+                    desc = stringResource(R.string.pref_llm_rag_chunk_size_desc),
+                ) { s.update(p.copy(llmRagChunkSize = it)) })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_rag_top_k),
+                    intOptions(listOf(1, 2, 3, 4, 5, 6, 8, 10), p.llmRagTopK),
+                    p.llmRagTopK,
+                    desc = stringResource(R.string.pref_llm_rag_top_k_desc),
+                ) { s.update(p.copy(llmRagTopK = it)) })
+                add(switchItem(stringResource(R.string.pref_llm_embed_on_save), p.llmEmbedOnSave, stringResource(R.string.pref_llm_embed_on_save_desc)) {
+                    s.update(p.copy(llmEmbedOnSave = it))
+                })
+                add(switchItem(stringResource(R.string.pref_llm_lazy_tools), p.llmLazyNoteTools, stringResource(R.string.pref_llm_lazy_tools_desc)) {
+                    s.update(p.copy(llmLazyNoteTools = it))
+                })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_chat_window),
+                    intOptions(listOf(2, 4, 6, 8, 12, 20), p.llmChatWindow),
+                    p.llmChatWindow,
+                    desc = stringResource(R.string.pref_llm_chat_window_desc),
+                ) { s.update(p.copy(llmChatWindow = it)) })
+                add(switchItem(stringResource(R.string.pref_llm_rolling_summary), p.llmRollingSummary, stringResource(R.string.pref_llm_rolling_summary_desc)) {
+                    s.update(p.copy(llmRollingSummary = it))
+                })
+                add(switchItem(stringResource(R.string.pref_llm_send_selection), p.llmSendActiveSelection, stringResource(R.string.pref_llm_send_selection_desc)) {
+                    s.update(p.copy(llmSendActiveSelection = it))
+                })
+                add(switchItem(stringResource(R.string.pref_llm_extract_images), p.llmExtractImagesOnce, stringResource(R.string.pref_llm_extract_images_desc)) {
+                    s.update(p.copy(llmExtractImagesOnce = it))
+                })
+                add(switchItem(stringResource(R.string.pref_llm_strip_history_images), p.llmStripHistoryImages, stringResource(R.string.pref_llm_strip_history_images_desc)) {
+                    s.update(p.copy(llmStripHistoryImages = it))
+                })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_image_max_dim),
+                    intOptions(listOf(512, 768, 1024, 1280, 1600, 2048), p.llmImageMaxDimPx, " px"),
+                    p.llmImageMaxDimPx,
+                    desc = stringResource(R.string.pref_llm_image_max_dim_desc),
+                ) { s.update(p.copy(llmImageMaxDimPx = it)) })
+                add(switchItem(stringResource(R.string.pref_llm_image_low_detail), p.llmImageLowDetail, stringResource(R.string.pref_llm_image_low_detail_desc)) {
+                    s.update(p.copy(llmImageLowDetail = it))
+                })
+                add(switchItem(stringResource(R.string.pref_llm_prompt_caching), p.llmPromptCaching, stringResource(R.string.pref_llm_prompt_caching_desc)) {
+                    s.update(p.copy(llmPromptCaching = it))
+                })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_background_model),
+                    listOf(
+                        "light" to stringResource(R.string.llm_light_default),
+                        "reasoning" to stringResource(R.string.llm_reasoning_default),
+                    ),
+                    p.llmBackgroundModelRole,
+                    desc = stringResource(R.string.pref_llm_background_model_desc),
+                ) { s.update(p.copy(llmBackgroundModelRole = it)) })
+                add(switchItem(stringResource(R.string.pref_llm_trim_formatting), p.llmTrimFormatting, stringResource(R.string.pref_llm_trim_formatting_desc)) {
+                    s.update(p.copy(llmTrimFormatting = it))
+                })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_max_output_tokens),
+                    intOptions(listOf(512, 1024, 2048, 4096, 8192), p.llmMaxOutputTokens),
+                    p.llmMaxOutputTokens,
+                    desc = stringResource(R.string.pref_llm_max_output_tokens_desc),
+                ) { s.update(p.copy(llmMaxOutputTokens = it)) })
+            },
+            caption = stringResource(R.string.pref_llm_optimizations),
+            info = stringResource(R.string.pref_llm_optimizations_info),
+        ),
     )
 }
 

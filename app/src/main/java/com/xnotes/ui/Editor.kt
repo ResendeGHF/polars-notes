@@ -11428,12 +11428,12 @@ class Editor(
      * user-readable message on failure, so the caller can report it.
      */
     /**
-     * User-facing reason whole-note LaTeX cannot run right now, or null when the
-     * provider is configured. Custom endpoints need their URL and model name; the
-     * key may be blank only where the server needs none.
+     * User-facing reason a role's model cannot run right now, or null when it is configured.
+     * Custom endpoints need their URL and model name; the key may be blank only where the server
+     * needs none.
      */
-    fun aiExportBlocker(): String? {
-        val model = settings.prefs.reasoningLlmModel() ?: return appContext.getString(R.string.latex_ai_missing_reasoning_default)
+    private fun llmConfigBlocker(model: LlmModel?, missingRoleRes: Int): String? {
+        if (model == null) return appContext.getString(missingRoleRes)
         val provider = com.xnotes.platform.LatexAiProvider.ofId(model.provider)
         if (provider == com.xnotes.platform.LatexAiProvider.CUSTOM) {
             if (model.baseUrl.isBlank()) return appContext.getString(R.string.latex_ai_missing_endpoint)
@@ -11447,28 +11447,72 @@ class Editor(
         return null
     }
 
-    /**
-     * The vision-model configuration for [aiExportBlocker]-gated calls
-     * ([com.xnotes.platform.VlmClient]): the Reasoning default profile's provider,
-     * key, model and endpoint. Call only when [aiExportBlocker] returns null.
-     */
-    fun vlmConfig(): com.xnotes.platform.LatexAiConfig {
+    /** Blocker for handwritten-to-LaTeX/Markdown, which use the Reasoning default model. */
+    fun aiExportBlocker(): String? = llmConfigBlocker(settings.prefs.reasoningLlmModel(), R.string.latex_ai_missing_reasoning_default)
+
+    /** Blocker for "LLM to Abstract", which uses the Light default model. */
+    fun llmAbstractBlocker(): String? = llmConfigBlocker(settings.prefs.lightLlmModel(), R.string.latex_ai_missing_light_default)
+
+    /** Model chosen by the user's background-task routing preference. */
+    private fun backgroundLlmModel(): LlmModel? {
         val prefs = settings.prefs
-        val model = prefs.reasoningLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT
+        return if (prefs.llmBackgroundModelRole == "reasoning") prefs.reasoningLlmModel() else prefs.lightLlmModel()
+    }
+
+    /** Blocker for lightweight background vision tasks such as trace auto-tuning. */
+    fun backgroundVlmBlocker(): String? {
+        val prefs = settings.prefs
+        val missing = if (prefs.llmBackgroundModelRole == "reasoning") {
+            R.string.latex_ai_missing_reasoning_default
+        } else {
+            R.string.latex_ai_missing_light_default
+        }
+        return llmConfigBlocker(backgroundLlmModel(), missing)
+    }
+
+    /** Build the bounded request config for [model] from the current optimization preferences. */
+    private fun vlmConfigFor(model: LlmModel): com.xnotes.platform.LatexAiConfig {
+        val p = settings.prefs
         return com.xnotes.platform.LatexAiConfig(
-            com.xnotes.platform.LatexAiProvider.ofId(model.provider),
-            com.xnotes.platform.LatexAiKeys.get(appContext, model.id),
-            model.model,
-            model.baseUrl,
+            provider = com.xnotes.platform.LatexAiProvider.ofId(model.provider),
+            apiKey = com.xnotes.platform.LatexAiKeys.get(appContext, model.id),
+            model = model.model,
+            baseUrl = model.baseUrl,
+            maxOutputTokens = p.llmMaxOutputTokens,
+            maxImageDimPx = p.llmImageMaxDimPx,
+            imageLowDetail = p.llmImageLowDetail,
+            promptCache = p.llmPromptCaching,
         )
     }
 
     /**
-     * Converts the note at [srcUri] to a plain-LaTeX `.tex` document in [out]: every page
-     * is rendered as an image and read by the vision-model provider configured in Settings,
-     * which returns body text, `$...$` inline maths and `\[...\]` display maths (drawings
-     * are left out by the model). Blocks; call off the main thread. Throws with a user-readable
-     * message on failure, so the caller can report it.
+     * The vision-model configuration for reasoning tasks ([aiExportBlocker]-gated calls,
+     * including whole-note LaTeX and Markdown): the Reasoning default profile plus the user's
+     * optimization limits. Call only when [aiExportBlocker] returns null.
+     */
+    fun vlmConfig(): com.xnotes.platform.LatexAiConfig {
+        val prefs = settings.prefs
+        return vlmConfigFor(prefs.reasoningLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT)
+    }
+
+    /** The vision-model configuration for the Light default profile (LLM to Abstract). */
+    fun lightVlmConfig(): com.xnotes.platform.LatexAiConfig {
+        val prefs = settings.prefs
+        return vlmConfigFor(prefs.lightLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT)
+    }
+
+    /** The vision-model configuration for lightweight background tasks (trace auto-tuning). */
+    fun backgroundVlmConfig(): com.xnotes.platform.LatexAiConfig {
+        val prefs = settings.prefs
+        return vlmConfigFor(backgroundLlmModel() ?: prefs.llmModels.firstOrNull() ?: LlmModel.DEFAULT)
+    }
+
+    /**
+     * Converts the note at [srcUri] to a plain-LaTeX `.tex` document in [out]: the whole note is
+     * first written as a PDF, then every page is rendered as an image and read by the Reasoning
+     * default vision model, which returns body text, `$...$` inline maths and `\[...\]` display
+     * maths (drawings are left out by the model). Blocks; call off the main thread. Throws with a
+     * user-readable message on failure, so the caller can report it.
      */
     fun exportFileToLatex(
         srcUri: String,
@@ -11483,7 +11527,7 @@ class Editor(
 
     /**
      * Converts the note at [srcUri] to a plain-Markdown `.md` document in [out]: the same
-     * rendered pages and vision-model provider as [exportFileToLatex], but the model
+     * whole-document PDF and vision-model provider as [exportFileToLatex], but the model
      * returns headings, lists, tables and `$...$` / `\[...\]` maths instead of LaTeX.
      * Blocks; call off the main thread. Throws with a user-readable message on failure.
      */
@@ -11499,8 +11543,8 @@ class Editor(
     )
 
     /**
-     * Shared file-to-markup export: reads the stored note, renders its pages, has the
-     * vision model convert each one, and assembles [assemble] into [out]. [emptyMessage]
+     * Shared file-to-markup export: reads the stored note, converts the whole note to PDF, has the
+     * vision model convert each rendered page, and assembles [assemble] into [out]. [emptyMessage]
      * reports a conversion that read nothing. Throws [com.xnotes.format.DocumentCodec.WriteCancelled]
      * when [isCancelled] fires, so the caller's progress dialog can tell cancel apart.
      */
@@ -11515,9 +11559,9 @@ class Editor(
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) error("a canvas has no pages")
-        val loaded = readXnote(srcUri) ?: error("note could not be read")
         val blocker = aiExportBlocker()
         if (blocker != null) error(blocker)
+        val loaded = readXnote(srcUri) ?: error("note could not be read")
         val config = vlmConfig()
         val bodies = renderStoredNotePages(loaded, name, config, format, onProgress, isCancelled)
         val markup = assemble(bodies)
@@ -11526,9 +11570,47 @@ class Editor(
     }
 
     /**
-     * Renders every page of the stored [doc] to PNG bytes (long edge 1600 px) and has
-     * the vision model convert each one, in order. Reports PDF-rendering progress, then
-     * per-page conversion progress, through [onProgress]. Blocks; call off the main thread.
+     * Generates editable metadata (abstract + keywords) for [srcUri] using the Light default
+     * model. The whole note is converted to PDF first, then each rendered page is sent; page
+     * summaries are merged into one bounded [NoteMeta] the UI can let the user edit before saving.
+     * Blocks; call off the main thread. Throws [com.xnotes.format.DocumentCodec.WriteCancelled]
+     * when cancelled, or a user-readable message on failure.
+     */
+    fun generateNoteMeta(
+        srcUri: String,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ): com.xnotes.core.model.NoteMeta {
+        val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
+        if (com.xnotes.core.util.DocumentKind.ofName(name) != com.xnotes.core.util.DocumentKind.NOTE) {
+            error(appContext.getString(R.string.err_llm_abstract))
+        }
+        val blocker = llmAbstractBlocker()
+        if (blocker != null) error(blocker)
+        val loaded = readXnote(srcUri) ?: error("note could not be read")
+        val config = lightVlmConfig()
+        val trimFormatting = settings.prefs.llmTrimFormatting
+        val parts = ArrayList<com.xnotes.core.text.VlmAbstract.PageSummary>()
+        forStoredNotePdfPages(loaded, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
+            if (png != null) {
+                val raw = com.xnotes.platform.VlmClient.askRaw(
+                    png,
+                    com.xnotes.core.text.VlmAbstract.promptFor(index, total),
+                    config,
+                    maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
+                )
+                com.xnotes.core.text.VlmAbstract.parsePage(raw, trimFormatting)?.let { parts += it }
+            }
+        }
+        val merged = com.xnotes.core.text.VlmAbstract.merge(parts)
+            ?: error(appContext.getString(R.string.llm_abstract_empty))
+        return merged.toNoteMeta().normalized()
+    }
+
+    /**
+     * Renders every page of the stored [doc] to PNG bytes and has the vision model convert each
+     * one, in order. Reports PDF-rendering progress, then per-page conversion progress, through
+     * [onProgress]. Blocks; call off the main thread.
      */
     private fun renderStoredNotePages(
         doc: com.xnotes.core.model.Document,
@@ -11538,6 +11620,28 @@ class Editor(
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
     ): List<String> {
+        val bodies = ArrayList<String>()
+        forStoredNotePdfPages(doc, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
+            bodies += if (png == null) "" else com.xnotes.platform.VlmClient.convertPage(png, index, total, config, format)
+        }
+        return bodies
+    }
+
+    /**
+     * The shared whole-document pipeline for every vision-model feature: first export the entire
+     * document to a temporary PDF, then render each page to a bounded PNG (long edge
+     * [maxImageDimPx]) and hand it to [consume]. Cleans up temp PDFs and extracted work files even
+     * on failure/cancel. Blocks; call off the main thread.
+     */
+    private fun forStoredNotePdfPages(
+        doc: com.xnotes.core.model.Document,
+        name: String,
+        maxImageDimPx: Int,
+        onProgress: (Int, Int) -> Unit,
+        isCancelled: () -> Boolean,
+        consume: (index: Int, total: Int, png: ByteArray?) -> Unit,
+    ) {
+        val dim = maxImageDimPx.coerceIn(256, 2048)
         val pdfTmp = java.io.File.createTempFile("note-vlm", ".pdf", appContext.cacheDir)
         try {
             java.io.FileOutputStream(pdfTmp).use { fos ->
@@ -11556,28 +11660,27 @@ class Editor(
             val src = com.xnotes.platform.PdfSource.create(pdfTmp) ?: error("note could not be read")
             try {
                 val total = src.pageCount
-                val bodies = ArrayList<String>()
                 for (i in 0 until total) {
                     if (isCancelled()) throw com.xnotes.format.DocumentCodec.WriteCancelled()
                     val size = src.pageSizePoints(i)
                     if (size == null) {
-                        bodies += ""
+                        consume(i, total, null)
+                        onProgress(total + i + 1, total * 2)
                         continue
                     }
-                    val (w, h) = com.xnotes.core.text.VlmLatex.rasterSize(size.first, size.second)
+                    val (w, h) = com.xnotes.core.text.VlmLatex.rasterSize(size.first, size.second, dim)
                     val bmp = src.renderPage(i, w, h)?.bitmap ?: error("page ${i + 1} could not be read")
                     try {
                         val png = java.io.ByteArrayOutputStream().use { bos ->
-                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos)
+                            if (!bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos)) error("page ${i + 1} could not be rendered")
                             bos.toByteArray()
                         }
-                        bodies += com.xnotes.platform.VlmClient.convertPage(png, i, total, config, format)
+                        consume(i, total, png)
                     } finally {
                         bmp.recycle()
                     }
                     onProgress(total + i + 1, total * 2)
                 }
-                return bodies
             } finally {
                 src.close()
             }

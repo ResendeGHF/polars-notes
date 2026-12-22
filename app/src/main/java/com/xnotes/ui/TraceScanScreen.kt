@@ -275,7 +275,7 @@ fun TraceScanDialog(
     fun autoTune() {
         val src = sourceBmp ?: return
         if (tuning || converting) return
-        editor.aiExportBlocker()?.let {
+        editor.backgroundVlmBlocker()?.let {
             tuneMessage = it
             tuneIsError = true
             return
@@ -321,7 +321,7 @@ fun TraceScanDialog(
                 } ?: throw IllegalStateException(context.getString(R.string.trace_ai_failed))
                 val png = withContext(Dispatchers.Default) {
                     val bmp = built.first
-                    val (tw, th) = VlmLatex.rasterSize(bmp.width.toFloat(), bmp.height.toFloat())
+                    val (tw, th) = VlmLatex.rasterSize(bmp.width.toFloat(), bmp.height.toFloat(), editor.backgroundVlmConfig().maxImageDimPx)
                     val scaled = Bitmap.createScaledBitmap(bmp, tw, th, true)
                     bmp.recycle()
                     val out = ByteArrayOutputStream()
@@ -329,7 +329,7 @@ fun TraceScanDialog(
                     scaled.recycle()
                     if (!ok) null else out.toByteArray()
                 } ?: throw IllegalStateException(context.getString(R.string.trace_ai_failed))
-                val config = editor.vlmConfig()
+                val config = editor.backgroundVlmConfig()
                 val raw = withContext(Dispatchers.IO) {
                     VlmClient.askRaw(png, VlmTraceTune.promptFor(summary), config)
                 }

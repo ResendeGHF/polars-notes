@@ -1259,6 +1259,8 @@ private fun ExplorerSection(
     var previewing by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var inspecting by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var editingMeta by remember(root) { mutableStateOf<BrowseEntry?>(null) }
+    var llmAbstracting by remember(root) { mutableStateOf<BrowseEntry?>(null) }
+    var llmAbstractCancel by remember(root) { mutableStateOf<java.util.concurrent.atomic.AtomicBoolean?>(null) }
     var pgpExport by remember(root) { mutableStateOf<BrowseEntry?>(null) }
     var pgpImport by remember(root) { mutableStateOf<ByteArray?>(null) }
     var pgpBusy by remember(root) { mutableStateOf(false) }
@@ -1724,6 +1726,39 @@ private fun ExplorerSection(
         }
     }
     fun syncPathOf(e: BrowseEntry): String? = com.xnotes.platform.sync.SyncEngine.pathOf(e.documentUri)
+    fun startLlmAbstract(target: BrowseEntry) {
+        opError = null
+        editor.llmAbstractBlocker()?.let {
+            opError = it
+            return
+        }
+        val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        llmAbstractCancel?.set(true)
+        llmAbstractCancel = cancel
+        llmAbstracting = target
+        scope.launch {
+            try {
+                val meta = withContext(Dispatchers.IO) {
+                    editor.generateNoteMeta(target.documentUri, isCancelled = { cancel.get() })
+                }
+                if (!cancel.get()) {
+                    // Generated result is a bounded immutable NoteMeta; the user edits it before saving.
+                    llmAbstracting = null
+                    editingMeta = target.copy(abstractText = meta.abstractText, keywords = meta.keywords)
+                }
+            } catch (_: com.xnotes.format.DocumentCodec.WriteCancelled) {
+                // User cancelled.
+            } catch (t: Throwable) {
+                opError = t.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_llm_abstract)
+            } finally {
+                if (llmAbstractCancel === cancel) {
+                    llmAbstracting = null
+                    llmAbstractCancel = null
+                }
+            }
+        }
+    }
+
     val host = remember(root) {
         TileHost(
             isSelected = { e -> selection.any { it.documentUri == e.documentUri } },
@@ -1793,6 +1828,7 @@ private fun ExplorerSection(
                 exportPgp = { pgpExport = it },
                 preview = { previewing = it },
                 info = { inspecting = it },
+                llmAbstract = { startLlmAbstract(it) },
                 convertToNote = { convertToNote(it) },
                 importInto = { callsNow.value.importInto(it.documentUri) },
                 download = { e -> fetchCloud(e, open = false) },
@@ -2379,6 +2415,8 @@ private fun ExplorerSection(
                     if (selection.size == 1) ExplorerIcon(XnotesIcons.edit, stringResource(R.string.rename), fg) { renaming = selection.first(); selection.clear() }
                     val singleFile = selection.singleOrNull()?.takeIf { !it.isDir }
                     if (singleFile != null) ExplorerIcon(XnotesIcons.info, stringResource(R.string.file_info), fg) { selection.clear(); inspecting = singleFile }
+                    val singleNote = singleFile?.takeIf { DocumentKind.ofName(it.name) == DocumentKind.NOTE }
+                    if (singleNote != null) ExplorerIcon(XnotesIcons.idea, stringResource(R.string.llm_to_abstract), fg) { selection.clear(); startLlmAbstract(singleNote) }
                     val pair = files.map { it.documentUri }.distinct().takeIf { it.size == 2 && files.size == selection.size }
                     if (pair != null) ExplorerIcon(XnotesIcons.split, stringResource(R.string.open_side_by_side), fg) { selection.clear(); calls.openSplit(pair[0], pair[1]) }
                     ExplorerIcon(XnotesIcons.moveToFolder, stringResource(R.string.move_to_folder), fg) { moving = selection.toList() }
@@ -2448,6 +2486,7 @@ private fun ExplorerSection(
                                         })
                                     }
                                     if (com.xnotes.core.util.DocumentKind.ofName(one.name) == com.xnotes.core.util.DocumentKind.NOTE) {
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.llm_to_abstract)) }, onClick = { moreOpen = false; selection.clear(); startLlmAbstract(one) })
                                         DropdownMenuItem(text = { Text(stringResource(R.string.export_sdocx)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileSdocx(one.documentUri) })
                                         DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_latex)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileLatex(one.documentUri) })
                                         DropdownMenuItem(text = { Text(stringResource(R.string.convert_handwritten_markdown)) }, onClick = { moreOpen = false; selection.clear(); calls.exportFileMarkdown(one.documentUri) })
@@ -2956,6 +2995,13 @@ private fun ExplorerSection(
             onSave = { saveNoteMeta(e, it) },
         )
     }
+    if (llmAbstracting != null) {
+        com.xnotes.SpinnerDialog(stringResource(R.string.llm_abstract_progress)) {
+            llmAbstractCancel?.set(true)
+            llmAbstractCancel = null
+            llmAbstracting = null
+        }
+    }
 
     pendingDelete?.let { targets ->
         AlertDialog(
@@ -3133,6 +3179,7 @@ internal fun EntryMenu(
     onMoveTo: (() -> Unit)? = null,
     onPreview: (() -> Unit)? = null,
     onInfo: (() -> Unit)? = null,
+    onLlmAbstract: (() -> Unit)? = null,
     onConvertToNote: (() -> Unit)? = null,
     onImportInto: (() -> Unit)? = null,
     deleteLabel: String = stringResource(R.string.delete),
@@ -3150,6 +3197,7 @@ internal fun EntryMenu(
         } else {
             if (onPreview != null) DropdownMenuItem(text = { Text(stringResource(R.string.preview)) }, onClick = { onDismiss(); onPreview() })
             if (onInfo != null) DropdownMenuItem(text = { Text(stringResource(R.string.file_info)) }, onClick = { onDismiss(); onInfo() })
+            if (onLlmAbstract != null) DropdownMenuItem(text = { Text(stringResource(R.string.llm_to_abstract)) }, onClick = { onDismiss(); onLlmAbstract() })
             if (onConvertToNote != null) DropdownMenuItem(text = { Text(stringResource(R.string.convert_to_note)) }, onClick = { onDismiss(); onConvertToNote() })
             if (onImportInto != null) DropdownMenuItem(text = { Text(stringResource(R.string.import_into_note)) }, onClick = { onDismiss(); onImportInto() })
             DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, onClick = { onDismiss(); onRename?.invoke() })

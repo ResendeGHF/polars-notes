@@ -66,8 +66,28 @@ enum class LatexAiProvider(val id: String) {
     }
 }
 
-/** Provider, model and endpoint for one conversion. Keys stay out of here; see [LatexAiKeys]. */
-data class LatexAiConfig(val provider: LatexAiProvider, val apiKey: String, val model: String, val baseUrl: String) {
+/**
+ * Provider, model, endpoint and bounded request options for one conversion. Keys stay out of
+ * this value class (see [LatexAiKeys]); every numeric option is clamped before reaching a request.
+ */
+data class LatexAiConfig(
+    val provider: LatexAiProvider,
+    val apiKey: String,
+    val model: String,
+    val baseUrl: String,
+    /** Hard ceiling on generated tokens per request. */
+    val maxOutputTokens: Int = 4096,
+    /** Longest edge, in pixels, for page images rendered for the model. */
+    val maxImageDimPx: Int = VlmLatex.MAX_IMAGE_DIM_PX,
+    /** Ask OpenAI-compatible providers for low-detail image tiles. */
+    val imageLowDetail: Boolean = false,
+    /** Add a cache breakpoint to Anthropic's static text prompt block when supported. */
+    val promptCache: Boolean = true,
+) {
+    /** Clamp a call's requested budget to this configuration's validated ceiling. */
+    fun effectiveOutputTokens(requested: Int): Int =
+        requested.coerceAtLeast(64).coerceAtMost(maxOutputTokens.coerceIn(64, 8192))
+
     companion object {
         fun defaultModel(provider: LatexAiProvider): String = when (provider) {
             LatexAiProvider.GEMINI -> "gemini-2.0-flash"
@@ -108,7 +128,7 @@ object VlmClient {
             VlmFormat.LATEX -> VlmLatex.promptFor(pageIndex, pageCount)
             VlmFormat.MARKDOWN -> VlmMarkdown.promptFor(pageIndex, pageCount)
         }
-        val raw = callProvider(png, prompt, config, maxTokens = 4096)
+        val raw = callProvider(png, prompt, config, maxTokens = config.effectiveOutputTokens(4096))
         return when (format) {
             VlmFormat.LATEX -> VlmLatex.sanitize(raw)
             VlmFormat.MARKDOWN -> VlmMarkdown.sanitize(raw)
@@ -123,7 +143,7 @@ object VlmClient {
      */
     fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
         if (config.apiKey.isBlank() && LatexAiConfig.needsApiKey(config.provider)) throw IllegalStateException("missing API key")
-        return callProvider(png, prompt, config, maxTokens)
+        return callProvider(png, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
     }
 
     /** Shared transport: prompt + image to whichever provider [config] names. */
@@ -204,7 +224,8 @@ object VlmClient {
                 .put("content", JSONArray()
                     .put(JSONObject().put("type", "text").put("text", prompt))
                     .put(JSONObject().put("type", "image_url").put("image_url", JSONObject()
-                        .put("url", "data:image/png;base64,${base64(png)}"))))))
+                        .put("url", "data:image/png;base64,${base64(png)}")
+                        .apply { if (config.imageLowDetail) put("detail", "low") })))))
         val headers = if (config.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.apiKey}")
         val res = post("$base/chat/completions", headers, body)
         val message = res.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -223,6 +244,8 @@ object VlmClient {
     private fun callAnthropic(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.ANTHROPIC) }
         val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.ANTHROPIC) }.trimEnd('/')
+        val textBlock = JSONObject().put("type", "text").put("text", prompt)
+        if (config.promptCache) textBlock.put("cache_control", JSONObject().put("type", "ephemeral"))
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", maxTokens)
@@ -233,7 +256,7 @@ object VlmClient {
                         .put("type", "base64")
                         .put("media_type", "image/png")
                         .put("data", base64(png))))
-                    .put(JSONObject().put("type", "text").put("text", prompt)))))
+                    .put(textBlock))))
         val res = post(
             "$base/v1/messages",
             mapOf("x-api-key" to config.apiKey, "anthropic-version" to "2023-06-01"),

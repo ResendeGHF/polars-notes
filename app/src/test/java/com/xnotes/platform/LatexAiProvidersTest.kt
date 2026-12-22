@@ -31,4 +31,12 @@ class LatexAiProvidersTest {
         assertFalse(LatexAiConfig.needsApiKey(LatexAiProvider.OPENAI))
         assertFalse(LatexAiConfig.needsApiKey(LatexAiProvider.CUSTOM))
     }
+
+    @Test fun outputTokenBudgetIsClampedToConfigCeiling() {
+        val cfg = LatexAiConfig(LatexAiProvider.GEMINI, "key", "model", "", maxOutputTokens = 500)
+        assertEquals(500, cfg.effectiveOutputTokens(4096))
+        assertEquals(64, cfg.effectiveOutputTokens(1))
+        val high = LatexAiConfig(LatexAiProvider.GEMINI, "key", "model", "", maxOutputTokens = 99999)
+        assertEquals(8192, high.effectiveOutputTokens(99999))
+    }
 }

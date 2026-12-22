@@ -60,6 +60,38 @@ data class Preferences(
     val llmLightDefaultId: String = LlmModel.DEFAULT_ID,
     /** Profile id used for reasoning tasks: handwritten LaTeX and Markdown conversion. */
     val llmReasoningDefaultId: String = LlmModel.DEFAULT_ID,
+    /** LLM optimizations: retrieve only relevant chunks instead of full-context stuffing. */
+    val llmUseRag: Boolean = true,
+    /** Character size of a note chunk for RAG indexing/retrieval. */
+    val llmRagChunkSize: Int = 800,
+    /** Most relevant chunks sent with a query. */
+    val llmRagTopK: Int = 4,
+    /** Rebuild local note embeddings when a note is saved. */
+    val llmEmbedOnSave: Boolean = true,
+    /** Give the model note metadata and a lazy read_note tool instead of preloading notes. */
+    val llmLazyNoteTools: Boolean = true,
+    /** Recent chat messages kept verbatim before older turns are summarized. */
+    val llmChatWindow: Int = 6,
+    /** Fold chat messages leaving the window into a rolling summary. */
+    val llmRollingSummary: Boolean = true,
+    /** While editing, send the active selection or paragraph rather than the whole note. */
+    val llmSendActiveSelection: Boolean = true,
+    /** Extract images to cached OCR text + visual description so later turns reuse text. */
+    val llmExtractImagesOnce: Boolean = true,
+    /** Replace image payloads in older chat turns with short text placeholders. */
+    val llmStripHistoryImages: Boolean = true,
+    /** Longest edge (px) of page/photo images sent to a vision model. */
+    val llmImageMaxDimPx: Int = 1024,
+    /** Ask OpenAI-compatible APIs for low-detail image tiles. */
+    val llmImageLowDetail: Boolean = false,
+    /** Keep static instructions first and use provider prompt caching where supported. */
+    val llmPromptCaching: Boolean = true,
+    /** Default role used for background summaries/intent: "light" | "reasoning". */
+    val llmBackgroundModelRole: String = "light",
+    /** Strip HTML/Markdown bloat before adding note text to prompts. */
+    val llmTrimFormatting: Boolean = true,
+    /** Hard cap on generated output tokens. */
+    val llmMaxOutputTokens: Int = 4096,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -209,6 +241,22 @@ data class Preferences(
         .put("llm_models", org.json.JSONArray().apply { llmModels.forEach { put(it.toJson()) } })
         .put("llm_light_default", llmLightDefaultId)
         .put("llm_reasoning_default", llmReasoningDefaultId)
+        .put("llm_use_rag", llmUseRag)
+        .put("llm_rag_chunk_size", llmRagChunkSize)
+        .put("llm_rag_top_k", llmRagTopK)
+        .put("llm_embed_on_save", llmEmbedOnSave)
+        .put("llm_lazy_note_tools", llmLazyNoteTools)
+        .put("llm_chat_window", llmChatWindow)
+        .put("llm_rolling_summary", llmRollingSummary)
+        .put("llm_send_active_selection", llmSendActiveSelection)
+        .put("llm_extract_images_once", llmExtractImagesOnce)
+        .put("llm_strip_history_images", llmStripHistoryImages)
+        .put("llm_image_max_dim_px", llmImageMaxDimPx)
+        .put("llm_image_low_detail", llmImageLowDetail)
+        .put("llm_prompt_caching", llmPromptCaching)
+        .put("llm_background_model_role", llmBackgroundModelRole)
+        .put("llm_trim_formatting", llmTrimFormatting)
+        .put("llm_max_output_tokens", llmMaxOutputTokens)
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -424,6 +472,22 @@ data class Preferences(
                 llmModels = llmModels,
                 llmLightDefaultId = llmLightDefaultId,
                 llmReasoningDefaultId = llmReasoningDefaultId,
+                llmUseRag = o.optBoolean("llm_use_rag", true),
+                llmRagChunkSize = o.optInt("llm_rag_chunk_size", 800).coerceIn(200, 4000),
+                llmRagTopK = o.optInt("llm_rag_top_k", 4).coerceIn(1, 10),
+                llmEmbedOnSave = o.optBoolean("llm_embed_on_save", true),
+                llmLazyNoteTools = o.optBoolean("llm_lazy_note_tools", true),
+                llmChatWindow = o.optInt("llm_chat_window", 6).coerceIn(2, 20),
+                llmRollingSummary = o.optBoolean("llm_rolling_summary", true),
+                llmSendActiveSelection = o.optBoolean("llm_send_active_selection", true),
+                llmExtractImagesOnce = o.optBoolean("llm_extract_images_once", true),
+                llmStripHistoryImages = o.optBoolean("llm_strip_history_images", true),
+                llmImageMaxDimPx = o.optInt("llm_image_max_dim_px", 1024).coerceIn(256, 2048),
+                llmImageLowDetail = o.optBoolean("llm_image_low_detail", false),
+                llmPromptCaching = o.optBoolean("llm_prompt_caching", true),
+                llmBackgroundModelRole = o.optString("llm_background_model_role", "light").let { if (it == "reasoning") "reasoning" else "light" },
+                llmTrimFormatting = o.optBoolean("llm_trim_formatting", true),
+                llmMaxOutputTokens = o.optInt("llm_max_output_tokens", 4096).coerceIn(128, 8192),
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),

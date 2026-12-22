@@ -12,19 +12,26 @@ data class NoteMeta(
 ) {
     val isEmpty: Boolean get() = abstractText.isBlank() && keywords.isEmpty()
 
-    /** Canonical form for storage: trimmed text, de-duplicated keywords, empty entries dropped. */
+    /** Canonical form for storage: trimmed, bounded, de-duplicated keywords, empty entries dropped. */
     fun normalized(): NoteMeta {
         val seen = HashSet<String>()
-        val clean = ArrayList<String>(keywords.size)
+        val clean = ArrayList<String>(minOf(keywords.size, MAX_KEYWORDS))
         for (raw in keywords) {
-            val k = raw.trim()
+            if (clean.size >= MAX_KEYWORDS) break
+            var k = raw.trim()
+            if (k.isEmpty()) continue
+            if (k.length > MAX_KEYWORD_CHARS) k = k.substring(0, MAX_KEYWORD_CHARS).trimEnd()
             if (k.isEmpty()) continue
             if (seen.add(k.lowercase())) clean += k
         }
-        return NoteMeta(abstractText.trim(), clean)
+        val summary = abstractText.trim().let { if (it.length > MAX_ABSTRACT_CHARS) it.substring(0, MAX_ABSTRACT_CHARS).trimEnd() else it }
+        return NoteMeta(summary, clean)
     }
 
     companion object {
+        const val MAX_ABSTRACT_CHARS = 4000
+        const val MAX_KEYWORDS = 32
+        const val MAX_KEYWORD_CHARS = 64
         val EMPTY = NoteMeta()
 
         /** Splits the keyword field's text on commas, semicolons or new lines. */
@@ -36,9 +43,12 @@ data class NoteMeta(
 
         private fun normalizeKeywords(raw: List<String>): List<String> {
             val seen = HashSet<String>()
-            val out = ArrayList<String>(raw.size)
+            val out = ArrayList<String>(minOf(raw.size, MAX_KEYWORDS))
             for (entry in raw) {
-                val k = entry.trim()
+                if (out.size >= MAX_KEYWORDS) break
+                var k = entry.trim()
+                if (k.isEmpty()) continue
+                if (k.length > MAX_KEYWORD_CHARS) k = k.substring(0, MAX_KEYWORD_CHARS).trimEnd()
                 if (k.isEmpty()) continue
                 if (seen.add(k.lowercase())) out += k
             }
