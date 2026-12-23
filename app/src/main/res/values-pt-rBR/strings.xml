@@ -1864,7 +1864,7 @@
     <string name="sync_point_upload">Uma nota é enviada quando você a deixa e a cada 15 minutos enquanto escreve nela. Em Manual somente, nada se move até você tocar em Sincronizar.</string>
     <string name="sync_point_cloud">As notas que estão apenas no Drive aparecem esmaecidas. Toque em uma para baixá-la.</string>
     <string name="sync_point_conflict">Uma nota alterada em dois dispositivos nunca é sobrescrita: você escolhe qual versão manter.</string>
-    <string name="sync_point_scope">O Polars enxerga apenas os arquivos que ele mesmo coloca no Drive, em uma pasta chamada xnotes.</string>
+    <string name="sync_point_scope">O Polars enxerga apenas os arquivos que ele mesmo coloca no Drive, em uma pasta chamada Polars.</string>
     <string name="sync_connect_drive">Conectar Google Drive</string>
     <string name="sync_connect_hint">O login abre no seu navegador.</string>
     <string name="sync_no_client">Esta versão do Polars não tem um cliente do Google Drive configurado.</string>
@@ -2148,7 +2148,7 @@
     <string name="pref_connect">Conectar</string>
     <string name="pref_drive_folder">Pasta do Drive</string>
     <string name="pref_drive_folder_desc">Espelha a pasta de notas do Início.</string>
-    <string name="pref_drive_folder_value">xnotes, em Meu Drive</string>
+    <string name="pref_drive_folder_value">Polars, em Meu Drive</string>
     <string name="pref_on_this_device">Neste dispositivo</string>
     <string name="pref_on_this_device_info">O backup de configurações não inclui estas opções, então cada dispositivo mantém as suas.</string>
     <string name="pref_sync_download_info">Ao abrir: notas que outro dispositivo colocou no Drive aparecem aqui e são baixadas na primeira vez que você abrir uma delas. Automaticamente: são baixadas assim que a sincronização as encontra.</string>

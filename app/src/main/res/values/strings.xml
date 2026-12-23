@@ -2056,7 +2056,7 @@
     <string name="sync_point_upload">A note uploads when you leave it, and every 15 minutes while you write in it. Set to Manual only, nothing moves until you tap Sync.</string>
     <string name="sync_point_cloud">Notes that are only on Drive show dimmed. Tap one to download it.</string>
     <string name="sync_point_conflict">A note changed on two devices is never overwritten: you choose which version to keep.</string>
-    <string name="sync_point_scope">Polars sees only the files it puts on Drive, in a folder named xnotes.</string>
+    <string name="sync_point_scope">Polars sees only the files it puts on Drive, in a folder named Polars.</string>
     <string name="sync_connect_drive">Connect Google Drive</string>
     <string name="sync_connect_hint">Sign-in opens in your browser.</string>
     <string name="sync_no_client">This build of Polars has no Google Drive client set up.</string>
@@ -2368,7 +2368,7 @@
     <string name="pref_connect">Connect</string>
     <string name="pref_drive_folder">Drive folder</string>
     <string name="pref_drive_folder_desc">Mirrors the notes folder on Home.</string>
-    <string name="pref_drive_folder_value">xnotes, in My Drive</string>
+    <string name="pref_drive_folder_value">Polars, in My Drive</string>
     <string name="pref_on_this_device">On this device</string>
     <string name="pref_on_this_device_info">A settings backup leaves these out, so each device keeps its own.</string>
     <string name="pref_sync_download_info">When opened: notes another device put on Drive show here, and come down the first time you open one. Automatically: they come down as soon as sync sees them.</string>

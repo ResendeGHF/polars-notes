@@ -11,7 +11,8 @@ import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Drive as sync's [Cloud]: everything under one "xnotes" folder at the top of My Drive, by path.
+ * Drive as sync's [Cloud]: everything under one "Polars" folder at the top of My Drive, by path.
+ * Existing folders named "xnotes" are adopted and renamed once so records and files keep their ids.
  * Google's refusals come out as [CloudException]s; a dropped connection stays a plain IOException.
  */
 internal class DriveCloud(private val api: DriveApi, private val store: SyncStore) : Cloud {
@@ -25,15 +26,36 @@ internal class DriveCloud(private val api: DriveApi, private val store: SyncStor
     /**
      * Finds the app folder, or makes it; [check] asks Drive that the one known is still there. True
      * when it is not the one the records were made against, as after the user deleted it on Drive.
+     * An existing legacy "xnotes" folder is kept (and renamed to "Polars") so upgrades do not fork sync.
      */
     fun ensureAppFolder(check: Boolean): Boolean = drive {
         val known = store.appFolder
-        if (known != null && (!check || api.get(known) != null)) return@drive false
-        val found = api.findFolder(APP_FOLDER) ?: api.createFolder(APP_FOLDER, "root", mapOf(DriveApi.PROP_ROOT to "1"))
-        store.appFolder = found.id
+        if (known != null) {
+            if (!check && store.appFolderBranded) return@drive false
+            val item = api.get(known)
+            if (item != null) {
+                if (item.name == LEGACY_APP_FOLDER) {
+                    val renamed = runCatching { api.update(known, name = APP_FOLDER) }.getOrNull()
+                    store.appFolderBranded = renamed?.name == APP_FOLDER
+                } else {
+                    store.appFolderBranded = true
+                }
+                return@drive false
+            }
+        }
+        var found = api.findFolder(APP_FOLDER)
+        if (found == null) {
+            val legacy = api.findFolder(LEGACY_APP_FOLDER)
+            if (legacy != null) {
+                found = runCatching { api.update(legacy.id, name = APP_FOLDER) }.getOrNull() ?: legacy
+            }
+        }
+        val folder = found ?: api.createFolder(APP_FOLDER, "root", mapOf(DriveApi.PROP_ROOT to "1"))
+        store.appFolder = folder.id
+        store.appFolderBranded = folder.name == APP_FOLDER
         store.pageToken = null
         folders.clear()
-        known != null && known != found.id
+        known != null && known != folder.id
     }
 
     override fun list(): List<RemoteItem> = drive {
@@ -178,6 +200,7 @@ internal class DriveCloud(private val api: DriveApi, private val store: SyncStor
     }
 
     companion object {
-        const val APP_FOLDER = "xnotes"
+        const val APP_FOLDER = "Polars"
+        const val LEGACY_APP_FOLDER = "xnotes"
     }
 }

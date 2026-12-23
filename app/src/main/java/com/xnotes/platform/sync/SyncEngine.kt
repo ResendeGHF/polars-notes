@@ -62,8 +62,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Google Drive sync, for the whole process. The folder the explorer browses is mirrored under an
- * "xnotes" folder on Drive. Each pass is [Syncer]'s: one note at a time, Git's three-way rules
+ * Google Drive sync, for the whole process. The folder the explorer browses is mirrored under a
+ * "Polars" folder on Drive (legacy "xnotes" folders are renamed in place). Each pass is [Syncer]'s: one note at a time, Git's three-way rules
  * against the record of what both sides last agreed on, kept in [SyncStore].
  *
  * Passes run one at a time on their own thread. What the user asks for (a cloud-only note opened,

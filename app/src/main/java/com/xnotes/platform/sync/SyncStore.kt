@@ -27,8 +27,11 @@ class SyncStore(private val dir: File) : RecordStore {
     /** The explorer folder the records belong to, as its tree uri. */
     @Volatile var root: String? = null
 
-    /** The "xnotes" folder on Drive everything syncs under. */
+    /** The "Polars" folder on Drive everything syncs under. */
     @Volatile var appFolder: String? = null
+
+    /** Whether the known [appFolder] has finished its one-time rebrand from the legacy "xnotes" name. */
+    @Volatile var appFolderBranded: Boolean = false
 
     /** Where Drive's change list was last read up to. */
     @Volatile var pageToken: String? = null
@@ -63,6 +66,7 @@ class SyncStore(private val dir: File) : RecordStore {
         root = o.optString("root").ifEmpty { null }
         appFolder = o.optString("appFolder").ifEmpty { null }
         val current = o.optInt("version", 1) >= VERSION
+        appFolderBranded = current && o.optBoolean("appFolderBranded", false)
         pageToken = if (current) o.optString("pageToken").ifEmpty { null } else null
         joined = current && o.optBoolean("joined", false)
         deletedHere = current && o.optBoolean("deletedHere", false)
@@ -122,6 +126,7 @@ class SyncStore(private val dir: File) : RecordStore {
             records.clear()
             root = null
             appFolder = null
+            appFolderBranded = false
             pageToken = null
             joined = false
             deletedHere = false
@@ -142,6 +147,7 @@ class SyncStore(private val dir: File) : RecordStore {
                 .put("version", VERSION)
                 .put("root", root ?: "")
                 .put("appFolder", appFolder ?: "")
+                .put("appFolderBranded", appFolderBranded)
                 .put("pageToken", pageToken ?: "")
                 .put("joined", joined)
                 .put("deletedHere", deletedHere)

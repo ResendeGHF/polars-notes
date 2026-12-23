@@ -84,7 +84,7 @@ If you connect Google Drive in the Sync screen, Polars signs in through Google O
 
 When connected, Polars:
 
-- Uploads the contents of the notes folder you select to a folder named `xnotes` in your own Google Drive. This may include `.pnote`/`.pcanva` files, PDFs, sidecar files (colours, pins, abstracts/keywords, templates, sync-ignore rules), and compatible attachments.
+- Uploads the contents of the notes folder you select to a folder named `Polars` in your own Google Drive (an existing legacy `xnotes` folder is renamed to `Polars` in place on the first sync). This may include `.pnote`/`.pcanva` files, PDFs, sidecar files (colours, pins, abstracts/keywords, templates, sync-ignore rules), and compatible attachments.
 - Uploads a small cover image of a note's first page so the note can be listed on another device.
 - Downloads changes made by your other devices and asks you how to handle conflicting edits or deletes.
 - Sends Google your OAuth access/refresh tokens, API requests, and the device name recorded with uploads so conflicts can be attributed.
@@ -94,7 +94,7 @@ Files uploaded to Drive are not additionally end-to-end encrypted by Polars unle
 
 Polars' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. Polars uses Drive access solely to provide the user-requested file synchronization feature, does not use Google user data for advertising, and does not sell or transfer it to third parties except as necessary to provide that feature or as required by law.
 
-Disconnecting in the Sync screen revokes the refresh token to the extent Google accepts the revocation request, clears the local account/sync state, and leaves existing files in your Drive unchanged. To remove synced copies from Google Drive, delete the `xnotes` folder or individual files through Google Drive; deleting local app data does not delete Drive copies. You can also revoke Polars' access from your Google Account permissions page.
+Disconnecting in the Sync screen revokes the refresh token to the extent Google accepts the revocation request, clears the local account/sync state, and leaves existing files in your Drive unchanged. To remove synced copies from Google Drive, delete the `Polars` folder or individual files through Google Drive; deleting local app data does not delete Drive copies. You can also revoke Polars' access from your Google Account permissions page.
 
 ### LAN and desktop companion synchronization (optional)
 

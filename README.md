@@ -304,7 +304,8 @@ Drive sync account tokens, sync records, logs, and companion state live under `n
 ### Google Drive authentication and sync security
 
 - **OAuth 2.0 Authorization Code flow** in the system browser, using **PKCE S256** (48 random bytes for the verifier, SHA-256 challenge), a random 24-byte `state`, and a one-time loopback listener on `127.0.0.1` with an ephemeral port.
-- **Scope:** `https://www.googleapis.com/auth/drive.file`. Polars can only see/modify files it creates or opens through this scope, under its `xnotes` Drive folder.
+- **Scope:** `https://www.googleapis.com/auth/drive.file`. Polars can only see/modify files it creates or opens through this scope, under its `Polars` Drive folder (existing `xnotes` folders are adopted and renamed once so sync records keep their ids).
+- **Consent-screen branding is server-side:** Google's confirmation page shows the OAuth app name configured in Google Cloud Console (Google Auth Platform → Branding → App name), not a string from the APK. Keep that app name and any public logo set to `Polars`; if a separate Polars OAuth client is created, update `DriveConfig.CLIENT_ID` and `DriveConfig.CLIENT_SECRET`.
 - **Tokens:** access and refresh tokens live in private no-backup storage. Disconnect revokes the refresh token and clears local sync records; Drive content is not deleted by disconnect. No Google SDK is embedded; requests use the platform HTTPS stack.
 - **No application-level end-to-end encryption for ordinary Drive files:** note files outside an encrypted folder are uploaded as-is. Inside a format-2 vault the file and folder names are obscured and every note, sidecar and asset is AES-GCM ciphertext on disk before upload, together with the vault marker; legacy format-1 vault files are AES-GCM ciphertext but keep their old plaintext names. Other files rely on Google Drive account/transport security. Use a format-2 vault or PGP export for client-side confidentiality.
 
@@ -339,7 +340,7 @@ Polars has two independent synchronization paths plus manual file exchange.
 
 ### 1. Google Drive sync (optional)
 
-- Mirrors the explorer's current folder under an `xnotes` folder in the user's Google Drive.
+- Mirrors the explorer's current folder under a `Polars` folder in the user's Google Drive (legacy `xnotes` folders are renamed to `Polars` in place).
 - Uses a Git-style three-way planner (`Syncer`/`Planner`) against per-path records of the last agreed state (`SyncStore`), with a content hash/size/mtime view of each side.
 - Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference. A format-2 vault found on Drive downloads its marker and opaque ciphertext tree as a whole so another device can unlock and browse it.
 - Conflicting edits on two devices are never silently overwritten: the user is asked to keep mine, theirs, or both (the other copy is named after its device and kept separately). Delete-vs-edit and first-join clashes also prompt.
