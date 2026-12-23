@@ -109,4 +109,36 @@ class LlmChatTest {
         assertTrue(LlmChat.namePrompt("Notes", "Chat", (1..100).map { LlmChatMessage(LlmChatRole.USER, "message $it " + "x".repeat(800)) }).length < 7_000)
         assertTrue(LlmChat.NAMER_SYSTEM_PROMPT.contains("only"))
     }
+
+    @Test fun batchImageExtractionPromptParserAndQuotaDetection() {
+        val prompt = LlmChat.imageExtractionPrompt(listOf(0, 3))
+        assertTrue(prompt.contains("pages 1, 4"))
+        assertTrue(prompt.contains("\"pages\""))
+        assertTrue(prompt.contains("Text:"))
+        assertTrue(prompt.contains("Visual:"))
+        assertEquals(600, LlmChat.imageExtractionTokens(1))
+        assertEquals(2400, LlmChat.imageExtractionTokens(4))
+        assertEquals(2400, LlmChat.imageExtractionTokens(9))
+
+        val raw = """{"pages":[
+            {"page":4,"text":"Text: four\nVisual: diagram"},
+            {"page":1,"text":"Text: one"}
+        ]}"""
+        val parsed = LlmChat.parseImageExtractionBatch(raw, listOf(0, 2, 3))
+        assertEquals("Text: one", parsed[0])
+        assertTrue(parsed[2]!!.contains("four"))
+        assertEquals(null, parsed[1])
+
+        val arrayJson = org.json.JSONArray()
+            .put(org.json.JSONObject().put("page", 2).put("text", "x".repeat(5000)))
+            .toString()
+        val arrayForm = LlmChat.parseImageExtractionBatch(arrayJson, listOf(1))
+        assertEquals(LlmChat.IMAGE_EXTRACTION_MAX_CHARS, arrayForm[0]?.length)
+        assertTrue(LlmChat.parseImageExtractionBatch("bad", listOf(0)).all { it == null })
+
+        assertTrue(LlmChat.isQuotaFailure("HTTP 429: RESOURCE_EXHAUSTED quota exceeded"))
+        assertTrue(LlmChat.isQuotaFailure("You exceeded your current quota"))
+        assertFalse(LlmChat.isQuotaFailure("invalid function schema"))
+        assertFalse(LlmChat.isQuotaFailure(null))
+    }
 }

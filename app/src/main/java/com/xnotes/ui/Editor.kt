@@ -11938,6 +11938,12 @@ class Editor(
         val extractedPages: List<String>,
     )
 
+    private data class ChatPageImage(
+        val index: Int,
+        val png: ByteArray,
+        val key: String,
+    )
+
     private fun currentLlmNoteId(): String =
         (if (canvasOpen) infinite.document.path else state.document.path) ?: "current"
 
@@ -12142,7 +12148,8 @@ class Editor(
         } catch (failure: Throwable) {
             val message = failure.message.orEmpty().lowercase()
             val toolsUnsupported = tools.isNotEmpty() && listOf(
-                "tool", "function", "schema", "unsupported", "unknown name", "unknown field", "invalid",
+                "tool", "function", "schema", "unsupported", "not supported",
+                "unknown name", "unknown field", "invalid",
             ).any { it in message }
             if (!toolsUnsupported) throw failure
             // A custom/older endpoint may reject tool definitions; keep the answer flow working
@@ -12174,38 +12181,83 @@ class Editor(
             return ChatAttachments(emptyList(), pdf, emptyList())
         }
         val pages = valid.mapNotNull { index ->
-            chatPageImage(index, config.maxImageDimPx)?.let { index to it }
+            chatPageImage(index, config.maxImageDimPx)?.let { png ->
+                ChatPageImage(index, png, chatImageKey(png))
+            }
         }
         if (!prefs.llmExtractImagesOnce) {
-            return ChatAttachments(pages.map { it.second }, null, emptyList())
+            return ChatAttachments(pages.map { it.png }, null, emptyList())
         }
         val backgroundConfig = if (backgroundVlmBlocker() != null) null else backgroundVlmConfig()
         val owner = currentLlmNoteId()
         val images = ArrayList<ByteArray>()
         val extracted = ArrayList<String>()
-        for ((index, png) in pages) {
-            val key = chatImageKey(png)
-            val cached = runCatching { llmRagIndex.imageSummary(key) }.getOrNull()
+        val uncached = ArrayList<ChatPageImage>()
+        for (page in pages) {
+            val cached = runCatching { llmRagIndex.imageSummary(page.key) }.getOrNull()
             if (!cached.isNullOrBlank()) {
-                extracted += "Page ${index + 1}:\n$cached"
+                extracted += "Page ${page.index + 1}:\n$cached"
+            } else {
+                uncached += page
+            }
+        }
+        if (backgroundConfig == null) {
+            images += uncached.map { it.png }
+            return ChatAttachments(images, null, extracted)
+        }
+        fun accept(page: ChatPageImage, summary: String?) {
+            if (summary != null) {
+                runCatching { llmRagIndex.putImageSummary(owner, page.index, page.key, summary) }
+                extracted += "Page ${page.index + 1}:\n$summary"
+            } else {
+                images += page.png
+            }
+        }
+        fun single(page: ChatPageImage): String? = runCatching {
+            com.xnotes.platform.VlmClient.askRaw(
+                page.png,
+                com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_PROMPT,
+                backgroundConfig,
+                maxTokens = 600,
+            )
+        }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }?.take(com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_MAX_CHARS)
+
+        var offset = 0
+        while (offset < uncached.size) {
+            val batch = uncached.subList(
+                offset,
+                minOf(offset + com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_MAX_BATCH, uncached.size),
+            )
+            offset += batch.size
+            if (batch.size == 1) {
+                accept(batch[0], single(batch[0]))
                 continue
             }
-            if (backgroundConfig != null) {
-                val summary = runCatching {
-                    com.xnotes.platform.VlmClient.askRaw(
-                        png,
-                        com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_PROMPT,
-                        backgroundConfig,
-                        maxTokens = 600,
-                    )
-                }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }?.take(3_000)
-                if (summary != null) {
-                    runCatching { llmRagIndex.putImageSummary(owner, index, key, summary) }
-                    extracted += "Page ${index + 1}:\n$summary"
-                    continue
+            val indices = batch.map { it.index }
+            val attempt = runCatching {
+                com.xnotes.platform.VlmClient.askRawImages(
+                    batch.map { it.png },
+                    com.xnotes.core.chat.LlmChat.imageExtractionPrompt(indices),
+                    backgroundConfig,
+                    maxTokens = com.xnotes.core.chat.LlmChat.imageExtractionTokens(batch.size),
+                )
+            }
+            val raw = attempt.getOrNull()
+            if (raw != null) {
+                val parsed = com.xnotes.core.chat.LlmChat.parseImageExtractionBatch(raw, indices)
+                batch.forEachIndexed { i, page ->
+                    val summary = parsed.getOrNull(i)?.trim()?.takeIf { it.isNotBlank() }
+                        ?.take(com.xnotes.core.chat.LlmChat.IMAGE_EXTRACTION_MAX_CHARS)
+                    accept(page, summary ?: single(page))
+                }
+            } else {
+                // A quota/rate failure would only multiply failed requests if we retried each page;
+                // let the main chat request surface the provider error once instead.
+                val quota = com.xnotes.core.chat.LlmChat.isQuotaFailure(attempt.exceptionOrNull()?.message)
+                batch.forEach { page ->
+                    accept(page, if (quota) null else single(page))
                 }
             }
-            images += png
         }
         return ChatAttachments(images, null, extracted)
     }
@@ -12317,17 +12369,58 @@ class Editor(
         val config = lightVlmConfig()
         val trimFormatting = settings.prefs.llmTrimFormatting
         val parts = ArrayList<com.xnotes.core.text.VlmAbstract.PageSummary>()
-        forStoredNotePdfPages(loaded, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
-            if (png != null) {
-                val raw = com.xnotes.platform.VlmClient.askRaw(
-                    png,
-                    com.xnotes.core.text.VlmAbstract.promptFor(index, total),
+        val pending = ArrayList<Pair<Int, ByteArray>>()
+        var pageCount = 0
+        fun processPending() {
+            if (pending.isEmpty()) return
+            val indices = pending.map { it.first }
+            val images = pending.map { it.second }
+            val batchSize = images.size
+            val raw = if (batchSize == 1) {
+                com.xnotes.platform.VlmClient.askRaw(
+                    images[0],
+                    com.xnotes.core.text.VlmAbstract.promptFor(indices[0], pageCount),
                     config,
                     maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
                 )
-                com.xnotes.core.text.VlmAbstract.parsePage(raw, trimFormatting)?.let { parts += it }
+            } else {
+                com.xnotes.platform.VlmClient.askRawImages(
+                    images,
+                    com.xnotes.core.text.VlmAbstract.promptForBatch(indices, pageCount),
+                    config,
+                    maxTokens = com.xnotes.core.text.VlmAbstract.outputTokensFor(batchSize),
+                )
+            }
+            val parsed = if (batchSize == 1) {
+                listOf(com.xnotes.core.text.VlmAbstract.parsePage(raw, trimFormatting))
+            } else {
+                com.xnotes.core.text.VlmAbstract.parseBatch(raw, indices, trimFormatting)
+            }
+            pending.clear()
+            for (i in images.indices) {
+                var summary = parsed.getOrNull(i)
+                if (summary == null && batchSize > 1) {
+                    val fallback = com.xnotes.platform.VlmClient.askRaw(
+                        images[i],
+                        com.xnotes.core.text.VlmAbstract.promptFor(indices[i], pageCount),
+                        config,
+                        maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
+                    )
+                    summary = com.xnotes.core.text.VlmAbstract.parsePage(fallback, trimFormatting)
+                }
+                if (summary != null && (summary.abstractText.isNotBlank() || summary.keywords.isNotEmpty())) {
+                    parts += summary
+                }
             }
         }
+        forStoredNotePdfPages(loaded, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
+            pageCount = total
+            if (png != null) {
+                pending += index to png
+                if (pending.size >= com.xnotes.core.text.VlmAbstract.MAX_BATCH_PAGES) processPending()
+            }
+        }
+        processPending()
         val merged = com.xnotes.core.text.VlmAbstract.merge(parts)
             ?: error(appContext.getString(R.string.llm_abstract_empty))
         return merged.toNoteMeta().normalized()

@@ -48,6 +48,9 @@ object LlmChat {
     const val MAX_METADATA_CHARS = 6_000
     const val MAX_EXTRACTED_CHARS = 8_000
     const val MAX_CHAT_NAME_CHARS = 60
+    const val IMAGE_EXTRACTION_MAX_BATCH = 4
+    const val IMAGE_EXTRACTION_TOKENS_PER_PAGE = 600
+    const val IMAGE_EXTRACTION_MAX_CHARS = 3_000
 
     /**
      * Static system instructions kept first and identical on every turn so providers that cache
@@ -79,6 +82,80 @@ object LlmChat {
             "Keep handwriting transcription faithful, keep mathematical expressions in LaTeX, and add a brief " +
             "visual description of diagrams, drawings or layout that carries meaning. " +
             "Output concise plain text with 'Text:' and 'Visual:' sections. Do not invent content."
+
+    /** Output budget for one grouped image-extraction request. */
+    fun imageExtractionTokens(pageCount: Int): Int =
+        IMAGE_EXTRACTION_TOKENS_PER_PAGE * pageCount.coerceIn(1, IMAGE_EXTRACTION_MAX_BATCH)
+
+    /** Prompt for extracting several attached page images in one request to save quota. */
+    fun imageExtractionPrompt(pageIndices: List<Int>): String {
+        require(pageIndices.isNotEmpty()) { "no pages" }
+        val pages = pageIndices.joinToString(", ") { (it + 1).toString() }
+        return """The ${pageIndices.size} attached images are pages $pages of a handwritten note, in that order.
+Extract the readable content of each page for later text-only questions. Return ONLY one flat JSON object with a single key "pages" whose value is an array with one entry per image, in the same order. Each entry has exactly two keys:
+- "page": the 1-based page number from the list $pages;
+- "text": concise plain text with 'Text:' (faithful handwriting transcription, mathematics in LaTeX) and 'Visual:' (brief description of diagrams, drawings or layout that carries meaning) sections. Do not invent content. For a blank or unreadable page use empty sections.
+Output JSON only; no code fences or explanation.""".trimIndent()
+    }
+
+    /** Parse a grouped extraction; one trimmed entry per page or null when missing/blank. Never throws. */
+    fun parseImageExtractionBatch(raw: String, pageIndices: List<Int>): List<String?> {
+        val out = arrayOfNulls<String>(pageIndices.size)
+        if (raw.isBlank() || pageIndices.isEmpty()) return out.toList()
+        val clipped = raw.take(12_000 * pageIndices.size).trim()
+        val items = batchItems(clipped) ?: return out.toList()
+        val assigned = BooleanArray(pageIndices.size)
+        for (item in items) {
+            if (assigned.all { it }) break
+            val value = sequenceOf("text", "extracted", "content", "summary")
+                .mapNotNull { key ->
+                    (item.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                .firstOrNull()
+            if (value == null && !item.has("text") && !item.has("extracted") && !item.has("content")) continue
+            val pageNumber = when (val p = item.opt("page")) {
+                is Number -> p.toInt()
+                is String -> p.trim().toIntOrNull()
+                else -> null
+            }
+            var target = pageNumber?.let { number -> pageIndices.indexOfFirst { it + 1 == number } } ?: -1
+            if (target < 0 || assigned[target]) target = assigned.indexOfFirst { !it }
+            if (target < 0) break
+            assigned[target] = true
+            out[target] = value?.take(IMAGE_EXTRACTION_MAX_CHARS)
+        }
+        return out.toList()
+    }
+
+    private fun batchItems(clipped: String): List<org.json.JSONObject>? {
+        val objStart = clipped.indexOf('{')
+        val objEnd = clipped.lastIndexOf('}')
+        if (objStart >= 0 && objEnd > objStart) {
+            runCatching { org.json.JSONObject(clipped.substring(objStart, objEnd + 1)) }.getOrNull()?.let { root ->
+                val arr = root.optJSONArray("pages") ?: root.optJSONArray("results")
+                if (arr != null) return (0 until minOf(arr.length(), IMAGE_EXTRACTION_MAX_BATCH * 4))
+                    .mapNotNull { arr.optJSONObject(it) }
+                return listOf(root)
+            }
+        }
+        val arrStart = clipped.indexOf('[')
+        val arrEnd = clipped.lastIndexOf(']')
+        if (arrStart >= 0 && arrEnd > arrStart) {
+            runCatching { org.json.JSONArray(clipped.substring(arrStart, arrEnd + 1)) }.getOrNull()?.let { arr ->
+                return (0 until minOf(arr.length(), IMAGE_EXTRACTION_MAX_BATCH * 4))
+                    .mapNotNull { arr.optJSONObject(it) }
+            }
+        }
+        return null
+    }
+
+    /** True when a provider error looks like a quota/rate-limit rejection rather than a bad payload. */
+    fun isQuotaFailure(message: String?): Boolean {
+        val m = message.orEmpty().lowercase()
+        return listOf(
+            "quota", "rate limit", "rate_limit", "too many requests", "resource_exhausted", "429", "billing",
+        ).any { it in m }
+    }
 
     /** Parse the user's 1-based page field ("1-10", "1, 3, 5", empty = none) into valid 0-based pages. */
     fun resolvePages(spec: String, pageCount: Int): List<Int> =

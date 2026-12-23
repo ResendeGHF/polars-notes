@@ -323,7 +323,7 @@ private fun LlmModelDialog(
         val cleanName = name.trim()
         if (cleanName.isNotEmpty()) {
             LatexAiKeys.put(context, draftId, apiKey)
-            onSave(LlmModel(draftId, cleanName, provider.id, model.trim(), baseUrl.trim()))
+            onSave(LlmModel(draftId, cleanName, provider.id, LlmModel.normalizeModel(provider.id, model), baseUrl.trim()))
         }
     }
     SheetDialog(

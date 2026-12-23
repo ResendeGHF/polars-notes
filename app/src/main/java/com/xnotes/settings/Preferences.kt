@@ -424,7 +424,7 @@ data class Preferences(
                         id = LlmModel.DEFAULT_ID,
                         name = "Default",
                         provider = legacyProvider,
-                        model = o.optString("latex_ai_model", "").trim(),
+                        model = LlmModel.normalizeModel(legacyProvider, o.optString("latex_ai_model", "")),
                         baseUrl = o.optString("latex_ai_base_url", "").trim(),
                     ),
                 )

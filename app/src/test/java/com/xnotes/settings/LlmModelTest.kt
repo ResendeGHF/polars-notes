@@ -21,7 +21,7 @@ class LlmModelTest {
 
     @Test fun multipleNamedModelsAndDefaultRolesRoundTrip() {
         val light = LlmModel("llm-light", "Fast local", "custom", "qwen2.5vl:3b", "http://localhost:11434/v1")
-        val reasoning = LlmModel("llm-reasoning", "Math reasoner", "openai", "gpt-5", "https://api.openai.com/v1")
+        val reasoning = LlmModel("llm-reasoning", "Math reasoner", "openai", "gpt-6.2-sol", "https://api.openai.com/v1")
         val p = Preferences(llmModels = listOf(light, reasoning), llmLightDefaultId = light.id, llmReasoningDefaultId = reasoning.id)
         val back = Preferences.fromJson(p.toJson())
         assertEquals(p, back)
@@ -133,5 +133,38 @@ class LlmModelTest {
         assertEquals(8192, clamped.llmMaxOutputTokens)
         assertEquals("light", clamped.llmBackgroundModelRole)
         assertEquals(Preferences.LLM_CHAT_WIDTH_MAX, clamped.llmChatWidthFraction)
+    }
+
+    @Test fun retiredModelDefaultsUpgradeToCurrentProviderModels() {
+        assertEquals("gemini-3.5-flash-lite", LlmModel.DEFAULT_GEMINI_MODEL)
+        assertEquals("gpt-6-luna", LlmModel.DEFAULT_OPENAI_MODEL)
+        assertEquals("claude-sonnet-5-5", LlmModel.DEFAULT_ANTHROPIC_MODEL)
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, LlmModel.defaultModel("gemini"))
+        assertEquals(LlmModel.DEFAULT_OPENAI_MODEL, LlmModel.defaultModel("openai"))
+        assertEquals(LlmModel.DEFAULT_ANTHROPIC_MODEL, LlmModel.defaultModel("anthropic"))
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, LlmModel.normalizeModel("gemini", "gemini-2.0-flash"))
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, LlmModel.normalizeModel("gemini", "gemini-2.5-pro"))
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, LlmModel.normalizeModel("gemini", "gemini-3.1-flash-lite-preview"))
+        assertEquals("gemini-3.8-flash", LlmModel.normalizeModel("gemini", "gemini-3.7-flash"))
+        assertEquals("gemini-3.6-flash", LlmModel.normalizeModel("gemini", "gemini-3.5-flash"))
+        assertEquals(LlmModel.DEFAULT_OPENAI_MODEL, LlmModel.normalizeModel("openai", "gpt-4o-mini"))
+        assertEquals(LlmModel.DEFAULT_OPENAI_MODEL, LlmModel.normalizeModel("openai", "gpt-5-mini"))
+        assertEquals(LlmModel.DEFAULT_OPENAI_MODEL, LlmModel.normalizeModel("openai", "o3"))
+        assertEquals(LlmModel.DEFAULT_ANTHROPIC_MODEL, LlmModel.normalizeModel("anthropic", "claude-sonnet-4-5"))
+        assertEquals(LlmModel.DEFAULT_ANTHROPIC_MODEL, LlmModel.normalizeModel("anthropic", "claude-sonnet-4-5-20250929"))
+        assertEquals("gemini-3.8-flash", LlmModel.normalizeModel("gemini", "gemini-3.8-flash"))
+        assertEquals("gpt-6.2-sol", LlmModel.normalizeModel("openai", "gpt-6.2-sol"))
+        assertEquals("local-model", LlmModel.normalizeModel("custom", "local-model"))
+
+        val saved = JSONObject()
+            .put("id", "old")
+            .put("name", "Old default")
+            .put("provider", "gemini")
+            .put("model", "gemini-2.0-flash")
+        val loaded = LlmModel.fromJson(saved)!!
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, loaded.model)
+
+        val legacy = Preferences.fromJson(JSONObject().put("latex_ai_provider", "gemini").put("latex_ai_model", "gemini-2.0-flash"))
+        assertEquals(LlmModel.DEFAULT_GEMINI_MODEL, legacy.llmModels.single().model)
     }
 }

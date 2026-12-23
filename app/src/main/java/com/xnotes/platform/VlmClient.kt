@@ -3,8 +3,10 @@ package com.xnotes.platform
 import android.content.Context
 import com.xnotes.core.text.VlmLatex
 import com.xnotes.core.text.VlmMarkdown
+import com.xnotes.settings.LlmModel
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -89,9 +91,9 @@ data class LatexAiConfig(
 
     companion object {
         fun defaultModel(provider: LatexAiProvider): String = when (provider) {
-            LatexAiProvider.GEMINI -> "gemini-2.0-flash"
-            LatexAiProvider.OPENAI -> "gpt-4o-mini"
-            LatexAiProvider.ANTHROPIC -> "claude-sonnet-4-5"
+            LatexAiProvider.GEMINI -> LlmModel.DEFAULT_GEMINI_MODEL
+            LatexAiProvider.OPENAI -> LlmModel.DEFAULT_OPENAI_MODEL
+            LatexAiProvider.ANTHROPIC -> LlmModel.DEFAULT_ANTHROPIC_MODEL
             // The model name always comes from Settings for custom endpoints.
             LatexAiProvider.CUSTOM -> ""
         }
@@ -99,7 +101,7 @@ data class LatexAiConfig(
         fun defaultBaseUrl(provider: LatexAiProvider): String = when (provider) {
             LatexAiProvider.GEMINI -> "https://generativelanguage.googleapis.com/v1beta"
             LatexAiProvider.OPENAI -> "https://api.openai.com/v1"
-            LatexAiProvider.ANTHROPIC -> "https://api.anthropic.com/v1"
+            LatexAiProvider.ANTHROPIC -> "https://api.anthropic.com"
             // Custom endpoints always come from Settings; there is no default to guess.
             LatexAiProvider.CUSTOM -> ""
         }
@@ -124,9 +126,9 @@ object VlmClient {
 
     private const val MAX_TOOL_ROUNDS = 4
 
-    private data class ToolCall(val id: String, val name: String, val args: JSONObject)
+    internal data class ToolCall(val id: String, val name: String, val args: JSONObject)
 
-    private data class Reply(
+    internal data class Reply(
         val text: String,
         val calls: List<ToolCall>,
         val rawMessage: JSONObject? = null,
@@ -171,9 +173,14 @@ object VlmClient {
      * prompt contract; parsing stays with the caller. Blocks on HTTP; call off the main thread.
      * Throws with the provider's own message on failure.
      */
-    fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
+    fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String =
+        askRawImages(listOf(png), prompt, config, maxTokens)
+
+    /** Same one-shot image request as [askRaw] with several bounded page images (for batched abstracts). */
+    fun askRawImages(images: List<ByteArray>, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
         if (config.apiKey.isBlank() && LatexAiConfig.needsApiKey(config.provider)) throw IllegalStateException("missing API key")
-        return callProvider(listOf(png), null, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
+        if (images.isEmpty()) throw IllegalStateException("no images attached")
+        return callProvider(images, null, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
     }
 
     /**
@@ -221,7 +228,74 @@ object VlmClient {
     }
 
     private fun base64(png: ByteArray): String =
-        android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+        Base64.getEncoder().encodeToString(png)
+
+    internal fun geminiBase(config: LatexAiConfig): String {
+        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.GEMINI) }.trimEnd('/')
+        return if (base.endsWith("/v1beta") || base.endsWith("/v1")) base else "$base/v1beta"
+    }
+
+    internal fun geminiGenerateContentUrl(config: LatexAiConfig, model: String = config.model.ifBlank {
+        LatexAiConfig.defaultModel(LatexAiProvider.GEMINI)
+    }): String = "${geminiBase(config)}/models/$model:generateContent"
+
+    internal fun openAiBase(config: LatexAiConfig): String {
+        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.OPENAI) }.trimEnd('/')
+        return if (config.provider == LatexAiProvider.OPENAI && !base.endsWith("/v1")) "$base/v1" else base
+    }
+
+    internal fun openAiChatUrl(config: LatexAiConfig): String = "${openAiBase(config)}/chat/completions"
+
+    internal fun anthropicMessagesUrl(config: LatexAiConfig): String {
+        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.ANTHROPIC) }.trimEnd('/')
+        val root = if (base.endsWith("/v1")) base else "$base/v1"
+        return "$root/messages"
+    }
+
+    /**
+     * Gemini 3+ models think by default; 3.8/3.6 Flash default to medium and can spend a small
+     * output budget on thoughts before writing any text. Use low effort for Flash/Pro models,
+     * while Flash-Lite already defaults to minimal thinking.
+     */
+    internal fun geminiThinkingLevel(model: String): String? {
+        val m = model.trim().lowercase()
+        if (m.startsWith("gemini-3.5-flash-lite") || m.startsWith("gemini-3.1-flash-lite")) return null
+        return if (m.startsWith("gemini-3.") || m.startsWith("gemini-4-") || m.startsWith("gemini-helium")) "low" else null
+    }
+
+    /** OpenAI Chat Completions reasoning effort that avoids empty replies and tool-call rejections. */
+    internal fun openAiReasoningEffort(model: String, hasTools: Boolean, maxTokens: Int): String? {
+        val m = model.trim().lowercase()
+        val supportsNone = m == "gpt-6-luna" || m == "gpt-6-sol" ||
+            m.startsWith("gpt-6.1-terra") || m.startsWith("gpt-5.6")
+        if (hasTools) {
+            // GPT-6 Luna/Sol only allow Chat Completions function calling with reasoning off.
+            return if (supportsNone) "none" else "low"
+        }
+        // Small one-shot tasks (naming, summaries, abstracts, OCR) need no reasoning budget.
+        if (maxTokens <= 1024 && supportsNone) return "none"
+        return "low"
+    }
+
+    /** Disable upfront thinking on models where it is on by default, using each model's accepted flag. */
+    internal fun anthropicThinking(model: String): JSONObject? {
+        val m = model.trim().lowercase()
+        return when {
+            m.startsWith("claude-sonnet-5-5") -> JSONObject().put("type", "between_tools")
+            m == "claude-sonnet-5" || m == "claude-opus-5" || m.startsWith("claude-haiku-5-5") ->
+                JSONObject().put("type", "disabled")
+            else -> null
+        }
+    }
+
+    /** Low effort keeps Claude 5.x responses fast and preserves budget for visible text. */
+    internal fun anthropicOutputConfig(model: String): JSONObject? {
+        val m = model.trim().lowercase()
+        val household = m.startsWith("claude-sonnet-5") || m.startsWith("claude-opus-5") ||
+            m.startsWith("claude-haiku-5") || m.startsWith("claude-fable-5") ||
+            m.startsWith("claude-mythos-5")
+        return if (household) JSONObject().put("effort", "low") else null
+    }
 
     private fun post(url: String, headers: Map<String, String>, body: JSONObject, readTimeoutMs: Int = 180_000): JSONObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -287,18 +361,23 @@ object VlmClient {
         else -> value
     }
 
-    private fun geminiBody(
+    internal fun geminiBody(
         contents: JSONArray,
         config: LatexAiConfig,
         maxTokens: Int,
         systemPrompt: String?,
         tools: List<VlmTool>,
+        thinkingLevel: String? = null,
     ): JSONObject {
+        val generation = JSONObject()
+            .put("maxOutputTokens", maxTokens)
+            .put("temperature", 0.1)
+        if (thinkingLevel != null) {
+            generation.put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
+        }
         val body = JSONObject()
             .put("contents", contents)
-            .put("generationConfig", JSONObject()
-                .put("maxOutputTokens", maxTokens)
-                .put("temperature", 0.1))
+            .put("generationConfig", generation)
         if (!systemPrompt.isNullOrBlank()) {
             body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
         }
@@ -315,15 +394,26 @@ object VlmClient {
         return body
     }
 
-    private fun parseGemini(res: JSONObject): Reply {
-        val content = res.optJSONArray("candidates")
-            ?.optJSONObject(0)?.optJSONObject("content")
-            ?: throw IllegalStateException("empty Gemini response")
+    internal fun parseGemini(res: JSONObject): Reply {
+        val candidate = res.optJSONArray("candidates")?.optJSONObject(0)
+        val content = candidate?.optJSONObject("content")
+        val blocked = res.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+        val finish = candidate?.optString("finishReason").orEmpty()
+        if (content == null) {
+            throw IllegalStateException(
+                when {
+                    blocked.isNotEmpty() -> "Gemini blocked the request ($blocked)"
+                    finish.isNotEmpty() -> "Gemini returned no content ($finish)"
+                    else -> "empty Gemini response"
+                },
+            )
+        }
         val parts = content.optJSONArray("parts") ?: JSONArray()
         val text = buildString {
             for (i in 0 until parts.length()) {
                 val p = parts.optJSONObject(i)
-                if (p?.has("functionCall") != true) append(p?.optString("text").orEmpty())
+                if (p == null || p.has("functionCall") || p.optBoolean("thought", false)) continue
+                append(p.optString("text").orEmpty())
             }
         }
         val calls = ArrayList<ToolCall>()
@@ -331,6 +421,16 @@ object VlmClient {
             val fc = parts.optJSONObject(i)?.optJSONObject("functionCall") ?: continue
             val name = fc.optString("name").takeIf { it.isNotBlank() } ?: continue
             calls += ToolCall(id = "gemini-$i", name = name, args = fc.optJSONObject("args") ?: JSONObject())
+        }
+        if (text.isBlank() && calls.isEmpty()) {
+            throw IllegalStateException(
+                when {
+                    blocked.isNotEmpty() -> "Gemini blocked the request ($blocked)"
+                    finish == "MAX_TOKENS" -> "Gemini reached the output token limit before returning text (MAX_TOKENS)"
+                    finish.isNotEmpty() -> "Gemini returned no text ($finish)"
+                    else -> "empty Gemini response"
+                },
+            )
         }
         return Reply(text = text, calls = calls, rawParts = parts)
     }
@@ -344,10 +444,10 @@ object VlmClient {
         systemPrompt: String?,
     ): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.GEMINI) }
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.GEMINI) }.trimEnd('/')
         val contents = geminiInitialContents(images, pdf, prompt)
-        val body = geminiBody(contents, config, maxTokens, systemPrompt, emptyList())
-        val res = post("$base/models/$model:generateContent?key=${config.apiKey}", emptyMap(), body)
+        val think = geminiThinkingLevel(model)
+        val body = geminiBody(contents, config, maxTokens, systemPrompt, emptyList(), think)
+        val res = post(geminiGenerateContentUrl(config, model), mapOf("x-goog-api-key" to config.apiKey), body)
         return parseGemini(res).text
     }
 
@@ -362,16 +462,18 @@ object VlmClient {
         toolHandler: (String, JSONObject) -> String,
     ): String {
         val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.GEMINI) }
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.GEMINI) }.trimEnd('/')
+        val url = geminiGenerateContentUrl(config, model)
+        val headers = mapOf("x-goog-api-key" to config.apiKey)
         val contents = geminiInitialContents(images, pdf, prompt)
+        val think = geminiThinkingLevel(model)
         var lastText = ""
         repeat(MAX_TOOL_ROUNDS) {
-            val body = geminiBody(contents, config, maxTokens, systemPrompt, tools)
-            val res = post("$base/models/$model:generateContent?key=${config.apiKey}", emptyMap(), body)
+            val body = geminiBody(contents, config, maxTokens, systemPrompt, tools, think)
+            val res = post(url, headers, body)
             val reply = parseGemini(res)
             if (reply.text.isNotBlank()) lastText = reply.text
             if (reply.calls.isEmpty()) return reply.text
-            contents.put(JSONObject().put("role", "model").put("parts", JSONArray((reply.rawParts ?: JSONArray()).toString())))
+            contents.put(JSONObject().put("role", "model").put("parts", reply.rawParts ?: JSONArray()))
             val responseParts = JSONArray()
             for (call in reply.calls) {
                 val result = runCatching { toolHandler(call.name, call.args) }
@@ -387,17 +489,25 @@ object VlmClient {
 
     // --- OpenAI / custom ---
 
-    private fun openAiBody(
+    internal fun openAiBody(
         messages: JSONArray,
         config: LatexAiConfig,
         maxTokens: Int,
         tools: List<VlmTool>,
     ): JSONObject {
+        val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.OPENAI) }
         val body = JSONObject()
-            .put("model", config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.OPENAI) })
-            .put("temperature", 0.1)
-            .put("max_tokens", maxTokens)
+            .put("model", model)
             .put("messages", messages)
+        if (config.provider == LatexAiProvider.OPENAI) {
+            // Current OpenAI chat models take max_completion_tokens and may reject legacy sampling fields.
+            body.put("max_completion_tokens", maxTokens)
+            openAiReasoningEffort(model, tools.isNotEmpty(), maxTokens)?.let { body.put("reasoning_effort", it) }
+        } else {
+            // OpenAI-compatible self-hosted servers generally implement the older chat-completions fields.
+            body.put("temperature", 0.1)
+            body.put("max_tokens", maxTokens)
+        }
         if (tools.isNotEmpty()) {
             val arr = JSONArray()
             for (tool in tools) {
@@ -438,8 +548,13 @@ object VlmClient {
         return messages
     }
 
-    private fun parseOpenAi(res: JSONObject): Reply {
-        val message = res.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+    internal fun parseOpenAi(res: JSONObject): Reply {
+        res.optJSONObject("error")?.let { err ->
+            val message = err.optString("message").takeIf { it.isNotBlank() }
+            if (message != null) throw IllegalStateException(message)
+        }
+        val choice = res.optJSONArray("choices")?.optJSONObject(0)
+        val message = choice?.optJSONObject("message")
             ?: throw IllegalStateException("empty model response")
         val text = when (val contentValue = message.opt("content")) {
             is String -> contentValue
@@ -471,6 +586,16 @@ object VlmClient {
                 )
             }
         }
+        if (text.isBlank() && calls.isEmpty()) {
+            val finish = choice.optString("finish_reason").orEmpty()
+            throw IllegalStateException(
+                when (finish) {
+                    "length" -> "OpenAI reached the output token limit before returning text (length)"
+                    "content_filter" -> "OpenAI filtered the response (content_filter)"
+                    else -> if (finish.isNotBlank()) "OpenAI returned no text ($finish)" else "empty OpenAI response"
+                },
+            )
+        }
         return Reply(text = text, calls = calls, rawMessage = message)
     }
 
@@ -482,11 +607,10 @@ object VlmClient {
         maxTokens: Int,
         systemPrompt: String?,
     ): String {
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.OPENAI) }.trimEnd('/')
         val messages = openAiMessages(images, pdf, prompt, systemPrompt, config)
         val body = openAiBody(messages, config, maxTokens, emptyList())
         val headers = if (config.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.apiKey}")
-        val res = post("$base/chat/completions", headers, body)
+        val res = post(openAiChatUrl(config), headers, body)
         return parseOpenAi(res).text
     }
 
@@ -500,13 +624,12 @@ object VlmClient {
         tools: List<VlmTool>,
         toolHandler: (String, JSONObject) -> String,
     ): String {
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.OPENAI) }.trimEnd('/')
         val headers = if (config.apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${config.apiKey}")
         val messages = openAiMessages(images, pdf, prompt, systemPrompt, config)
         var lastText = ""
         repeat(MAX_TOOL_ROUNDS) {
             val body = openAiBody(messages, config, maxTokens, tools)
-            val res = post("$base/chat/completions", headers, body)
+            val res = post(openAiChatUrl(config), headers, body)
             val reply = parseOpenAi(res)
             if (reply.text.isNotBlank()) lastText = reply.text
             if (reply.calls.isEmpty()) return reply.text
@@ -514,7 +637,7 @@ object VlmClient {
             val assistant = JSONObject().put("role", "assistant")
             assistant.put("content", rawMessage.opt("content") ?: JSONObject.NULL)
             rawMessage.optJSONArray("tool_calls")?.let { calls ->
-                assistant.put("tool_calls", JSONArray(calls.toString()))
+                assistant.put("tool_calls", calls)
             }
             messages.put(assistant)
             for (call in reply.calls) {
@@ -555,17 +678,20 @@ object VlmClient {
         return content
     }
 
-    private fun anthropicBody(
+    internal fun anthropicBody(
         messages: JSONArray,
         config: LatexAiConfig,
         maxTokens: Int,
         systemPrompt: String?,
         tools: List<VlmTool>,
     ): JSONObject {
+        val model = config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.ANTHROPIC) }
         val body = JSONObject()
-            .put("model", config.model.ifBlank { LatexAiConfig.defaultModel(LatexAiProvider.ANTHROPIC) })
+            .put("model", model)
             .put("max_tokens", maxTokens)
             .put("messages", messages)
+        anthropicThinking(model)?.let { body.put("thinking", it) }
+        anthropicOutputConfig(model)?.let { body.put("output_config", it) }
         if (!systemPrompt.isNullOrBlank()) {
             val block = JSONObject().put("type", "text").put("text", systemPrompt)
             if (config.promptCache) block.put("cache_control", JSONObject().put("type", "ephemeral"))
@@ -584,7 +710,7 @@ object VlmClient {
         return body
     }
 
-    private fun parseAnthropic(res: JSONObject): Reply {
+    internal fun parseAnthropic(res: JSONObject): Reply {
         val content = res.optJSONArray("content") ?: throw IllegalStateException("empty Claude response")
         val text = buildString {
             for (i in 0 until content.length()) {
@@ -603,6 +729,16 @@ object VlmClient {
                 args = block.optJSONObject("input") ?: JSONObject(),
             )
         }
+        if (text.isBlank() && calls.isEmpty()) {
+            val stop = res.optString("stop_reason").orEmpty()
+            throw IllegalStateException(
+                when (stop) {
+                    "max_tokens" -> "Claude reached the output token limit before returning text (max_tokens)"
+                    "refusal" -> "Claude refused the request (refusal)"
+                    else -> if (stop.isNotBlank()) "Claude returned no text ($stop)" else "empty Claude response"
+                },
+            )
+        }
         return Reply(text = text, calls = calls, rawContent = content)
     }
 
@@ -614,12 +750,11 @@ object VlmClient {
         maxTokens: Int,
         systemPrompt: String?,
     ): String {
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.ANTHROPIC) }.trimEnd('/')
         val content = anthropicInitialContent(images, pdf, prompt, config, systemPrompt)
         val messages = JSONArray().put(JSONObject().put("role", "user").put("content", content))
         val body = anthropicBody(messages, config, maxTokens, systemPrompt, emptyList())
         val res = post(
-            "$base/v1/messages",
+            anthropicMessagesUrl(config),
             mapOf("x-api-key" to config.apiKey, "anthropic-version" to "2023-06-01"),
             body,
         )
@@ -636,7 +771,6 @@ object VlmClient {
         tools: List<VlmTool>,
         toolHandler: (String, JSONObject) -> String,
     ): String {
-        val base = config.baseUrl.ifBlank { LatexAiConfig.defaultBaseUrl(LatexAiProvider.ANTHROPIC) }.trimEnd('/')
         val headers = mapOf("x-api-key" to config.apiKey, "anthropic-version" to "2023-06-01")
         val messages = JSONArray().put(JSONObject()
             .put("role", "user")
@@ -644,26 +778,13 @@ object VlmClient {
         var lastText = ""
         repeat(MAX_TOOL_ROUNDS) {
             val body = anthropicBody(messages, config, maxTokens, systemPrompt, tools)
-            val res = post("$base/v1/messages", headers, body)
+            val res = post(anthropicMessagesUrl(config), headers, body)
             val reply = parseAnthropic(res)
             if (reply.text.isNotBlank()) lastText = reply.text
             if (reply.calls.isEmpty()) return reply.text
-            val assistantContent = JSONArray()
-            val rawContent = reply.rawContent ?: JSONArray()
-            for (i in 0 until rawContent.length()) {
-                val block = rawContent.optJSONObject(i) ?: continue
-                when (block.optString("type")) {
-                    "text" -> assistantContent.put(JSONObject()
-                        .put("type", "text")
-                        .put("text", block.optString("text")))
-                    "tool_use" -> assistantContent.put(JSONObject()
-                        .put("type", "tool_use")
-                        .put("id", block.optString("id"))
-                        .put("name", block.optString("name"))
-                        .put("input", block.optJSONObject("input") ?: JSONObject()))
-                }
-            }
-            messages.put(JSONObject().put("role", "assistant").put("content", assistantContent))
+            // Preserve thinking blocks and their signatures verbatim; adaptive thinking models
+            // reject tool-result follow-ups when those blocks are dropped or rewritten.
+            messages.put(JSONObject().put("role", "assistant").put("content", reply.rawContent ?: JSONArray()))
             val resultBlocks = JSONArray()
             for (call in reply.calls) {
                 val result = runCatching { toolHandler(call.name, call.args) }
