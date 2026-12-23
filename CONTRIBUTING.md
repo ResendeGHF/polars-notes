@@ -1,6 +1,8 @@
-# Contributing to xnotes
+# Contributing to Polars
 
-Thank you for taking the time to improve xnotes.
+Thank you for taking the time to improve Polars.
+
+Polars is an Android fork of xnotes focused on scientific, mathematical, and physics note-taking: handwriting, PDFs, equations, data analysis, OCR, and research workflows. All contribution requirements below follow the same rules as xnotes.
 
 The rules below apply to every pull request. A poorly prepared pull request can take longer to review than the change would take to write from scratch, so pull requests that do not follow these rules may be closed without review.
 
@@ -70,3 +72,15 @@ Polars also follows the [REUSE](https://reuse.software/) specification so every 
 - When you add a third-party file, add its license text to `LICENSES/` and add or update the matching `[[annotations]]` entry in `REUSE.toml` (or put `SPDX-FileCopyrightText` and `SPDX-License-Identifier` comments in the file itself). Update the in-app license list in `app/src/main/java/com/xnotes/ui/OpenSourceLicensesPane.kt` when a bundled component changes.
 - Run `reuse lint` before opening a pull request. The GitHub workflow runs the same check.
 
+## Thank you to the open-source community
+
+Polars exists because of the open-source community around the xnotes environment. We are grateful to everyone who has contributed code, ports, bug reports, translations, documentation, testing, and ideas to this ecosystem.
+
+Special thanks to:
+
+- [NeDDy3z / Sponka](https://github.com/NeDDy3z/Sponka)
+- [shardulvs / xnotes-android](https://github.com/shardulvs/xnotes-android/)
+- [wesleydanieell / xnotes-android](https://github.com/wesleydanieell/xnotes-android)
+- [DarkL0gos / xnotes-linux](https://github.com/DarkL0gos/xnotes-linux)
+
+Your work made this project possible.
