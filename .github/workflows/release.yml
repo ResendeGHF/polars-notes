@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+
+      - name: Validate tag against version metadata
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version_name="$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -n 1)"
+          version_code="$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\)/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$version_name" ] || [ -z "$version_code" ]; then
+            echo "::error::Could not read versionName/versionCode from app/build.gradle.kts"
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::Release tag '$TAG' must be a dotted numeric version prefixed with v (for example v1.0.01)"
+            exit 1
+          fi
+          if [ "$TAG" != "v$version_name" ]; then
+            echo "::error::Tag '$TAG' does not match app/build.gradle.kts versionName '$version_name'"
+            exit 1
+          fi
+          echo "VERSION=$version_name" >> "$GITHUB_ENV"
+          echo "Release $TAG, versionCode $version_code"
+
+      - name: Require release secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          DRIVE_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD DRIVE_CLIENT_ID DRIVE_CLIENT_SECRET; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf '::error::Missing repository secrets: %s\n' "${missing[*]}"
+            exit 1
+          fi
+
+      - name: Prepare ephemeral signing and Drive credentials
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          DRIVE_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 --decode > release.jks
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          def escape(value: str) -> str:
+              return (
+                  value.replace("\\", "\\\\")
+                  .replace("\n", "\\n")
+                  .replace("\r", "\\r")
+                  .replace(":", "\\:")
+                  .replace("=", "\\=")
+                  .replace(" ", "\\ ")
+              )
+
+          Path("keystore.properties").write_text(
+              "storeFile=/workspace/release.jks\n"
+              f"storePassword={escape(os.environ['ANDROID_KEYSTORE_PASSWORD'])}\n"
+              f"keyAlias={escape(os.environ['ANDROID_KEY_ALIAS'])}\n"
+              f"keyPassword={escape(os.environ['ANDROID_KEY_PASSWORD'])}\n",
+              encoding="utf-8",
+          )
+          Path("drive-credentials.properties").write_text(
+              f"drive.client.id={escape(os.environ['DRIVE_CLIENT_ID'])}\n"
+              f"drive.client.secret={escape(os.environ['DRIVE_CLIENT_SECRET'])}\n",
+              encoding="utf-8",
+          )
+          PY
+          chmod 600 release.jks keystore.properties drive-credentials.properties
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Android toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: polars-android-builder:local
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Test and build signed release APK
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/polars-home \
+            -e GRADLE_USER_HOME=/tmp/polars-home/.gradle \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            polars-android-builder:local \
+            bash -c 'set -euo pipefail; mkdir -p "$HOME"; ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain; /opt/android-sdk/build-tools/35.0.0/apksigner verify --verbose app/build/outputs/apk/release/app-release.apk'
+          cp app/build/outputs/apk/release/app-release.apk "Polars-${VERSION}.apk"
+          ls -lh "Polars-${VERSION}.apk"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          asset="Polars-${VERSION}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$asset" --clobber
+          else
+            gh release create "$TAG" "$asset" \
+              --title "Polars ${VERSION}" \
+              --generate-notes \
+              --latest
+          fi
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f release.jks keystore.properties drive-credentials.properties

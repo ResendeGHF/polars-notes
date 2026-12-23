@@ -158,6 +158,40 @@ keyPassword=...
 
 Without that file, the release APK is built unsigned for local inspection. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. Official releases are signed APKs published on GitHub Releases only. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
 
+### Automated GitHub releases
+
+Pushing a version tag runs `.github/workflows/release.yml`. The workflow:
+
+1. Validates that the tag is `v<versionName>` and matches `versionName` in `app/build.gradle.kts` (for example tag `v1.0.01` with `versionName = "1.0.01"`).
+2. Rejects the run with a clear error if any required repository secret is missing.
+3. Recreates ephemeral signing and Drive credential files inside the runner workspace.
+4. Builds the Docker toolchain image (with GitHub Actions layer cache) and runs `:app:testDebugUnitTest` plus `:app:assembleRelease` inside it.
+5. Verifies the release APK with `apksigner`, copies it to `Polars-<version>.apk`, and creates or updates the GitHub Release for the tag. The resulting release is picked up by the in-app update checker.
+
+Add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the release keystore `.jks` file (`base64 -w0 release.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | Release keystore password |
+| `ANDROID_KEY_ALIAS` | Release key alias, e.g. `polars` |
+| `ANDROID_KEY_PASSWORD` | Release key password |
+| `DRIVE_CLIENT_ID` | Google OAuth Desktop client ID |
+| `DRIVE_CLIENT_SECRET` | Google OAuth Desktop client secret |
+
+To publish a release:
+
+1. Update `versionCode` and `versionName` in `app/build.gradle.kts` and commit the change.
+2. Push the commit, then push a matching tag:
+   ```bash
+   git tag v1.0.01
+   git push origin main
+   git push origin v1.0.01
+   ```
+3. The workflow builds, tests, verifies, and publishes the signed `Polars-<version>.apk` asset automatically. Re-running the workflow updates the existing release asset in place.
+
+The workflow keeps credentials only on the ephemeral runner: the Docker build ignores the generated files, and a final cleanup step removes them even if a previous step fails. Never commit the keystore, passwords, or `drive-credentials.properties` to the repository.
+
 ---
 
 ## File format and storage model
