@@ -3,8 +3,8 @@
 # (app/src/main/cpp/pdfium.cmake) and its THIRD_PARTY entries from one pinned
 # PDFium commit.
 #
-# Dev machine only. The Gradle and F-Droid builds compile the committed tree and
-# never run this. Needs curl, tar, unzip, patch, python3 and the SDK's pinned NDK
+# Dev machine only. The Gradle builds compile the committed tree and never run
+# this. Needs curl, tar, unzip, patch, python3 and the SDK's pinned NDK
 # and CMake.
 #
 #   tools/pdfium-sync.sh            fetch the pinned sources, then regenerate

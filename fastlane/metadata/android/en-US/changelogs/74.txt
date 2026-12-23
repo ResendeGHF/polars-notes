@@ -1,6 +1,0 @@
-- Tray beside the tabs
-  - Timer, Pomodoro and stopwatch
-  - Time and battery
-  - Hide the toolbar
-  - Preferences over the open note
-- Back returns Home with every tab kept

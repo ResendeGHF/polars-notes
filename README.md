@@ -6,6 +6,7 @@ Polars is a fork of the Android handwriting and PDF-annotation application **xno
 - **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
 - **Platform:** Android 8.0+ (API 26), `compileSdk`/`targetSdk` 36, `arm64-v8a`
 - **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
+- **Release channel:** GitHub Releases only; this repository carries no app-store metadata or alternate-distribution packaging
 
 Polars is local-first. Notes are ordinary files in a folder chosen through Android's Storage Access Framework (SAF). The app has no ads, analytics, telemetry, or mandatory account. Network access is limited to the optional functions documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography).
 
@@ -74,7 +75,7 @@ keyAlias=...
 keyPassword=...
 ```
 
-Without that file, the release APK is built unsigned. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
+Without that file, the release APK is built unsigned for local inspection. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. Official releases are signed APKs published on GitHub Releases only. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
 
 ---
 

@@ -48,11 +48,10 @@ import com.xnotes.ui.theme.toComposeColor
 /**
  * The in-app open-source licence browser, reached from About.
  *
- * Polars does not depend on Google Play services, so the old
- * `OssLicensesMenuActivity` intent could never resolve. The catalogue below lists the
- * components bundled with the app (and the proprietary SDK notices that ship alongside
- * them); each row opens the full licence text stored in `assets/licenses` or next to
- * the bundled font. Keep this list in step with `REUSE.toml` and `gradle/libs.versions.toml`.
+ * The catalogue below lists the components bundled with the app (and the proprietary
+ * SDK notices that ship alongside them); each row opens the full licence text stored in
+ * `assets/licenses` or next to the bundled font. Keep this list in step with `REUSE.toml`
+ * and `gradle/libs.versions.toml`.
  */
 @Composable
 fun OpenSourceLicensesPane(onClose: () -> Unit) {

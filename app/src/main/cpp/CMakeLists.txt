@@ -1,11 +1,11 @@
 # Two shared libraries from sources vendored at pinned commits (see THIRD_PARTY);
-# nothing is fetched at build time, keeping the F-Droid build reproducible.
+# nothing is fetched at build time, keeping builds reproducible and offline.
 cmake_minimum_required(VERSION 3.22.1)
 project(xnotests C CXX)
 
 # No build-id note: it hashes the pre-strip output (build paths included), so it
-# varies across build hosts and breaks F-Droid's reproducible-build verification.
-# max-page-size=16384 keeps the libs loadable on 16 KB page-size devices.
+# varies across build hosts. max-page-size=16384 keeps the libs loadable on
+# 16 KB page-size devices.
 set(XNOTES_LINK_OPTIONS -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,max-page-size=16384)
 
 set(GRAMMAR_SOURCES

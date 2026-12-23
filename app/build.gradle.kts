@@ -7,9 +7,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Release signing is read from a gitignored keystore.properties when present.
-// F-Droid builds without that file, producing an unsigned APK it verifies against
-// the published (signed) binary for reproducible builds.
+// Release signing is read from an optional, gitignored keystore.properties.
+// Without it, assembleRelease produces an unsigned APK for local inspection;
+// APKs published on GitHub Releases must be signed with the release keystore.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val hasReleaseSigning = keystorePropertiesFile.exists()
 val keystoreProperties = Properties().apply {
@@ -21,7 +21,7 @@ android {
     useLibrary("android.test.base", false)
     namespace = "com.xnotes"
     compileSdk = 36
-    // Pinned toolchain for the vendored native builds (F-Droid reproducibility).
+    // Pinned toolchain for the vendored native builds.
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
@@ -60,7 +60,7 @@ android {
         }
     }
 
-    // F-Droid rejects the AGP dependency-metadata block in the APK signing block.
+    // Omit AGP dependency metadata from the APK signing block.
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
@@ -117,10 +117,9 @@ kotlin {
     }
 }
 
-// F-Droid runs verified builds: its from-source APK must byte-match the released one. AGP's
-// auto-merged baseline profile (assets/dexopt/baseline.prof, built from the Compose/AndroidX
-// library profiles) is not reproducible across build hosts, so omit it from release builds.
-// Tradeoff: slightly slower first-run startup (no ART pre-warm profile).
+// AGP's auto-merged baseline profile (assets/dexopt/baseline.prof, built from the
+// Compose/AndroidX library profiles) is not reproducible across build hosts, so omit
+// it from release builds. Tradeoff: slightly slower first-run startup (no ART pre-warm profile).
 tasks.configureEach {
     if (name.contains("ArtProfile")) enabled = false
 }

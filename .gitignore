@@ -4,6 +4,9 @@ CLAUDE.md
 
 # --- Gradle ---
 .gradle/
+.kotlin/
+__pycache__/
+*.pyc
 build/
 **/build/
 # PDFium's build/ headers are vendored sources, not build output.
