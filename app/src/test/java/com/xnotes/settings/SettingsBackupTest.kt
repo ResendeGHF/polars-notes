@@ -23,6 +23,7 @@ class SettingsBackupTest {
         toolbarColorCount = 3,
         recentDocs = listOf(RecentDoc("content://a", "a", 1L)),
         prefs = Preferences(fingerDraws = true, maxCacheResolution = 4096, codeThemePath = "/data/mine.toml", autoImportSdocx = true),
+        onboardingDone = true,
     )
 
     @Test fun roundTripKeepsSettingsAndAssets() {
@@ -72,6 +73,7 @@ class SettingsBackupTest {
         val out = SettingsBackup.portable(mine.toJson())
         assertFalse(out.has("browse_root"))
         assertFalse(out.has("recent_docs"))
+        assertFalse(out.has("onboarding_done"))
         assertEquals(3, out.getInt("toolbar_color_count"))
         val prefs = out.getJSONObject("prefs")
         assertTrue(prefs.getBoolean("finger_draws"))
@@ -99,6 +101,7 @@ class SettingsBackupTest {
         assertEquals(4096, next.prefs.maxCacheResolution)
         assertEquals("/data/mine.toml", next.prefs.codeThemePath)
         assertTrue(next.prefs.autoImportSdocx)
+        assertTrue(next.onboardingDone)
         assertEquals(mine.toolbarLayout, next.toolbarLayout)
     }
 

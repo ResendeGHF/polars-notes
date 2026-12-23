@@ -74,10 +74,20 @@ private const val MIN_FILL_MS = 120L
  * pre-filled (app version + device + OS for bug reports). Back from here returns to Home.
  */
 @Composable
-fun AboutPane(editor: Editor) {
+fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
     val palette = LocalPalette.current
     val ctx = LocalContext.current
     val updateState by com.xnotes.platform.UpdateManager.state.collectAsState()
+
+    var tutorialOpen by remember { mutableStateOf(false) }
+    if (tutorialOpen) {
+        TutorialPane(
+            editor,
+            onOpenPreferences = { tutorialOpen = false; onOpenPreferences() },
+            onClose = { tutorialOpen = false },
+        )
+        return
+    }
 
     var licensesOpen by remember { mutableStateOf(false) }
     if (licensesOpen) {
@@ -131,6 +141,19 @@ fun AboutPane(editor: Editor) {
                         Spacer(Modifier.width(6.dp))
                         Icon(XnotesIcons.copy, stringResource(R.string.copy_version), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
                     }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(stringResource(R.string.about_learn), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AboutButton(XnotesIcons.bookOpen, stringResource(R.string.about_tutorial)) {
+                    tutorialOpen = true
                 }
             }
 

@@ -119,6 +119,8 @@ data class Settings(
     val fingerDrawAutoChecked: Boolean = false,
     /** One-shot flag: the first edit of a PDF has asked whether its saving may show a notification. */
     val pdfNotificationsAsked: Boolean = false,
+    /** The first-run setup guide has been finished or skipped; installs with a saved root count as done. */
+    val onboardingDone: Boolean = false,
     /** Saved zooms from the zoom menu, ascending, shared by every note and canvas. */
     val favoriteZooms: List<Float> = DEFAULT_FAVORITE_ZOOMS,
     /** Tools saved in the pencilcase bar, in the order they were added, shared by every note and canvas. */
@@ -241,6 +243,7 @@ data class Settings(
             .put("view_defaults_dark", com.xnotes.platform.ViewSettingsJson.write(JSONObject(), viewDefaultsDark, com.xnotes.canvas.ViewSettings.factory(dark = true)))
             .put("finger_draw_auto_checked", fingerDrawAutoChecked)
             .put("pdf_notifications_asked", pdfNotificationsAsked)
+            .put("onboarding_done", onboardingDone)
             .put("favorite_zooms", JSONArray().apply { favoriteZooms.forEach { put(it.toDouble()) } })
             .put("pencilcase", JSONArray().apply { pencilcase.forEach { put(pencilcaseItemJson(it)) } })
     }
@@ -325,6 +328,7 @@ data class Settings(
                 prefs = Preferences.fromJson(o.optJSONObject("prefs")),
                 fingerDrawAutoChecked = o.optBoolean("finger_draw_auto_checked", false),
                 pdfNotificationsAsked = o.optBoolean("pdf_notifications_asked", false),
+                onboardingDone = o.optBoolean("onboarding_done", o.has("browse_root")),
                 favoriteZooms = favoriteZooms(o.optJSONArray("favorite_zooms")),
                 pencilcase = pencilcase(o.optJSONArray("pencilcase")),
             )

@@ -6750,6 +6750,23 @@ class Editor(
         updateBrowseRoot(com.xnotes.platform.AppStorageDocumentsProvider.treeUri(appContext).toString())
     }
 
+    /** The first-run setup guide; fresh installs start on it, existing roots skip it. */
+    var onboardingOpen by mutableStateOf(!settings.onboardingDone)
+        private set
+
+    /** Re-run the setup guide without touching notes; saved as not done until finished or skipped. */
+    fun restartOnboarding() {
+        onboardingOpen = true
+        settings = settings.copy(onboardingDone = false)
+        settingsRepo.save(settings)
+    }
+
+    fun finishOnboarding() {
+        onboardingOpen = false
+        settings = settings.copy(onboardingDone = true)
+        settingsRepo.save(settings)
+    }
+
     /** The pins under the current explorer root; the rest wait for their folder to be the root again. */
     val sidebarPins: List<com.xnotes.settings.PinnedFolder>
         get() = browseRoot?.let { root -> pinnedFolders.filter { isUnderTree(it.uri, root) } }.orEmpty()

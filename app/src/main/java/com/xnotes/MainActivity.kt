@@ -280,6 +280,7 @@ class MainActivity : ComponentActivity() {
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                         }
                         if (ready) com.xnotes.ui.UpdatePrompt()
+                        if (ready && ed.onboardingOpen) com.xnotes.ui.Onboarding(ed)
                         com.xnotes.ui.EyedropperOverlay()
                     }
                 }

@@ -544,6 +544,15 @@ class SettingsTest {
         assertTrue(Settings.fromJson(Settings(pdfNotificationsAsked = true).toJson()).pdfNotificationsAsked)
     }
 
+    @Test fun onboardingDoneDefaultsFalseAndExistingRootsCountAsDone() {
+        assertFalse(Settings.fromJson(JSONObject()).onboardingDone)
+        assertTrue(Settings.fromJson(JSONObject().put("browse_root", "content://tree/notes")).onboardingDone)
+        assertFalse(
+            Settings.fromJson(JSONObject().put("browse_root", "content://tree/notes").put("onboarding_done", false)).onboardingDone,
+        )
+        assertTrue(Settings.fromJson(Settings(onboardingDone = true).toJson()).onboardingDone)
+    }
+
     @Test fun fingerDrawAutoCheckedRoundTrips() {
         val back = Settings.fromJson(Settings(fingerDrawAutoChecked = true).toJson())
         assertTrue(back.fingerDrawAutoChecked)

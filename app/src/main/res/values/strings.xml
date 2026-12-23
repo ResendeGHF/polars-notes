@@ -1123,6 +1123,56 @@
     <string name="paste_markdown">Paste as Markdown</string>
     <string name="paste_code">Paste as Code</string>
 
+    <!-- First-run setup and tutorial -->
+    <string name="onboarding_welcome_text">A local-first notebook for handwriting, PDFs, maths, and study.</string>
+    <string name="onboarding_quick_setup">Quick setup</string>
+    <string name="onboarding_full_setup">Full setup</string>
+    <string name="onboarding_quick_setup_text">Storage and appearance only.</string>
+    <string name="onboarding_full_setup_text">Also writing, imports, updates, and optional services.</string>
+    <string name="onboarding_welcome_skip_note">Choose a notes folder to continue, or skip and pick one later. Everything can be changed in Preferences.</string>
+    <string name="onboarding_storage_title">Where should your notes be saved?</string>
+    <string name="onboarding_storage_folder_text">A folder you choose through Android. Other apps with storage access may see its files.</string>
+    <string name="onboarding_storage_app_text">Private app storage. Notes are removed when you uninstall Polars.</string>
+    <string name="onboarding_storage_note">You can change the folder later; existing notes stay where they are.</string>
+    <string name="onboarding_writing_title">Writing &amp; pages</string>
+    <string name="onboarding_imports_title">Imports &amp; files</string>
+    <string name="onboarding_optional_title">Optional services</string>
+    <string name="onboarding_optional_text">Polars works offline. Google Drive sync, encrypted folders, the desktop companion, and AI features are optional and only run when you enable or invoke them. Set them up later from the sidebar.</string>
+    <string name="onboarding_done_title">You\'re all set</string>
+    <string name="onboarding_done_text">Everything you chose can be changed later in Preferences. Open About → Tutorial &amp; setup anytime to revisit this guide or run setup again.</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_finish">Finish</string>
+    <string name="onboarding_skip">Skip setup</string>
+    <string name="onboarding_skip_title">Skip setup?</string>
+    <string name="onboarding_skip_message">You can choose a notes folder and configure everything later in Preferences, or run this setup again from About → Tutorial &amp; setup.</string>
+    <string name="onboarding_skip_confirm">Skip setup</string>
+    <string name="onboarding_step">Step %1$d of %2$d</string>
+    <string name="about_learn">Learn</string>
+    <string name="about_tutorial">Tutorial &amp; setup</string>
+    <string name="tutorial_title">Polars guide</string>
+    <string name="tutorial_intro">A quick tour of how to use Polars and where to change the basic settings.</string>
+    <string name="tutorial_setup_title">First-time setup</string>
+    <string name="tutorial_setup_body">The setup guide chooses a notes folder and walks through appearance, writing, imports, and optional services. Running it again leaves your notes untouched.</string>
+    <string name="tutorial_folder_ready">A notes folder is selected.</string>
+    <string name="tutorial_folder_missing">No notes folder selected yet.</string>
+    <string name="tutorial_setup_again">Run setup guide</string>
+    <string name="tutorial_open_preferences">Open Preferences</string>
+    <string name="tutorial_write_title">Create and write</string>
+    <string name="tutorial_write_body">Tap New note or New canvas and write with the pen or your finger. The toolbar switches between pens, highlighter, eraser, shapes, lasso, text, images, tape, and Math Studio. Pinch to zoom, drag to pan, and use page controls to add or reorder pages. Edits save automatically. Finger drawing and stylus buttons live in Preferences → Input.</string>
+    <string name="tutorial_organise_title">Organise your notes</string>
+    <string name="tutorial_organise_body">Use tabs to keep several notes open, and the sidebar for Home, Recent, Templates, Pinned folders, Colours, Files, Sync, and About. In the explorer, tap a folder to open it and select items for move, copy, merge, or delete. Switch between list, grid, gallery, column, and timeline views, pin important folders, name colours, and recover deleted items from Trash.</string>
+    <string name="tutorial_imports_title">Import, export, and sync</string>
+    <string name="tutorial_imports_body">Import PDFs, images, text, Markdown, Office/EPUB files, and Samsung Notes .sdocx files. Enable automatic .sdocx import in Preferences → Home and files → Trash and imports to convert old Samsung files and delete each original after a successful import. Export notes as PDF, Markdown, LaTeX, .sdocx, images, or an OpenPGP-encrypted file. Optional Google Drive sync stores notes directly in your personal Drive using the drive.file scope.</string>
+    <string name="tutorial_study_title">Maths, OCR, and AI</string>
+    <string name="tutorial_study_body">Math Studio adds graphs, animations, calculations, and data tables. OCR converts handwriting to text or maths to LaTeX using optional downloadable models. LLM chat, note summaries, AI naming, and LLM to Abstract are opt-in: add a provider and model in Preferences → OCR; nothing is sent until you invoke a feature.</string>
+    <string name="tutorial_security_title">Encryption and privacy</string>
+    <string name="tutorial_security_body">Create an encrypted folder to protect note contents and file names; locking wipes temporary working files. Export notes with OpenPGP signing and encryption. Optional Google Drive sync uses the drive.file scope and has no Polars relay, while the desktop companion pairs directly over local mutual TLS. Polars is local-first and has no Polars-operated accounts, analytics, or telemetry.</string>
+    <string name="tutorial_prefs_title">Configure the basics</string>
+    <string name="tutorial_prefs_body">Open Preferences from the sidebar: Appearance sets theme and colours; Input sets finger drawing, pen buttons, and gestures; New notes sets page size and naming; Home and files sets explorer layout, trash, PDFs, and automatic .sdocx import; OCR sets handwriting and maths recognition and AI providers; Sync connects Google Drive; Device handles memory and backups.</string>
+    <string name="tutorial_help_title">Updates and help</string>
+    <string name="tutorial_help_body">About checks GitHub Releases for updates and links to the project. Run the setup guide again or open Preferences whenever you want to change the basics.</string>
+
     <!-- About -->
     <string name="app_tagline">A handwriting notes and sketching app for Android</string>
     <string name="copy_version">Copy version</string>
