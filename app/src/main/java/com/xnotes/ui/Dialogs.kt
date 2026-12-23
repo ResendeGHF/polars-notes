@@ -54,7 +54,9 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -242,18 +244,24 @@ internal fun DialogField(
     autoFocus: Boolean = false,
     onDone: (() -> Unit)? = null,
     onEscape: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) {
             Text(label, color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
@@ -270,7 +278,11 @@ internal fun DialogField(
             singleLine = lines == 1,
             minLines = lines,
             maxLines = if (lines == 1) 1 else 10,
-            keyboardOptions = if (lines == 1) KeyboardOptions(imeAction = ImeAction.Done) else KeyboardOptions.Default,
+            visualTransformation = visualTransformation,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboardType,
+                imeAction = if (lines == 1) ImeAction.Done else ImeAction.Default,
+            ),
             keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
             cursorBrush = SolidColor(palette.accent.toComposeColor()),
             decorationBox = { inner ->
@@ -280,20 +292,31 @@ internal fun DialogField(
                     focused -> palette.accent
                     else -> null
                 }
-                Box(
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(panelColors().card)
                         .then(if (edge != null) Modifier.border(1.5.dp, edge.toComposeColor(), shape) else Modifier)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = if (lines == 1) Alignment.CenterStart else Alignment.TopStart,
+                        .padding(
+                            start = 16.dp,
+                            top = if (trailing != null) 5.dp else 12.dp,
+                            end = if (trailing != null) 6.dp else 16.dp,
+                            bottom = if (trailing != null) 5.dp else 12.dp,
+                        ),
+                    verticalAlignment = if (lines == 1) Alignment.CenterVertically else Alignment.Top,
                 ) {
-                    if (placeholder != null && value.text.isEmpty()) {
-                        Text(placeholder, color = palette.textDim.toComposeColor(), fontSize = 15.sp, lineHeight = 21.sp, maxLines = 1)
+                    Box(
+                        Modifier.weight(1f),
+                        contentAlignment = if (lines == 1) Alignment.CenterStart else Alignment.TopStart,
+                    ) {
+                        if (placeholder != null && value.text.isEmpty()) {
+                            Text(placeholder, color = palette.textDim.toComposeColor(), fontSize = 15.sp, lineHeight = 21.sp, maxLines = 1)
+                        }
+                        inner()
                     }
-                    inner()
+                    if (trailing != null) trailing()
                 }
             },
         )
@@ -315,6 +338,11 @@ internal fun DialogField(
     autoFocus: Boolean = false,
     onDone: (() -> Unit)? = null,
     onEscape: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     DialogField(
@@ -330,6 +358,11 @@ internal fun DialogField(
         autoFocus = autoFocus,
         onDone = onDone,
         onEscape = onEscape,
+        enabled = enabled,
+        visualTransformation = visualTransformation,
+        keyboardType = keyboardType,
+        modifier = modifier,
+        trailing = trailing,
     )
 }
 

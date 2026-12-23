@@ -96,6 +96,7 @@ internal fun FolderPickerDialog(
         UnlockVaultDialog(
             error = unlockError,
             busy = unlockBusy,
+            folderName = name,
             onConfirm = { password ->
                 unlockBusy = true
                 scope.launch {

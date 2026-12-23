@@ -3,15 +3,21 @@ package com.xnotes.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,16 +28,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.crypto.PgpKeyStore
 import com.xnotes.crypto.VaultCrypto
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
@@ -224,6 +236,51 @@ fun EncryptionSettings(editor: Editor) {
 }
 
 @Composable
+internal fun PasswordDialogField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String? = null,
+    error: String? = null,
+    enabled: Boolean = true,
+    autoFocus: Boolean = false,
+    onDone: (() -> Unit)? = null,
+    onEscape: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    var visible by remember { mutableStateOf(false) }
+    DialogField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        error = error,
+        enabled = enabled,
+        autoFocus = autoFocus,
+        onDone = onDone,
+        onEscape = onEscape,
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardType = KeyboardType.Password,
+        modifier = modifier,
+        trailing = {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = enabled, role = Role.Button) { visible = !visible },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (visible) XnotesIcons.eyeOff else XnotesIcons.eye,
+                    contentDescription = stringResource(if (visible) R.string.hide_password else R.string.show_password),
+                    tint = palette.textDim.toComposeColor(),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+    )
+}
+
+@Composable
 internal fun EncryptedFolderDialog(
     error: String?,
     busy: Boolean,
@@ -234,125 +291,210 @@ internal fun EncryptedFolderDialog(
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
-    var memory by remember { mutableStateOf(VaultCrypto.Params.DEFAULT.memoryKiB.toString()) }
-    var iterations by remember { mutableStateOf(VaultCrypto.Params.DEFAULT.iterations.toString()) }
-    var lanes by remember { mutableStateOf(VaultCrypto.Params.DEFAULT.parallelism.toString()) }
-    val mismatch = again.isNotEmpty() && again != password
-    fun applyPreset(m: Int, i: Int, l: Int) {
-        memory = m.toString()
-        iterations = i.toString()
-        lanes = l.toString()
+    val quick = VaultCrypto.Params.sanitize(32 * 1024, 2, 1)
+    val default = VaultCrypto.Params.DEFAULT
+    val strong = VaultCrypto.Params.sanitize(128 * 1024, 4, 2)
+    var memory by remember { mutableStateOf(default.memoryKiB.toString()) }
+    var iterations by remember { mutableStateOf(default.iterations.toString()) }
+    var lanes by remember { mutableStateOf(default.parallelism.toString()) }
+    val params = VaultCrypto.Params.sanitize(
+        memory.toIntOrNull() ?: default.memoryKiB,
+        iterations.toIntOrNull() ?: default.iterations,
+        lanes.toIntOrNull() ?: default.parallelism,
+    )
+    val preset = when (params) {
+        quick -> 0
+        default -> 1
+        strong -> 2
+        else -> -1
     }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(androidx.compose.ui.res.stringResource(R.string.new_encrypted_folder)) },
-        text = {
-            Column(
-                Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+    val mismatch = again.isNotEmpty() && again != password
+    val ready = !busy && name.isNotBlank() && password.length >= 8 && password == again
+    val dismiss = { if (!busy) onDismiss() }
+    fun applyPreset(p: VaultCrypto.Params) {
+        memory = p.memoryKiB.toString()
+        iterations = p.iterations.toString()
+        lanes = p.parallelism.toString()
+    }
+    fun submit() {
+        if (!ready) return
+        val pass = password.toCharArray()
+        password = ""
+        again = ""
+        onConfirm(name.trim(), pass, params)
+    }
+    SheetDialog(
+        title = stringResource(R.string.new_encrypted_folder),
+        text = stringResource(R.string.encrypted_folder_intro),
+        onDismiss = dismiss,
+        width = 360.dp,
+        gap = 10.dp,
+        foot = {
+            DialogButtons {
+                DialogButton(stringResource(R.string.cancel), enabled = !busy, onClick = onDismiss)
+                DialogButton(stringResource(R.string.create), kind = ButtonKind.CONFIRM, enabled = ready) { submit() }
+            }
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogField(
+                name,
+                { name = it.take(120) },
+                label = stringResource(R.string.folder_name),
+                error = error,
+                enabled = !busy,
+                autoFocus = true,
+                onEscape = dismiss,
+            )
+            PasswordDialogField(
+                password,
+                { password = it },
+                label = stringResource(R.string.password),
+                enabled = !busy,
+                onEscape = dismiss,
+            )
+            PasswordDialogField(
+                again,
+                { again = it },
+                label = stringResource(R.string.password_again),
+                error = if (mismatch) stringResource(R.string.err_passwords_differ) else null,
+                enabled = !busy,
+                onDone = { submit() },
+                onEscape = dismiss,
+            )
+            Text(
+                stringResource(R.string.encrypted_folder_password_help),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 10.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(XnotesIcons.lock, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                    Text(
+                        stringResource(R.string.argon2_params),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PanelChip(stringResource(R.string.argon2_preset_quick), selected = preset == 0, enabled = !busy) { applyPreset(quick) }
+                    PanelChip(stringResource(R.string.argon2_preset_default), selected = preset == 1, enabled = !busy) { applyPreset(default) }
+                    PanelChip(stringResource(R.string.argon2_preset_strong), selected = preset == 2, enabled = !busy) { applyPreset(strong) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DialogField(
+                        memory,
+                        { memory = it.filter(Char::isDigit).take(6) },
+                        label = stringResource(R.string.argon2_memory),
+                        enabled = !busy,
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DialogField(
+                        iterations,
+                        { iterations = it.filter(Char::isDigit).take(2) },
+                        label = stringResource(R.string.argon2_iterations),
+                        enabled = !busy,
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DialogField(
+                        lanes,
+                        { lanes = it.filter(Char::isDigit).take(1) },
+                        label = stringResource(R.string.argon2_lanes),
+                        enabled = !busy,
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Text(
-                    androidx.compose.ui.res.stringResource(R.string.encrypted_folder_help),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 12.sp,
-                )
-                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(androidx.compose.ui.res.stringResource(R.string.folder_name)) })
-                OutlinedTextField(
-                    password, { password = it }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    label = { Text(androidx.compose.ui.res.stringResource(R.string.password)) },
-                )
-                OutlinedTextField(
-                    again, { again = it }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    isError = mismatch,
-                    label = { Text(androidx.compose.ui.res.stringResource(R.string.password_again)) },
-                )
-                Text(androidx.compose.ui.res.stringResource(R.string.argon2_params), color = palette.accent.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    androidx.compose.ui.res.stringResource(R.string.argon2_cipher_note),
+                    stringResource(R.string.argon2_cipher_note),
                     color = palette.textDim.toComposeColor(),
                     fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(enabled = !busy, onClick = { applyPreset(32 * 1024, 2, 1) }) { Text(androidx.compose.ui.res.stringResource(R.string.argon2_preset_quick)) }
-                    TextButton(enabled = !busy, onClick = { applyPreset(VaultCrypto.Params.DEFAULT.memoryKiB, VaultCrypto.Params.DEFAULT.iterations, VaultCrypto.Params.DEFAULT.parallelism) }) { Text(androidx.compose.ui.res.stringResource(R.string.argon2_preset_default)) }
-                    TextButton(enabled = !busy, onClick = { applyPreset(128 * 1024, 4, 2) }) { Text(androidx.compose.ui.res.stringResource(R.string.argon2_preset_strong)) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(memory, { memory = it.filter { c -> c.isDigit() }.take(6) }, singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), label = { Text(androidx.compose.ui.res.stringResource(R.string.argon2_memory)) }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(iterations, { iterations = it.filter { c -> c.isDigit() }.take(2) }, singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), label = { Text(androidx.compose.ui.res.stringResource(R.string.argon2_iterations)) }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(lanes, { lanes = it.filter { c -> c.isDigit() }.take(1) }, singleLine = true, enabled = !busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), label = { Text(androidx.compose.ui.res.stringResource(R.string.argon2_lanes)) }, modifier = Modifier.weight(1f))
-                }
                 Text(
                     "8 192 – 262 144 KiB · 1 – 16 passes · 1 – 4 lanes",
                     color = palette.textDim.toComposeColor(),
                     fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                error?.let { Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp) }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !busy && name.isNotBlank() && password.length >= 8 && password == again,
-                onClick = {
-                    val pass = password.toCharArray()
-                    password = ""
-                    again = ""
-                    onConfirm(
-                        name.trim(),
-                        pass,
-                        VaultCrypto.Params.sanitize(
-                            memory.toIntOrNull() ?: VaultCrypto.Params.DEFAULT.memoryKiB,
-                            iterations.toIntOrNull() ?: VaultCrypto.Params.DEFAULT.iterations,
-                            lanes.toIntOrNull() ?: VaultCrypto.Params.DEFAULT.parallelism,
-                        ),
-                    )
-                },
-            ) { Text(androidx.compose.ui.res.stringResource(R.string.create)) }
-        },
-        dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(R.string.cancel)) }
-        },
-    )
+        }
+    }
 }
 
 @Composable
 internal fun UnlockVaultDialog(
     error: String?,
     busy: Boolean,
+    folderName: String? = null,
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var password by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(androidx.compose.ui.res.stringResource(R.string.unlock_folder)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(androidx.compose.ui.res.stringResource(R.string.unlock_folder_help), fontSize = 12.sp, color = LocalPalette.current.textDim.toComposeColor())
-                OutlinedTextField(
-                    password, { password = it }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    label = { Text(androidx.compose.ui.res.stringResource(R.string.password)) },
-                )
-                error?.let { Text(it, color = LocalPalette.current.danger.toComposeColor(), fontSize = 12.sp) }
+    val dismiss = { if (!busy) onDismiss() }
+    fun submit() {
+        if (busy || password.isEmpty()) return
+        val pass = password.toCharArray()
+        password = ""
+        onConfirm(pass)
+    }
+    SheetDialog(
+        title = stringResource(R.string.unlock_folder_title),
+        text = if (folderName.isNullOrBlank()) {
+            stringResource(R.string.unlock_folder_help)
+        } else {
+            stringResource(R.string.unlock_folder_named_help, folderName)
+        },
+        onDismiss = dismiss,
+        width = 340.dp,
+        foot = {
+            DialogButtons {
+                DialogButton(stringResource(R.string.cancel), enabled = !busy, onClick = onDismiss)
+                DialogButton(
+                    stringResource(R.string.unlock_folder),
+                    kind = ButtonKind.CONFIRM,
+                    enabled = !busy && password.isNotEmpty(),
+                ) { submit() }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = !busy && password.isNotEmpty(),
-                onClick = {
-                    val pass = password.toCharArray()
-                    password = ""
-                    onConfirm(pass)
-                },
-            ) { Text(androidx.compose.ui.res.stringResource(R.string.unlock_folder)) }
+    ) {
+        Column(Modifier.padding(horizontal = 4.dp)) {
+            PasswordDialogField(
+                password,
+                { password = it },
+                label = stringResource(R.string.password),
+                error = error,
+                enabled = !busy,
+                autoFocus = true,
+                onDone = { submit() },
+                onEscape = dismiss,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LockVaultDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SheetDialog(
+        title = stringResource(R.string.lock_folder_title),
+        text = stringResource(R.string.lock_folder_body),
+        onDismiss = onDismiss,
+        width = 340.dp,
+        foot = {
+            ConfirmButtons(
+                confirm = stringResource(R.string.lock_folder),
+                onCancel = onDismiss,
+                kind = ButtonKind.CONFIRM,
+                onConfirm = onConfirm,
+            )
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text(androidx.compose.ui.res.stringResource(R.string.cancel)) } },
     )
 }
 

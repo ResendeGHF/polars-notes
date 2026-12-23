@@ -1287,6 +1287,7 @@ private fun ExplorerSection(
     var pgpImport by remember(root) { mutableStateOf<ByteArray?>(null) }
     var pgpBusy by remember(root) { mutableStateOf(false) }
     var askUnlock by remember(root) { mutableStateOf(false) }
+    var lockVaultRequest by remember(root, currentDocId) { mutableStateOf<String?>(null) }
     var vaultBusy by remember(root) { mutableStateOf(false) }
     val vaultEpoch = com.xnotes.crypto.VaultSession.epoch
     // Per-folder vault + listing state, reset on navigation: a stale folder's list or gate
@@ -2418,7 +2419,7 @@ private fun ExplorerSection(
                             stringResource(if (unlocked) R.string.lock_folder else R.string.unlock_folder),
                         ) {
                             val id = vaultFolderId ?: return@ExplorerIcon
-                            if (unlocked) editor.lockVault(id) else askUnlock = true
+                            if (unlocked) lockVaultRequest = id else askUnlock = true
                         }
                         Spacer(Modifier.width(4.dp))
                     }
@@ -2770,12 +2771,22 @@ private fun ExplorerSection(
     // Either pane can be the one whose open hit the locked folder; the prompt must act on that pane.
     val promptEditor = editor.vaultPrompt?.let { editor }
         ?: editor.secondary?.takeIf { it.vaultPrompt != null }
+    lockVaultRequest?.let { id ->
+        LockVaultDialog(
+            onConfirm = {
+                lockVaultRequest = null
+                editor.lockVault(id)
+            },
+            onDismiss = { lockVaultRequest = null },
+        )
+    }
     val unlockId = promptEditor?.vaultPrompt ?: vaultFolderId.takeIf { askUnlock }
     if (unlockId != null) {
         val promptPane = promptEditor ?: editor
         UnlockVaultDialog(
             error = fieldError,
             busy = vaultBusy,
+            folderName = if (askUnlock) stack.lastOrNull()?.second ?: rootName else null,
             onConfirm = { password ->
                 vaultBusy = true
                 scope.launch {
@@ -3592,71 +3603,64 @@ private fun LockedVaultPane(
     BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(XnotesIcons.lock, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(44.dp))
-            Spacer(Modifier.height(16.dp))
-            Text(
-                stringResource(R.string.vault_locked_title),
-                color = palette.text.toComposeColor(),
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                stringResource(R.string.vault_locked_message),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 380.dp),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.vault_locked_hint),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 380.dp),
-            )
-            Spacer(Modifier.height(20.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; error = null },
-                singleLine = true,
-                label = { Text(stringResource(R.string.password)) },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
-                    imeAction = ImeAction.Go,
-                ),
-                keyboardActions = KeyboardActions(onGo = { unlock() }),
-                enabled = !busy,
-                isError = error != null,
-                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth(),
-            )
-            error?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(12.dp))
-            val canUnlock = !busy && password.isNotEmpty()
-            Box(Modifier.alpha(if (canUnlock) 1f else 0.4f)) {
-                PrimaryButton(
-                    XnotesIcons.unlock,
-                    stringResource(R.string.unlock_folder),
-                    onClick = { if (canUnlock) unlock() },
+            Column(
+                Modifier.widthIn(max = 360.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier.size(54.dp).clip(CircleShape).background(panelColors().raised),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(XnotesIcons.lock, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(26.dp))
+                }
+                Text(
+                    stringResource(R.string.vault_locked_title),
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    textAlign = TextAlign.Center,
                 )
+                Text(
+                    stringResource(R.string.vault_locked_message),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                )
+                PasswordDialogField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = stringResource(R.string.password),
+                    error = error,
+                    enabled = !busy,
+                    onDone = { unlock() },
+                )
+                SheetButton(
+                    label = stringResource(R.string.unlock_folder),
+                    modifier = Modifier.fillMaxWidth(),
+                    kind = ButtonKind.CONFIRM,
+                    enabled = !busy && password.isNotEmpty(),
+                    onClick = { unlock() },
+                )
+                Text(
+                    stringResource(R.string.vault_locked_hint),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                )
+                if (folderName.isNotBlank()) {
+                    Text(
+                        folderName,
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                folderName,
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }
