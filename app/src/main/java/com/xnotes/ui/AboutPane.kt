@@ -27,14 +27,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +74,10 @@ private const val MIN_FILL_MS = 120L
  * pre-filled (app version + device + OS for bug reports). Back from here returns to Home.
  */
 @Composable
-fun AboutPane() {
+fun AboutPane(editor: Editor) {
     val palette = LocalPalette.current
     val ctx = LocalContext.current
+    val updateState by com.xnotes.platform.UpdateManager.state.collectAsState()
 
     var licensesOpen by remember { mutableStateOf(false) }
     if (licensesOpen) {
@@ -127,6 +132,101 @@ fun AboutPane() {
                         Icon(XnotesIcons.copy, stringResource(R.string.copy_version), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
                     }
                 }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            // Auto-update toggle and manual check, backed by GitHub Releases.
+            Text(stringResource(R.string.about_updates), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.about_auto_updates),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        stringResource(R.string.about_auto_updates_desc),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = editor.automaticUpdates,
+                    onCheckedChange = { editor.setAutomaticUpdates(it) },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            val ready = updateState as? com.xnotes.platform.UpdateState.Ready
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AboutButton(
+                    icon = if (ready != null) XnotesIcons.download else XnotesIcons.sync,
+                    label = stringResource(if (ready != null) R.string.about_install_update else R.string.about_check_updates),
+                ) {
+                    if (ready != null) com.xnotes.platform.UpdateManager.install(ctx, ready.apk)
+                    else com.xnotes.platform.UpdateManager.checkForUpdates(ctx, manual = true)
+                }
+            }
+            when (val st = updateState) {
+                is com.xnotes.platform.UpdateState.Checking -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        stringResource(R.string.update_checking),
+                        color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is com.xnotes.platform.UpdateState.Downloading -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        stringResource(R.string.update_downloading, st.release.version, (st.progress * 100f).toInt().coerceIn(0, 100)),
+                        color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { st.progress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                        color = palette.accent.toComposeColor(),
+                        trackColor = palette.border.toComposeColor(),
+                    )
+                }
+                is com.xnotes.platform.UpdateState.UpToDate -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        stringResource(R.string.update_up_to_date, st.currentVersion),
+                        color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is com.xnotes.platform.UpdateState.Ready -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        stringResource(R.string.update_ready, st.release.version),
+                        color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is com.xnotes.platform.UpdateState.Failed -> {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        st.message,
+                        color = palette.danger.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    )
+                }
+                else -> Unit
             }
 
             Spacer(Modifier.height(28.dp))

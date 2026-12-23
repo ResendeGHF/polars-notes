@@ -29,9 +29,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
-        versionCode = 104
-        // <upstream xnotes version>-<notes fork version>
-        versionName = "0.9.14-0.51"
+        versionCode = 105
+        versionName = "1.0.00"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

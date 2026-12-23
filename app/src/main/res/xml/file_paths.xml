@@ -8,4 +8,6 @@
     <cache-path name="camera" path="camera/" />
     <!-- Multi-page Scan sessions stage camera photos here; TakePicture needs a content URI for them. -->
     <cache-path name="scan" path="scan-session/" />
+    <!-- Downloaded release APKs staged for Android's package installer. -->
+    <cache-path name="updates" path="updates/" />
 </paths>

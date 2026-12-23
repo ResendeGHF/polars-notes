@@ -211,6 +211,8 @@ data class Preferences(
     val shareEnabled: Boolean = false,
     /** The View menu's autoscroll speed in tenths of a paper millimetre per second; autoscroll itself always starts off. */
     val autoScrollSpeed: Int = AUTOSCROLL_DEFAULT,
+    /** Check GitHub Releases for a newer Polars build when the app opens. */
+    val automaticUpdates: Boolean = true,
 ) {
     /**
      * A new note's page size in document pixels. A named size is laid out under
@@ -357,6 +359,7 @@ data class Preferences(
         .put("pdf_heading_bookmarks", pdfHeadingBookmarks)
         .put("share_enabled", shareEnabled)
         .put("autoscroll_speed", autoScrollSpeed)
+        .put("automatic_updates", automaticUpdates)
         .apply { if (hiddenShapes.isNotEmpty()) put("hidden_shapes", org.json.JSONArray(hiddenShapes.sorted())) }
 
     companion object {
@@ -583,6 +586,7 @@ data class Preferences(
                 shareEnabled = o.optBoolean("share_enabled", false),
                 hiddenShapes = o.optJSONArray("hidden_shapes")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } }.toSet() }.orEmpty(),
                 autoScrollSpeed = o.optInt("autoscroll_speed", AUTOSCROLL_DEFAULT).coerceIn(AUTOSCROLL_MIN, AUTOSCROLL_MAX),
+                automaticUpdates = o.optBoolean("automatic_updates", true),
             )
         }
     }

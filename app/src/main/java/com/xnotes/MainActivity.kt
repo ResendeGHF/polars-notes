@@ -225,6 +225,11 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(ed.fullscreen) { applyFullscreen(ed.fullscreen) }
             var ready by remember { mutableStateOf(false) }
+            LaunchedEffect(ready, ed.preferences.automaticUpdates) {
+                if (ready && ed.preferences.automaticUpdates) {
+                    com.xnotes.platform.UpdateManager.maybeAutoCheck(context)
+                }
+            }
 
             LaunchedEffect(Unit) {
                 // Session restores before the editor appears, so the user never sees a
@@ -269,6 +274,7 @@ class MainActivity : ComponentActivity() {
                             // windowBackground already covers this). No animation.
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                         }
+                        if (ready) com.xnotes.ui.UpdatePrompt()
                         com.xnotes.ui.EyedropperOverlay()
                     }
                 }
@@ -370,6 +376,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         editor?.returnedToApp()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.xnotes.platform.UpdateManager.resumePendingInstall(this)
     }
 
     override fun onStop() {

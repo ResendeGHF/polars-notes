@@ -743,7 +743,7 @@ private fun BackstageMain(
                 BackstageView.PREFERENCES, BackstageView.TOOLBARS -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup, onOpenSync = onOpenSync, openToolbarEditor = view == BackstageView.TOOLBARS)
                 BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences, onCloseTabsForDeletion)
                 BackstageView.SYNC -> SyncPane(editor, sidebarOpen, onShowSidebar, live = !editor.homeCovered)
-                BackstageView.ABOUT -> AboutPane()
+                BackstageView.ABOUT -> AboutPane(editor)
             }
         }
     }

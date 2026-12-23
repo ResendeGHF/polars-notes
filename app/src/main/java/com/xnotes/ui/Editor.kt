@@ -13059,6 +13059,15 @@ class Editor(
 
     fun setShowZoomBar(on: Boolean) = applyHomePreferences(preferences.copy(showZoomBar = on))
 
+    val automaticUpdates: Boolean
+        get() { prefsVersion; return preferences.automaticUpdates }
+
+    fun setAutomaticUpdates(on: Boolean) {
+        if (on == preferences.automaticUpdates) return
+        applyHomePreferences(preferences.copy(automaticUpdates = on))
+        if (on) com.xnotes.platform.UpdateManager.maybeAutoCheck(appContext)
+    }
+
     /** Save [zoom] if it is not saved yet, remove it if it is. */
     fun toggleFavoriteZoom(zoom: Float) {
         val next = settings.toggleFavoriteZoom(zoom).favoriteZooms
