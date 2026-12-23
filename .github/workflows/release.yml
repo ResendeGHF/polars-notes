@@ -124,7 +124,15 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             polars-android-builder:local \
-            bash -c 'set -euo pipefail; mkdir -p "$HOME"; ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain; /opt/android-sdk/build-tools/35.0.0/apksigner verify --verbose app/build/outputs/apk/release/app-release.apk'
+            bash -c '
+              set -euo pipefail
+              mkdir -p "$HOME"
+              ./gradlew --no-parallel --max-workers=2 \
+                -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+                -Dkotlin.daemon.jvmargs=-Xmx2g \
+                :app:testDebugUnitTest :app:assembleRelease --console=plain
+              /opt/android-sdk/build-tools/35.0.0/apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
+            '
           cp app/build/outputs/apk/release/app-release.apk "Polars-${VERSION}.apk"
           ls -lh "Polars-${VERSION}.apk"
 
