@@ -1,6 +1,6 @@
 # Polars privacy policy
 
-- **Applies to:** Polars for Android (`com.notes`) version 1.0.01 and later releases until a replacement policy is published
+- **Applies to:** Polars for Android (`com.notes`) version 1.0.02 and later releases until a replacement policy is published
 - **Last updated:** 23 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` (see [SECURITY.md](SECURITY.md) for signing and verification)
 

@@ -2,7 +2,7 @@
 
 Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, symbolic and numeric calculus, CAS, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, a linux companion, and workflow tooling. Its encrypted-folder layout follows the open design principles of Cryptomator (encrypted contents and obscured file/folder names) without bundling Cryptomator code; Polars uses its own vault format and does not open Cryptomator vaults directly. See the attribution under [Licensing and source references](#licensing-and-source-references).
 
-- **Fork version:** `1.0.01` (`versionCode` 106)
+- **Fork version:** `1.0.02` (`versionCode` 107)
 - **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
 - **Platform:** Android 8.0+ (API 26), `compileSdk`/`targetSdk` 36, `arm64-v8a`
 - **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
@@ -320,7 +320,7 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 - **Version comparison:** parses dotted numeric version components from the release tag and compares them with the installed `versionName`.
 - **Automatic APK download:** selects the first `.apk` asset in the release, downloads over HTTPS (following redirects, capped at 300 MiB) to `cache/updates/`, and verifies the APK package name against the installed app's package name.
 - **Install prompt:** once downloaded, shows an “Update available” dialog with release notes and **Install update** / **Later** actions. Installation uses a `FileProvider` content URI and Android's package installer; if Android requires “install unknown apps” permission, the app opens that settings screen and resumes the pending install on return.
-- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.01`; update APKs must carry a higher numeric version to be offered.
+- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.02`; update APKs must carry a higher numeric version to be offered.
 
 ---
 
