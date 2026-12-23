@@ -26,6 +26,7 @@ local.properties
 *.jks
 *.keystore
 keystore.properties
+drive-credentials.properties
 
 # --- Misc ---
 .DS_Store

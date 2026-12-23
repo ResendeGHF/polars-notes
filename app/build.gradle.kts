@@ -16,6 +16,16 @@ val keystoreProperties = Properties().apply {
     if (hasReleaseSigning) keystorePropertiesFile.inputStream().use { load(it) }
 }
 
+// Google Drive OAuth Desktop client credentials come from an optional, gitignored
+// drive-credentials.properties at the repository root. Without it Drive sync is disabled.
+val driveCredentialsFile = rootProject.file("drive-credentials.properties")
+val driveCredentials = Properties().apply {
+    if (driveCredentialsFile.exists()) driveCredentialsFile.inputStream().use { load(it) }
+}
+fun driveCredential(key: String): String = driveCredentials.getProperty(key, "").trim()
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+
 android {
     useLibrary("android.test.runner", false)
     useLibrary("android.test.base", false)
@@ -31,6 +41,8 @@ android {
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
         versionCode = 105
         versionName = "1.0.00"
+        buildConfigField("String", "DRIVE_CLIENT_ID", buildConfigString(driveCredential("drive.client.id")))
+        buildConfigField("String", "DRIVE_CLIENT_SECRET", buildConfigString(driveCredential("drive.client.secret")))
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -103,6 +115,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // Lists every values-* translation in the manifest so Android 13+ offers a per-app language.

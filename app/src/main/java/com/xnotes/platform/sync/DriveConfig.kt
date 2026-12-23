@@ -1,15 +1,16 @@
 package com.xnotes.platform.sync
 
+import com.xnotes.BuildConfig
+
 /**
- * The Google Cloud OAuth client xnotes signs in as: a "Desktop app" client, the one kind Google still
- * lets a sign-in return to on the device's loopback address without its own SDK. These values are not
- * secret (Google treats an installed app as a public client), and every build carries the same ones
- * so generated APKs stay consistent across build hosts. Google Cloud project xmotes-org, Desktop
- * app client; with these empty, Connect explains that the build has no Drive client.
+ * Google Cloud OAuth Desktop app credentials for Drive sync. Values are injected at build time
+ * from the untracked root file drive-credentials.properties (see
+ * drive-credentials.example.properties), so no credentials are committed to the repository.
+ * With empty values, Connect explains that the build has no Drive client.
  */
 object DriveConfig {
-    const val CLIENT_ID = "829999165524-vpc6lu8tvulopi1essdirubrlv6egiua.apps.googleusercontent.com"
-    const val CLIENT_SECRET = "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"
+    val CLIENT_ID: String = BuildConfig.DRIVE_CLIENT_ID.trim()
+    val CLIENT_SECRET: String = BuildConfig.DRIVE_CLIENT_SECRET.trim()
 
     val configured: Boolean get() = CLIENT_ID.isNotBlank()
 }

@@ -64,6 +64,17 @@ Install a debug build on a connected device:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Optional Google Drive sync credentials
+
+Google Drive sync uses a Desktop app OAuth client supplied at build time from an untracked `drive-credentials.properties` at the repository root (already listed in `.gitignore`). Copy `drive-credentials.example.properties` and fill in your own Google Cloud project's client:
+
+```properties
+drive.client.id=YOUR_CLIENT_ID.apps.googleusercontent.com
+drive.client.secret=GOCSPX-YOUR_CLIENT_SECRET
+```
+
+Without this file (or with empty values), builds still compile and work locally, but Google Drive sync is disabled and Connect reports that the build has no Drive client set up. Never commit the populated file.
+
 ### Release signing and reproducibility
 
 Release signing is optional and is read from an untracked `keystore.properties` at the repository root:
@@ -305,7 +316,7 @@ Drive sync account tokens, sync records, logs, and companion state live under `n
 
 - **OAuth 2.0 Authorization Code flow** in the system browser, using **PKCE S256** (48 random bytes for the verifier, SHA-256 challenge), a random 24-byte `state`, and a one-time loopback listener on `127.0.0.1` with an ephemeral port.
 - **Scope:** `https://www.googleapis.com/auth/drive.file`. Polars can only see/modify files it creates or opens through this scope, under its `Polars` Drive folder (existing `xnotes` folders are adopted and renamed once so sync records keep their ids).
-- **Consent-screen branding is server-side:** Google's confirmation page shows the OAuth app name configured in Google Cloud Console (Google Auth Platform → Branding → App name), not a string from the APK. Keep that app name and any public logo set to `Polars`; if a separate Polars OAuth client is created, update `DriveConfig.CLIENT_ID` and `DriveConfig.CLIENT_SECRET`.
+- **Consent-screen branding is server-side:** Google's confirmation page shows the OAuth app name configured in Google Cloud Console (Google Auth Platform → Branding → App name), not a string from the APK. Keep that app name and any public logo set to `Polars`; supply any separate Polars OAuth client through the untracked `drive-credentials.properties` (`drive.client.id` / `drive.client.secret`), never in committed source.
 - **Tokens:** access and refresh tokens live in private no-backup storage. Disconnect revokes the refresh token and clears local sync records; Drive content is not deleted by disconnect. No Google SDK is embedded; requests use the platform HTTPS stack.
 - **No application-level end-to-end encryption for ordinary Drive files:** note files outside an encrypted folder are uploaded as-is. Inside a format-2 vault the file and folder names are obscured and every note, sidecar and asset is AES-GCM ciphertext on disk before upload, together with the vault marker; legacy format-1 vault files are AES-GCM ciphertext but keep their old plaintext names. Other files rely on Google Drive account/transport security. Use a format-2 vault or PGP export for client-side confidentiality.
 
