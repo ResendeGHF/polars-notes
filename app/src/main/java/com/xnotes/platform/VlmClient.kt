@@ -173,14 +173,9 @@ object VlmClient {
      * prompt contract; parsing stays with the caller. Blocks on HTTP; call off the main thread.
      * Throws with the provider's own message on failure.
      */
-    fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String =
-        askRawImages(listOf(png), prompt, config, maxTokens)
-
-    /** Same one-shot image request as [askRaw] with several bounded page images (for batched abstracts). */
-    fun askRawImages(images: List<ByteArray>, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
+    fun askRaw(png: ByteArray, prompt: String, config: LatexAiConfig, maxTokens: Int = 1024): String {
         if (config.apiKey.isBlank() && LatexAiConfig.needsApiKey(config.provider)) throw IllegalStateException("missing API key")
-        if (images.isEmpty()) throw IllegalStateException("no images attached")
-        return callProvider(images, null, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
+        return callProvider(listOf(png), null, prompt, config, maxTokens = config.effectiveOutputTokens(maxTokens))
     }
 
     /**
@@ -371,7 +366,6 @@ object VlmClient {
     ): JSONObject {
         val generation = JSONObject()
             .put("maxOutputTokens", maxTokens)
-            .put("temperature", 0.1)
         if (thinkingLevel != null) {
             generation.put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
         }
