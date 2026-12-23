@@ -127,9 +127,11 @@ jobs:
             bash -c '
               set -euo pipefail
               mkdir -p "$HOME"
-              ./gradlew --no-parallel --max-workers=2 \
-                -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
-                -Dkotlin.daemon.jvmargs=-Xmx2g \
+              # Clean builds OOM a separate Kotlin daemon; compile in-process with a larger heap.
+              ./gradlew --no-parallel --max-workers=1 \
+                -Pkotlin.compiler.execution.strategy=in-process \
+                -Dkotlin.compiler.execution.strategy=in-process \
+                -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
                 :app:testDebugUnitTest :app:assembleRelease --console=plain
               /opt/android-sdk/build-tools/35.0.0/apksigner verify --verbose app/build/outputs/apk/release/app-release.apk
             '
