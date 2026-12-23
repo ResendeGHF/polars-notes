@@ -870,13 +870,7 @@ fun TraceScanDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.trace_ink_colour), color = dim, fontSize = 13.sp)
                             for ((i, c) in inks.withIndex()) {
-                                val cc = c.toComposeColor()
-                                Box(
-                                    Modifier.size(30.dp).clip(CircleShape)
-                                        .background(cc)
-                                        .border(if (i == inkIndex) 2.dp else 1.dp, if (i == inkIndex) accent else dim, CircleShape)
-                                        .clickable { inkIndex = i },
-                                )
+                                ColorDot(c.toComposeColor(), i == inkIndex) { inkIndex = i }
                             }
                         }
                         Spacer(Modifier.height(8.dp))

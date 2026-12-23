@@ -1619,7 +1619,7 @@ class Editor(
             it.armShapeConfig(settings.shapeConfig)
             it.onDetectShapesChanged = { v -> snapHeldToShapes = v }
             it.toolbarColors = toolbarColors
-            it.recentColors = recentColors
+            it.recentColors = settings.recentColors
             it.toolbarColorCount = toolbarColorCount
             it.toolbarLayout = canvasToolbarLayout
             it.showMinimap(settings.canvasMinimap)
@@ -1643,7 +1643,7 @@ class Editor(
             it.swatchStore = this
             it.onColorRemembered = { color ->
                 settings = settings.rememberColor(color)
-                it.recentColors = recentColors
+                it.recentColors = settings.recentColors
             }
             it.onSay = { text -> say(text) }
             it.onStickyEditText = { item ->
@@ -4872,7 +4872,7 @@ class Editor(
         for (t in ToolDefaults.persistedTools) canvas.setToolConfig(t, settings.configFor(t))
         canvas.armShapeConfig(settings.shapeConfig)
         canvas.toolbarColors = toolbarColors
-        canvas.recentColors = recentColors
+        canvas.recentColors = settings.recentColors
         canvas.toolbarColorCount = toolbarColorCount
         canvas.toolbarLayout = canvasToolbarLayout
         canvas.pickColor(activeColorIndex)
@@ -12715,7 +12715,7 @@ class Editor(
         controller.setToolConfig(tool, config.copy(rgba = controller.inkColor))
     }
 
-    val recentColors: List<Rgba> get() = settings.recentColors
+    val recentColors: List<Rgba> get() = recentsWith(settings.recentColors, toolbarColors)
 
     // --- history ---
 

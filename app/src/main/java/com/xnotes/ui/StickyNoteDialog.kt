@@ -85,15 +85,7 @@ fun StickyNoteDialog(editor: Editor) {
 @Composable
 private fun StickySwatch(color: Rgba, active: Boolean, onClick: () -> Unit) {
     val fill = Color(color.r, color.g, color.b, 255)
-    Box(
-        Modifier
-            .size(36.dp)
-            .then(if (active) Modifier.border(2.dp, fill, CircleShape) else Modifier)
-            .padding(5.dp)
-            .clip(CircleShape)
-            .background(fill)
-            .clickable(onClick = onClick),
-    )
+    ColorDot(fill, active, onClick = onClick)
 }
 
 /**

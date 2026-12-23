@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,19 +219,24 @@ internal fun UnifiedPenDetails(
                 style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val panelLum = palette.panel.toComposeColor().luminance()
+                val ring = if (palette.isDark) Color.White else Color.Black
                 host.hostToolbarColors.take(host.hostToolbarColorCount).forEachIndexed { index, rgba ->
+                    val swatch = rgba.toComposeColor()
+                    val lum = swatch.luminance()
+                    val blends = (maxOf(lum, panelLum) + 0.05f) / (minOf(lum, panelLum) + 0.05f) < 1.6f
                     // A small swatch sits inside a larger touch target for finger and stylus.
                     Box(
                         Modifier.size(42.dp).clip(CircleShape).clickable { onSelectColor(index) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(28.dp).clip(CircleShape).background(rgba.toComposeColor())
-                                .border(
-                                    if (index == host.hostActiveColorIndex) 2.dp else 1.dp,
-                                    if (index == host.hostActiveColorIndex) foreground else border,
-                                    CircleShape,
-                                ),
+                            Modifier.size(28.dp)
+                                .then(if (index == host.hostActiveColorIndex) Modifier.border(2.dp, ring, CircleShape) else Modifier)
+                                .padding(3.dp)
+                                .then(if (blends) Modifier.border(1.dp, palette.textDim.toComposeColor(), CircleShape) else Modifier)
+                                .clip(CircleShape)
+                                .background(swatch),
                         )
                     }
                 }
