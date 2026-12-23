@@ -42,13 +42,16 @@ RUN set -eux; \
         "cmake;${ANDROID_CMAKE_VERSION}"; \
     rm -rf "${ANDROID_SDK_ROOT}/.temp"
 
+# sdkmanager extracts some executables without world access; CI and callers may run the
+# container under a different UID, so make the toolchain readable/executable.
 RUN set -eux; \
     if ! getent group "${USER_GID}" >/dev/null; then groupadd --gid "${USER_GID}" builder; fi; \
     if ! getent passwd "${USER_UID}" >/dev/null; then \
         useradd --uid "${USER_UID}" --gid "${USER_GID}" --home-dir /home/builder --create-home --shell /bin/bash builder; \
     fi; \
     mkdir -p /home/builder/.gradle /workspace; \
-    chown -R "${USER_UID}:${USER_GID}" /home/builder /workspace
+    chown -R "${USER_UID}:${USER_GID}" /home/builder /workspace; \
+    chmod -R a+rX /opt/android-sdk
 
 USER ${USER_UID}:${USER_GID}
 WORKDIR /workspace
