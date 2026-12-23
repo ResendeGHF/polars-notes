@@ -247,9 +247,14 @@ class MainActivity : ComponentActivity() {
 
             // Import every new PDF found in the notes tree, silently, once the editor has loaded.
             // The same runs again when the folder root changes (a new folder may hold PDFs).
+            // Optionally do the same for Samsung Notes `.sdocx` files, deleting each source after import.
             val autoImportRoot = ed.browseRoot
-            LaunchedEffect(ready, autoImportRoot) {
-                if (ready && autoImportRoot != null) ed.autoImportPdfs()
+            val autoImportSdocx = ed.autoImportSdocx
+            LaunchedEffect(ready, autoImportRoot, autoImportSdocx) {
+                if (ready && autoImportRoot != null) {
+                    ed.autoImportPdfs()
+                    if (autoImportSdocx) ed.autoImportSdocx()
+                }
             }
 
             LaunchedEffect(ed.palette.desk, ed.palette.isDark) {

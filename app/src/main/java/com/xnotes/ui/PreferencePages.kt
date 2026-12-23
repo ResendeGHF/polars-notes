@@ -205,6 +205,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 showExtensions = d.showExtensions,
                 trashDays = d.trashDays,
                 importPdfAs = d.importPdfAs,
+                autoImportSdocx = d.autoImportSdocx,
                 pdfHeadingBookmarks = d.pdfHeadingBookmarks,
             ),
         )
@@ -886,6 +887,9 @@ private fun homeGroups(s: PrefsState): List<PrefGroup> {
             listOf(
                 choiceItem(stringResource(R.string.pref_keep_deleted), trash, p.trashDays) { s.updateHome(p.copy(trashDays = it)) },
                 choiceItem(stringResource(R.string.pref_import_pdfs), pdfs, p.importPdfAs) { s.updateHome(p.copy(importPdfAs = it)) },
+                switchItem(stringResource(R.string.pref_auto_import_sdocx), p.autoImportSdocx, stringResource(R.string.pref_auto_import_sdocx_desc)) {
+                    s.updateHome(p.copy(autoImportSdocx = it))
+                },
                 switchItem(stringResource(R.string.pref_pdf_heading_bookmarks), p.pdfHeadingBookmarks, stringResource(R.string.pref_bookmarks_desc)) {
                     s.updateHome(p.copy(pdfHeadingBookmarks = it))
                 },

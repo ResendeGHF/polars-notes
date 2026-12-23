@@ -22,7 +22,7 @@ class SettingsBackupTest {
         browseRoot = "content://tree/mine",
         toolbarColorCount = 3,
         recentDocs = listOf(RecentDoc("content://a", "a", 1L)),
-        prefs = Preferences(fingerDraws = true, maxCacheResolution = 4096, codeThemePath = "/data/mine.toml"),
+        prefs = Preferences(fingerDraws = true, maxCacheResolution = 4096, codeThemePath = "/data/mine.toml", autoImportSdocx = true),
     )
 
     @Test fun roundTripKeepsSettingsAndAssets() {
@@ -77,6 +77,7 @@ class SettingsBackupTest {
         assertTrue(prefs.getBoolean("finger_draws"))
         assertFalse(prefs.has("max_cache_resolution"))
         assertFalse(prefs.has("code_theme_path"))
+        assertFalse(prefs.has("auto_import_sdocx"))
     }
 
     @Test fun anImportTakesWhatItCarriesAndKeepsTheRest() {
@@ -97,6 +98,7 @@ class SettingsBackupTest {
         assertEquals(1, next.recentDocs.size)
         assertEquals(4096, next.prefs.maxCacheResolution)
         assertEquals("/data/mine.toml", next.prefs.codeThemePath)
+        assertTrue(next.prefs.autoImportSdocx)
         assertEquals(mine.toolbarLayout, next.toolbarLayout)
     }
 

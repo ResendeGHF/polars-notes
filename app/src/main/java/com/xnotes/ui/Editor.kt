@@ -426,6 +426,9 @@ private val searchWorker: java.util.concurrent.Executor by lazy {
 /** Roots with a silent PDF auto-import in flight, so two tabs never import the same tree twice. */
 private val pdfAutoImportRoots: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+/** Roots with a silent `.sdocx` auto-import in flight, so two tabs never import the same tree twice. */
+private val sdocxAutoImportRoots: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
 
 /** What the panes know of the files they write, kept for the process since a tab's document moves between them. */
 private object FileKnowledge {
@@ -8153,6 +8156,78 @@ class Editor(
         }
     }
 
+    /**
+     * Silently imports every Samsung Notes `.sdocx` file under the explorer root, recursively,
+     * and deletes each original after its `.pnote` has been created. Opt-in via Preferences; a
+     * `.sdocx` with an existing sibling note of the same stem is left alone. Returns how many
+     * notes were made. Concurrent scans of the same root only run once. IO — call off-thread.
+     */
+    suspend fun autoImportSdocx(): Int {
+        val root = browseRoot ?: return 0
+        if (!preferences.autoImportSdocx || importing || !sdocxAutoImportRoots.add(root)) return 0
+        return try {
+            val created = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { scanAndImportSdocx(root) }
+            if (created > 0) {
+                browseCache.clear()
+                folderCountStore.clear()
+                folderListings.clear()
+                relistTree()
+            }
+            created
+        } finally {
+            sdocxAutoImportRoots.remove(root)
+        }
+    }
+
+    /**
+     * One walk of the browse tree. Each `.sdocx` becomes a note in the same folder; its source is
+     * deleted only after the note has been written. If the provider refuses the delete, the note
+     * still exists and the same-stem check skips the source on later scans. IO.
+     */
+    private fun scanAndImportSdocx(root: String): Int {
+        val stack = ArrayDeque<String>().apply { addLast(browseRootDocId(root)) }
+        val seen = HashSet<String>()
+        var imported = 0
+        while (stack.isNotEmpty()) {
+            if (!preferences.autoImportSdocx) break
+            val parentId = stack.removeLast()
+            if (!seen.add(parentId)) continue // a provider with cyclic links must not loop forever
+            val entries = browseChildren(root, parentId)
+            val noteNames = entries.asSequence()
+                .filter { !it.isDir && com.xnotes.core.util.DocumentKind.ofName(it.name) == com.xnotes.core.util.DocumentKind.NOTE }
+                .mapTo(HashSet()) { it.name.lowercase() }
+            for (e in entries) {
+                if (e.isDir && !e.name.startsWith(".")) stack.addLast(browseDocId(e.documentUri))
+            }
+            for (e in entries) {
+                if (!preferences.autoImportSdocx) break
+                if (e.isDir || e.name.startsWith(".") || !com.xnotes.core.util.ReaderKind.isSdocx(e.name)) continue
+                val stem = com.xnotes.core.util.Paths.stem(e.name)
+                if (stem.isBlank()) continue
+                val noteName = "${stem.lowercase()}${com.xnotes.core.util.DocumentKind.NOTE.suffix}"
+                if (noteName in noteNames) continue
+                val staged = runCatching {
+                    openDocumentStream(e.documentUri)?.let { stageImport(it) { false } }
+                }.getOrNull() ?: continue
+                try {
+                    // uniqueDocumentName asks the cached listing, so refresh this folder between
+                    // files; duplicate stems must still receive distinct note names.
+                    browseCache.remove("$root|$parentId")
+                    val uri = runCatching { createSdocxNoteFile(root, parentId, stem, staged) }.getOrNull()
+                    if (uri != null) {
+                        noteNames.add(noteName)
+                        imported++
+                        deleteDocument(e.documentUri)
+                        browseCache.remove("$root|$parentId")
+                    }
+                } finally {
+                    staged.delete()
+                }
+            }
+        }
+        return imported
+    }
+
     /** One walk of the browse tree, importing the PDFs without a same-named `.xnote` beside them. IO. */
     private fun scanAndImportPdfs(root: String): Int {
         val stack = ArrayDeque<String>().apply { addLast(browseRootDocId(root)) }
@@ -13354,6 +13429,10 @@ class Editor(
 
     val automaticUpdates: Boolean
         get() { prefsVersion; return preferences.automaticUpdates }
+
+    /** Auto-import of `.sdocx` files found under the browse root; Preferences switches it. */
+    val autoImportSdocx: Boolean
+        get() { prefsVersion; return preferences.autoImportSdocx }
 
     fun setAutomaticUpdates(on: Boolean) {
         if (on == preferences.automaticUpdates) return

@@ -316,6 +316,13 @@ class SettingsTest {
         assertFalse(back.pdfHeadingBookmarks)
     }
 
+    @Test fun autoImportSdocxIsOffUntilTurnedOn() {
+        assertFalse(Settings.fromJson(JSONObject()).prefs.autoImportSdocx)
+        val back = Settings.fromJson(Settings(prefs = Preferences(autoImportSdocx = true)).toJson()).prefs
+        assertTrue(back.autoImportSdocx)
+        assertFalse(Preferences.fromJson(JSONObject().put("auto_import_sdocx", false)).autoImportSdocx)
+    }
+
     @Test fun customPageSizeRoundTripsAndSizesANewPage() {
         val prefs = Preferences(
             defaultPageSize = PageSize.CUSTOM,

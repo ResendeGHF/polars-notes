@@ -1850,6 +1850,8 @@
     <string name="bookmark_removed">Favorito removido</string>
     <string name="select_latex_first">Selecione o LaTeX para definir como equação</string>
     <string name="pref_import_pdfs">PDFs importados viram</string>
+    <string name="pref_auto_import_sdocx">Importar arquivos .sdocx automaticamente</string>
+    <string name="pref_auto_import_sdocx_desc">Converte recursivamente arquivos .sdocx do Samsung Notes encontrados na pasta de notas e exclui cada original após uma importação bem-sucedida.</string>
     <string name="import_as_ask">Perguntar sempre</string>
     <string name="import_as_pdf">PDF</string>
     <string name="import_as_note">Nota</string>
@@ -2132,7 +2134,7 @@
     <string name="pref_show_extensions_title">Mostrar extensões de arquivo</string>
     <string name="pref_show_extensions_desc">.pnote e .pcanva</string>
     <string name="pref_colour_names_desc">Dê nomes às cores com que você marca arquivos.</string>
-    <string name="pref_trash_pdfs">Lixeira e PDFs</string>
+    <string name="pref_trash_pdfs">Lixeira e importações</string>
     <string name="pref_bookmarks_desc">PDFs exportados recebem um marcador para cada título.</string>
     <string name="pref_colour_names_hint">Os nomes aparecem na barra lateral e onde os arquivos são agrupados por cor. Eles ficam na pasta de notas, então viajam com ela.</string>
     <string name="pref_cache_memory">Memória do cache</string>

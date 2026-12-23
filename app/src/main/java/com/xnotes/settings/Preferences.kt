@@ -193,6 +193,8 @@ data class Preferences(
     val tapPreviews: Boolean = false,
     /** What an imported PDF becomes: "ask" each time, "pdf" (kept as the PDF) or "note". */
     val importPdfAs: String = "ask",
+    /** Automatically convert `.sdocx` files under the notes folder and delete each original after import. */
+    val autoImportSdocx: Boolean = false,
     /** Days a deleted item waits in Trash: 0 deletes at once, [TRASH_FOREVER] keeps it until Trash is emptied. */
     val trashDays: Int = 30,
     /** Each folder keeps its own view instead of every folder sharing one. */
@@ -350,6 +352,7 @@ data class Preferences(
         .put("date_style", dateStyle)
         .put("tap_previews", tapPreviews)
         .put("import_pdf_as", importPdfAs)
+        .put("auto_import_sdocx", autoImportSdocx)
         .put("trash_days", trashDays)
         .put("per_folder_views", perFolderViews)
         .put("show_folder_counts", showFolderCounts)
@@ -576,6 +579,7 @@ data class Preferences(
                 dateStyle = o.optString("date_style", "day").let { if (it == "relative" || it == "date") it else "day" },
                 tapPreviews = o.optBoolean("tap_previews", false),
                 importPdfAs = o.optString("import_pdf_as", "ask").let { if (it == "pdf" || it == "note") it else "ask" },
+                autoImportSdocx = o.optBoolean("auto_import_sdocx", false),
                 trashDays = o.optInt("trash_days", 30).let { if (it == TRASH_FOREVER || it in 0..365) it else 30 },
                 perFolderViews = o.optBoolean("per_folder_views", false),
                 showFolderCounts = o.optBoolean("show_folder_counts", true),
