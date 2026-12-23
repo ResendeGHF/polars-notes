@@ -1,0 +1,23 @@
+services:
+  android:
+    build:
+      context: .
+      args:
+        USER_UID: ${DOCKER_UID:-1000}
+        USER_GID: ${DOCKER_GID:-1000}
+    image: polars-android-builder:local
+    working_dir: /workspace
+    environment:
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_SDK_ROOT: /opt/android-sdk
+      GRADLE_USER_HOME: /home/builder/.gradle
+    volumes:
+      - .:/workspace
+      - gradle-cache:/home/builder/.gradle
+      # Host sdk.dir/keystore paths do not exist in the container; mask them for Docker builds.
+      - ./docker/sdk.properties:/workspace/local.properties:ro
+      - ./docker/empty.properties:/workspace/keystore.properties:ro
+    command: ["./gradlew", ":app:assembleDebug", "--console=plain"]
+
+volumes:
+  gradle-cache:

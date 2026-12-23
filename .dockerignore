@@ -1,0 +1,14 @@
+.git/
+.gradle/
+.kotlin/
+.idea/
+/build/
+/app/build/
+/app/.cxx/
+/local.properties
+/keystore.properties
+/drive-credentials.properties
+*.jks
+*.keystore
+*.iml
+*.log

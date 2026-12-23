@@ -11,10 +11,11 @@ plugins {
 // Without it, assembleRelease produces an unsigned APK for local inspection;
 // APKs published on GitHub Releases must be signed with the release keystore.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
-val hasReleaseSigning = keystorePropertiesFile.exists()
 val keystoreProperties = Properties().apply {
-    if (hasReleaseSigning) keystorePropertiesFile.inputStream().use { load(it) }
+    if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
 }
+val hasReleaseSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !keystoreProperties.getProperty(it).isNullOrBlank() }
 
 // Google Drive OAuth Desktop client credentials come from an optional, gitignored
 // drive-credentials.properties at the repository root. Without it Drive sync is disabled.

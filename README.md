@@ -64,6 +64,32 @@ Install a debug build on a connected device:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+### Docker build (optional)
+
+A ready-to-use Android toolchain image is provided for hosts without the SDK, NDK, or CMake installed. The image contains JDK 21, Android SDK Platform 36, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.22.1. The repository is bind-mounted into the container, so the normal host workflow (`./gradlew :app:assembleDebug`) is unchanged.
+
+```bash
+# Build the toolchain image and run the default debug build:
+docker compose build
+docker compose run --rm android
+
+# Or run any other Gradle task:
+docker compose run --rm android ./gradlew :app:testDebugUnitTest --console=plain
+docker compose run --rm android ./gradlew :app:assembleRelease --console=plain
+```
+
+The APK appears in the normal host output path, e.g. `app/build/outputs/apk/debug/app-debug.apk`. A named volume (`gradle-cache`) persists the Gradle wrapper and dependency cache between runs. Allow at least 8 GB of memory for the container build.
+
+Notes:
+
+- `docker/sdk.properties` is mounted over `local.properties` inside the container, so a host SDK path in `local.properties` is ignored there.
+- `keystore.properties` is masked by `docker/empty.properties`, so container release builds are unsigned unless you add your own mount for a signing keystore.
+- A local, gitignored `drive-credentials.properties` is visible inside the bind-mounted workspace and is picked up by the Docker build; it is never baked into the image.
+- If your host UID/GID is not `1000`, build the image with matching ownership so generated files stay writable:
+  ```bash
+  DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose build
+  ```
+
 ### Optional Google Drive sync credentials
 
 Google Drive sync uses a Desktop app OAuth client supplied at build time from an untracked `drive-credentials.properties` at the repository root (already listed in `.gitignore`). Copy `drive-credentials.example.properties` and fill in your own Google Cloud project's client:
