@@ -665,7 +665,7 @@
     <string name="new_folder">Nova pasta</string>
     <string name="new_encrypted_folder">Nova pasta criptografada</string>
     <string name="new_encrypted_folder_menu">Nova pasta criptografada</string>
-    <string name="encrypted_folder_help">As notas nesta pasta são seladas com AES-256-GCM. A senha é derivada com Argon2id antes de envolver uma chave aleatória de 256 bits. O AES-256 mantém uma margem de 128 bits contra busca quântica. Nada é gravado em texto claro: a nota é criptografada na memória e os arquivos de trabalho são apagados quando você bloqueia a pasta.</string>
+    <string name="encrypted_folder_help">As notas e os nomes de arquivos e pastas nesta pasta são criptografados, não apenas o conteúdo. Os dados dos arquivos usam AES-256-GCM; os nomes de arquivos e pastas usam AES-256-GCM-SIV determinístico com uma chave por pasta derivada por HMAC-SHA256. A senha é derivada com Argon2id antes de envolver uma chave de dados aleatória de 256 bits. Nada é gravado em texto claro: o texto claro existe apenas na memória, e os arquivos de trabalho são apagados quando você bloqueia a pasta.</string>
     <string name="argon2_params">Custo do Argon2id</string>
     <string name="argon2_memory">Memória KiB</string>
     <string name="argon2_iterations">Passagens</string>
@@ -684,7 +684,7 @@
     <string name="argon2_preset_quick">Rápida</string>
     <string name="argon2_preset_default">Padrão</string>
     <string name="argon2_preset_strong">Forte</string>
-    <string name="argon2_cipher_note">A cifra é fixa em AES-256-GCM com uma chave aleatória de 256 bits (autenticada; XTS não oferece autenticação e não é usada para arquivos). Apenas o custo do Argon2id abaixo é ajustável.</string>
+    <string name="argon2_cipher_note">Os dados dos arquivos usam AES-256-GCM com uma chave aleatória de 256 bits; os nomes de arquivos e pastas usam AES-256-GCM-SIV determinístico com chaves por pasta. Apenas o custo do Argon2id abaixo é ajustável.</string>
     <string name="export_pgp">Exportar criptografado</string>
     <string name="export_pgp_help">Assine e criptografe %1$s para alguém cuja chave pública você importou.</string>
     <string name="import_pgp">Importar nota criptografada</string>
@@ -1064,7 +1064,7 @@
     <string name="about_contributors">Colaboradores</string>
     <string name="about_contributors_names">ResendeGHF, shardulvs e a comunidade de código aberto</string>
     <string name="about_github_repo">"Repositório no GitHub: "</string>
-    <string name="licenses_intro">Bibliotecas, fontes e dados incluídos no Polars, com a licença sob a qual cada um é usado. Toque em um item para ler o texto completo.</string>
+    <string name="licenses_intro">Bibliotecas, fontes e dados incluídos no Polars, além de créditos de design da comunidade, com a licença sob a qual cada um é usado. Toque em um item para ler o texto completo.</string>
     <string name="licenses_section_app">Aplicativo</string>
     <string name="licenses_section_community">Comunidade</string>
     <string name="licenses_section_libraries">Bibliotecas</string>
@@ -1077,6 +1077,7 @@
     <string name="license_note_polars">Polars, um app de anotações e esboços manuscritos para Android.</string>
     <string name="license_note_xnotes">Projeto original de Shardul Vikram Singh, usado como base do Polars.</string>
     <string name="license_note_sponka">Sponka, de Erik Vanek (NeDDy3z), criado sobre o xnotes; suas adições também fazem parte do Polars.</string>
+    <string name="license_note_cryptomator">Inspiração de design aberto para pastas criptografadas com nomes de arquivos e pastas ofuscados; nenhum código do Cryptomator é incluído.</string>
     <string name="license_note_androidx">AppCompat, Core, Lifecycle, Activity, Room, Compose UI, Material 3, Material Icons Extended, Graphics Core e Input Motion Prediction.</string>
     <string name="license_note_pdfbox">Renderização e exportação de PDF, incluindo suporte a fontes do PDFBox.</string>
     <string name="license_note_commonmark">CommonMark com tabelas, tachado, listas de tarefas, autolink, notas de rodapé, front matter e alertas.</string>

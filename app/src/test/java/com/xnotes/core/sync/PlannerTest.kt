@@ -1,5 +1,6 @@
 package com.xnotes.core.sync
 
+import com.xnotes.core.vault.VaultNames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -406,5 +407,17 @@ class PlannerTest {
             disk = Disk(mapOf("b.xnote" to "A")),
         )
         assertEquals(listOf(Step.MoveThere("b.xnote", "a.xnote", moved), Step.Upload("new.xnote", null), Step.DeleteThere("gone.xnote", gone)), p.steps)
+    }
+
+    @Test fun aVaultOnDriveComesDownWholeWhileOrdinaryNotesWaitForATap() {
+        val marker = there("Vault/.xnotes-vault", "M")
+        val file = there("Vault/${VaultNames.filePhysical(VaultNames.b32(ByteArray(12) { 1 }), VaultNames.b32(ByteArray(16) { 2 }))}", "C")
+        val ordinary = there("Loose.xnote", "N")
+        val p = plan(remote = listOf(marker, file, ordinary))
+        assertEquals(
+            listOf(Step.Download("Vault/.xnotes-vault", marker), Step.Download(file.path, file)),
+            p.steps,
+        )
+        assertEquals(listOf(ordinary), p.cloudOnly)
     }
 }

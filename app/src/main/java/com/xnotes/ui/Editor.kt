@@ -6250,7 +6250,7 @@ class Editor(
     fun graphKey(uri: String): String = documentKey(uri)
 
     /** The storage display name for a document/tree URI (no extension stripped), or null. */
-    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
+    private fun rawDisplayName(uri: android.net.Uri): String? = runCatching {
         appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) {
                 val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
@@ -6258,6 +6258,34 @@ class Editor(
             } else null
         }
     }.getOrNull()
+
+    /**
+     * A document's logical display name. Outside an encrypted folder this is the storage name;
+     * for an obfuscated vault, the physical encrypted name is decrypted back to the real name
+     * (with any sync-conflict suffix). Never exposes the ciphertext as an editor tab/title.
+     */
+    private fun queryDisplayName(uri: android.net.Uri): String? {
+        val raw = rawDisplayName(uri) ?: return null
+        val root = browseRoot ?: return raw
+        val id = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return raw
+        val parent = id.substringBeforeLast('/', "")
+        if (parent.isEmpty() || parent == id) return raw
+        val vdir = vaultDirFor(root, parent) ?: return raw
+        val key = com.xnotes.crypto.VaultSession.key(vdir.vaultId) ?: return raw
+        val isDir = runCatching {
+            appContext.contentResolver.getType(uri) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+        }.getOrDefault(false)
+        return if (isDir) {
+            com.xnotes.crypto.VaultCrypto.decryptDirName(key, vdir.dirId, raw)?.let { (name, childDirId) ->
+                vaultDirCache["$root|$id"] = childDirId
+                name
+            }
+        } else {
+            com.xnotes.crypto.VaultCrypto.decryptFileName(key, vdir.dirId, raw)?.let { base ->
+                com.xnotes.core.vault.VaultNames.displayName(base, raw)
+            }
+        }
+    }
 
     /** The first page of a loaded document rendered to a [sidePx]×[sidePx] tile, cropped to the page
      *  top (the square surface clips the overflow). Uses [itemsSnapshot] because the close-hook renders
@@ -6976,10 +7004,7 @@ class Editor(
         // Writing anything (even an empty folder) into a locked vault would leave files that
         // cannot be sealed until unlock; refuse up front so the UI can explain it.
         if (isLockedFolder(treeUri, parentDocId)) return@runCatching null
-        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(android.net.Uri.parse(treeUri), parentDocId)
-        android.provider.DocumentsContract.createDocument(
-            appContext.contentResolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name,
-        )?.toString()
+        createChildUri(treeUri, parentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name, isDir = true)?.toString()
     }.getOrNull()
 
     /**
@@ -7017,8 +7042,9 @@ class Editor(
                 appContext.contentResolver.openOutputStream(marker, "wt")?.use { it.write(headerBytes) } != null
             }.getOrDefault(false)
             if (!wrote) return VaultCreateResult.FAILED
-            com.xnotes.crypto.VaultSession.unlock(folderId, vault.dataKey)
+            com.xnotes.crypto.VaultSession.unlock(folderId, vault.dataKey, hidesNames = true)
             vaultRootCache[folderId] = true
+            vaultFormatCache[folderId] = true
             created = true
             return VaultCreateResult.CREATED
         } catch (_: Throwable) {
@@ -7075,8 +7101,10 @@ class Editor(
         try {
             val id = vaultCovering(treeUri, folderDocId) ?: return false
             header = vaultHeader(treeUri, id) ?: return false
+            val hidesNames = com.xnotes.crypto.VaultCrypto.isObfuscatedHeader(header)
             key = com.xnotes.crypto.VaultCrypto.open(header, password)
-            com.xnotes.crypto.VaultSession.unlock(id, key)
+            vaultFormatCache[id] = hidesNames
+            com.xnotes.crypto.VaultSession.unlock(id, key, hidesNames)
             return true
         } catch (_: Exception) {
             return false
@@ -7100,6 +7128,7 @@ class Editor(
         }
         fun finish() {
             com.xnotes.crypto.VaultSession.lock(folderId)
+            vaultDirCache.clear()
             com.xnotes.crypto.VaultCrypto.secureDeleteTree(vaultWorkFor(folderId))
             purgeVaultDiskRows(folderId)
             colorIndex.dropVault(folderId)
@@ -7271,10 +7300,7 @@ class Editor(
         mime: String = "application/octet-stream",
         write: (OutputStream) -> Unit,
     ): String? {
-        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(android.net.Uri.parse(treeUri), parentDocId)
-        val uri = runCatching {
-            android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, mime, name)
-        }.getOrNull() ?: return null
+        val uri = createChildUri(treeUri, parentDocId, mime, name, isDir = false) ?: return null
         return runCatching {
             when (writeSealed(uri.toString(), write)) {
                 SealedWrite.FAILED -> error("sealed")
@@ -8152,8 +8178,7 @@ class Editor(
                 val noteName = "${stem.lowercase()}${com.xnotes.core.util.DocumentKind.NOTE.suffix}"
                 if (noteName in noteNames) continue
                 val staged = runCatching {
-                    appContext.contentResolver.openInputStream(android.net.Uri.parse(e.documentUri))
-                        ?.let { stageImport(it) { false } }
+                    openDocumentStream(e.documentUri)?.let { stageImport(it) { false } }
                 }.getOrNull() ?: continue
                 try {
                     // A malformed or encrypted PDF must not abort the rest of the scan.
@@ -8426,11 +8451,30 @@ class Editor(
 
     /** Renames a document (file or folder) to [newName]; follows the open note. IO, call off-thread. */
     fun renameDocument(docUri: String, newName: String): Boolean {
+        val root = browseRoot
+        val source = android.net.Uri.parse(docUri)
+        val docId = runCatching { android.provider.DocumentsContract.getDocumentId(source) }.getOrNull()
+        val parent = docId?.substringBeforeLast('/', "")
+        val treeUri = root ?: ""
+        val isDir = runCatching {
+            appContext.contentResolver.getType(source) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+        }.getOrDefault(false)
+        val keepDirId = if (isDir) vaultDirIdOf(treeUri, docUri) else null
+        val physical = if (treeUri.isNotEmpty() && parent != null && parent.isNotEmpty()) {
+            vaultPhysicalName(treeUri, parent, newName, isDir, keepDirId)?.first
+        } else null
+        if (treeUri.isNotEmpty() && parent != null && parent.isNotEmpty() &&
+            vaultCovering(treeUri, parent)?.let { vaultFormatCache[it] == true } == true && physical == null
+        ) return false
         val result = runCatching {
-            android.provider.DocumentsContract.renameDocument(appContext.contentResolver, android.net.Uri.parse(docUri), newName)
+            android.provider.DocumentsContract.renameDocument(appContext.contentResolver, source, physical ?: newName)
         }
         if (result.isFailure) return false
         val resultUri = result.getOrNull()?.toString() ?: docUri
+        if (resultUri != docUri && root != null && physical != null && isDir && keepDirId != null) {
+            val newId = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(resultUri)) }.getOrNull()
+            if (newId != null) vaultDirCache["$treeUri|$newId"] = keepDirId
+        }
         if (state.document.path == docUri) {
             state.document.path = resultUri
             openVaultId = vaultOf(resultUri)
@@ -8717,11 +8761,17 @@ class Editor(
     private fun copyDocumentAs(treeUri: String, sourceUri: String, targetParentDocId: String): String? = runCatching {
         val srcVault = protectingVault(treeUri, sourceUri)
         val dstVault = vaultCovering(treeUri, targetParentDocId)
-        if (srcVault != dstVault) return@runCatching transcodeDocument(treeUri, sourceUri, targetParentDocId)
         // Same vault (or no vault): never nest an encrypted folder inside another via copy.
         val srcDocId = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(sourceUri)) }.getOrNull()
         if (srcDocId != null && isVaultRoot(treeUri, srcDocId) && vaultCovering(treeUri, targetParentDocId) != null) {
             return@runCatching null
+        }
+        // Opaque encrypted entries cannot be copied natively: their physical names depend on the
+        // destination folder key and a raw copy would collide or leak. Transcode in memory.
+        val srcObf = srcVault?.let { vaultFormatCache[it] == true } == true
+        val dstObf = dstVault?.let { vaultFormatCache[it] == true } == true
+        if (srcVault != dstVault || srcObf || dstObf) {
+            return@runCatching transcodeDocument(treeUri, sourceUri, targetParentDocId)
         }
         val tree = android.net.Uri.parse(treeUri)
         val target = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, targetParentDocId)
@@ -8773,9 +8823,7 @@ class Editor(
         val taken = browseChildren(treeUri, targetParentDocId).mapTo(HashSet()) { it.name.lowercase() }
         val newName = uniqueCopyName(name, taken, splitExtension = !isDir)
         if (isDir) {
-            val folder = android.provider.DocumentsContract.createDocument(
-                appContext.contentResolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, newName,
-            ) ?: return null
+            val folder = createChildUri(treeUri, targetParentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, newName, isDir = true) ?: return null
             val newId = android.provider.DocumentsContract.getDocumentId(folder)
             val children = browseChildren(treeUri, browseDocId(sourceUri))
             for (child in children) {
@@ -8783,9 +8831,7 @@ class Editor(
             }
             return newName
         }
-        val newUri = android.provider.DocumentsContract.createDocument(
-            appContext.contentResolver, parent, "application/octet-stream", newName,
-        ) ?: return null
+        val newUri = createChildUri(treeUri, targetParentDocId, "application/octet-stream", newName, isDir = false) ?: return null
         val copied = runCatching {
             openDocumentStream(sourceUri)?.use { input ->
                 when (writeSealed(newUri.toString()) { out -> input.copyTo(out) }) {
@@ -8939,6 +8985,11 @@ class Editor(
         val resolver = appContext.contentResolver
         val sourceParent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, sourceParentDocId)
         val target = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, targetParentDocId)
+        val sourceDir = vaultDirFor(treeUri, sourceParentDocId)
+        val targetDir = vaultDirFor(treeUri, targetParentDocId)
+        val sourceSealed = vaultCovering(treeUri, sourceParentDocId)?.let { vaultFormatCache[it] == true } == true
+        val targetSealed = vaultCovering(treeUri, targetParentDocId)?.let { vaultFormatCache[it] == true } == true
+        if ((sourceSealed && sourceDir == null) || (targetSealed && targetDir == null)) return@runCatching null
         var uri = android.net.Uri.parse(sourceUri)
         val taken = childRows(tree, targetParentDocId).mapTo(HashSet()) { it.second.lowercase() }
         // The rename happens where the file is now, so the new name has to be free in both folders.
@@ -8947,11 +8998,22 @@ class Editor(
         } else {
             name
         }
-        if (free != name) uri = android.provider.DocumentsContract.renameDocument(resolver, uri, free) ?: return@runCatching null
+        val mappedPhysical = if (targetDir != null) {
+            vaultPhysicalName(treeUri, targetParentDocId, free, isDir, if (isDir) vaultDirIdOf(treeUri, sourceUri) else null)?.first
+        } else null
+        val oldPhysical = runCatching { android.provider.DocumentsContract.getDocumentId(uri).substringAfterLast('/') }.getOrNull()
+        val needsRename = free != name || (mappedPhysical != null && mappedPhysical != oldPhysical)
+        val renameTo = mappedPhysical ?: free
+        if (needsRename) uri = android.provider.DocumentsContract.renameDocument(resolver, uri, renameTo) ?: return@runCatching null
         val newUri = runCatching { android.provider.DocumentsContract.moveDocument(resolver, uri, sourceParent, target) }.getOrNull()
         if (newUri == null) {
-            if (free != name) runCatching { android.provider.DocumentsContract.renameDocument(resolver, uri, name) }
+            if (needsRename) runCatching { android.provider.DocumentsContract.renameDocument(resolver, uri, oldPhysical ?: name) }
             return@runCatching null
+        }
+        if (targetDir != null && isDir) {
+            vaultDirIdOf(treeUri, sourceUri)?.let { id ->
+                runCatching { android.provider.DocumentsContract.getDocumentId(newUri) }.getOrNull()?.let { vaultDirCache["$treeUri|$it"] = id }
+            }
         }
         // A provider may still have picked a name of its own, so the one it gave is the one kept.
         val landed = if (free != name) queryDisplayName(newUri) ?: free else name
@@ -9080,7 +9142,9 @@ class Editor(
     private fun rememberStamp(uri: String, entries: com.xnotes.format.ZipTail.Directory? = null) {
         if (isPdfFile(uri)) {
             // A PDF is no zip to read a directory from: its last bytes stand in, and move with every save.
-            val end = endOfPdf(uri)
+            // Inside a vault the on-disk file is an XNE1 envelope, so its raw end cannot be inspected;
+            // the provider stamp alone still detects changes between saves.
+            val end = if (openVaultId != null) null else endOfPdf(uri)
             val stamp = stampOf(uri)
             if (stamp != null) knownStamps[uri] = stamp else knownStamps.remove(uri)
             if (stamp != null && end != null) knownEnds[uri] = end else knownEnds.remove(uri)
@@ -9603,6 +9667,28 @@ class Editor(
     private fun writePdf(uri: String, doc: Document): Boolean = runCatching {
         val start = System.nanoTime()
         val timing = com.xnotes.format.DocumentCodec.WriteTiming()
+        val vault = browseRoot?.let { root -> runCatching { protectingVault(root, uri) != null }.getOrDefault(false) } == true
+        if (vault) {
+            // An encrypted PDF note is an XNE1 envelope; never seek, append or rewrite it as a raw PDF.
+            val pdfName = doc.displayName ?: queryDisplayName(android.net.Uri.parse(uri)) ?: return@runCatching false
+            val pdf = java.io.File.createTempFile("save", ".pdf", saveTmpDir)
+            try {
+                if (!writeXnotesPdf(doc, pdfName, pdf)) return@runCatching false
+                val ok = when (writeSealed(uri) { out -> java.io.FileInputStream(pdf).use { it.copyTo(out) } }) {
+                    SealedWrite.DONE -> true
+                    else -> false
+                }
+                if (ok) {
+                    pdfTails.remove(uri)
+                    rememberStamp(uri)
+                    com.xnotes.platform.PdfExports.fresh(uri)
+                    state.lastSaveBytes = fileSizeOf(uri)
+                }
+                return@runCatching ok
+            } finally {
+                pdf.delete()
+            }
+        }
         // A provider that will not open the file to be written in place still takes it whole,
         // and so does a file a failed tail left unfinished. One whose end never read is left alone.
         val tailed = runCatching { withPdfFile(uri) { ch -> writePdfTail(uri, ch, doc, timing) } }.getOrNull()
@@ -9766,7 +9852,7 @@ class Editor(
 
     /** Whether [uri] is a PDF this editor has no tail in whose end does not read: one a save must not be written into. */
     private fun unreadablePdf(uri: String): Boolean =
-        pdfTails[uri] == null && isPdfFile(uri) && inspectPdf(uri) is com.xnotes.format.XnotesPdf.Inspection.Unreadable
+        openVaultId == null && pdfTails[uri] == null && isPdfFile(uri) && inspectPdf(uri) is com.xnotes.format.XnotesPdf.Inspection.Unreadable
 
     /** Whether the open note's file is a `.pdf`. */
     val openIsPdf: Boolean get() = com.xnotes.core.util.DocumentKind.ofName(state.document.displayName.orEmpty()) == com.xnotes.core.util.DocumentKind.PDF
@@ -10209,9 +10295,106 @@ class Editor(
 
     private fun vaultHeader(treeUri: String, folderId: String): ByteArray? {
         val tree = android.net.Uri.parse(treeUri)
-        val fileId = findChildDocId(tree, folderId, com.xnotes.crypto.VaultCrypto.MARKER_NAME, dir = false) ?: return null
+        val fileId = rawFindChildDocId(tree, folderId, com.xnotes.crypto.VaultCrypto.MARKER_NAME, dir = false) ?: return null
         val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
-        return runCatching { appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        return runCatching { appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()?.also { header ->
+            vaultFormatCache[folderId] = runCatching { com.xnotes.crypto.VaultCrypto.isObfuscatedHeader(header) }.getOrDefault(false)
+        }
+    }
+
+    // --- obfuscated vault virtual filesystem ---
+
+    private data class VaultDir(val vaultId: String, val dirId: String)
+
+    /** Stable child-directory ids learned while listing/creating inside a format-2 vault (not secret: ids are in physical names). */
+    private val vaultDirCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Format-2 vault roots seen by this process, kept while locked too so locked paths are never treated as legacy. */
+    private val vaultFormatCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * The format-2 vault directory a physical folder belongs to, or null when it is outside a
+     * vault or inside a legacy (plaintext-name) vault. Walks the provider's path-like document
+     * ids from the vault root; opaque providers use the cache filled while browsing.
+     */
+    private fun vaultDirFor(treeUri: String, folderDocId: String): VaultDir? {
+        val vaultId = vaultCovering(treeUri, folderDocId) ?: return null
+        if (vaultFormatCache[vaultId] != true) return null
+        val key = com.xnotes.crypto.VaultSession.key(vaultId) ?: return null
+        val rootDir = com.xnotes.crypto.VaultCrypto.rootDirId(key)
+        if (folderDocId == vaultId) return VaultDir(vaultId, rootDir)
+        val cacheKey = "$treeUri|$folderDocId"
+        vaultDirCache[cacheKey]?.let { return VaultDir(vaultId, it) }
+        val prefix = "$vaultId/"
+        if (!folderDocId.startsWith(prefix)) return null
+        var id = rootDir
+        for (seg in folderDocId.removePrefix(prefix).split('/')) {
+            val parsed = com.xnotes.core.vault.VaultNames.parseDir(seg) ?: return null
+            id = parsed.dirIdHex
+        }
+        vaultDirCache[cacheKey] = id
+        return VaultDir(vaultId, id)
+    }
+
+    /** Decrypts one physical child name under [vdir]; caches a child folder's stable id. */
+    private fun vaultChildName(treeUri: String, vdir: VaultDir, childDocId: String, rawName: String, isDir: Boolean): String? {
+        val key = com.xnotes.crypto.VaultSession.key(vdir.vaultId) ?: return null
+        return if (isDir) {
+            val dec = com.xnotes.crypto.VaultCrypto.decryptDirName(key, vdir.dirId, rawName) ?: return null
+            vaultDirCache["$treeUri|$childDocId"] = dec.second
+            dec.first
+        } else {
+            val base = com.xnotes.crypto.VaultCrypto.decryptFileName(key, vdir.dirId, rawName) ?: return null
+            com.xnotes.core.vault.VaultNames.displayName(base, rawName)
+        }
+    }
+
+    /** Physical encrypted name for a new/renamed logical child inside an obfuscated vault. */
+    private fun vaultPhysicalName(treeUri: String, parentDocId: String, logicalName: String, isDir: Boolean, keepDirId: String? = null): Pair<String, String?>? {
+        val vdir = vaultDirFor(treeUri, parentDocId) ?: return null
+        val key = com.xnotes.crypto.VaultSession.key(vdir.vaultId) ?: return null
+        return if (isDir) {
+            val childId = keepDirId ?: com.xnotes.crypto.VaultCrypto.newDirId()
+            com.xnotes.crypto.VaultCrypto.encryptDirName(key, vdir.dirId, logicalName, childId) to childId
+        } else {
+            com.xnotes.crypto.VaultCrypto.encryptFileName(key, vdir.dirId, logicalName) to null
+        }
+    }
+
+    /** Creates a file/folder with its real logical name, encrypting the physical name inside format-2 vaults. */
+    private fun createChildUri(treeUri: String, parentDocId: String, mime: String, logicalName: String, isDir: Boolean): android.net.Uri? = runCatching {
+        val tree = android.net.Uri.parse(treeUri)
+        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+        val mapped = vaultPhysicalName(treeUri, parentDocId, logicalName, isDir)
+        val covering = vaultCovering(treeUri, parentDocId)
+        if (mapped == null && covering != null && vaultFormatCache[covering] == true) return@runCatching null
+        if (mapped != null) {
+            val (physical, dirId) = mapped
+            val safeMime = if (isDir) android.provider.DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
+            val made = android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, safeMime, physical) ?: return@runCatching null
+            if (dirId != null) vaultDirCache["$treeUri|${android.provider.DocumentsContract.getDocumentId(made)}"] = dirId
+            made
+        } else {
+            android.provider.DocumentsContract.createDocument(appContext.contentResolver, parent, mime, logicalName)
+        }
+    }.getOrNull()
+
+    /** True when [uri] is a physical descendant of a format-2 vault (its own root folder is not). */
+    private fun isObfuscatedVaultUri(treeUri: String, uri: String): Boolean {
+        val id = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(uri)) }.getOrNull() ?: return false
+        val parent = id.substringBeforeLast('/', "")
+        if (parent.isEmpty() || parent == id) return false
+        return vaultDirFor(treeUri, parent) != null
+    }
+
+    /** The stable directory id carried by a physical folder inside an obfuscated vault. */
+    private fun vaultDirIdOf(treeUri: String, folderUri: String): String? {
+        val id = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(folderUri)) }.getOrNull() ?: return null
+        vaultDirCache["$treeUri|$id"]?.let { return it }
+        val name = id.substringAfterLast('/')
+        val parsed = com.xnotes.core.vault.VaultNames.parseDir(name) ?: return null
+        vaultDirCache["$treeUri|$id"] = parsed.dirIdHex
+        return parsed.dirIdHex
     }
 
     private fun vaultWorkFor(folderId: String): java.io.File =
@@ -10331,10 +10514,14 @@ class Editor(
 
     /** Lists folders, documents and reader files under [parentDocId] within tree [treeUri]; IO, call off-thread. */
     fun browseChildren(treeUri: String, parentDocId: String): List<BrowseEntry> {
+        val covering = runCatching { vaultCovering(treeUri, parentDocId) }.getOrNull()
+        if (covering != null && !com.xnotes.crypto.VaultSession.isUnlocked(covering)) return emptyList()
         val tree = android.net.Uri.parse(treeUri)
         val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
         val out = ArrayList<BrowseEntry>()
         var sidecarDocId: String? = null
+        val vdir = vaultDirFor(treeUri, parentDocId)
+        if (covering != null && vaultFormatCache[covering] == true && vdir == null) return emptyList()
         runCatching {
             appContext.contentResolver.query(
                 childrenUri,
@@ -10348,9 +10535,15 @@ class Editor(
                 null, null, null,
             )?.use { c ->
                 while (c.moveToNext()) {
-                    val name = c.getString(0) ?: continue
+                    val rawName = c.getString(0) ?: continue
                     val id = c.getString(1) ?: continue
                     val isDir = c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                    val name = if (vdir != null) {
+                        // Inside an obfuscated vault only decryptable entries exist; skip the plain
+                        // marker at the root and anything that is not a vault entry.
+                        if (rawName == com.xnotes.crypto.VaultCrypto.MARKER_NAME) continue
+                        vaultChildName(treeUri, vdir, id, rawName, isDir) ?: continue
+                    } else rawName
                     if (isDir) {
                         // The colour sidecar is captured (read below) but never listed, whatever the dot setting.
                         if (name == SIDECAR_DIR) { sidecarDocId = id; continue }
@@ -10442,8 +10635,8 @@ class Editor(
 
     // --- per-folder colour sidecar (a hidden ".xnote/colors.json" beside the items it colours) ---
 
-    /** Doc id of the child named [name] under [parentDocId] (a dir when [dir], else a file), or null. */
-    private fun findChildDocId(tree: android.net.Uri, parentDocId: String, name: String, dir: Boolean): String? = runCatching {
+    /** Raw provider child lookup by physical display name (used by the vault marker itself). */
+    private fun rawFindChildDocId(tree: android.net.Uri, parentDocId: String, name: String, dir: Boolean): String? = runCatching {
         val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
         appContext.contentResolver.query(
             childrenUri,
@@ -10461,6 +10654,50 @@ class Editor(
             null
         }
     }.getOrNull()
+
+    /** Doc id of the logical child named [name] under [parentDocId] (a dir when [dir], else a file), or null. */
+    private fun findChildDocId(tree: android.net.Uri, parentDocId: String, name: String, dir: Boolean): String? {
+        if (name == com.xnotes.crypto.VaultCrypto.MARKER_NAME) {
+            // The vault marker stays a plain hidden file at the vault root, outside name encryption.
+            if (isVaultRoot(tree.toString(), parentDocId)) return rawFindChildDocId(tree, parentDocId, name, dir)
+        }
+        val treeUri = tree.toString()
+        val vdir = vaultDirFor(treeUri, parentDocId)
+        if (vdir == null) {
+            val cover = vaultCovering(treeUri, parentDocId)
+            if (cover != null && vaultFormatCache[cover] == true) return null
+            return rawFindChildDocId(tree, parentDocId, name, dir)
+        }
+        val key = com.xnotes.crypto.VaultSession.key(vdir.vaultId) ?: return null
+        if (!dir) {
+            val physical = runCatching { com.xnotes.crypto.VaultCrypto.encryptFileName(key, vdir.dirId, name) }.getOrNull() ?: return null
+            return rawFindChildDocId(tree, parentDocId, physical, false)
+        }
+        return runCatching {
+            val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
+            appContext.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(2) != android.provider.DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val raw = c.getString(0) ?: continue
+                    val dec = com.xnotes.crypto.VaultCrypto.decryptDirName(key, vdir.dirId, raw) ?: continue
+                    if (dec.first == name) {
+                        val id = c.getString(1) ?: continue
+                        vaultDirCache["$treeUri|$id"] = dec.second
+                        return@use id
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
 
     /** colors.json file id per sidecar dir id, so relisting a folder skips a provider
      *  query. Dropped whenever the cached file no longer reads (deleted or replaced). */
@@ -10516,10 +10753,7 @@ class Editor(
     private fun writeSidecarColors(tree: android.net.Uri, sidecarDocId: String, map: Map<String, Rgba>): Boolean {
         var fileId = findChildDocId(tree, sidecarDocId, SIDECAR_FILE, dir = false)
         if (fileId == null) {
-            val dirUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, sidecarDocId)
-            val created = android.provider.DocumentsContract.createDocument(
-                appContext.contentResolver, dirUri, "application/octet-stream", SIDECAR_FILE,
-            ) ?: return false
+            val created = createChildUri(tree.toString(), sidecarDocId, "application/octet-stream", SIDECAR_FILE, isDir = false) ?: return false
             fileId = android.provider.DocumentsContract.getDocumentId(created)
         }
         val colors = org.json.JSONObject()
@@ -10608,10 +10842,7 @@ class Editor(
     private fun writeSidecarNoteMeta(tree: android.net.Uri, sidecarDocId: String, map: Map<String, NoteMeta>): Boolean {
         var fileId = findChildDocId(tree, sidecarDocId, NOTE_META_FILE, dir = false)
         if (fileId == null) {
-            val dirUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, sidecarDocId)
-            val created = android.provider.DocumentsContract.createDocument(
-                appContext.contentResolver, dirUri, "application/octet-stream", NOTE_META_FILE,
-            ) ?: return false
+            val created = createChildUri(tree.toString(), sidecarDocId, "application/octet-stream", NOTE_META_FILE, isDir = false) ?: return false
             fileId = android.provider.DocumentsContract.getDocumentId(created)
         }
         val notes = org.json.JSONObject()
@@ -10671,10 +10902,7 @@ class Editor(
     private fun sidecarDir(tree: android.net.Uri, parentDocId: String, create: Boolean): String? {
         findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true)?.let { return it }
         if (!create) return null
-        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
-        val made = android.provider.DocumentsContract.createDocument(
-            appContext.contentResolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, SIDECAR_DIR,
-        ) ?: return null
+        val made = createChildUri(tree.toString(), parentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, SIDECAR_DIR, isDir = true) ?: return null
         return android.provider.DocumentsContract.getDocumentId(made)
     }
 
@@ -10686,10 +10914,7 @@ class Editor(
         val side = sidecarDir(tree, browseRootDocId(root), create) ?: return null
         findChildDocId(tree, side, NOTE_TEMPLATES_DIR, dir = true)?.let { return it }
         if (!create) return null
-        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, side)
-        val made = android.provider.DocumentsContract.createDocument(
-            appContext.contentResolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, NOTE_TEMPLATES_DIR,
-        ) ?: return null
+        val made = createChildUri(tree.toString(), side, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, NOTE_TEMPLATES_DIR, isDir = true) ?: return null
         return android.provider.DocumentsContract.getDocumentId(made)
     }
 
@@ -10712,7 +10937,7 @@ class Editor(
         val kind = com.xnotes.core.util.DocumentKind.ofName(template.name) ?: return null
         val name = uniqueDocumentName(root, parentDocId, "", kind)
         return createNoteFile(root, parentDocId, name) { out ->
-            appContext.contentResolver.openInputStream(android.net.Uri.parse(template.documentUri))?.use { input ->
+            openDocumentStream(template.documentUri)?.use { input ->
                 input.copyTo(out, copyBuffer)
             } ?: error("template unreadable")
         }
@@ -10733,8 +10958,12 @@ class Editor(
         val tree = android.net.Uri.parse(root)
         val sidecarId = sidecarDir(tree, browseRootDocId(root), create = false) ?: return@runCatching emptyList()
         val fileId = findChildDocId(tree, sidecarId, PINS_FILE, dir = false) ?: return@runCatching emptyList()
-        val text = appContext.contentResolver.openInputStream(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId))
-            ?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return@runCatching emptyList()
+        val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId).toString()
+        val text = (if (sidecarSealed(tree, sidecarId)) {
+            openDocumentStream(fileUri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } else {
+            appContext.contentResolver.openInputStream(android.net.Uri.parse(fileUri))?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }) ?: return@runCatching emptyList()
         val pins = org.json.JSONObject(text).optJSONArray("pins") ?: return@runCatching emptyList()
         (0 until pins.length()).mapNotNull { i -> pins.optString(i).takeIf { it.isNotBlank() } }.distinct()
     }.getOrDefault(emptyList())
@@ -10883,9 +11112,11 @@ class Editor(
     private fun readColorNames(tree: android.net.Uri, sidecarDocId: String): Map<Rgba, String> {
         val fileId = findChildDocId(tree, sidecarDocId, COLOR_NAMES_FILE, dir = false) ?: return emptyMap()
         val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
-        val text = runCatching {
-            appContext.contentResolver.openInputStream(fileUri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-        }.getOrNull() ?: return emptyMap()
+        val text = (if (sidecarSealed(tree, sidecarDocId)) {
+            openDocumentStream(fileUri.toString())?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } else {
+            runCatching { appContext.contentResolver.openInputStream(fileUri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+        }) ?: return emptyMap()
         return runCatching {
             val obj = org.json.JSONObject(text).optJSONObject("names") ?: return emptyMap()
             val map = HashMap<Rgba, String>()
@@ -10900,15 +11131,19 @@ class Editor(
     /** Overwrites [fileName] in sidecar dir [sidecarDocId] with [obj], creating the file if needed. */
     private fun writeSidecarJson(tree: android.net.Uri, sidecarDocId: String, fileName: String, obj: org.json.JSONObject): Boolean {
         val fileId = findChildDocId(tree, sidecarDocId, fileName, dir = false) ?: run {
-            val dirUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, sidecarDocId)
-            val made = android.provider.DocumentsContract.createDocument(
-                appContext.contentResolver, dirUri, "application/octet-stream", fileName,
-            ) ?: return false
+            val made = createChildUri(tree.toString(), sidecarDocId, "application/octet-stream", fileName, isDir = false) ?: return false
             android.provider.DocumentsContract.getDocumentId(made)
         }
         val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
+        val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+        if (sidecarSealed(tree, sidecarDocId)) {
+            return when (writeSealed(fileUri.toString()) { it.write(bytes) }) {
+                SealedWrite.DONE -> true
+                else -> false
+            }
+        }
         return runCatching {
-            appContext.contentResolver.openOutputStream(fileUri, "wt")?.use { it.write(obj.toString().toByteArray(Charsets.UTF_8)) }
+            appContext.contentResolver.openOutputStream(fileUri, "wt")?.use { it.write(bytes) }
             true
         }.getOrDefault(false)
     }
@@ -11037,6 +11272,8 @@ class Editor(
 
     private fun <T> peekFile(uri: String, viaChannel: (java.nio.channels.FileChannel) -> T?, viaStream: (java.io.InputStream) -> T?): T? {
         val u = android.net.Uri.parse(uri)
+        val vault = browseRoot?.let { root -> runCatching { protectingVault(root, uri) != null }.getOrDefault(false) } == true
+        if (vault) return runCatching { openDocumentStream(uri)?.use { viaStream(it) } }.getOrNull()
         runCatching {
             appContext.contentResolver.openFileDescriptor(u, "r")?.use { pfd -> viaChannel(java.io.FileInputStream(pfd.fileDescriptor).channel) }
         }.getOrNull()?.let { return it }
@@ -11047,22 +11284,9 @@ class Editor(
     fun folderItemCount(treeUri: String, folder: BrowseEntry): Int {
         val key = documentKey(folder.documentUri)
         if (folder.modified > 0) folderCountStore.get(key, folder.modified)?.let { return it }
-        val tree = android.net.Uri.parse(treeUri)
-        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, browseDocId(folder.documentUri))
-        var n = 0
-        runCatching {
-            appContext.contentResolver.query(
-                childrenUri,
-                arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME, android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE),
-                null, null, null,
-            )?.use { c ->
-                while (c.moveToNext()) {
-                    val name = c.getString(0) ?: continue
-                    val isDir = c.getString(1) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
-                    if (name != SIDECAR_DIR && !hiddenByDot(name) && (isDir || com.xnotes.core.util.ReaderKind.isListed(name))) n++
-                }
-            }
-        }
+        val n = runCatching {
+            browseChildren(treeUri, browseDocId(folder.documentUri)).count { it.isDir || com.xnotes.core.util.ReaderKind.isListed(it.name) }
+        }.getOrDefault(0)
         if (folder.modified > 0) folderCountStore.put(key, folder.modified, n)
         return n
     }
@@ -11146,9 +11370,11 @@ class Editor(
         return folderChain(treeUri, uri)?.map { it.second }
     }
 
-    /** (id, name, is a folder) for each child of [docId]. */
+    /** (id, logical name, is a folder) for each child of [docId]. */
     private fun childRows(tree: android.net.Uri, docId: String): List<Triple<String, String, Boolean>> {
         val out = ArrayList<Triple<String, String, Boolean>>()
+        val treeUri = tree.toString()
+        val vdir = vaultDirFor(treeUri, docId)
         runCatching {
             appContext.contentResolver.query(
                 android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId),
@@ -11161,7 +11387,13 @@ class Editor(
             )?.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getString(0) ?: continue
-                    out.add(Triple(id, c.getString(1) ?: continue, c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR))
+                    val raw = c.getString(1) ?: continue
+                    val isDir = c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                    val name = if (vdir != null) {
+                        if (raw == com.xnotes.crypto.VaultCrypto.MARKER_NAME) continue
+                        vaultChildName(treeUri, vdir, id, raw, isDir) ?: continue
+                    } else raw
+                    out.add(Triple(id, name, isDir))
                 }
             }
         }
@@ -11483,9 +11715,9 @@ class Editor(
 
     // --- per-file actions in the explorer (operate on a stored note URI, not the open document) ---
 
-    /** Streams a stored note's raw bytes to [out] (share-as-.pnote / save-a-copy). */
+    /** Streams a stored note's logical bytes to [out] (share-as-.pnote / save-a-copy), decrypting vault entries. */
     fun copyFileTo(srcUri: String, out: OutputStream) {
-        appContext.contentResolver.openInputStream(android.net.Uri.parse(srcUri))?.use { it.copyTo(out) }
+        openDocumentStream(srcUri)?.use { it.copyTo(out) }
     }
 
     /**
@@ -13750,9 +13982,7 @@ class Editor(
         try {
             for (u in uris) {
                 if (importCancelled.get()) return null
-                val doc = runCatching {
-                    appContext.contentResolver.openInputStream(android.net.Uri.parse(u))?.use { codec.read(it, pdfDir, imageDir) }
-                }.getOrNull() ?: return null
+                val doc = runCatching { readXnote(u) }.getOrNull() ?: return null
                 docs += doc
                 doc.pdfFile?.let { temps += it }
             }
@@ -15275,10 +15505,7 @@ class Editor(
             val side = sidecarDir(tree, browseRootDocId(root), create) ?: return null
             findChildDocId(tree, side, TEMPLATES_DIR, dir = true)?.let { return it }
             if (!create) return null
-            val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, side)
-            val made = android.provider.DocumentsContract.createDocument(
-                resolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, TEMPLATES_DIR,
-            ) ?: return null
+            val made = createChildUri(root, side, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, TEMPLATES_DIR, isDir = true) ?: return null
             return android.provider.DocumentsContract.getDocumentId(made)
         }
 
@@ -15299,7 +15526,11 @@ class Editor(
                     if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) continue
                     val id = c.getString(1)
                     val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                    out += TemplateLibrary.StoredFile(id, c.getString(0) ?: continue) { resolver.openInputStream(uri) }
+                    val sidecar = sidecarDir(tree, browseRootDocId(root), create = false)
+                    val sealed = sidecar != null && (isVaultUri(uri.toString()) || sidecarSealed(tree, dirId))
+                    out += TemplateLibrary.StoredFile(id, c.getString(0) ?: continue) {
+                        if (sealed) openDocumentStream(uri.toString()) else resolver.openInputStream(uri)
+                    }
                 }
             }
             return out
@@ -15307,10 +15538,15 @@ class Editor(
 
         override fun write(name: String, from: java.io.File): String? {
             val dirId = dir(create = true) ?: return null
-            val made = android.provider.DocumentsContract.createDocument(
-                resolver, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, dirId), "application/octet-stream", name,
-            ) ?: return null
-            resolver.openOutputStream(made, "wt")?.use { out -> from.inputStream().use { it.copyTo(out) } } ?: return null
+            val made = createChildUri(root, dirId, "application/octet-stream", name, isDir = false) ?: return null
+            val ok = when (writeSealed(made.toString()) { out -> from.inputStream().use { it.copyTo(out) } }) {
+                SealedWrite.FAILED -> false
+                SealedWrite.DONE -> true
+                SealedWrite.NOT_VAULT -> runCatching {
+                    resolver.openOutputStream(made, "wt")?.use { out -> from.inputStream().use { it.copyTo(out) } } != null
+                }.getOrDefault(false)
+            }
+            if (!ok) { runCatching { android.provider.DocumentsContract.deleteDocument(resolver, made) }; return null }
             return android.provider.DocumentsContract.getDocumentId(made)
         }
 
@@ -16457,6 +16693,9 @@ class Editor(
 
         override fun trash(uri: String): Boolean {
             val root = browseRoot ?: return false
+            // A vault note's name may not be written to plaintext Trash metadata; sync deletions
+            // remove the encrypted file/folder directly. The bytes stay ciphertext either way.
+            if (runCatching { isVaultUri(uri) }.getOrDefault(false)) return deleteDocument(uri)
             val entry = entryAt(uri) ?: return false
             val (done, _) = trashEntries(root, listOf(entry))
             return done.isNotEmpty()
@@ -16473,13 +16712,14 @@ class Editor(
         }
 
         override fun moved(old: String, new: String, name: String?) {
+            val shown = name?.let { runCatching { queryDisplayName(android.net.Uri.parse(new)) }.getOrNull() ?: it }
             autosaveScope.launch {
                 if (state.document.path == old) {
                     state.document.path = new
                     if (autosaveUri == old) autosaveUri = new
-                    name?.let { state.document.displayName = it; title = state.document.title }
+                    shown?.let { state.document.displayName = it; title = state.document.title }
                 }
-                onDocumentMoved(old, new, name)
+                onDocumentMoved(old, new, shown)
                 treeVersion++
             }
         }

@@ -681,7 +681,7 @@
     <string name="new_folder">New folder</string>
     <string name="new_encrypted_folder">New encrypted folder</string>
     <string name="new_encrypted_folder_menu">New Encrypted Folder</string>
-    <string name="encrypted_folder_help">Notes in this folder are sealed with AES-256-GCM. The password is stretched with Argon2id before it wraps a random 256-bit key. AES-256 keeps a 128-bit margin against a quantum search. Nothing is written decrypted: a note is encrypted in memory, and working files are wiped when you lock the folder.</string>
+    <string name="encrypted_folder_help">Notes and file/folder names in this folder are encrypted, not just their contents. File data uses AES-256-GCM; file and folder names use deterministic AES-256-GCM-SIV with a per-folder key derived with HMAC-SHA256. The password is stretched with Argon2id before it wraps a random 256-bit data key. Nothing is written decrypted: plaintext exists only in memory, and working files are wiped when you lock the folder.</string>
     <string name="argon2_params">Argon2id cost</string>
     <string name="argon2_memory">Memory KiB</string>
     <string name="argon2_iterations">Passes</string>
@@ -700,7 +700,7 @@
     <string name="argon2_preset_quick">Quick</string>
     <string name="argon2_preset_default">Default</string>
     <string name="argon2_preset_strong">Strong</string>
-    <string name="argon2_cipher_note">Cipher is fixed to AES-256-GCM with a random 256-bit key (authenticated; XTS offers no authentication and is not used for files). Only the Argon2id cost below is tunable.</string>
+    <string name="argon2_cipher_note">File data uses AES-256-GCM with a random 256-bit key; file and folder names use deterministic AES-256-GCM-SIV with per-folder keys. Only the Argon2id cost below is tunable.</string>
     <string name="export_pgp">Export encrypted</string>
     <string name="export_pgp_help">Sign and encrypt %1$s for someone whose public key you have imported.</string>
     <string name="import_pgp">Import encrypted note</string>
@@ -1149,7 +1149,7 @@
     <string name="about_contributors">Contributors</string>
     <string name="about_contributors_names">ResendeGHF, shardulvs, and the open-source community</string>
     <string name="about_github_repo">"GitHub repo: "</string>
-    <string name="licenses_intro">Libraries, fonts and data bundled with Polars, with the licence each one is used under. Tap an entry to read the full text.</string>
+    <string name="licenses_intro">Libraries, fonts and data bundled with Polars, plus community design credits, with the licence each one is used under. Tap an entry to read the full text.</string>
     <string name="licenses_section_app">App</string>
     <string name="licenses_section_community">Community</string>
     <string name="licenses_section_libraries">Libraries</string>
@@ -1162,6 +1162,7 @@
     <string name="license_note_polars">Polars, a handwriting notes and sketching app for Android.</string>
     <string name="license_note_xnotes">Original project by Shardul Vikram Singh, used as the base of Polars.</string>
     <string name="license_note_sponka">Sponka by Erik Vanek (NeDDy3z), built on xnotes; its additions are also part of Polars.</string>
+    <string name="license_note_cryptomator">Open design inspiration for encrypted folders with obscured file and folder names; no Cryptomator code is bundled.</string>
     <string name="license_note_androidx">AppCompat, Core, Lifecycle, Activity, Room, Compose UI, Material 3, Material Icons Extended, Graphics Core and Input Motion Prediction.</string>
     <string name="license_note_pdfbox">PDF rendering and export, including PDFBox font support.</string>
     <string name="license_note_commonmark">CommonMark with tables, strikethrough, task lists, autolink, footnotes, front matter and alerts.</string>

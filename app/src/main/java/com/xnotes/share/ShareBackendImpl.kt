@@ -8,6 +8,7 @@ import com.xnotes.core.model.insets
 import com.xnotes.core.model.resolvedInvertColors
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.core.vault.VaultNames
 import com.xnotes.format.DocumentCodec
 import com.xnotes.platform.AndroidImageCodec
 import com.xnotes.platform.AndroidTextMeasurer
@@ -500,7 +501,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
             while (it.moveToNext()) {
                 val docId = it.getString(0) ?: continue
                 val name = it.getString(1) ?: continue
-                if (name.startsWith(".")) continue
+                if (name.startsWith(".") && name != VaultNames.MARKER) continue
                 val mime = it.getString(2) ?: ""
                 val size = if (it.isNull(3)) -1L else it.getLong(3)
                 val mtime = if (it.isNull(4)) 0L else it.getLong(4)
@@ -563,7 +564,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
     fun statEntry(uri: String): ShareServer.ShareBackend.Entry? {
         if (!isUnderTree(uri, browseRoot() ?: return null)) return null
         val name = displayNameOf(uri) ?: return null
-        if (name.startsWith(".")) return null
+        if (name.startsWith(".") && name != VaultNames.MARKER) return null
         val dir = isDirUri(uri)
         val (size, mtime) = if (dir) (-1L to 0L) else stampOf(uri) ?: (-1L to 0L)
         return ShareServer.ShareBackend.Entry(uri, name, size, mtime, if (dir) "folder" else kindOf(name), isDir = dir)
@@ -634,18 +635,49 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
      * Create a file or folder under [dirUri] (or the browse root): returns the
      * new document URI. A creation the user approved is shared from birth.
      */
-    fun createDoc(dirUri: String?, name: String, isDir: Boolean): String? = try {
-        val tree = browseRoot() ?: return null
+    fun createDoc(dirUri: String?, name: String, isDir: Boolean): String? {
+      return try {
+        val treeUri = browseRoot() ?: return null
+        val tree = android.net.Uri.parse(treeUri)
         val parent = dirUri?.let { android.net.Uri.parse(it) }
-            ?: DocumentsContract.buildDocumentUriUsingTree(
-                android.net.Uri.parse(tree),
-                DocumentsContract.getTreeDocumentId(android.net.Uri.parse(tree)),
-            )
+            ?: DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val parentId = runCatching { DocumentsContract.getDocumentId(parent) }.getOrNull() ?: return null
+        // Never let a companion create a plaintext-named file inside an encrypted folder; vault
+        // contents are edited by the Android editor, which owns the key and physical mapping.
+        if (folderIsInVault(tree, parentId)) return null
         val mime = if (isDir) DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
         DocumentsContract.createDocument(appContext.contentResolver, parent, mime, name)?.toString()
-    } catch (_: Exception) {
+      } catch (_: Exception) {
         null
+      }
     }
+
+    /** True when folder [docId] or an ancestor in [tree] carries a vault marker. */
+    private fun folderIsInVault(tree: android.net.Uri, docId: String): Boolean {
+        val rootId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return false
+        var at = docId
+        while (true) {
+            if (hasVaultMarker(tree, at)) return true
+            if (at == rootId) return false
+            val parent = at.substringBeforeLast('/', "")
+            if (parent.isEmpty() || parent == at) return false
+            at = parent
+        }
+    }
+
+    private fun hasVaultMarker(tree: android.net.Uri, dirId: String): Boolean = runCatching {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId)
+        appContext.contentResolver.query(
+            children,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(0) == VaultNames.MARKER) return@use true
+            }
+            false
+        } ?: false
+    }.getOrDefault(false)
 
     /** Same sealed-write shape the editor uses: temp first, copy over, never truncate a good file. */
     private fun copyFileToUri(tmp: File, uri: String): Boolean = try {

@@ -82,5 +82,15 @@ Special thanks to:
 - [shardulvs / xnotes-android](https://github.com/shardulvs/xnotes-android/)
 - [wesleydanieell / xnotes-android](https://github.com/wesleydanieell/xnotes-android)
 - [DarkL0gos / xnotes-linux](https://github.com/DarkL0gos/xnotes-linux)
+- [Cryptomator](https://github.com/cryptomator/cryptomator) — open design inspiration for encrypted folders whose contents and file/folder names are obscured. Polars does not bundle Cryptomator code (Cryptomator is GPL-3.0-only); the design is implemented independently under Polars' MIT-licensed code and credited in the in-app license browser and privacy documentation. Polars' vault format is its own and is not byte-compatible with Cryptomator vaults.
 
 Your work made this project possible.
+
+## Encrypted folders and synchronization contributions
+
+If you change vault encryption, physical-name handling, or sync integration, keep format-2 encrypted folders opaque end to end:
+
+- Never place plaintext note contents or logical file/folder names in an encrypted folder's SAF tree, sync records, logs, Trash metadata, caches, or sidecars. The only plaintext marker at the vault root is `.xnotes-vault`.
+- Keep the `.xnotes-vault` marker and all `xf.*`/`xd.*` encrypted entries syncable as opaque files/folders through Google Drive sync, companion grants, and ordinary folder-sync tools; conflict-copy names must remain suffix-safe and decryptable.
+- Preserve header-version AAD binding so a format-2 vault cannot be downgraded to legacy format-1 handling, and keep legacy format-1 vaults readable without silently weakening new vaults.
+- Add or update unit tests in `VaultCryptoTest` and `SyncPathsTest` when changing the name format, key derivation, sync kinds, or conflict naming, and run `reuse lint` plus the JVM tests before opening a pull request.

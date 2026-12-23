@@ -1,6 +1,7 @@
 package com.xnotes.core.sync
 
 import com.xnotes.core.sync.SyncPaths.Kind
+import com.xnotes.core.vault.VaultNames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,5 +67,25 @@ class SyncPathsTest {
         assertFalse(SyncPaths.within("ab/c.xnote", "a"))
         assertEquals(listOf("a", "a/b"), SyncPaths.ancestors("a/b/c.xnote"))
         assertEquals(3, SyncPaths.depth("a/b/c.xnote"))
+    }
+
+    @Test fun obfuscatedVaultEntriesAndMarkerSyncAsOpaqueFilesAndFolders() {
+        val file = VaultNames.filePhysical(VaultNames.b32(ByteArray(12) { 1 }), VaultNames.b32(ByteArray(16) { 2 }))
+        val dir = VaultNames.dirPhysical("2".repeat(32), VaultNames.b32(ByteArray(12) { 3 }), VaultNames.b32(ByteArray(16) { 4 }))
+        assertEquals(Kind.DOCUMENT, SyncPaths.kind("Notes/$file", false))
+        assertEquals(Kind.DOCUMENT, SyncPaths.kind("Notes/.xnotes-vault", false))
+        assertEquals(Kind.FOLDER, SyncPaths.kind("Notes/$dir", true))
+        assertEquals(Kind.OTHER, SyncPaths.kind("Notes/$file", true))
+        assertEquals(Kind.DOCUMENT, SyncPaths.kind("Notes/$dir/$file", false))
+        assertEquals(Kind.FOLDER, SyncPaths.kind("Notes/$dir", true))
+    }
+
+    @Test fun syncConflictSuffixesSurviveOpaqueNameEncryption() {
+        val file = VaultNames.filePhysical(VaultNames.b32(ByteArray(12) { 1 }), VaultNames.b32(ByteArray(16) { 2 }))
+        val numbered = SyncPaths.numbered(file, setOf(file))
+        assertEquals(VaultNames.withFileSuffix(file, "_1"), numbered)
+        val byDevice = SyncPaths.fromDevice(file, "Pixel 8", emptySet())
+        assertTrue(byDevice.startsWith("$file.s"))
+        assertTrue(SyncPaths.kind("Notes/$byDevice", false) == Kind.DOCUMENT)
     }
 }

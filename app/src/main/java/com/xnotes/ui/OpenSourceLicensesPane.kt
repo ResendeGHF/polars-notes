@@ -113,6 +113,14 @@ private val licenseSections = listOf(
                 noteRes = R.string.license_note_sponka,
                 url = "https://github.com/NeDDy3z/Sponka",
             ),
+            LicenseEntry(
+                name = "Cryptomator",
+                license = "GPL-3.0-only (design inspiration; no code bundled)",
+                copyright = "Skymatic GmbH and Cryptomator contributors",
+                bodyAsset = "licenses/Cryptomator.txt",
+                noteRes = R.string.license_note_cryptomator,
+                url = "https://github.com/cryptomator/cryptomator",
+            ),
         ),
     ),
     LicenseSection(

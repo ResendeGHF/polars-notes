@@ -1,6 +1,6 @@
 # Polars
 
-Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, symbolic and numeric calculus, CAS, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, a linux companion, and workflow tooling.
+Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, symbolic and numeric calculus, CAS, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, a linux companion, and workflow tooling. Its encrypted-folder layout follows the open design principles of Cryptomator (encrypted contents and obscured file/folder names) without bundling Cryptomator code; Polars uses its own vault format and does not open Cryptomator vaults directly. See the attribution under [Licensing and source references](#licensing-and-source-references).
 
 - **Fork version:** `1.0.00` (`versionCode` 105)
 - **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
@@ -108,7 +108,7 @@ Per-folder state lives beside the notes in a hidden `.xnote/` directory inside t
 
 `metadata.json` has the form `{"version":1,"notes":{"<file name>":{"abstract":"...","keywords":[...]}}}`. Abstracts are capped at 4,000 characters; keywords are capped at 32 entries of 64 characters each. The abstract and keyword chips appear in Preview and in the Info card, are editable through the shared metadata editor, and are matched by explorer search.
 
-Folder colours, metadata, pins, and templates travel with the notes folder. Notes inside an encrypted folder keep their sidecar data encrypted as well.
+Folder colours, metadata, pins, and templates travel with the notes folder. Notes inside an encrypted folder keep their sidecar data encrypted as well; in format-2 encrypted folders the sidecar files and folders are hidden behind encrypted names too.
 
 ### Settings backup
 
@@ -286,9 +286,11 @@ Drive sync account tokens, sync records, logs, and companion state live under `n
 `app/src/main/java/com/xnotes/crypto/VaultCrypto.kt` seals a chosen folder:
 
 - **Password KDF:** Argon2id, version 1.3, 16-byte random salt. Default parameters: 64 MiB memory, 3 iterations, 1 lane. UI/configurable bounds: 8,192–262,144 KiB memory, 1–16 iterations, 1–4 lanes. Header-supplied parameters are rejected outside those bounds.
-- **Content cipher:** AES-256-GCM with 128-bit authentication tag and random 96-bit nonce per file; file/header authentication uses distinct ASCII AAD labels (`xnotes-vault-header-v1`, `xnotes-vault-file-v1`).
-- **Key hierarchy:** password-derived key-encryption key wraps a random 256-bit data key in the vault header. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it.
-- **File envelope:** magic `XNE1`, nonce, ciphertext, GCM tag; header magic `XNV1`. A file without the envelope magic is passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is returned.
+- **Content cipher:** AES-256-GCM with 128-bit authentication tag and random 96-bit nonce per file; file authentication uses the `xnotes-vault-file-v1` AAD label. Header authentication uses version-specific AAD labels (`xnotes-vault-header-v1` and `xnotes-vault-header-v2`), so a modified header cannot downgrade a format-2 vault to plaintext-name handling.
+- **Key hierarchy:** password-derived key-encryption key wraps a random 256-bit data key in the vault header. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it. Format-2 folder-name keys are derived per directory with HMAC-SHA256 from the data key and a stable 128-bit directory id; child directory ids are random and travel in encrypted folder names.
+- **File envelope:** magic `XNE1`, nonce, ciphertext, GCM tag; header magic `XNV1` (format byte 1 or 2). A file without the envelope magic is passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is returned.
+- **Format 2 obfuscation (new encrypted folders):** file names and folder names are encrypted, not just their bytes. This is Polars' own format (inspired by Cryptomator's published design, not byte-compatible with Cryptomator vaults). Logical names are sealed with deterministic AES-256-GCM-SIV (RFC 8452, Bouncy Castle) under a per-directory key, with output encoded as lower-case base32 (directory ids as lower-case hex) so case-insensitive SAF providers and sync services preserve it byte for byte. Physical files are `xf.<nonce>.<ciphertext>` and folders are `xd.<dirId>.<nonce>.<ciphertext>`; folder `dirId` is authenticated as AAD, so children keep their encrypted names when a folder is renamed or moved. A plain `.xnotes-vault` marker stays at the vault root so the folder can be recognised. Root folder name, tree shape, entry counts, sizes, timestamps, and deterministic equality of an unchanged name remain visible metadata; logical names and plaintext contents do not. The app presents a decrypted virtual view inside the vault: create, rename, move, copy, delete, templates, colour/metadata sidecars, imports and exports all map logical names to encrypted physical entries through the same key; copies across a vault boundary transcode in memory.
+- **Synchronisation compatibility:** the `.xnotes-vault` marker and every opaque `xf.*`/`xd.*` entry inside a format-2 vault are ordinary files and folders on disk. Google Drive sync (including its change feed, vault-sidecar blobs and three-way conflict copies) mirrors them as opaque entries without reading or changing their names or bytes; conflict suffixes are carried in an extra token that keeps the encrypted base name valid and is decoded back to the visible `(Device)`/numbered suffix. External folder-sync tools such as Syncthing, Dropbox, a NAS client, or the Drive app therefore copy only ciphertext with obscured names. Sync mirrors the marker and opaque ciphertext entries even while the vault is locked (no key is needed to copy ciphertext); the app's virtual view cannot list, open, create into or write through a locked vault, and deletions inside an encrypted vault remove the encrypted entry without writing plaintext names to Trash metadata. Legacy format-1 vaults (header byte 1) remain readable and syncable with their original plaintext names and encrypted contents; create a new encrypted folder to obtain name obfuscation.
 - **Plaintext handling:** unlocked notes use a private `filesDir/vaultwork/` area that is overwritten with zeros and deleted on lock/close via `secureDelete`/`secureDeleteTree`. Vault notes are excluded from link indexing, recent lists, pins, trash metadata, and on-disk view state; removed entries are purged from indexes. Vault folders cannot be nested.
 
 ### OpenPGP export/import
@@ -304,7 +306,7 @@ Drive sync account tokens, sync records, logs, and companion state live under `n
 - **OAuth 2.0 Authorization Code flow** in the system browser, using **PKCE S256** (48 random bytes for the verifier, SHA-256 challenge), a random 24-byte `state`, and a one-time loopback listener on `127.0.0.1` with an ephemeral port.
 - **Scope:** `https://www.googleapis.com/auth/drive.file`. Polars can only see/modify files it creates or opens through this scope, under its `xnotes` Drive folder.
 - **Tokens:** access and refresh tokens live in private no-backup storage. Disconnect revokes the refresh token and clears local sync records; Drive content is not deleted by disconnect. No Google SDK is embedded; requests use the platform HTTPS stack.
-- **No application-level end-to-end encryption for Drive sync:** note files are uploaded as-is. Files inside an encrypted vault folder are already AES-GCM ciphertext on disk before upload; other files rely on Google Drive account/transport security. Use a vault or PGP export for client-side confidentiality.
+- **No application-level end-to-end encryption for ordinary Drive files:** note files outside an encrypted folder are uploaded as-is. Inside a format-2 vault the file and folder names are obscured and every note, sidecar and asset is AES-GCM ciphertext on disk before upload, together with the vault marker; legacy format-1 vault files are AES-GCM ciphertext but keep their old plaintext names. Other files rely on Google Drive account/transport security. Use a format-2 vault or PGP export for client-side confidentiality.
 
 ### LAN / desktop companion transport
 
@@ -339,10 +341,10 @@ Polars has two independent synchronization paths plus manual file exchange.
 
 - Mirrors the explorer's current folder under an `xnotes` folder in the user's Google Drive.
 - Uses a Git-style three-way planner (`Syncer`/`Planner`) against per-path records of the last agreed state (`SyncStore`), with a content hash/size/mtime view of each side.
-- Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference.
+- Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference. A format-2 vault found on Drive downloads its marker and opaque ciphertext tree as a whole so another device can unlock and browse it.
 - Conflicting edits on two devices are never silently overwritten: the user is asked to keep mine, theirs, or both (the other copy is named after its device and kept separately). Delete-vs-edit and first-join clashes also prompt.
 - Sync intervals: 1, 3, 5, 15, 30 minutes, or manual-only; optional Wi-Fi-only mode; push-only/pull-only actions; activity log and queue/retry display.
-- `.xnote/syncignore` uses Gitignore-style lines (`/` anchors, `*`, `**`, `?`, character classes, `!` negation, trailing `/` for folders); **Don't sync** writes/removes lines for selected notes or folders. Ignored items remain local-only. Templates and Trash are handled according to sync path rules; sidecar helper files (`colors.json`, `color-names.json`, `pins.json`, `metadata.json`) merge entry by entry, and note-template/template files resolve by newer copy.
+- `.xnote/syncignore` uses Gitignore-style lines (`/` anchors, `*`, `**`, `?`, character classes, `!` negation, trailing `/` for folders); **Don't sync** writes/removes lines for selected notes or folders. Ignored items remain local-only. Templates and Trash are handled according to sync path rules; sidecar helper files (`colors.json`, `color-names.json`, `pins.json`, `metadata.json`) merge entry by entry, and note-template/template files resolve by newer copy. Inside a format-2 encrypted folder, the vault marker and all `xf.*`/`xd.*` ciphertext entries sync as opaque files/folders; conflicts are resolved using opaque copies whose suffix tokens decode to the visible device/number suffix, and sync deletions remove encrypted vault entries directly instead of writing their names to plaintext Trash metadata.
 - Sync state is kept in no-backup storage; changing the granted folder or finding an unreadable/empty tree pauses rather than deleting remote data. Syncthing is detected and warned against using on the same folder.
 
 ### 2. Linux desktop companion (mutual-TLS live sync)
@@ -350,7 +352,7 @@ Polars has two independent synchronization paths plus manual file exchange.
 - Enabled from the **Companion** screen. The Android app dials a paired Linux companion over the local network; for USB use `adb reverse tcp:42317 tcp:42317` and `127.0.0.1`.
 - After the 6-digit pairing ceremony, the companion is permanently pinned by certificate fingerprint. Multiple companions can be remembered, with one active at a time; each can be renamed, edited, switched, or forgotten. Forgetting removes the TLS pin, address, and all grants.
 - **Shared files policy:** per-companion grants are managed in the Policy screen. Folder grants include the subtree; tri-state UI shows partial folder grants. Unshared files are not listed or served.
-- **Live document sync:** the host-authoritative engine exchanges framed operations for committed and live strokes, page styles, text boxes, tables, images, audio, markups, page add/remove, room edits, viewport state, file creation, file links, and deletions. Live stroke samples stream during drawing while committed versions and op journals provide catch-up after disconnects.
+- **Live document sync:** the host-authoritative engine exchanges framed operations for committed and live strokes, page styles, text boxes, tables, images, audio, markups, page add/remove, room edits, viewport state, file creation, file links, and deletions. Live stroke samples stream during drawing while committed versions and op journals provide catch-up after disconnects. Encrypted-folder entries are not decrypted for companion editing; shared vault files remain opaque ciphertext and the `.xnotes-vault` marker is included in the share index.
 - **Conflict and safety controls:** stale base versions trigger `resync`; create/delete requests require approval; reconnection uses exponential backoff; a 60-second silence timeout tears down dead links. The engine strips local-only inversion flags before serving bytes and uses temp-validated note replacement.
 
 ### 3. Manual exchange
@@ -368,8 +370,8 @@ Polars has two independent synchronization paths plus manual file exchange.
 | Path | Contents |
 |---|---|
 | `app/src/main/java/com/xnotes/canvas/` | Canvas/input/render state, live ink, selection, insert-space math |
-| `app/src/main/java/com/xnotes/core/` | Document models, stroke/shape math, PDF/text/chat/sync/tab engines |
-| `app/src/main/java/com/xnotes/crypto/` | Vault encryption and OpenPGP key/message handling |
+| `app/src/main/java/com/xnotes/core/` | Document models, stroke/shape math, PDF/text/chat/sync/tab engines, vault physical-name format (`core/vault/VaultNames.kt`) |
+| `app/src/main/java/com/xnotes/crypto/` | Vault content/name encryption and OpenPGP key/message handling |
 | `app/src/main/java/com/xnotes/share/` | TLS identity, ShareServer API, companion protocol, Room grants/devices |
 | `app/src/main/java/com/xnotes/platform/` | Android integrations, OCR/LLM clients, PDFium/tree-sitter bridges, update manager, sync services |
 | `app/src/main/java/com/xnotes/ui/` | Compose UI, editor, explorer, Math Studio, LLM chat, settings, license browser |
@@ -381,7 +383,7 @@ Polars has two independent synchronization paths plus manual file exchange.
 
 ## Testing
 
-Host unit tests cover the pure-JVM portions of the app, including vault cryptography, OpenPGP key handling, sync planning/merge/ignore behavior, ShareCrypto/pairing/protocol, Math Studio and OCR manifest logic, LLM prompt/RAG/profile helpers, and update version/release parsing.
+Host unit tests cover the pure-JVM portions of the app, including vault content/name cryptography (format-2 deterministic AES-GCM-SIV names, directory binding, tamper rejection, header-downgrade rejection and legacy v1 compatibility), OpenPGP key handling, sync planning/merge/ignore behavior including opaque vault entries and suffix-safe conflict names, ShareCrypto/pairing/protocol, Math Studio and OCR manifest logic, LLM prompt/RAG/profile helpers, and update version/release parsing.
 
 ```bash
 ./gradlew :app:testDebugUnitTest --console=plain
@@ -393,14 +395,14 @@ Device tests target the shared split toolbar UI. Run with a connected Android de
 
 - Project-authored code is licensed under the MIT License unless a file says otherwise.
 - The repository follows the **REUSE** specification: every file has copyright and SPDX metadata via file headers or `REUSE.toml`; canonical license texts are in `LICENSES/`.
-- Bundled third-party components include xnotes, Sponka-derived UX/code, PDFium and its dependencies, tree-sitter and grammars, Bouncy Castle, ML Kit, Onyx SDK, PDFBox, fonts, and data libraries. The in-app **Open Source Licenses** browser (About → Open Source Licenses) lists the bundled components, notices, and full license texts grouped by app, community, libraries, fonts, native libraries, data/queries, and platform notices.
+- Bundled third-party components include xnotes, Sponka-derived UX/code, PDFium and its dependencies, tree-sitter and grammars, Bouncy Castle, ML Kit, Onyx SDK, PDFBox, fonts, and data libraries. The encrypted-folder design is inspired by [Cryptomator](https://github.com/cryptomator/cryptomator) (GPL-3.0-only), without bundling its source or binaries; Cryptomator is thanked in `CONTRIBUTING.md` and credited in the in-app license browser. The in-app **Open Source Licenses** browser (About → Open Source Licenses) lists the bundled components, community credits, notices, and full license texts grouped by app, community, libraries, fonts, native libraries, data/queries, and platform notices.
 - Source repository: `https://github.com/ResendeGHF/polars-notes` (About footer links there).
 - Contribution, commit, testing, and REUSE rules are in `CONTRIBUTING.md`.
 
 ## Known limits
 
 - Native builds target `arm64-v8a` only.
-- Google Drive sync is file-level, not CRDT/line-level merge; binary notes and concurrent edits are reconciled by version/conflict prompts rather than automatic content merging. Sidecar metadata/colour/pin files have entry-level merge.
+- Google Drive sync is file-level, not CRDT/line-level merge; binary notes and concurrent edits are reconciled by version/conflict prompts rather than automatic content merging. Sidecar metadata/colour/pin files have entry-level merge. Encrypted format-2 vault entries sync as opaque ciphertext blobs with obscured names; conflict copies use suffix-safe opaque names and deletions inside a vault may delete the encrypted local entry without plaintext Trash metadata. Legacy format-1 vaults remain readable but keep their original plaintext file and folder names.
 - The HTTP snapshot server (`ShareService`) is not currently wired to a user-facing switch; the active LAN sync path is the Companion client. Canvas HTTP-PDF export limits described in `docs/share-sync.md` apply to that dormant API.
 - Handwritten-math recognition requires a one-time optional model download; without it, basic structural recognition is used.
 - LLM features require user-supplied provider credentials/endpoint and send only the requested prompts/attachments to that provider.

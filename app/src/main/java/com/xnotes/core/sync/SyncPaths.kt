@@ -1,6 +1,7 @@
 package com.xnotes.core.sync
 
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.core.vault.VaultNames
 
 /**
  * Paths under the synced folder, as sync names things on both sides: '/'-separated, relative to the
@@ -89,7 +90,13 @@ object SyncPaths {
         val parts = path.split('/')
         if (parts.any { it.isEmpty() }) return Kind.OTHER
         val plain = parts.none { it.startsWith(".") }
+        val name = parts.last()
+        // An obfuscated vault is a normal folder of opaque encrypted entries on disk and in the
+        // cloud. Sync mirrors those entries as ordinary files/folders without interpreting their
+        // names or bytes; the marker must travel too so another device recognises the vault.
         if (folder) {
+            if (VaultNames.isEncryptedDir(name) && parts.dropLast(1).none { it.startsWith(".") }) return Kind.FOLDER
+            if (VaultNames.isEncryptedFile(name)) return Kind.OTHER
             if (plain) return Kind.FOLDER
             val n = parts.size
             // A folder's sidecar, which holds its colour codes, and the top folder's template library.
@@ -97,7 +104,9 @@ object SyncPaths {
             if (n == 2 && parts[0] == SIDECAR && parts[1] in setOf(TEMPLATES, NOTE_TEMPLATES)) return Kind.FOLDER
             return Kind.OTHER
         }
-        val name = parts.last()
+        if (VaultNames.isEncryptedDir(name)) return Kind.OTHER
+        if (VaultNames.isEncryptedFile(name) && parts.dropLast(1).none { it.startsWith(".") }) return Kind.DOCUMENT
+        if (VaultNames.isMarker(path)) return Kind.DOCUMENT
         if (plain) return if (DocumentKind.isDocument(name)) Kind.DOCUMENT else Kind.OTHER
         val n = parts.size
         if (n >= 2 && parts[n - 2] == SIDECAR && name in HELPER_FILES && parts.dropLast(2).none { it.startsWith(".") }) return Kind.HELPER
@@ -115,6 +124,14 @@ object SyncPaths {
      */
     fun numbered(name: String, taken: Set<String>): String {
         if (name.lowercase() !in taken) return name
+        if (VaultNames.isEncryptedFile(name)) {
+            var n = 1
+            while (true) {
+                val candidate = VaultNames.withFileSuffix(name, "_$n") ?: return name
+                if (candidate.lowercase() !in taken) return candidate
+                n++
+            }
+        }
         val (stem, ext) = split(name)
         var n = 1
         while ("${stem}_$n$ext".lowercase() in taken) n++
@@ -123,8 +140,12 @@ object SyncPaths {
 
     /** The name another device's copy of [name] is kept under: "Name (Pixel 8).xnote", numbered when that is taken too. */
     fun fromDevice(name: String, device: String, taken: Set<String>): String {
-        val (stem, ext) = split(name)
         val who = device.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().ifEmpty { "other device" }
+        if (VaultNames.isEncryptedFile(name)) {
+            val tagged = VaultNames.withFileSuffix(name, " ($who)") ?: return numbered(name, taken)
+            return numbered(tagged, taken)
+        }
+        val (stem, ext) = split(name)
         return numbered("$stem ($who)$ext", taken)
     }
 

@@ -33,12 +33,14 @@ Polars also stores the following in its Android app-private storage:
 - Page render caches, thumbnails, temporary import/export files, and autosave/session recovery data
 - Temporary working files for notes opened from an encrypted folder (`vaultwork/`)
 - OpenPGP public and passphrase-wrapped private keys (`pgp/`)
-- Encrypted-folder headers and encrypted note files in the user-chosen folder; decrypted working data remains in private `vaultwork/` only while unlocked and is overwritten and deleted on lock/close
+- Encrypted-folder markers/headers and encrypted notes, sidecars and assets in the user-chosen folder; in format-2 encrypted folders file and folder names are encrypted and obscured as lower-case base32/hex opaque entries, while legacy format-1 folders keep their original plaintext names with encrypted contents. Decrypted working data remains in private `vaultwork/` only while unlocked and is overwritten and deleted on lock/close
 - Google Drive OAuth tokens and sync bookkeeping under no-backup storage
 - Companion TLS identity, certificate pins, device/grant records, sync versions, and journals
 - Local LLM retrieval index (`llm_rag.db`), cached text extracted from page images, and cached local image summaries
 - LLM API keys in private SharedPreferences (`latex_ai.xml`), excluded from backups and settings exports
 - Downloaded handwriting-recognition models and the optional handwritten-maths model
+
+Polars' encrypted-folder design follows the open design approach popularised by Cryptomator (obscured file and folder names plus authenticated encrypted contents). The formats are not interoperable: Polars uses its own vault format and does not open Cryptomator vaults directly. No Cryptomator code, binary, account or service is included or contacted; the implementation is independent Polars code credited in `CONTRIBUTING.md` and the in-app license browser.
 
 Android may include some app-private data in operating-system cloud backup or device-to-device transfer if you have enabled those services. Polars excludes `vaultwork/`, `pgp/`, `note_thumbs/`, `session/`, `session-b/`, and `latex_ai.xml` from Android backup and device transfer. Other settings and imported assets may be copied by Android to your chosen backup provider, which is typically Google. You control Android backup separately in system settings.
 
@@ -88,7 +90,7 @@ When connected, Polars:
 - Sends Google your OAuth access/refresh tokens, API requests, and the device name recorded with uploads so conflicts can be attributed.
 - Stores the account email/display name returned by Google, the refresh token, sync records, and logs in app-private no-backup storage on the device.
 
-Files uploaded to Drive are not additionally end-to-end encrypted by Polars unless they are inside a vault folder, whose contents are already encrypted on disk before upload. Google processes stored files and account data under the Google Privacy Policy and Google Drive terms. Sign-in and token exchanges are handled by Google.
+Files uploaded to Drive are not additionally end-to-end encrypted by Polars unless they are inside an encrypted folder. In a format-2 vault, contents (notes, sidecars and assets) and file/folder names are already encrypted on disk before upload; Drive and any other sync service see only opaque ciphertext entries plus the plain `.xnotes-vault` marker, the vault folder name itself, and ordinary filesystem metadata such as tree shape, entry counts, sizes and timestamps. Legacy format-1 vault contents are encrypted on upload but keep their old plaintext names. Google processes stored files and account data under the Google Privacy Policy and Google Drive terms. Sign-in and token exchanges are handled by Google.
 
 Polars' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. Polars uses Drive access solely to provide the user-requested file synchronization feature, does not use Google user data for advertising, and does not sell or transfer it to third parties except as necessary to provide that feature or as required by law.
 
@@ -98,12 +100,12 @@ Disconnecting in the Sync screen revokes the refresh token to the extent Google 
 
 Polars can pair directly with a Linux desktop companion over mutual TLS on the local network, or over a USB cable using `adb reverse`. This is a direct device-to-device connection; the Polars project operates no relay or cloud service for it.
 
-- **Data sent to the paired desktop:** only files you explicitly grant to that companion, together with their paths, sizes, versions, page/ink/text/table/image/audio/markup data, viewport/live-editing events, and the device nickname/certificate fingerprint used for pairing. Files inside an encrypted vault remain encrypted on disk but may be transmitted as encrypted note files if you grant that folder; decrypted content is transmitted only when you open/grant it through the companion workflow.
+- **Data sent to the paired desktop:** only files you explicitly grant to that companion, together with their paths, sizes, versions, page/ink/text/table/image/audio/markup data, viewport/live-editing events, and the device nickname/certificate fingerprint used for pairing. Files inside an encrypted vault remain encrypted on disk; if you grant a vault folder, its entries and marker travel as opaque ciphertext files/folders and are not decrypted for companion editing.
 - **Data stored locally for pairing:** companion name, address/port, certificate fingerprints, per-file grants, and sync versions/journals. Forgetting a companion removes its pin, grants, and remembered address.
 - **Security:** TLS certificates and pairing codes authenticate the two devices. The desktop companion software is separate software not operated by the Polars project; its storage, logs, and privacy practices are controlled by whoever installed or supplied it.
 - **Legacy HTTP sharing core:** the repository contains a dormant TLS-only local HTTP sharing service and protocol for explicit per-file policy sharing. It is not currently exposed through a user-facing switch. If enabled in a future build, it serves only files selected in the policy screen and uses the same locally generated TLS identity and bearer-token authentication.
 
-If you use a third-party folder-sync tool such as Syncthing, Resilio, a NAS client, or a cloud-sync provider on the same folder, that tool reads and transmits your notes under its own privacy policy and settings. Polars detects Syncthing's `.stfolder` marker and displays a warning because two sync systems operating on the same folder can conflict. Polars does not control or receive data from those tools.
+If you use a third-party folder-sync tool such as Syncthing, Resilio, a NAS client, or a cloud-sync provider on the same folder, that tool reads and transmits your notes under its own privacy policy and settings. In format-2 encrypted folders, such tools copy only the marker, opaque encrypted file/folder names, and ciphertext contents; they can still observe the chosen vault folder name, tree structure, entry counts, sizes, timestamps, and unchanged-name equality. Legacy format-1 vaults expose their old plaintext names to those tools. Polars detects Syncthing's `.stfolder` marker and displays a warning because two sync systems operating on the same folder can conflict. Polars does not control or receive data from those tools.
 
 ### Optional AI / LLM / vision-model features
 
@@ -195,7 +197,7 @@ The following third parties may process data when you use the corresponding opti
 ## 5. Retention, deletion, and your choices
 
 - **Notes and local data:** remain on your device until you delete them in the app, delete the files/folder, clear app storage, or uninstall Polars. Trash retains deleted items according to the configured retention period. Uninstalling may not delete notes stored in a user-selected shared folder.
-- **Encrypted vault data:** deleting a vault folder deletes its encrypted files; losing the vault password makes the data unrecoverable because Polars does not store the password or hold a recovery key. Locking wipes the in-memory key and private working files.
+- **Encrypted vault data:** deleting a vault folder deletes its encrypted files and obscured entries; losing the vault password makes the data unrecoverable because Polars does not store the password or hold a recovery key. Locking wipes the in-memory key and private working files. Format-2 vaults encrypt both contents and names; legacy format-1 vaults remain readable with encrypted contents and their original plaintext names.
 - **Google Drive:** disconnect in Sync to revoke the token and stop local syncing; delete the `xnotes` folder/files in Google Drive to remove remote copies; revoke account access in Google Account settings. Drive backups/version history are governed by Google's retention.
 - **Companion sync:** Forget a companion to remove its pin, address, and grants locally; the desktop companion manages its own copies and data.
 - **LLM profiles and keys:** delete a profile in Preferences to remove its saved API key; deleting app data removes all local profiles/keys. Requests already sent to a provider are governed by that provider's retention controls.

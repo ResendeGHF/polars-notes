@@ -2,8 +2,13 @@ package com.xnotes.crypto
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import com.xnotes.core.vault.VaultNames
+import org.bouncycastle.crypto.engines.AESEngine
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.modes.GCMSIVBlockCipher
+import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.Argon2Parameters
+import org.bouncycastle.crypto.params.KeyParameter
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -12,6 +17,7 @@ import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -31,13 +37,23 @@ import javax.crypto.spec.SecretKeySpec
 object VaultCrypto {
 
     /** Hidden file written inside an encrypted folder. Never listed in the explorer. */
-    const val MARKER_NAME = ".xnotes-vault"
+    const val MARKER_NAME = VaultNames.MARKER
 
     private val HEADER_MAGIC = byteArrayOf('X'.code.toByte(), 'N'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
     private val FILE_MAGIC = byteArrayOf('X'.code.toByte(), 'N'.code.toByte(), 'E'.code.toByte(), '1'.code.toByte())
-    private val HEADER_AAD = "xnotes-vault-header-v1".toByteArray(Charsets.US_ASCII)
+    private val HEADER_AAD_V1 = "xnotes-vault-header-v1".toByteArray(Charsets.US_ASCII)
+    private val HEADER_AAD_V2 = "xnotes-vault-header-v2".toByteArray(Charsets.US_ASCII)
     private val FILE_AAD = "xnotes-vault-file-v1".toByteArray(Charsets.US_ASCII)
-    private const val VERSION: Int = 1
+    private const val VERSION_LEGACY: Int = 1
+    private const val VERSION: Int = 2
+
+    /** Domain-separated names for AES-GCM-SIV filename encryption and HKDF-like key derivation. */
+    private const val ROOT_DIR_INFO = "xnotes-vault-v2-root-dir"
+    private const val NAME_KEY_INFO = "xnotes-vault-v2-name-key"
+    private const val NAME_NONCE_INFO = "xnotes-vault-v2-name-nonce"
+    private val FILE_NAME_AAD = "xnotes-vault-v2-file-name".toByteArray(Charsets.US_ASCII)
+    private val DIR_NAME_AAD = "xnotes-vault-v2-dir-name:".toByteArray(Charsets.US_ASCII)
+    private const val NAME_MAC_BITS = 128
     private const val SALT_LEN = 16
     private const val NONCE_LEN = 12
     private const val KEY_LEN = 32
@@ -64,7 +80,12 @@ object VaultCrypto {
     /** Fresh header bytes plus the data key they wrap. The caller wipes [dataKey] after copying it. */
     class Created(val header: ByteArray, val dataKey: ByteArray)
 
-    fun create(password: CharArray, params: Params): Created {
+    fun create(password: CharArray, params: Params): Created = createVersion(password, params, VERSION)
+
+    /** A legacy-format header for tests and compatibility vectors; production always creates format 2. */
+    internal fun createLegacy(password: CharArray, params: Params): Created = createVersion(password, params, VERSION_LEGACY)
+
+    private fun createVersion(password: CharArray, params: Params, version: Int): Created {
         // Callers may hand over values typed into a field; store only the bounded form.
         val cost = Params.sanitize(params.memoryKiB, params.iterations, params.parallelism)
         val salt = ByteArray(SALT_LEN).also { random.nextBytes(it) }
@@ -72,10 +93,11 @@ object VaultCrypto {
         val kek = stretch(password, salt, cost)
         try {
             val nonce = ByteArray(NONCE_LEN).also { random.nextBytes(it) }
-            val wrapped = aes(kek, nonce, HEADER_AAD, encrypt = true, dataKey)
+            val aad = if (version == VERSION_LEGACY) HEADER_AAD_V1 else HEADER_AAD_V2
+            val wrapped = aes(kek, nonce, aad, encrypt = true, dataKey)
             val out = ByteArrayOutputStream(4 + 1 + 1 + 4 + 4 + SALT_LEN + NONCE_LEN + wrapped.size)
             out.write(HEADER_MAGIC)
-            out.write(VERSION)
+            out.write(version)
             out.write(cost.parallelism)
             writeInt(out, cost.memoryKiB)
             writeInt(out, cost.iterations)
@@ -94,7 +116,7 @@ object VaultCrypto {
         if (!header.copyOfRange(0, 4).contentEquals(HEADER_MAGIC)) throw Rejected("not a vault")
         var o = 4
         val version = header[o].toInt() and 0xff
-        if (version != VERSION) throw Rejected("unknown vault")
+        if (version != VERSION_LEGACY && version != VERSION) throw Rejected("unknown vault")
         o += 1
         val parallelism = header[o].toInt() and 0xff
         o += 1
@@ -118,12 +140,142 @@ object VaultCrypto {
         val wrapped = header.copyOfRange(o, header.size)
         val kek = stretch(password, salt, Params(memoryKiB, iterations, parallelism))
         try {
-            return aes(kek, nonce, HEADER_AAD, encrypt = false, wrapped)
+            // The version is authenticated in the AAD, so a modified header cannot downgrade a
+            // format-2 (encrypted-name) vault to the plaintext-name format.
+            val aad = if (version == VERSION_LEGACY) HEADER_AAD_V1 else HEADER_AAD_V2
+            return aes(kek, nonce, aad, encrypt = false, wrapped)
         } catch (_: Exception) {
             throw Rejected("wrong password")
         } finally {
             kek.fill(0)
         }
+    }
+
+    /** Header layout version: 1 is the legacy plaintext-name vault, 2 obfuscates names and folders. */
+    fun versionOf(header: ByteArray): Int {
+        if (header.size < 5 || !header.copyOfRange(0, 4).contentEquals(HEADER_MAGIC)) throw Rejected("not a vault")
+        val version = header[4].toInt() and 0xff
+        if (version != VERSION_LEGACY && version != VERSION) throw Rejected("unknown vault")
+        return version
+    }
+
+    /** Whether [header] describes a vault whose file and folder names are encrypted too. */
+    fun isObfuscatedHeader(header: ByteArray): Boolean = versionOf(header) == VERSION
+
+    /** Stable 128-bit root directory id derived from the vault's random data key. */
+    fun rootDirId(dataKey: ByteArray): String =
+        VaultNames.hex(hmacSha256(dataKey, ROOT_DIR_INFO.toByteArray(Charsets.US_ASCII)).copyOf(16))
+
+    /** Fresh random directory id for a folder created inside an obfuscated vault. */
+    fun newDirId(): String = ByteArray(16).also { random.nextBytes(it) }.let(VaultNames::hex)
+
+    /**
+     * Physical encrypted name for a file called [logicalName] in the folder whose id is
+     * [dirIdHex]. AES-GCM-SIV makes the name deterministic and authenticated; a per-directory
+     * HMAC-SHA256 key separates folders, while the HMAC-derived nonce avoids reuse for distinct
+     * names. The result is lower-case hex only so case-insensitive providers keep it intact.
+     */
+    fun encryptFileName(dataKey: ByteArray, dirIdHex: String, logicalName: String): String {
+        val key = nameKey(dataKey, dirIdHex)
+        val plain = encodeUtf8(logicalName.toCharArray())
+        try {
+            val nonce = nameNonce(key, plain, FILE_NAME_AAD)
+            val cipher = sivEncrypt(key, nonce, FILE_NAME_AAD, plain)
+            val physical = VaultNames.filePhysical(VaultNames.b32(nonce), VaultNames.b32(cipher))
+            if (physical.length > VaultNames.MAX_PHYSICAL_NAME) throw Rejected("name too long")
+            return physical
+        } finally {
+            plain.fill(0)
+            key.fill(0)
+        }
+    }
+
+    /**
+     * Physical encrypted name for a folder called [logicalName] in [dirIdHex]. Its own stable
+     * [newDirIdHex] travels alongside the authenticated ciphertext and is bound as AAD, so its
+     * children do not have to be renamed when the folder is renamed or moved.
+     */
+    fun encryptDirName(dataKey: ByteArray, dirIdHex: String, logicalName: String, newDirIdHex: String): String {
+        val key = nameKey(dataKey, dirIdHex)
+        val plain = encodeUtf8(logicalName.toCharArray())
+        val aad = DIR_NAME_AAD + newDirIdHex.toByteArray(Charsets.US_ASCII)
+        try {
+            val nonce = nameNonce(key, plain, aad)
+            val cipher = sivEncrypt(key, nonce, aad, plain)
+            val physical = VaultNames.dirPhysical(newDirIdHex, VaultNames.b32(nonce), VaultNames.b32(cipher))
+            if (physical.length > VaultNames.MAX_PHYSICAL_NAME) throw Rejected("name too long")
+            return physical
+        } finally {
+            plain.fill(0)
+            key.fill(0)
+        }
+    }
+
+    /** Logical base file name stored in physical file [physicalName], or null when tampered or from another folder. */
+    fun decryptFileName(dataKey: ByteArray, dirIdHex: String, physicalName: String): String? {
+        val parsed = VaultNames.parseFile(physicalName) ?: return null
+        val key = nameKey(dataKey, dirIdHex)
+        val cipher = runCatching { VaultNames.unb32(parsed.cipherHex) }.getOrNull() ?: return null
+        val nonce = runCatching { VaultNames.unb32(parsed.nonceHex) }.getOrNull() ?: return null
+        try {
+            val plain = sivDecrypt(key, nonce, FILE_NAME_AAD, cipher) ?: return null
+            return String(plain, Charsets.UTF_8).also { plain.fill(0) }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /** Logical folder name and its stable child-directory id from physical folder [physicalName]. */
+    fun decryptDirName(dataKey: ByteArray, parentDirIdHex: String, physicalName: String): Pair<String, String>? {
+        val parsed = VaultNames.parseDir(physicalName) ?: return null
+        val key = nameKey(dataKey, parentDirIdHex)
+        val cipher = runCatching { VaultNames.unb32(parsed.cipherHex) }.getOrNull() ?: return null
+        val nonce = runCatching { VaultNames.unb32(parsed.nonceHex) }.getOrNull() ?: return null
+        val aad = DIR_NAME_AAD + parsed.dirIdHex.toByteArray(Charsets.US_ASCII)
+        try {
+            val plain = sivDecrypt(key, nonce, aad, cipher) ?: return null
+            return String(plain, Charsets.UTF_8) to parsed.dirIdHex
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    internal fun nameKey(dataKey: ByteArray, dirIdHex: String): ByteArray =
+        hmacSha256(dataKey, NAME_KEY_INFO.toByteArray(Charsets.US_ASCII) + dirIdHex.toByteArray(Charsets.US_ASCII))
+
+    private fun nameNonce(key: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        mac.update(NAME_NONCE_INFO.toByteArray(Charsets.US_ASCII))
+        mac.update(plain)
+        mac.update(aad)
+        return mac.doFinal().copyOf(NONCE_LEN)
+    }
+
+    private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    private fun sivEncrypt(key: ByteArray, nonce: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray {
+        val cipher = GCMSIVBlockCipher(AESEngine.newInstance())
+        cipher.init(true, AEADParameters(KeyParameter(key), NAME_MAC_BITS, nonce, aad))
+        val out = ByteArray(cipher.getOutputSize(plain.size))
+        var n = cipher.processBytes(plain, 0, plain.size, out, 0)
+        n += cipher.doFinal(out, n)
+        return if (n == out.size) out else out.copyOf(n)
+    }
+
+    private fun sivDecrypt(key: ByteArray, nonce: ByteArray, aad: ByteArray, cipherText: ByteArray): ByteArray? = try {
+        val cipher = GCMSIVBlockCipher(AESEngine.newInstance())
+        cipher.init(false, AEADParameters(KeyParameter(key), NAME_MAC_BITS, nonce, aad))
+        val out = ByteArray(cipher.getOutputSize(cipherText.size))
+        var n = cipher.processBytes(cipherText, 0, cipherText.size, out, 0)
+        n += cipher.doFinal(out, n)
+        if (n == out.size) out else out.copyOf(n)
+    } catch (_: Exception) {
+        null
     }
 
     /**
@@ -307,22 +459,28 @@ object VaultCrypto {
  */
 object VaultSession {
     private val keys = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val obfuscated = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     var epoch by androidx.compose.runtime.mutableStateOf(0)
         private set
 
     fun isUnlocked(folderId: String): Boolean = keys.containsKey(folderId)
 
+    /** True for format-2 vaults whose file and folder names are encrypted as well as their bytes. */
+    fun isObfuscated(folderId: String): Boolean = obfuscated[folderId] == true
+
     fun key(folderId: String): ByteArray? = keys[folderId]
 
-    fun unlock(folderId: String, dataKey: ByteArray) {
+    fun unlock(folderId: String, dataKey: ByteArray, hidesNames: Boolean = false) {
         lock(folderId, bump = false)
         keys[folderId] = dataKey.copyOf()
+        obfuscated[folderId] = hidesNames
         epoch++
     }
 
     fun lock(folderId: String, bump: Boolean = true) {
         keys.remove(folderId)?.fill(0)
+        obfuscated.remove(folderId)
         if (bump) epoch++
     }
 }

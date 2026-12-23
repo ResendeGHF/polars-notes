@@ -1,6 +1,7 @@
 package com.xnotes.core.sync
 
 import com.xnotes.core.sync.SyncPaths.Kind
+import com.xnotes.core.vault.VaultNames
 
 /** What one pass is planned from. */
 class PlanInputs(
@@ -70,6 +71,18 @@ object Planner {
 
         /** Names given this pass, so two numbered names never meet. */
         private val chosen = HashSet<String>()
+
+        /** Remote vault roots seen this pass (parent of each `.xnotes-vault` marker). */
+        private val vaultRoots = i.remote
+            .filter { VaultNames.isMarker(it.path) }
+            .mapTo(HashSet()) { key(SyncPaths.parent(it.path)) }
+
+        /** True for a physical path inside an encrypted vault, which downloads as a complete tree. */
+        private fun inVault(path: String): Boolean {
+            if (vaultRoots.isEmpty()) return false
+            val k = key(path)
+            return vaultRoots.any { it.isEmpty() || k == it || k.startsWith("$it/") }
+        }
 
         fun run(): Plan {
             load()
@@ -300,7 +313,9 @@ object Planner {
 
         /** Added on Drive only: fetched, or with downloads on opening, shown dimmed until it is opened. */
         private fun newThere(p: String, d: RemoteItem) {
-            if (i.fetchAll && !i.held(p)) steps += Step.Download(p, d) else cloudOnly += d
+            // A vault's opaque tree comes down whole so another device can unlock and browse it;
+            // the marker and its ciphertext entries are only useful together.
+            if ((i.fetchAll || inVault(p)) && !i.held(p)) steps += Step.Download(p, d) else cloudOnly += d
         }
 
         /** Added on both sides: one note when the bytes agree, else a question while joining, else the local one is numbered. */

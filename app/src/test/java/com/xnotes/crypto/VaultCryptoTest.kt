@@ -1,8 +1,13 @@
 package com.xnotes.crypto
 
+import com.xnotes.core.vault.VaultNames
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -59,6 +64,64 @@ class VaultCryptoTest {
         stored[stored.lastIndex] = (stored[stored.lastIndex].toInt() xor 0x01).toByte()
         assertThrows(VaultCrypto.Rejected::class.java) {
             VaultCrypto.decryptFile(created.dataKey, ByteArrayInputStream(stored)).readBytes()
+        }
+    }
+
+    @Test
+    fun v2VaultCreatesOpaqueDeterministicNamesBoundToTheirFolder() {
+        val created = VaultCrypto.create("correct horse".toCharArray(), params)
+        val key = created.dataKey
+        try {
+            assertTrue(VaultCrypto.isObfuscatedHeader(created.header))
+            val root = VaultCrypto.rootDirId(key)
+            assertEquals(32, root.length)
+
+            val physical = VaultCrypto.encryptFileName(key, root, "Homework.pnote")
+            assertTrue(physical.startsWith("xf."))
+            assertFalse(physical.contains("Homework"))
+            assertTrue(VaultNames.isEncryptedFile(physical))
+            assertEquals(physical, VaultCrypto.encryptFileName(key, root, "Homework.pnote"))
+            assertEquals("Homework.pnote", VaultCrypto.decryptFileName(key, root, physical))
+            assertNull("another directory's key must not reveal the name", VaultCrypto.decryptFileName(key, "0".repeat(32), physical))
+
+            val parsed = VaultNames.parseFile(physical)!!
+            val bad = VaultNames.filePhysical(parsed.nonceHex, parsed.cipherHex.dropLast(1) + if (parsed.cipherHex.last() == '0') '1' else '0')
+            assertNull(VaultCrypto.decryptFileName(key, root, bad))
+
+            val dirId = VaultCrypto.newDirId()
+            val dirPhysical = VaultCrypto.encryptDirName(key, root, "Physics", dirId)
+            assertTrue(VaultNames.isEncryptedDir(dirPhysical))
+            assertFalse(dirPhysical.contains("Physics"))
+            assertEquals("Physics" to dirId, VaultCrypto.decryptDirName(key, root, dirPhysical))
+            assertNull(VaultCrypto.decryptDirName(key, root, dirPhysical.replace(dirId, "0".repeat(32))))
+
+            val tagged = VaultNames.withFileSuffix(physical, " (Pixel 8)")
+            assertNotNull(tagged)
+            val base = VaultCrypto.decryptFileName(key, root, tagged!!)!!
+            assertEquals("Homework (Pixel 8).pnote", VaultNames.displayName(base, tagged))
+            assertEquals("Homework_2.pnote", VaultNames.displayName(base, VaultNames.withFileSuffix(physical, "_2")!!))
+        } finally {
+            created.dataKey.fill(0)
+        }
+    }
+
+    @Test
+    fun legacyV1HeadersStillOpenAsPlaintextNameVaultsAndCannotBeDowngraded() {
+        val legacyCreated = VaultCrypto.createLegacy("correct horse".toCharArray(), params)
+        try {
+            assertFalse(VaultCrypto.isObfuscatedHeader(legacyCreated.header))
+            assertArrayEquals(legacyCreated.dataKey, VaultCrypto.open(legacyCreated.header, "correct horse".toCharArray()))
+        } finally {
+            legacyCreated.dataKey.fill(0)
+        }
+        val created = VaultCrypto.create("correct horse".toCharArray(), params)
+        try {
+            val downgraded = created.header.copyOf().also { it[4] = 1 }
+            assertThrows(VaultCrypto.Rejected::class.java) {
+                VaultCrypto.open(downgraded, "correct horse".toCharArray())
+            }
+        } finally {
+            created.dataKey.fill(0)
         }
     }
 }
