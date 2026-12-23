@@ -1,11 +1,21 @@
 # Security Policy
 
-- **Applies to:** Polars for Android (`com.notes`, the open-source xnotes fork), version 1.0.01 and later releases until replaced
+- **Applies to:** Polars for Android (`com.notes`), version 1.0.01 and later releases until replaced
 - **Last updated:** 23 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` only
 - **Related policy:** [PRIVACY.md](PRIVACY.md) describes optional services, third-party components, and data handling in detail
 
 Polars is a local-first Android note-taking, handwriting, PDF, mathematics, and study application. This document explains its security architecture and threat boundaries, how to report vulnerabilities, and the engineering, backup, secret-handling, release, and code-signing rules the project follows.
+
+## Summary
+
+- **Local-first and private by default:** Polars has no backend, accounts, or Polars-operated analytics/telemetry. Notes live in a user-chosen SAF folder or app-private storage; optional network features and bundled third-party SDK caveats are documented below and in [PRIVACY.md](PRIVACY.md).
+- **Encryption:** current encrypted folders use format-2 AES-256-GCM content encryption, deterministic AES-256-GCM-SIV file/folder names, Argon2id password stretching, and version-bound AAD; legacy format-1 remains readable. OpenPGP uses Ed25519 signing, Curve25519/X25519 encryption, AES-256 integrity protection, and SHA-512 signatures.
+- **Secrets and backups:** LLM API keys, PGP keys, Drive tokens, companion TLS/pairing data, plaintext sessions/indexes, and encrypted-folder working files are excluded from Android backup and device transfer by an allowlist. App-private secrets rely on Android's sandbox and file-based encryption.
+- **Optional services:** GitHub Releases updates, Google Drive OAuth with PKCE S256 and the `drive.file` scope, user-configured LLM/VLM providers, pinned and SHA-256-verified Hugging Face maths-model downloads, ML Kit, and LAN companion mutual TLS. ONNX Runtime, ML Kit, and Onyx SDK third-party caveats are detailed in §3.6.
+- **Release integrity:** official signed APKs come only from GitHub Releases built by the tag-triggered workflow with ephemeral secrets; verify the signer certificate fingerprint in §5.4. Key custody, secret rotation, and signing rules are in §5.
+- **Reporting and support:** report vulnerabilities privately through GitHub Security Advisories as described in §1; only the latest official GitHub Release is supported.
+- **Known boundaries:** security depends on the Android sandbox and device lock; format-2 hides names and contents but not tree metadata; zeroization is best-effort; third-party SDK behavior is disclosed rather than controlled by Polars.
 
 ## 1. Reporting a vulnerability
 
@@ -144,6 +154,7 @@ These components are disclosed in [PRIVACY.md](PRIVACY.md). Removing or disablin
 - Do not add exported components, deep links, intents, or file providers without a concrete need and permission/export review. Keep services non-exported and FileProvider paths minimal.
 - Keep WebViews scriptless with file/content/network access disabled unless a reviewed feature requires otherwise; never add JavaScript bridges or network loading to note-rendering WebViews.
 - Keep reader links and external share/export handoffs explicit; do not auto-open untrusted external URLs in-app.
+- Automatic import that deletes its source (such as opt-in `.sdocx` import) must parse and write the replacement note successfully before deleting the original, keep the source on parse/write failure, and skip a source when a same-stem note already exists. Keep such destructive behavior off by default and document the deletion in the preference and [PRIVACY.md](PRIVACY.md).
 - Do not add permissions (especially location, contacts, camera, SMS, storage, overlay, accessibility, or package visibility) without updating [PRIVACY.md](PRIVACY.md) and justifying the need. Prefer system pickers/`FileProvider`.
 - Any new file, preference, database, cache, or model location must be classified as backup-excluded or explicitly added to the backup allowlist with privacy review. Keep `backup_rules.xml`, `data_extraction_rules.xml`, and [PRIVACY.md](PRIVACY.md) in sync.
 

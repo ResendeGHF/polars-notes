@@ -1,24 +1,19 @@
 # Polars privacy policy
 
-- **Applies to:** Polars for Android (`com.notes`, the open-source xnotes fork) version 1.0.01 and later releases until a replacement policy is published
+- **Applies to:** Polars for Android (`com.notes`) version 1.0.01 and later releases until a replacement policy is published
 - **Last updated:** 23 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` (see [SECURITY.md](SECURITY.md) for signing and verification)
 
 ## 1. Summary
 
-Polars is a **local-first** handwriting, PDF, mathematics, and technical note-taking application. Notes are ordinary files in a folder you choose through Android's Storage Access Framework (SAF). The Polars project does not operate a backend, account system, advertising network, analytics service, crash-reporting service, or telemetry service. We do not collect, sell, rent, or share your notes, usage history, device identifiers, or other personal data, because the app does not send any of it to us.
+- **Local-first:** Polars stores notes as ordinary `.pnote`/`.pcanva` files, PDFs, media, and `.xnote/` sidecars in a folder you choose through Android's Storage Access Framework (SAF), or in its app-owned Internal storage. It works offline and requires no account with us.
+- **No Polars collection or first-party telemetry:** the Polars project operates no backend, account system, advertising network, analytics service, crash-reporting service, or telemetry service. We do not collect, sell, rent, or share your notes, usage history, device identifiers, or other personal data. **The Polars project collects no data from the app and includes no Polars-operated telemetry, analytics, trackers, or advertising SDKs.**
+- **Optional network features:** only features you enable or invoke contact external services: GitHub Releases for updates, Google Drive for sync, a provider you configure for LLM/VLM requests, Hugging Face for the optional handwritten-maths model, Google ML Kit for handwriting models, and a paired Linux desktop companion over your local network.
+- **Google Drive synchronization:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive is the destination you connect; Polars operates no relay or intermediary server. Other optional features described below are separate and only run when you enable or invoke them.
+- **Bundled third-party SDKs:** the current APK includes Microsoft ONNX Runtime (which declares its own telemetry initializer and transport components), Google ML Kit Digital Ink Recognition (whose Google libraries may send diagnostics/telemetry), and proprietary Onyx BOOX SDK libraries for e-ink stylus input. These have independent behavior disclosed in sections 5–6; they are not Polars-operated telemetry.
+- **Your control:** disable automatic updates, avoid optional services, disable Android backup/device transfer, disconnect Drive, delete LLM profiles, remove downloaded models, or clear app data. Sections 8–11 explain retention, deletion, third-party references, changes, and contact.
 
-**The Polars project collects no data from the app and includes no Polars-operated telemetry, analytics, trackers, or advertising SDKs.** You do not need an account, email address, or login with us to use Polars. The app works offline for local note-taking.
-
-**Google Drive synchronization:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. For this feature, Google Drive is the storage destination you connect and Polars operates no intermediary server. Other optional features described below are separate and only run when you enable or invoke them.
-
-Some features are optional and connect directly to third-party services you choose, or rely on third-party software development kits (SDKs) bundled in the APK. Those third parties have their own privacy and security practices. Third-party behavior matters even though Polars itself collects nothing:
-
-- Optional network features contact destinations you enable or invoke, such as GitHub, Google Drive, Hugging Face, ML Kit model servers, or an LLM provider you configure.
-- The current APK bundles Microsoft ONNX Runtime, which declares its own telemetry initializer and transport components, and Google ML Kit Digital Ink Recognition, whose Google libraries may send diagnostics/telemetry.
-- The current APK also bundles three unmodified proprietary Onyx BOOX SDK libraries for e-ink stylus input. They are closed source and cannot be fully audited. Polars only calls their pen-input classes on detected BOOX hardware, but the libraries remain in the APK on all devices.
-
-Sections 5 and 6 describe these components and services in detail. If you require an APK that contains no third-party SDK with independent network/telemetry behavior, do not use the current build containing ONNX Runtime, ML Kit, or the Onyx SDK.
+Some features are optional and connect directly to third-party services you choose, or rely on third-party SDKs bundled in the APK. Sections 5 and 6 describe those components and services in detail. If you require an APK that contains no third-party SDK with independent network/telemetry behavior, do not use the current build containing ONNX Runtime, ML Kit, or the Onyx SDK.
 
 ## 2. Architecture and data flow
 
@@ -44,6 +39,8 @@ These sidecar files sit alongside your notes and are not sent to the Polars proj
 ### Notes, attachments, and sidecars
 
 Polars stores note documents, canva canvases, PDFs, images, audio recordings, colours, metadata, pins, templates, and exports where you choose. If you use the app's built-in Internal storage location, those files live in the app's external files directory under `getExternalFilesDir(null)/Notes`, are removed on uninstall, and are excluded from Polars' backup allowlist. They are ordinary files in app-specific external storage and are accessible according to the operating system's storage permissions and your device or file-manager setup. The app never moves your notes to a Polars service.
+
+If you enable **Preferences → Home → Trash and imports → Automatically import .sdocx files**, Polars recursively scans your selected notes folder, converts each Samsung Notes `.sdocx` file into a native note beside it, and permanently deletes the original `.sdocx` only after the new note has been successfully written. Files that fail to parse or write are left in place, and a `.sdocx` with an existing same-stem note is skipped without deleting it. This behavior is off by default and can be disabled at any time; while disabled, `.sdocx` files remain untouched and can be converted manually from the explorer.
 
 In an **encrypted folder**, the contents, sidecars, assets, and filenames are protected as described in section 7 and [SECURITY.md](SECURITY.md). Format-2 encrypted folders (created by current releases) encrypt contents with AES-256-GCM and filename/folder names with deterministic AES-256-GCM-SIV. A plain `.xnotes-vault` marker remains at the vault root so that sync tools and the app can recognise it. Legacy format-1 encrypted folders remain readable: their contents are encrypted, but their original file and folder names remain plaintext.
 

@@ -2,13 +2,18 @@
 
 Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, symbolic and numeric calculus, CAS, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, a linux companion, and workflow tooling. Its encrypted-folder layout follows the open design principles of Cryptomator (encrypted contents and obscured file/folder names) without bundling Cryptomator code; Polars uses its own vault format and does not open Cryptomator vaults directly. See the attribution under [Licensing and source references](#licensing-and-source-references).
 
-- **Fork version:** `1.0.00` (`versionCode` 105)
+- **Fork version:** `1.0.01` (`versionCode` 106)
 - **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
 - **Platform:** Android 8.0+ (API 26), `compileSdk`/`targetSdk` 36, `arm64-v8a`
 - **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
 - **Release channel:** GitHub Releases only; this repository carries no app-store metadata or alternate-distribution packaging
 
-Polars is local-first. Notes are ordinary files in a folder chosen through Android's Storage Access Framework (SAF). The app has no ads, no mandatory account, and no Polars-operated analytics or telemetry. Network access is limited to the optional functions documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography), and the full policies live in [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+## Summary
+
+- **Local-first notes:** Polars is an Android notebook for handwriting, PDF annotation, mathematics, and study workflows. Notes are ordinary `.pnote`/`.pcanva` files, PDFs, media, and `.xnote/` sidecars in a folder chosen through Android's Storage Access Framework (SAF), or in app-owned Internal storage.
+- **No Polars backend or telemetry:** there are no ads, no mandatory account, and no Polars-operated analytics or telemetry. Optional network features are documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography), with full policies in [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+- **Optional features:** Google Drive sync (`drive.file`), encrypted folders and OpenPGP export, a Linux desktop companion, ML Kit and optional maths OCR/LaTeX models, Math Studio, and user-configured LLM/VLM providers. Network access occurs only when you enable or invoke a feature; bundled third-party SDK caveats are disclosed in [PRIVACY.md](PRIVACY.md).
+- **Release and contribution rules:** official signed APKs are published only on GitHub Releases; security and signing rules live in [SECURITY.md](SECURITY.md), and contribution rules, testing, licensing, and encrypted-folder requirements live in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Technical stack
 
@@ -158,40 +163,6 @@ keyPassword=...
 
 Without that file, the release APK is built unsigned for local inspection. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. Official releases are signed APKs published on GitHub Releases only. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
 
-### Automated GitHub releases
-
-Pushing a version tag runs `.github/workflows/release.yml`. The workflow:
-
-1. Validates that the tag is `v<versionName>` and matches `versionName` in `app/build.gradle.kts` (for example tag `v1.0.01` with `versionName = "1.0.01"`).
-2. Rejects the run with a clear error if any required repository secret is missing.
-3. Recreates ephemeral signing and Drive credential files inside the runner workspace.
-4. Builds the Docker toolchain image (with GitHub Actions layer cache) and runs `:app:testDebugUnitTest` plus `:app:assembleRelease` inside it.
-5. Verifies the release APK with `apksigner`, copies it to `Polars-<version>.apk`, and creates or updates the GitHub Release for the tag. The resulting release is picked up by the in-app update checker.
-
-Add these repository secrets under **Settings → Secrets and variables → Actions**:
-
-| Secret | Value |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | Base64 of the release keystore `.jks` file (`base64 -w0 release.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | Release keystore password |
-| `ANDROID_KEY_ALIAS` | Release key alias, e.g. `polars` |
-| `ANDROID_KEY_PASSWORD` | Release key password |
-| `DRIVE_CLIENT_ID` | Google OAuth Desktop client ID |
-| `DRIVE_CLIENT_SECRET` | Google OAuth Desktop client secret |
-
-To publish a release:
-
-1. Update `versionCode` and `versionName` in `app/build.gradle.kts` and commit the change.
-2. Push the commit, then push a matching tag:
-   ```bash
-   git tag v1.0.01
-   git push origin main
-   git push origin v1.0.01
-   ```
-3. The workflow builds, tests, verifies, and publishes the signed `Polars-<version>.apk` asset automatically. Re-running the workflow updates the existing release asset in place.
-
-The workflow keeps credentials only on the ephemeral runner: the Docker build ignores the generated files, and a final cleanup step removes them even if a previous step fails. Never commit the keystore, passwords, or `drive-credentials.properties` to the repository.
-
 ---
 
 ## File format and storage model
@@ -293,6 +264,7 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 ### Workspace, navigation, and UI
 
 - **Persistent browser-style tabs:** multiple notes open at once with per-tab history/view state, optional open-in-tabs, tab memory budget, LRU unloading with a restore warning, and split-view tabs.
+- **First-run setup and in-app tutorial:** fresh installs walk through a Sponka-style setup guide (quick or full) for notes storage, appearance, writing defaults, imports, updates, and optional services. **About → Tutorial & setup** explains the main workflows and basic preferences, with buttons to reopen Preferences or replay the setup guide without touching notes.
 - **Whole-strip Tabs toggle:** the Tabs toolbar button hides or restores the complete tab/tray strip instead of leaving an empty bar.
 - **Configurable workspace toolbars:** dock on any edge, float over content, choose compact/regular/comfortable sizes, share a split toolbar, and customise which items appear. Toolbar configuration lives under **Configure toolbars**; there are no duplicate Tools settings pages.
 - **Floating sidebar/drawer:** reorganised sidebar with pinned notes, optional sections (Recent, Templates, Colours, Trash, Files, About, Sync, Companion), and a floating sheet on compact layouts. Drag/inset styling follows the Sponka layout.
@@ -314,6 +286,7 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 - **Read-only reader and conversion:** open MD, DOCX, PPTX, XLSX, CSV, and PDF as read-only documents, then convert supported files to editable notes or export reader output to PDF.
 - **Samsung Notes exchange:** import/export `.sdocx` structures including pages, ink, flattened shapes/tables, text, images, PDFs, voice memos, and nested sticky-note bundles where present. A `.sdocx` in the notes folder can be converted from the explorer.
 - **Automatic PDF import:** when the browse root is scanned, every `.pdf` in that tree without a sibling `.pnote` of the same stem is imported silently as a PDF-backed note beside the source, with no dialog. Existing notes are the record of prior import, so the model is not duplicated. Manual imports follow the configured `ask` / keep-as-PDF / convert-to-note policy.
+- **Automatic `.sdocx` import (opt-in):** **Preferences → Home → Trash and imports → Automatically import .sdocx files** scans the notes tree recursively when the app opens, when the folder changes, or when enabled, converts each `.sdocx` to a `.pnote` beside it, and permanently deletes each original only after the new note is written. Existing same-stem notes are left untouched and their `.sdocx` source is skipped; failed parses/writes keep the source for a later retry. Disabled by default; manual conversion from the explorer remains available when off.
 - **Import into existing note / merge notes / add pages** from images/photos and other supported files.
 - **Configurable PDF conversion:** PDF imports can remain PDF-backed notes or be converted to editable notes; import choice can be asked per import. Reader files are converted via print-to-PDF for fidelity before becoming notes.
 - **Old-note porting:** detects legacy fork shapes (axes, number line, smooth curve, function graphs) and rewrites them into current shapes. Each file gets a verified backup before replacement; open files are skipped and failed checks leave the original untouched.
@@ -347,7 +320,7 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 - **Version comparison:** parses dotted numeric version components from the release tag and compares them with the installed `versionName`.
 - **Automatic APK download:** selects the first `.apk` asset in the release, downloads over HTTPS (following redirects, capped at 300 MiB) to `cache/updates/`, and verifies the APK package name against the installed app's package name.
 - **Install prompt:** once downloaded, shows an “Update available” dialog with release notes and **Install update** / **Later** actions. Installation uses a `FileProvider` content URI and Android's package installer; if Android requires “install unknown apps” permission, the app opens that settings screen and resumes the pending install on return.
-- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.00`; update APKs must carry a higher numeric version to be offered.
+- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.01`; update APKs must carry a higher numeric version to be offered.
 
 ---
 
