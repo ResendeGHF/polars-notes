@@ -10,6 +10,8 @@ Polars is a **local-first** handwriting, PDF, mathematics, and technical note-ta
 
 **The Polars project collects no data from the app and includes no Polars-operated telemetry, analytics, trackers, or advertising SDKs.** You do not need an account, email address, or login with us to use Polars. The app works offline for local note-taking.
 
+**Google Drive synchronization:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. For this feature, Google Drive is the storage destination you connect and Polars operates no intermediary server. Other optional features described below are separate and only run when you enable or invoke them.
+
 Some features are optional and connect directly to third-party services you choose, or rely on third-party software development kits (SDKs) bundled in the APK. Those third parties have their own privacy and security practices. Third-party behavior matters even though Polars itself collects nothing:
 
 - Optional network features contact destinations you enable or invoke, such as GitHub, Google Drive, Hugging Face, ML Kit model servers, or an LLM provider you configure.
@@ -131,6 +133,8 @@ Polars works offline for local note editing. The functions below contact externa
 Polars checks `api.github.com` for the latest release of this repository and, when a newer version exists, downloads the `.apk` asset. The request includes normal HTTPS metadata (IP address, standard headers, and a `User-Agent` identifying `Polars-Android/<version>`). No note content, local file names, credentials, or API keys are sent. GitHub, operated by GitHub, Inc. / Microsoft Corporation, processes these requests under the GitHub Privacy Statement. Turn off **Automatic updates** in the About screen to prevent the launch-time check; manual checks only occur when you press the button. Downloaded APKs are size-capped (300 MiB) and checked for the expected package name before Android's package installer is invoked; see [SECURITY.md](SECURITY.md) for signing verification.
 
 ### Google Drive synchronization (optional)
+
+**Direct-to-Drive:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive/Google APIs are the sole destination for Google Drive sync traffic; Polars operates no relay or intermediary server. Other optional features described separately in this policy (such as LLM requests or model downloads) only run when you enable or invoke them.
 
 If you connect Google Drive in the Sync screen, Polars signs in through Google OAuth 2.0 in the system browser using a loopback redirect on `127.0.0.1`, PKCE S256, and a random `state`. It requests only the `https://www.googleapis.com/auth/drive.file` scope, which lets Polars see and modify files it creates or opens through the app, under its `Polars` folder in your Drive. An existing legacy `xnotes` folder is renamed in place to `Polars` on the first sync so existing sync records stay valid.
 

@@ -102,7 +102,7 @@ Zeroization in a managed runtime and on flash storage is best-effort. Immutable 
 
 ### 3.6 Optional network services and third-party telemetry
 
-All optional services are documented with their data flows in [PRIVACY.md](PRIVACY.md). Security summary:
+All optional services are documented with their data flows in [PRIVACY.md](PRIVACY.md). **Google Drive sync:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive/Google APIs are the sole destination for that sync traffic; Polars operates no relay or intermediary server. Other optional network features in this table are separate user-invoked flows.
 
 | Service / component | Authentication and transport | Data crossing the boundary |
 | --- | --- | --- |

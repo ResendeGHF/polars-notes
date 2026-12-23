@@ -459,6 +459,7 @@ Polars has two independent synchronization paths plus manual file exchange.
 
 ### 1. Google Drive sync (optional)
 
+- Stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Polars has no sync relay; for this feature Google Drive is the only destination.
 - Mirrors the explorer's current folder under a `Polars` folder in the user's Google Drive (legacy `xnotes` folders are renamed to `Polars` in place).
 - Uses a Git-style three-way planner (`Syncer`/`Planner`) against per-path records of the last agreed state (`SyncStore`), with a content hash/size/mtime view of each side.
 - Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference. A format-2 vault found on Drive downloads its marker and opaque ciphertext tree as a whole so another device can unlock and browse it.
