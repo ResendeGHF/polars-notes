@@ -89,7 +89,7 @@ private val licenseSections = listOf(
             LicenseEntry(
                 name = "Polars",
                 license = "MIT License",
-                copyright = "2026 ResendeGHF — Polars",
+                copyright = "2026 Gustavo Henrique Freitas de Resende (ResendeGHF)",
                 bodyAsset = "licenses/MIT.txt",
                 noteRes = R.string.license_note_polars,
             ),
@@ -109,7 +109,7 @@ private val licenseSections = listOf(
             LicenseEntry(
                 name = "Sponka",
                 license = "MIT License",
-                copyright = "2026 Erik Vanek; 2026 Shardul Vikram Singh",
+                copyright = "2026 Erik Vanek (NeDDy3z); 2026 Shardul Vikram Singh",
                 bodyAsset = "licenses/MIT.txt",
                 noteRes = R.string.license_note_sponka,
                 url = "https://github.com/NeDDy3z/Sponka",
