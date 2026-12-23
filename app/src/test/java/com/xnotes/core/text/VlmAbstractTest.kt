@@ -8,11 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VlmAbstractTest {
-    @Test fun promptNamesPageAndAsksForStrictJson() {
-        val p = VlmAbstract.promptFor(1, 3)
+    @Test fun promptNamesPageLanguageAndAsksForStrictJson() {
+        val p = VlmAbstract.promptFor(1, 3, "English (en-US)")
         assertTrue(p.contains("page 2 of 3"))
         assertTrue(p.contains("\"abstract\""))
         assertTrue(p.contains("\"keywords\""))
+        assertTrue(p.contains("English (en-US)"))
+        assertTrue(p.contains("regardless of the language the note is written in"))
         assertTrue(p.contains("JSON only"))
     }
 

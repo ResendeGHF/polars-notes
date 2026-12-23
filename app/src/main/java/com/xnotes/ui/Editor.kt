@@ -12296,10 +12296,21 @@ class Editor(
         out.write(markup.toByteArray(Charsets.UTF_8))
     }
 
+    /** Language the app UI is using, named in English for the model's output-language contract. */
+    private fun interfaceLanguageForModel(): String {
+        val locales = appContext.resources.configuration.locales
+        val locale = if (locales.isEmpty) java.util.Locale.getDefault() else locales[0]
+        val tag = locale.toLanguageTag()
+        if (tag.isBlank() || tag == "und") return "English"
+        val name = locale.getDisplayName(java.util.Locale.ENGLISH).ifBlank { tag }
+        return "$name ($tag)"
+    }
+
     /**
      * Generates editable metadata (abstract + keywords) for [srcUri] using the Light default
      * model. The whole note is converted to PDF first, then each rendered page is sent; page
      * summaries are merged into one bounded [NoteMeta] the UI can let the user edit before saving.
+     * Abstract and keywords are requested in the app interface language regardless of note language.
      * Blocks; call off the main thread. Throws [com.xnotes.format.DocumentCodec.WriteCancelled]
      * when cancelled, or a user-readable message on failure.
      */
@@ -12317,12 +12328,13 @@ class Editor(
         val loaded = readXnote(srcUri) ?: error("note could not be read")
         val config = lightVlmConfig()
         val trimFormatting = settings.prefs.llmTrimFormatting
+        val outputLanguage = interfaceLanguageForModel()
         val parts = ArrayList<com.xnotes.core.text.VlmAbstract.PageSummary>()
         forStoredNotePdfPages(loaded, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
             if (png != null) {
                 val raw = com.xnotes.platform.VlmClient.askRaw(
                     png,
-                    com.xnotes.core.text.VlmAbstract.promptFor(index, total),
+                    com.xnotes.core.text.VlmAbstract.promptFor(index, total, outputLanguage),
                     config,
                     maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
                 )

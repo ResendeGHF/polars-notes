@@ -21,6 +21,7 @@ class LlmChatTest {
     @Test fun systemPromptCarriesStaticInstructionsAndConciseRule() {
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("Markdown"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("be concise"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("same language as the user's latest message"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("read_note"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("LaTeX"))
     }

@@ -56,6 +56,8 @@ object LlmChat {
      */
     const val SYSTEM_PROMPT =
         "You are a helpful assistant inside a handwriting note app. " +
+            "Reply in the same language as the user's latest message, even if the attached notes, " +
+            "attachments, or earlier messages are in another language. " +
             "Answer clearly in Markdown and be concise. " +
             "Write mathematics in LaTeX using \$...\$ inline and \\[...\\] display equations. " +
             "Attachments and retrieved excerpts come from the user's notes. " +

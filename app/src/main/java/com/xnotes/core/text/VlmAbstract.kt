@@ -24,11 +24,11 @@ object VlmAbstract {
         ).normalized()
     }
 
-    fun promptFor(pageIndex: Int, pageCount: Int): String =
+    fun promptFor(pageIndex: Int, pageCount: Int, outputLanguage: String = "English"): String =
         """Read page ${pageIndex + 1} of $pageCount of a handwritten note and return ONLY one flat JSON object with exactly two keys:
 - "abstract": one or two concise plain-text sentences describing what this page contains. No markdown, no commentary, max 200 characters.
 - "keywords": an array of up to 6 short topical keywords or phrases (no hashtags, no duplicates, max 32 characters each).
-Ignore drawings and doodles unless they are central content. Write in the note's language. If the page is blank or unreadable, return {"abstract":"","keywords":[]}.
+Ignore drawings and doodles unless they are central content. Write the "abstract" and every keyword in the app interface language: $outputLanguage, regardless of the language the note is written in; translate the content into $outputLanguage when needed. Keep mathematical notation and proper nouns intact when they have no standard translation. If the page is blank or unreadable, return {"abstract":"","keywords":[]}.
 Output JSON only; no code fences or explanation.""".trimIndent()
 
     /** Parse one page's answer, or null when it holds no usable summary. Never throws. */
