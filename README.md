@@ -1,146 +1,387 @@
-<p align="center">
-  <img src="docs/readme-banner.png" width="100%" alt="xnotes: a handwriting-first notebook for Android" />
-</p>
+# Polars
 
-<p align="center">
-  <a href="https://github.com/shardulvs/xnotes-android/releases/latest"><img src="https://img.shields.io/github/v/release/shardulvs/xnotes-android?style=flat-square&label=release&color=blue" alt="Release" /></a>
-  <a href="https://f-droid.org/en/packages/com.xnotes"><img src="https://img.shields.io/f-droid/v/com.xnotes?style=flat-square" alt="F-Droid" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-orange?style=flat-square" alt="License" /></a>
-  <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
-  <a href="https://github.com/sponsors/shardulvs"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ec6cb9?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor" /></a>
-</p>
+Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, and workflow tooling.
 
-<p align="center">
-  <a href="https://f-droid.org/en/packages/com.xnotes"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" height="70" alt="Get it on F-Droid" /></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/shardulvs/xnotes-android"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/fcd1807c8f8d2b8a5e27d4214ac4d472ed045598/assets/graphics/badge_obtainium.png" height="70" alt="Get it on Obtainium" /></a>
-  <a href="https://play.google.com/store/apps/details?id=com.xnotes"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="70" alt="Get it on Google Play" /></a>
-</p>
+- **Fork version:** `1.0.00` (`versionCode` 105)
+- **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
+- **Platform:** Android 8.0+ (API 26), `compileSdk`/`targetSdk` 36, `arm64-v8a`
+- **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
 
-<p align="center">
-  <img src="docs/screenshots/editor.png" width="90%" alt="The xnotes editor with a PDF open in dark mode, annotated by hand with a note, an arrow, a highlight and an underline, and page thumbnails down the left" />
-  <br />
-  <em>Annotating a PDF in dark mode, with the pages inverted</em>
-</p>
+Polars is local-first. Notes are ordinary files in a folder chosen through Android's Storage Access Framework (SAF). The app has no ads, analytics, telemetry, or mandatory account. Network access is limited to the optional functions documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography).
 
-<p align="center">
-  <img src="docs/screenshots/explorer.png" width="90%" alt="The xnotes file explorer in gallery view, showing a grid of imported book covers with page counts" />
-  <br />
-  <em>Browsing imported PDFs in the gallery view</em>
-</p>
+## Technical stack
 
----
-
-## Features
-
-- **Ink that feels like a pen**: pressure-sensitive and low latency, with pens and highlighters.
-- **Neon glow**: make any pen glow.
-- **Disappearing ink**: ink that fades away on its own, great for teaching and presenting.
-- **Tape**: cover answers with tape and tap to peel it back, for testing yourself.
-- **Shape snapping**: draw a rough shape, hold, and it snaps clean.
-- **Sharp at any zoom**: ink and PDFs stay crisp however far you zoom in.
-- **Notebooks and an infinite canvas**: pages when you want structure, endless space when you don't.
-- **Book layouts**: single, double or cover pages, scrolling or page flips.
-- **PDF import**: bring in any PDF and write all over it.
-- **Room for side notes**: widen a PDF's margins on any edge and take notes on the side.
-- **Insert space**: drag anywhere on a page to open up room there, even in the middle of a PDF.
-- **PDF text markups**: highlight, underline and strike out text, add comments, search it.
-- **PDF colour filters**: invert, sepia, contrast, brightness, multiply and screen.
-- **Images stay untouched**: filter a PDF and its photos and images keep their true colours.
-- **Dark and OLED modes**: easy on the eyes at night, true black on OLED screens.
-- **Real PDF export**: sharp vector output with selectable text, links and bookmarks.
-- **Markdown**: write in markdown and it formats as you type.
-- **Typed notes**: tables, LaTeX equations and code highlighting, right on the page.
-- **Audio recording**: record a lecture as you write, and your ink replays in sync with it.
-- **20+ page templates**: Cornell, planners, music staves, isometric and more.
-- **Endless themes**: any accent colour, eight styles for each, dual tone and Material You.
-- **Make it yours**: rearrange the toolbar, float it or dock it on any edge, and pick its size.
-- **Split view**: two notes side by side.
-- **A real file explorer**: grid, gallery, list, column and timeline views, with plenty to customise.
-- **Your notes, your folders**: notes are saved as files in a folder you choose, not locked away in an app's database, so you stay in full control of them.
-- **Works with stylus pens**: S Pen and many others.
-- **Always editable**: nothing gets flattened, so every stroke can be moved, restyled or erased later.
-- **Private**: open source, no account, no ads, no tracking. Your notes leave the device only if you turn on Google Drive sync; the only other network use is the one-time download of on-device recognition models (handwriting, optional maths).
-
-## Stylus pens
-
-These are the pens that users reported problems with, and support for them has been added. This is not an exhaustive list: xnotes works with many other pens as well.
-
-How a pen's button behaves depends on what the pen reports to Android:
-
-- **Hold:** hold the button to switch to a tool (eraser, pan) while you write, or while hovering if "Activate during hover" is on.
-- **Click:** a click runs an action (toggle eraser, undo).
-
-| Pen | Button | What you can set |
-|---|---|---|
-| Samsung S Pen | Hold | A tool while held |
-| OnePlus Stylo | Hold and click | A tool while held, an action on a click |
-| Xiaomi Focus Pen Pro | Pinch, as hold and click | A tool while pinched, an action on a quick pinch. Double-tap and slides need Xiaomi's own software ([#378](https://github.com/shardulvs/xnotes-android/issues/378)). |
-| Redmi Smart Pen | Two buttons, click | An action for each button |
-| Positivo Vision Pen | Two buttons, hold | A tool for each button |
-| Honor Magic-Pencil 4s | Click | An action on a click |
-| Huawei M-Pencil 3 | Double-tap on the barrel | An action on a double-tap |
-| Lenovo Tab Pen Plus | Click | An action on a click |
-
-You set all of these in Preferences, under Pen.
-
-**If your pen is not listed above** and its button doesn't work, install [stylus diagnostics](https://github.com/shardulvs/stylus-diagnostics/releases), record yourself pressing the button, and attach the report to a [new issue](https://github.com/shardulvs/xnotes-android/issues/new). If Android passes the button to apps at all, support can usually be added.
-
-## Install
-
-| Channel | |
+| Area | Implementation |
 |---|---|
-| [GitHub Releases](https://github.com/shardulvs/xnotes-android/releases/latest) | Signed APK |
-| [F-Droid](https://f-droid.org/en/packages/com.xnotes) | Built reproducibly from source |
-| [Google Play](https://play.google.com/store/apps/details?id=com.xnotes) | Automatic updates |
-
-GitHub and F-Droid ship the same signed APK, so you can switch between them without reinstalling.
+| UI | Kotlin, Jetpack Compose, Material 3 |
+| Min/target SDK | API 26 / API 36 |
+| Build | Gradle 8.13, Android Gradle Plugin 8.12.3, Kotlin 2.2.21, KSP |
+| Native rendering | Vendored PDFium (`chromium/8076`, commit `8ca5b735df4263f43c830479b78213854a392c22`) and tree-sitter 0.25.6 plus bundled grammars, built with CMake |
+| PDF | PDFium JNI bridge for page rendering; PDFBox Android for font and document work |
+| OCR and ML | ML Kit Digital Ink Recognition, ONNX Runtime 1.30.0 for optional handwritten-math recognition |
+| Cryptography | Bouncy Castle 1.79 (`bcprov`, `bcpg`, `bcpkix`) |
+| Local databases | Room/SQLite for companion devices/grants; SQLite for local LLM retrieval index |
+| Minimum native ABI | `arm64-v8a` only |
 
 ## Build from source
 
-Needs JDK 17, NDK 27.0.12077973 and CMake 3.22.1.
+### Requirements
 
-```bash
-git clone https://github.com/shardulvs/xnotes-android.git
-cd xnotes-android
-JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug
+- JDK 17 or newer supported by Gradle 8.13 (source and target compatibility are Java 17)
+- Android SDK Platform 36 with build tools accepted by AGP 8.12.3
+- Android NDK `27.0.12077973`
+- CMake `3.22.1`
+- Network access to Google Maven and Maven Central for Gradle dependencies on the first build
+
+The native libraries are built from vendored sources under `app/src/main/cpp/`; no native source is fetched during the build. PDFium and its third-party sources, tree-sitter, and all bundled tree-sitter grammars are compiled by CMake into `libxnotespdf.so` and `libxnotests.so`. Native libraries are linked with 16 KB page-size alignment (`-Wl,-z,max-page-size=16384`) and without a build-ID note for reproducible output.
+
+Point Gradle at the Android SDK either with `ANDROID_HOME`/`ANDROID_SDK_ROOT` or with `sdk.dir` in a local, untracked `local.properties`:
+
+```properties
+sdk.dir=/path/to/android-sdk
 ```
 
+### Commands
 
-## Additions in this fork
+```bash
+export JAVA_HOME=/path/to/jdk-17
 
-- **Browser-style tabs**: keep several notes open at once, each with its own history and editor state.
-- **Settings backup**: export settings, fonts, templates and stickers to one file and import them on another device.
-- **Handwriting to text**: turn selected handwriting (Portuguese (Brazil), English) into an editable text box.
-- **Handwriting to math**: turn selected handwritten formulas — including complex expressions with fractions, integrals and derivatives — into editable LaTeX, offline after a one-time model download.
-- **Plain text to equation**: turn typed maths like `int_0^1 x^2 dx` into a formula.
-- **Maths keyboard**: a dedicated keyboard for equations and the formula editor.
-- **Math Studio**: a scientific calculator, 2D and 3D plots, scalar and vector fields, numerical and symbolic calculus, and unit conversion.
-- **File import**: create notes from PDFs, images, txt, md, rtf, html, epub, docx, xlsx, csv and Samsung Notes (.sdocx) — including files shared from other apps.
-- **Samsung Notes exchange**: save notes as .sdocx files (pages, ink, flattened shapes and tables, text, images, PDFs) and open Samsung notes back (ink, shapes, lines, text, images, voice memos, PDFs). A .sdocx sitting in the notes folder converts with one tap.
-- **Automatic PDF import**: PDFs found in the notes folders and their subfolders become notes on their own, silently.
-- **Import and merge**: import a file into an existing note, merge notes, and add images or photos as pages.
-- **Read-only reader**: open md, docx, pptx, xlsx, csv and pdf files as they are, or convert them to notes.
-- **Reader mode**: a toolbar button that locks a note for reading, with only navigation, search and zoom left in the bar.
-- **Find**: search text in the reader and Preferences.
-- **Shape snapping**: held strokes also snap to true circles, squares, upright triangles, waves, parabolas, cubics, exponentials and logarithms; toggle it in the pen popup.
-- **Tables**: a table shape with row and column bars for selecting, resizing, adding and removing.
-- **Function curves**: a Functions page in the shape picker with x^n, roots, logs, exponentials, trig and inverse trig graphs and an editable formula and range.
-- **Smooth curve**: a curve shape next to the arrow that runs smoothly through its points.
-- **Circles from the centre**: circles grow out from where the drag starts.
-- **Mixed page orientation**: mix portrait and landscape pages in one note, kept in PDF export.
-- **Default page style**: pick any template and its settings for new notes, in portrait or landscape.
-- **Hyperlinks**: add tappable links to canvas items and text.
-- **Image cropping**: crop selected images.
-- **Eyedropper**: pick a colour from anywhere on screen.
-- **Whole selection**: a switch to select only items lying fully inside the band or lasso.
-- **Finger tap to select**: a finger tap selects, a finger drag still pans.
-- **Move grip**: drag small selections without hitting the resize handles.
-- **Readable selection**: the selection colour darkens on light pages and lightens on dark ones.
-- **Rotation snapping**: optionally snap rotation to 90 degrees.
-- **Sidebar layout**: pinned notes and optional sections in a reorganised sidebar.
-- **Home swipes**: swipe right on Home to open the sidebar.
-- **Hide dot files**: hide .obsidian, .git and other dot files from the explorer.
-- **Hide shapes**: hide single shapes or whole pages of the shape picker in Preferences.
-- **Port old notes**: rewrite notes that still hold the fork's old axes, number line, curve and function shapes in today's shapes, with a backup of each file.
-- **Onyx BOOX low-latency pen**: on Onyx e-ink devices, stylus strokes bypass the Android input stack through the Onyx pen SDK, rendering in the hardware A2 fast waveform for sub-20 ms ink instead of trailing behind the pen; everything else keeps the ordinary touch pipeline.
-- **Standard low-latency ink**: on other tablets (e.g. Galaxy Tab S9 FE), Jetpack motion prediction draws the live tip one predicted step past the nib — display-only, clamped to one frame of travel, using the platform predictor on modern Android — and a Jetpack front-buffered trail covers devices the GL front buffer cannot serve, approaching Samsung Notes-level speed with plain MotionEvent pressure, tilt and side-button support; both degrade gracefully when unavailable.
+./gradlew :app:assembleDebug --console=plain
+./gradlew :app:assembleRelease --console=plain
+./gradlew :app:compileDebugKotlin --console=plain
+./gradlew :app:testDebugUnitTest --console=plain
+```
+
+Build outputs:
+
+- Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
+- Release APK: `app/build/outputs/apk/release/app-release.apk`
+
+Install a debug build on a connected device:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Release signing and reproducibility
+
+Release signing is optional and is read from an untracked `keystore.properties` at the repository root:
+
+```properties
+storeFile=/path/to/release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+Without that file, the release APK is built unsigned. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
+
+---
+
+## File format and storage model
+
+### Native note bundles
+
+Polars keeps the xnotes formats:
+
+- **`.pnote`** — paged notebook. A ZIP containing a deflated `manifest.json` and stored binary assets under `assets/` (images, embedded source PDF, audio, and related payloads).
+- **`.pcanva`** — infinite canvas. Same ZIP container, with one flat item list, background metadata, viewport state, and named waypoints.
+- **Legacy `.xnote` / `.xcanvas`** — still readable; saved files use the current extensions. The parser is forgiving: unknown item kinds are skipped and missing fields fall back to model defaults.
+
+Strokes remain editable vector samples with tool configuration and per-sample pressure. Nothing is flattened on save. Writes use a temp-encode-then-copy path; `.pnote` saves can splice only the changed manifest tail in place while preserving untouched stored assets. Small destructive copies keep a backup until the replacement validates. Corrupt, truncated, or unreadable inputs are rejected before replacing a note.
+
+### Sidecar directory
+
+Per-folder state lives beside the notes in a hidden `.xnote/` directory inside the user's SAF folder:
+
+| Path | Purpose |
+|---|---|
+| `.xnote/colors.json` | Per-item colour codes |
+| `.xnote/color-names.json` | Per-item colour names |
+| `.xnote/pins.json` | Pinned items |
+| `.xnote/metadata.json` | Per-note abstract and keyword metadata |
+| `.xnote/templates/` | Imported/bundled template library |
+| `.xnote/note-templates/` | Notes and canvases saved as reusable templates |
+| `.xnote/syncignore` | Gitignore-style list for Drive sync exclusions |
+| `.xnote/trash/` | Local Trash; never synced |
+
+`metadata.json` has the form `{"version":1,"notes":{"<file name>":{"abstract":"...","keywords":[...]}}}`. Abstracts are capped at 4,000 characters; keywords are capped at 32 entries of 64 characters each. The abstract and keyword chips appear in Preview and in the Info card, are editable through the shared metadata editor, and are matched by explorer search.
+
+Folder colours, metadata, pins, and templates travel with the notes folder. Notes inside an encrypted folder keep their sidecar data encrypted as well.
+
+### Settings backup
+
+Preferences → Export & import → Backup writes a portable ZIP containing settings, imported fonts, templates, stickers, and the imported code theme. Device-specific entries (notes folder, recent files, window state, cache/performance settings, sync cadence, etc.) stay on the source device. LLM API keys are never included in settings backups and are stored separately in private app preferences. Import merges only portable keys and validates archive paths before writing assets.
+
+---
+
+## Core xnotes features retained
+
+### Ink, tools, and editing
+
+- Pressure-sensitive pen and highlighter input; stylus pressure, tilt where reported, and low-latency front-buffered rendering.
+- Editable vector strokes for every tool; ink is never permanently flattened.
+- Neon glow, disappearing ink, tape overlays with tap-to-reveal, straight-line and freehand tools, calligraphy and speed/taper options.
+- Shape snapping on held strokes, including circles/squares/upright triangles, waves, parabolas, cubics, exponentials, logarithms, smooth curves, and function graphs.
+- Circles drawn from their centre; optional rotation snapping in 90° steps.
+- Ruler, whole-stroke/partial-stroke selection, move grip, readable selection contrast, finger-tap selection, and an eyedropper.
+- Image cropping, hyperlinks, sticky notes, and selection/page clipping.
+- Mixed portrait/landscape pages in one note; page borders, margins, and custom/named page sizes.
+- **Insert space** on pages and infinite canvases, including splitting rooms and pushing content downward/outward. Fork changes match Sponka behaviour: room colour swatches, “Split items in half”, upward-drag opening, dashed room edges, and full-stroke/room/margin colour painting.
+- Tables with row/column controls, table-cell editing, and content selection.
+- Markdown typing, code blocks with tree-sitter highlighting for bundled languages (C, C++, CSS, HTML, Java, JavaScript, Kotlin, Python, Bash, Go, Rust, PHP, Lua, TOML, YAML, JSON, XML, ASM, Diff, Dockerfile, TypeScript), and Helix-compatible theme import.
+- LaTeX/math text in notes with a dedicated math keyboard, typed-math parsing, and a formula editor.
+- Audio recording attached to notes, including synchronized ink replay and waveform/playback UI.
+- 20+ built-in page templates, plus imported templates and image-derived page templates.
+- Customisable themes, OLED/dark modes, accent controls, Material colour options, corner styles, and liquid-glass chrome (experimental).
+
+### PDF, reading, and export
+
+- Import PDFs as annotated PDF-backed notes or as notes; PDF pages can be rendered and annotated with ink, shapes, text, highlights, underlines, strikeouts, comments, and links.
+- PDF colour filters (invert, sepia, contrast, brightness, multiply, screen); photos/images can be kept out of colour inversion.
+- PDF text search, table selection, link handling, page thumbnails, bookmarks, and optional heading-derived PDF bookmarks.
+- Real vector PDF export with selectable text, links, and bookmarks; multi-page export runs in a foreground service.
+- Reader mode that locks a note to navigation, search, and zoom; optional read-only reader for Markdown, DOCX, PPTX, XLSX, CSV, and PDF files, with conversion to editable notes.
+- Split view for two notes side by side with shared or independently configured toolbars.
+
+### Stylus support
+
+Polars keeps generic Android stylus handling plus device-specific button handling configured under Preferences → Pen/Stylus:
+
+- **Samsung S Pen:** hold button activates a tool.
+- **OnePlus Stylo:** hold and click actions.
+- **Xiaomi Focus Pen Pro:** pinch treated as hold; click action.
+- **Redmi Smart Pen:** two side buttons with separate actions.
+- **Positivo Vision Pen:** two hold buttons with tool actions.
+- **Honor Magic-Pencil 4s:** click action.
+- **Huawei M-Pencil 3:** barrel double-tap action.
+- **Lenovo Tab Pen Plus:** click action.
+- Guided stylus-offset calibration is available for parallax correction; measured shifts can also be entered manually.
+- Generic pen button hold/hover, side-button taps, stylus double-tap, two-/three-/four-finger taps, volume-key page turning, and finger-draw/pan modes are configurable.
+- **Onyx BOOX low-latency path:** on supported Onyx e-ink devices, strokes can bypass part of Android's input stack through the vendored Onyx SDK and draw in the hardware A2 waveform.
+- **Standard low-latency path:** on other devices, Jetpack motion prediction and front-buffered wet ink reduce tip lag and degrade gracefully when unavailable.
+
+### Organising notes
+
+- SAF file explorer with grid, gallery, list, column, and timeline views; per-folder view memory; date styles; folder counts; extension display; dot-file hiding; and tap-to-preview.
+- Pinned items, Recent, Trash with configurable retention, note links, backlinks, and a link graph.
+- Full-text search across notes, annotations, metadata, and keywords.
+- Templates saved from the note menu and a searchable/grid-or-list template picker.
+
+---
+
+## Polars fork additions
+
+These are features or behaviours introduced by the Android downstream fork, beyond stock xnotes.
+
+### Workspace, navigation, and UI
+
+- **Persistent browser-style tabs:** multiple notes open at once with per-tab history/view state, optional open-in-tabs, tab memory budget, LRU unloading with a restore warning, and split-view tabs.
+- **Whole-strip Tabs toggle:** the Tabs toolbar button hides or restores the complete tab/tray strip instead of leaving an empty bar.
+- **Configurable workspace toolbars:** dock on any edge, float over content, choose compact/regular/comfortable sizes, share a split toolbar, and customise which items appear. Toolbar configuration lives under **Configure toolbars**; there are no duplicate Tools settings pages.
+- **Floating sidebar/drawer:** reorganised sidebar with pinned notes, optional sections (Recent, Templates, Colours, Trash, Files, About, Sync, Companion), and a floating sheet on compact layouts. Drag/inset styling follows the Sponka layout.
+- **Compact note menus:** grouped topic submenus in note overflow menus.
+- **Sponka-style Insert sheet:** grouped cards and sliding sub-pages for image, camera, scan, paste, image page, sticky note, Math Studio instance, handwriting, stickers, note links, audio file, and recording.
+- **Configurable Settings toolbar item** and Sponka-compatible settings panels for note/canvas options; Preferences remains fully categorized and all options remain editable.
+- **Pencilcase:** a floating shelf of saved pen/highlighter/tool presets with rename, reorder, remove, edit, drag positioning, and width annotations (dot or number).
+- **Zoom bar:** optional floating zoom bar and expanded zoom/limit controls.
+- **Colour picker/swatch redesign:** segmented Swatches/Spectrum tabs, recent-colour row populated from recents and toolbar colours, colour matrix, saturation/value square and hue bar, previous/current footer, and contrast-aware selection rings.
+- **Explorer colour presentation:** item colours are rendered as external borders; folder icons use the matching border colour while retaining selection tint. Explorer search also matches note keywords.
+- **Reusable note templates:** save a note or canvas as a template and reuse it from the Templates sidebar/New note flow.
+- **Expanded shape pages:** UML, Circuits, and Logic shape categories from Sponka, alongside the fork's function curves, smooth curve, tables, and added snap targets.
+- **Complete Brazilian Portuguese UI:** `values-pt-rBR` covers the application, including fork-specific settings and dialogs.
+- **Promoted/large sidebar and toolbar tiles:** Pen group labels stay on one line; UI sizing and spacing are tuned for tablet/desktop-like workflows.
+
+### Import, conversion, and interoperability
+
+- **Additional file import:** create notes from PDF, images, TXT, Markdown, RTF, HTML, EPUB, DOCX, XLSX, CSV, and Samsung Notes (`.sdocx`), including files shared from other apps.
+- **Read-only reader and conversion:** open MD, DOCX, PPTX, XLSX, CSV, and PDF as read-only documents, then convert supported files to editable notes or export reader output to PDF.
+- **Samsung Notes exchange:** import/export `.sdocx` structures including pages, ink, flattened shapes/tables, text, images, PDFs, voice memos, and nested sticky-note bundles where present. A `.sdocx` in the notes folder can be converted from the explorer.
+- **Automatic PDF import:** when the browse root is scanned, every `.pdf` in that tree without a sibling `.pnote` of the same stem is imported silently as a PDF-backed note beside the source, with no dialog. Existing notes are the record of prior import, so the model is not duplicated. Manual imports follow the configured `ask` / keep-as-PDF / convert-to-note policy.
+- **Import into existing note / merge notes / add pages** from images/photos and other supported files.
+- **Configurable PDF conversion:** PDF imports can remain PDF-backed notes or be converted to editable notes; import choice can be asked per import. Reader files are converted via print-to-PDF for fidelity before becoming notes.
+- **Old-note porting:** detects legacy fork shapes (axes, number line, smooth curve, function graphs) and rewrites them into current shapes. Each file gets a verified backup before replacement; open files are skipped and failed checks leave the original untouched.
+- **Scanned-ink vectorisation:** convert a photo, scan, or PDF page into editable pressure-sensitive strokes. The trace screen exposes crop/margins, quarter-turn and fine-angle rotation, auto/explicit threshold, auto-enhance, denoise, ruled-line removal, handwriting/printed-text modes, invert, ink colour, and stroke width. Optional **Tune with AI** asks the configured background vision model for per-page trace parameters.
+
+### Mathematics, OCR, and data-analysis tools
+
+- **Math Studio** (per-note floating windows/instances, insertable as graphs or animations):
+  - Scientific calculator with complex numbers, variables, `ans`, DEG/RAD mode, and bounded evaluation history.
+  - Numerical calculus and analysis: adaptive Simpson, Gauss–Legendre, Romberg integration, finite-difference/richardson derivatives, bisection/Newton/secant root finding, Euler/RK4/RK45 ODE solvers, limits, series partial sums, gradients, divergence, curl, and Laplacian.
+  - Symbolic tools: simplification, expansion, differentiation, integration, Taylor expansion, polynomial root finding in the complex plane, solving, and limits.
+  - 2D plots: Cartesian, polar, parametric, implicit contours via marching squares, and complex domain colouring.
+  - 3D plots: Cartesian, cylindrical, spherical, parametric, implicit, and complex surfaces/components (real, imaginary, magnitude, argument).
+  - Scalar/vector fields in 2D and 3D with grid, density, level/probe, colour maps, and value colouring.
+  - Unit conversion with exact-definition tables and equivalent-unit listing, plus a searchable function/constant reference.
+  - **Data lab:** paste/import numeric columns, multiple series, x/y error bars, fits, spline/linear/smooth curves, tangents, axis/domain/window controls, scales, ticks, palettes, and table-to-Data-lab transfer.
+  - Math keyboard with Greek letters and operators, plus plain-text-to-LaTeX equation entry.
+- **Handwriting to text:** ML Kit on-device Digital Ink recognition converts selected handwriting to editable text; the BCP-47 recognition language is configurable (default `pt-BR`), with the model fetched on first use.
+- **Handwriting to mathematics:** an optional on-device formula model converts selected handwriting into LaTeX, including stacked fractions, integrals, sums, roots, derivatives, multi-variable expressions, and Greek notation. The model is pix2text-mfr 1.5, downloaded once from a pinned Hugging Face revision as three files (119,650,191 bytes total) and verified by per-file SHA-256. ONNX Runtime is bundled; inference then works offline. Without the model, a built-in structural pass provides a basic fallback.
+- **Handwriting to LaTeX / Markdown via vision model:** whole-note conversion using the configured Reasoning default LLM profile, with bounded output tokens, downscaled page images, optional low-detail tiles, prompt caching, and shared PDF/image-page rendering.
+- **LLM to Abstract:** generates an abstract and keywords using the Light default model, sends the note as rendered pages/PDF, parses a bounded JSON response, and opens the shared metadata editor for review before saving.
+- **Named LLM profiles and role defaults:** save any number of named profiles for Gemini, OpenAI-compatible, Claude, or a custom OpenAI-format endpoint (Ollama, LM Studio, llama.cpp, etc.). Each profile stores provider, model, endpoint, and a separately stored API key; Light and Reasoning default profiles are independent.
+- **Side-by-side LLM chat panel:** resizable panel with a 16 dp drag grip (28%–62% of editor width; preference-backed), page attachment specs (`1-10`, `1,3,5`, etc.), up to 10,000 selected pages, more than five pages sent as one PDF instead of individual images, current-page default, conversation history, and Markdown/LaTeX responses.
+- **Configurable token-saving optimisations:** RAG on/off, chunk size, top-K, embed-on-save, lazy note metadata plus `read_note` tool loading, verbatim history window, rolling summary, send active selection/paragraph only, one-time image OCR/visual-description extraction, history image stripping, maximum image edge (256–2048 px), low-detail image tiles, prompt caching, background model role, formatting trimming, maximum output tokens (128–8192), and chat panel width.
+- **Local RAG index:** notes are chunked by headings/paragraphs and embedded with deterministic normalised hashed bag-of-words vectors (64 dimensions) in local SQLite; retrieval combines cosine similarity and token overlap. Encrypted-vault notes are excluded from embedding and link indexes.
+- **Browser/vision-model integration:** the same client handles Gemini, OpenAI-compatible, and Anthropic-style chat/tool-call formats; API keys never leave the private key store except in requests to the selected provider.
+
+### Automatic updates
+
+- **GitHub Releases update checker:** checks `https://api.github.com/repos/ResendeGHF/polars-notes/releases/latest` on launch when automatic updates are enabled.
+- **Version comparison:** parses dotted numeric version components from the release tag and compares them with the installed `versionName`.
+- **Automatic APK download:** selects the first `.apk` asset in the release, downloads over HTTPS (following redirects, capped at 300 MiB) to `cache/updates/`, and verifies the APK package name against the installed app's package name.
+- **Install prompt:** once downloaded, shows an “Update available” dialog with release notes and **Install update** / **Later** actions. Installation uses a `FileProvider` content URI and Android's package installer; if Android requires “install unknown apps” permission, the app opens that settings screen and resumes the pending install on return.
+- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.00`; update APKs must carry a higher numeric version to be offered.
+
+---
+
+## Security, privacy, and cryptography
+
+Polars has no first-party backend and collects no telemetry. Its security-relevant flows are implemented locally and are opt-in except for the user-initiated update check and any network operation the user enables.
+
+### Network destinations
+
+| Function | Destination / mechanism | Scope |
+|---|---|---|
+| App update check/download | `api.github.com` Releases API and the release asset's HTTPS URL | Public repository release metadata and APK bytes only |
+| Handwritten-math model | Pinned `huggingface.co` revision | Three model/tokenizer files, size-checked and SHA-256-verified |
+| Google Drive sync | Google OAuth 2.0 and Drive API v3 | Optional; `drive.file` scope only |
+| Handwriting OCR | ML Kit on-device models | Downloaded on first use; strokes are recognized locally |
+| LLM/VLM features | User-selected Gemini, OpenAI-compatible, Anthropic, or custom endpoint | Only when the user invokes an LLM feature; sends the relevant prompt, note text, and rendered page/PDF attachments |
+| LAN/companion sync | Direct TLS connection to a paired Linux companion | Opt-in; no cloud relay |
+
+### Android Backup and secret handling
+
+Backups and device-to-device transfer explicitly exclude:
+
+- `vaultwork/` — temporary plaintext/working files for unlocked encrypted folders
+- `pgp/` — passphrase-wrapped OpenPGP secret keys
+- `note_thumbs/`, `session/`, `session-b/` — thumbnails and working session state that could hold note pixels or plaintext
+- `latex_ai.xml` — LLM API keys in private SharedPreferences
+
+Drive sync account tokens, sync records, logs, and companion state live under `noBackupFilesDir`/private app storage. LLM keys are stored in plain app-private SharedPreferences (protected by Android's app sandbox), excluded from both Android backup/transfer and settings backups.
+
+### Encrypted folders (vault)
+
+`app/src/main/java/com/xnotes/crypto/VaultCrypto.kt` seals a chosen folder:
+
+- **Password KDF:** Argon2id, version 1.3, 16-byte random salt. Default parameters: 64 MiB memory, 3 iterations, 1 lane. UI/configurable bounds: 8,192–262,144 KiB memory, 1–16 iterations, 1–4 lanes. Header-supplied parameters are rejected outside those bounds.
+- **Content cipher:** AES-256-GCM with 128-bit authentication tag and random 96-bit nonce per file; file/header authentication uses distinct ASCII AAD labels (`xnotes-vault-header-v1`, `xnotes-vault-file-v1`).
+- **Key hierarchy:** password-derived key-encryption key wraps a random 256-bit data key in the vault header. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it.
+- **File envelope:** magic `XNE1`, nonce, ciphertext, GCM tag; header magic `XNV1`. A file without the envelope magic is passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is returned.
+- **Plaintext handling:** unlocked notes use a private `filesDir/vaultwork/` area that is overwritten with zeros and deleted on lock/close via `secureDelete`/`secureDeleteTree`. Vault notes are excluded from link indexing, recent lists, pins, trash metadata, and on-disk view state; removed entries are purged from indexes. Vault folders cannot be nested.
+
+### OpenPGP export/import
+
+`PgpKeyStore.kt` provides signed and encrypted note transfer:
+
+- **Keys:** Ed25519 signing key plus Curve25519/X25519 encryption subkey; OpenPGP user ID and fingerprints are shown in the key manager.
+- **Message protection:** AES-256 encryption with integrity-protected encrypted data (modification detection), SHA-512 signatures over the literal data, and literal file name preservation. Export signs with the chosen private key and encrypts to the chosen recipient; import requires a trusted/imported verification key and verifies both integrity and signature before returning plaintext.
+- **Secret key storage:** armored in `filesDir/pgp/`, wrapped with the key passphrase using AES-256 and an iterated S2K count (`0x96`), excluded from Android backup/transfer. Exported private keys remain passphrase-wrapped. The UI requires at least eight characters when generating a key; imported keys may have no passphrase. Failed/tampered messages return generic damaged/mismatch errors; decrypted buffers are zeroed after import/use.
+
+### Google Drive authentication and sync security
+
+- **OAuth 2.0 Authorization Code flow** in the system browser, using **PKCE S256** (48 random bytes for the verifier, SHA-256 challenge), a random 24-byte `state`, and a one-time loopback listener on `127.0.0.1` with an ephemeral port.
+- **Scope:** `https://www.googleapis.com/auth/drive.file`. Polars can only see/modify files it creates or opens through this scope, under its `xnotes` Drive folder.
+- **Tokens:** access and refresh tokens live in private no-backup storage. Disconnect revokes the refresh token and clears local sync records; Drive content is not deleted by disconnect. No Google SDK is embedded; requests use the platform HTTPS stack.
+- **No application-level end-to-end encryption for Drive sync:** note files are uploaded as-is. Files inside an encrypted vault folder are already AES-GCM ciphertext on disk before upload; other files rely on Google Drive account/transport security. Use a vault or PGP export for client-side confidentiality.
+
+### LAN / desktop companion transport
+
+`ShareCrypto`, `ShareServer`, `Pairing`, `PairingClient`, `CompanionClient`, `CompanionService`, and `HostEngine` provide the TLS-only LAN stack:
+
+- **Identity:** each side generates RSA-2048 self-signed X.509 certificate material (SHA-256 with RSA signature, ~10-year validity, localhost SANs) in a PKCS12 in-memory keystore. Fingerprints are SHA-256 of the DER certificate, shown as colon-separated uppercase hex.
+- **Protocol floor:** TLS only, with TLS 1.3 and TLS 1.2 enabled when supported by the platform; no plaintext socket exists.
+- **Companion pairing and trust:** trust-on-first-use plus a random 6-digit short authentication string. The Android side requires mutual TLS (client certificate presented and pinned server fingerprint checked). Pairing pins the companion certificate fingerprint persistently in `companion_pins.json` and the Room device store; rewiring or replacing a certificate requires forgetting and re-pairing. Unknown/stale pinned peers are refused rather than silently re-paired.
+- **Framing and liveness:** JSON frames over mutual TLS with per-connection sequence numbers, 20-second heartbeats, 60-second silence timeout, and exponential backoff (2/5/15/30 s) on reconnects.
+- **Authorization:** a paired companion sees only files explicitly granted to it. Folder grants cover their subtree; unshared paths are omitted from the shared index and ops against them are rejected. Create/delete requests require user approval notifications.
+- **Commit model:** host-authoritative per-file versions are persisted with atomic temp+rename writes, with bounded op journals and base-version checks for replayed/resync operations; stale submissions receive `resync`. Shared files are stripped of local-only colour-inversion storage before transfer.
+- **Legacy HTTP snapshot server core:** the `ShareServer` API also contains a TLS-only `/api/*` HTTP surface (bearer-auth, ETag/range handling, per-file leases, base-version conflicts, 128 MiB PUT limit, mDNS `_xnoteshare._tcp` advertisement, and 2-second delays after more than five auth failures in 60 seconds). The bearer token is 256 bits of `SecureRandom` data compared in constant time; pairing material in `filesDir/share/pairing.json` is private app storage. The current UI exposes the Companion live-sync path; the standalone `ShareService` HTTP server is dormant/unwired. `docs/share-sync.md` documents the snapshot/API protocol.
+
+### Integrity and update boundaries
+
+- Handwritten-math model files are fetched with HTTP Range resume and verified against pinned SHA-256 digests before installation.
+- Downloaded update APKs are size-capped (300 MiB), restricted to redirect chains during download, and checked for the expected package name before launch. Android's package installer enforces APK signature/update compatibility; Polars does not replace the system installer or add an independent release-signing pin.
+- PDF and native document inputs are parsed defensively; invalid ZIP/PDF inputs fail without overwriting existing notes.
+- The LAN companion is a direct device-to-device connection; there is no relay, so no note bytes transit a Polars-operated server.
+
+### Privacy-relevant permissions
+
+The manifest requests `INTERNET`; microphone access only while recording; foreground-service permissions for recording, PDF export, Drive sync, and the LAN companion; network/multicast state and a wake lock for local-network service; notifications; and `REQUEST_INSTALL_PACKAGES` for installing downloaded updates. Bundled OCR/ML and PDF engines run locally; cloud LLM calls occur only for features the user explicitly invokes.
+
+---
+
+## File synchronization
+
+Polars has two independent synchronization paths plus manual file exchange.
+
+### 1. Google Drive sync (optional)
+
+- Mirrors the explorer's current folder under an `xnotes` folder in the user's Google Drive.
+- Uses a Git-style three-way planner (`Syncer`/`Planner`) against per-path records of the last agreed state (`SyncStore`), with a content hash/size/mtime view of each side.
+- Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference.
+- Conflicting edits on two devices are never silently overwritten: the user is asked to keep mine, theirs, or both (the other copy is named after its device and kept separately). Delete-vs-edit and first-join clashes also prompt.
+- Sync intervals: 1, 3, 5, 15, 30 minutes, or manual-only; optional Wi-Fi-only mode; push-only/pull-only actions; activity log and queue/retry display.
+- `.xnote/syncignore` uses Gitignore-style lines (`/` anchors, `*`, `**`, `?`, character classes, `!` negation, trailing `/` for folders); **Don't sync** writes/removes lines for selected notes or folders. Ignored items remain local-only. Templates and Trash are handled according to sync path rules; sidecar helper files (`colors.json`, `color-names.json`, `pins.json`, `metadata.json`) merge entry by entry, and note-template/template files resolve by newer copy.
+- Sync state is kept in no-backup storage; changing the granted folder or finding an unreadable/empty tree pauses rather than deleting remote data. Syncthing is detected and warned against using on the same folder.
+
+### 2. Linux desktop companion (mutual-TLS live sync)
+
+- Enabled from the **Companion** screen. The Android app dials a paired Linux companion over the local network; for USB use `adb reverse tcp:42317 tcp:42317` and `127.0.0.1`.
+- After the 6-digit pairing ceremony, the companion is permanently pinned by certificate fingerprint. Multiple companions can be remembered, with one active at a time; each can be renamed, edited, switched, or forgotten. Forgetting removes the TLS pin, address, and all grants.
+- **Shared files policy:** per-companion grants are managed in the Policy screen. Folder grants include the subtree; tri-state UI shows partial folder grants. Unshared files are not listed or served.
+- **Live document sync:** the host-authoritative engine exchanges framed operations for committed and live strokes, page styles, text boxes, tables, images, audio, markups, page add/remove, room edits, viewport state, file creation, file links, and deletions. Live stroke samples stream during drawing while committed versions and op journals provide catch-up after disconnects.
+- **Conflict and safety controls:** stale base versions trigger `resync`; create/delete requests require approval; reconnection uses exponential backoff; a 60-second silence timeout tears down dead links. The engine strips local-only inversion flags before serving bytes and uses temp-validated note replacement.
+
+### 3. Manual exchange
+
+- Settings backup zip for preferences/fonts/templates/stickers/code theme.
+- PDF export for notes, reader files, and pages.
+- `.sdocx` export/import for Samsung Notes exchange.
+- OpenPGP `.pgp` export/import for signed, encrypted note transfer.
+- Direct file sharing/export of `.pnote`, `.pcanva`, images, audio, and pages through Android shares.
+
+---
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `app/src/main/java/com/xnotes/canvas/` | Canvas/input/render state, live ink, selection, insert-space math |
+| `app/src/main/java/com/xnotes/core/` | Document models, stroke/shape math, PDF/text/chat/sync/tab engines |
+| `app/src/main/java/com/xnotes/crypto/` | Vault encryption and OpenPGP key/message handling |
+| `app/src/main/java/com/xnotes/share/` | TLS identity, ShareServer API, companion protocol, Room grants/devices |
+| `app/src/main/java/com/xnotes/platform/` | Android integrations, OCR/LLM clients, PDFium/tree-sitter bridges, update manager, sync services |
+| `app/src/main/java/com/xnotes/ui/` | Compose UI, editor, explorer, Math Studio, LLM chat, settings, license browser |
+| `app/src/main/cpp/` | Vendored PDFium, tree-sitter, grammars, JNI bridges and CMake files |
+| `app/src/test/java/` | Host JVM unit tests (crypto, sync, math, LLM helpers, UI logic) |
+| `app/src/androidTest/java/` | On-device instrumentation tests |
+| `REUSE.toml`, `LICENSES/` | REUSE licensing metadata and canonical license texts |
+| `docs/` | Protocol, share/sync, text-reflow, and native text benchmark notes |
+
+## Testing
+
+Host unit tests cover the pure-JVM portions of the app, including vault cryptography, OpenPGP key handling, sync planning/merge/ignore behavior, ShareCrypto/pairing/protocol, Math Studio and OCR manifest logic, LLM prompt/RAG/profile helpers, and update version/release parsing.
+
+```bash
+./gradlew :app:testDebugUnitTest --console=plain
+```
+
+Device tests target the shared split toolbar UI. Run with a connected Android device/emulator via the normal Gradle connected-test task.
+
+## Licensing and source references
+
+- Project-authored code is licensed under the MIT License unless a file says otherwise.
+- The repository follows the **REUSE** specification: every file has copyright and SPDX metadata via file headers or `REUSE.toml`; canonical license texts are in `LICENSES/`.
+- Bundled third-party components include xnotes, Sponka-derived UX/code, PDFium and its dependencies, tree-sitter and grammars, Bouncy Castle, ML Kit, Onyx SDK, PDFBox, fonts, and data libraries. The in-app **Open Source Licenses** browser (About → Open Source Licenses) lists the bundled components, notices, and full license texts grouped by app, community, libraries, fonts, native libraries, data/queries, and platform notices.
+- Source repository: `https://github.com/ResendeGHF/polars-notes` (About footer links there).
+- Contribution, commit, testing, and REUSE rules are in `CONTRIBUTING.md`.
+
+## Known limits
+
+- Native builds target `arm64-v8a` only.
+- Google Drive sync is file-level, not CRDT/line-level merge; binary notes and concurrent edits are reconciled by version/conflict prompts rather than automatic content merging. Sidecar metadata/colour/pin files have entry-level merge.
+- The HTTP snapshot server (`ShareService`) is not currently wired to a user-facing switch; the active LAN sync path is the Companion client. Canvas HTTP-PDF export limits described in `docs/share-sync.md` apply to that dormant API.
+- Handwritten-math recognition requires a one-time optional model download; without it, basic structural recognition is used.
+- LLM features require user-supplied provider credentials/endpoint and send only the requested prompts/attachments to that provider.
+- Update checking requires HTTPS access to GitHub and relies on Android's package installer for APK signature enforcement.
