@@ -690,7 +690,7 @@ internal fun FolderChipTile(b: ExplorerBody, e: BrowseEntry, height: Dp = 60.dp)
             .padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(XnotesIcons.folder, null, tint = if (active) onAccent else palette.textDim.toComposeColor(), modifier = Modifier.size(22.dp))
+        Icon(XnotesIcons.folder, null, tint = if (active) onAccent else code ?: palette.textDim.toComposeColor(), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -739,7 +739,7 @@ internal fun FolderCardTile(b: ExplorerBody, e: BrowseEntry) {
                 .border(if (active) 2.dp else 1.dp, if (active) accent else code ?: palette.border.toComposeColor(), shape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(XnotesIcons.folder, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(44.dp))
+            Icon(XnotesIcons.folder, null, tint = if (active) accent else code ?: palette.textDim.toComposeColor(), modifier = Modifier.size(44.dp))
             SyncBadge(b, e, Modifier.align(Alignment.TopStart).padding(8.dp))
             if (selecting) CheckRing(b.host.isSelected(e), Modifier.align(Alignment.TopStart).padding(8.dp))
         }
@@ -798,7 +798,7 @@ internal fun ListRow(b: ExplorerBody, e: BrowseEntry, wide: Boolean) {
         val shape = MaterialTheme.shapes.small
         if (e.isDir || compact) {
             Box(Modifier.size(box).clip(shape).background(palette.surface.toComposeColor()), contentAlignment = Alignment.Center) {
-                Icon(kindIcon(kind), null, tint = dim, modifier = Modifier.size(if (compact) 17.dp else 22.dp))
+                Icon(kindIcon(kind), null, tint = if (e.isDir && !selected) code ?: dim else dim, modifier = Modifier.size(if (compact) 17.dp else 22.dp))
             }
         } else {
             EntryThumb(b.editor, e, ThumbShape.TOP, Modifier.size(box).clip(shape).border(1.dp, palette.border.toComposeColor(), shape))
@@ -818,7 +818,7 @@ internal fun ListRow(b: ExplorerBody, e: BrowseEntry, wide: Boolean) {
         }
         if (wide) {
             Row(Modifier.width(LIST_KIND_W), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(kindIcon(kind), null, tint = dim, modifier = Modifier.size(16.dp))
+                Icon(kindIcon(kind), null, tint = if (e.isDir && !selected) code ?: dim else dim, modifier = Modifier.size(16.dp))
                 Text(kindLabel(kind), color = dim, fontSize = 13.sp, maxLines = 1)
             }
             Text(if (e.isDir || kind == EntryKind.CANVAS || kind == EntryKind.FILE) "–" else b.pages(e).takeIf { it > 0 }?.toString() ?: "", color = fg, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.width(LIST_PAGES_W))
@@ -968,7 +968,7 @@ internal fun GalleryFolderChip(b: ExplorerBody, e: BrowseEntry) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val fg = if (active) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor()
-        Icon(XnotesIcons.folder, null, tint = if (active) fg else palette.textDim.toComposeColor(), modifier = Modifier.size(20.dp))
+        Icon(XnotesIcons.folder, null, tint = if (active) fg else code ?: palette.textDim.toComposeColor(), modifier = Modifier.size(20.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             SyncMark(b, e)
             Text(b.label(e), color = fg, fontSize = 14.sp, maxLines = 1)
