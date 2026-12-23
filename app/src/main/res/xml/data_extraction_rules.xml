@@ -1,21 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ backup and device-transfer allowlist. Keep in sync with backup_rules.xml:
+  only portable settings, imported visual assets, and panel placement preferences travel.
+  Secrets, working plaintext, sessions, temporary files, indexes, databases, downloaded models,
+  and API keys never leave in a backup or device-to-device transfer.
+-->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="file" path="vaultwork" />
-        <exclude domain="file" path="pgp" />
-        <exclude domain="file" path="note_thumbs" />
-        <exclude domain="file" path="session" />
-        <exclude domain="file" path="session-b" />
-        <!-- Whole-note LaTeX API key: re-entered per device, never backed up. -->
-        <exclude domain="sharedpref" path="latex_ai.xml" />
+        <include domain="file" path="config" />
+        <include domain="file" path="fonts" />
+        <include domain="file" path="templates" />
+        <include domain="file" path="stamps" />
+        <include domain="file" path="theme" />
+        <include domain="sharedpref" path="zoombar.xml" />
+        <include domain="sharedpref" path="pencilcase.xml" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="file" path="vaultwork" />
-        <exclude domain="file" path="pgp" />
-        <exclude domain="file" path="note_thumbs" />
-        <exclude domain="file" path="session" />
-        <exclude domain="file" path="session-b" />
-        <!-- Whole-note LaTeX API key: re-entered per device, never backed up. -->
-        <exclude domain="sharedpref" path="latex_ai.xml" />
+        <include domain="file" path="config" />
+        <include domain="file" path="fonts" />
+        <include domain="file" path="templates" />
+        <include domain="file" path="stamps" />
+        <include domain="file" path="theme" />
+        <include domain="sharedpref" path="zoombar.xml" />
+        <include domain="sharedpref" path="pencilcase.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -1,0 +1,255 @@
+# Security Policy
+
+- **Applies to:** Polars for Android (`com.notes`, the open-source xnotes fork), version 1.0.01 and later releases until replaced
+- **Last updated:** 23 December 2026
+- **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` only
+- **Related policy:** [PRIVACY.md](PRIVACY.md) describes optional services, third-party components, and data handling in detail
+
+Polars is a local-first Android note-taking, handwriting, PDF, mathematics, and study application. This document explains its security architecture and threat boundaries, how to report vulnerabilities, and the engineering, backup, secret-handling, release, and code-signing rules the project follows.
+
+## 1. Reporting a vulnerability
+
+Please report security vulnerabilities **privately** so users have time to update before details are public.
+
+1. Prefer GitHub's private vulnerability reporting / Security Advisories: open the repository's **Security** tab and choose **Report a vulnerability**. This creates a private discussion visible only to maintainers and invited collaborators.
+2. If private reporting is unavailable, open a minimal issue saying that you have a security report and need a private channel. Do not include exploit details, proof-of-concept code, or sensitive data in a public issue.
+3. Include enough to reproduce and assess the issue: affected app version/commit, Android version and device if relevant, attack scenario or threat model, steps or proof of concept, impact, and any suggested fix. Use test notes and test accounts, never real personal notes or real credentials.
+4. Never send vault passwords, LLM API keys, OAuth refresh/access tokens, signing-keystore files, `keystore.properties`, `drive-credentials.properties`, or other secrets. Redact logcat output and screenshots.
+
+The project is maintained on a best-effort basis. There is no bug bounty or guaranteed response deadline. We aim to acknowledge valid reports, investigate privately, prepare a fix, and coordinate disclosure through a GitHub Security Advisory. Please allow reasonable time for a release before publishing details. Credit can be given publicly unless you prefer to remain anonymous.
+
+## 2. Supported versions and release authenticity
+
+- Only the **latest official GitHub Release** is supported with security fixes. Older versions, debug builds (`com.notes.debug`, `-debug`), unsigned local release builds, and builds from third parties are unsupported and may not receive fixes.
+- Official releases are built by the tag-triggered GitHub Actions workflow from a tagged commit whose version matches `app/build.gradle.kts`, and are signed with the official release key. See section 5.
+- The in-app updater downloads APK assets from the repository's GitHub Releases, validates the package name, and hands the file to Android's package installer. Android enforces update signature continuity. For stronger independent verification, compare the APK's signer certificate fingerprint with the value published in this document and with the release notes (section 5.4).
+- If you obtained Polars from anywhere other than the official GitHub Releases page, verify the signer certificate before installing or updating. Do not trust repackaged builds.
+
+## 3. Threat model and security architecture
+
+### 3.1 Local-first data model
+
+Polars has no first-party backend, no accounts, no cloud sync service, no analytics/telemetry service, and no Polars-operated relay. Its trust boundaries are:
+
+| Boundary | What lives there | Security responsibility |
+| --- | --- | --- |
+| User-chosen SAF folder | `.pnote`, `.pcanva`, PDFs, media, and `.xnote/` sidecars | Chosen by the user; Android/SAF provider controls storage. Polars reads/writes only granted trees. Optional Drive/companion sync or third-party folder-sync tools act on this folder only when the user enables them |
+| App-owned internal notes | `getExternalFilesDir(null)/Notes`, exposed to the in-app explorer through `AppStorageDocumentsProvider` | App-specific external storage, removed on uninstall; not backup-allowlisted; still accessible to the user/root via the filesystem |
+| App-private storage | Settings, caches, working files, keys, databases, sync bookkeeping | Android app sandbox and file-based encryption; sensitive categories excluded from Android backup/device transfer by allowlist |
+| Optional network peers | GitHub, Google Drive/OAuth, chosen LLM provider, Hugging Face, ML Kit model services, paired desktop companion | User enables/invokes each feature. TLS and, where applicable, OAuth PKCE or certificate pinning protect transport. Third-party peers control their own logs/data |
+
+There is no implicit Polars cloud copy of app data. The Polars project receives no app data. Some bundled third-party SDKs have independent network/telemetry behavior described in section 3.6 and [PRIVACY.md](PRIVACY.md); that behavior is not Polars-operated telemetry.
+
+### 3.2 Android platform hardening
+
+- **Exported components:** `MainActivity` is the launcher activity and accepts narrow `VIEW`/`SEND` filters for PDF, Markdown, and `.sdocx` import plus the `xnotes-sync://signed-in` OAuth return. `AppStorageDocumentsProvider` is exported because Android requires it for the app-owned notes provider, is protected by `android.permission.MANAGE_DOCUMENTS`, and intentionally has no `DOCUMENTS_PROVIDER` intent filter so it stays out of the system picker. `FileProvider` is non-exported with temporary URI grants limited to `cache/` subdirectories (share, clipboard, camera, scan, updates). `RecordingService`, `PdfExportService`, `SyncService`, `ShareService`, and `CompanionService` are all `exported="false"`.
+- **Permissions:** the app manifest requests only the permissions listed in [PRIVACY.md](PRIVACY.md): Internet, microphone/recording foreground services, sync/connected-device foreground services, notifications, network/multicast/wake-lock for LAN features, and `REQUEST_INSTALL_PACKAGES` for user-approved updates. It does not request camera, location, contacts, calendar, SMS, call logs, or media-library permissions. The proprietary Onyx SDK adds its own manifest permissions; see section 3.6.
+- **WebViews:** reader and LLM-chat Markdown WebViews disable JavaScript, file access, content access, and network loads; they render local HTML only via `loadDataWithBaseURL(null, ...)`. External links are handed off instead of loaded in-app. The reader WebView blocks non-`about:blank#` navigation; chat Markdown blocks all navigation. `ReaderPrint` uses the same script/file/network-disabled WebView settings.
+- **File sharing and import:** sharing goes through `FileProvider` temporary grants or Android's share/open-with flow. Imports use the system picker or explicit share intents, with bounded reads and temporary files. Settings-backup ZIP import validates entry paths so imported assets stay under the allowlisted `fonts/`, `templates/`, `stamps/`, and `theme/` directories. XML parsers used for SVG/XFDF disable external DTD/doctype loading where configured. PDF and native document inputs are parsed locally and invalid/truncated files must fail without overwriting good notes.
+- **Network transport:** normal providers and official services use HTTPS through the platform network stack. The OAuth loopback listener binds only `127.0.0.1` and uses PKCE S256 with `state`, closing after the response. Custom LLM endpoints are user-supplied; a user may intentionally enter a plain `http://` URL for a local server, which is unencrypted and the user's responsibility. The LAN companion uses mutual TLS only; no plaintext listener exists.
+- **No app-level screen protection:** Polars does not set `FLAG_SECURE`. Android screenshots, screen recording, recent-app previews, clipboard, and explicit share intents can expose content you display or copy. Use device screen lock and avoid showing sensitive notes on shared screens.
+
+### 3.3 Secret storage and Android backup
+
+Polars separates secrets from ordinary settings and uses an explicit backup allowlist in `app/src/main/res/xml/backup_rules.xml` (Android 11 and lower) and `data_extraction_rules.xml` (Android 12+ cloud backup and device transfer). Only the following may leave in an OS backup or device transfer:
+
+- `filesDir/config` (settings, UI/local metadata, LLM profile definitions without API keys, recent/pin/folder-view metadata)
+- imported visual assets under `filesDir/fonts`, `templates`, `stamps`, and `theme`
+- harmless panel placement SharedPreferences (`zoombar.xml`, `pencilcase.xml`)
+
+Everything else is excluded by omission, including:
+
+| Data | Location | Backup / transfer status |
+| --- | --- | --- |
+| LLM API keys | `shared_prefs/latex_ai.xml` | Excluded; also excluded from app settings-backup ZIPs |
+| Drive OAuth refresh token, account, sync records/logs | `noBackupFilesDir/sync/` | Excluded by Android no-backup storage |
+| PGP public/secret keyrings | `filesDir/pgp/` | Excluded |
+| Encrypted-folder plaintext working dir | `filesDir/vaultwork/` | Excluded; overwritten with zeros and deleted on lock/close |
+| Companion TLS private key/token, pins, grants DB, pairing | `filesDir/share/`, companion/note-tabs prefs | Excluded |
+| Open-note/tab sessions and plaintext working files | `session/`, `session-b/`, `session_*`, `tab-sessions/`, `pdfsrc*`, `noteimg*`, `savetmp*`, `batchpdf*`, `port*`, `pdfexport/`, `pdfcommit/`, `recordings/`, `note_thumbs/` | Excluded |
+| Local plaintext indexes | `databases/llm_rag.db`, `databases/note_links.db` | Excluded |
+| Downloaded models | `filesDir/addons/` and ML Kit-managed model storage | Excluded |
+| Note tabs / companion preferences | `note_tabs_workspace.xml`, `companion.xml` | Excluded |
+| Update APKs and general caches | `cacheDir/` | Not backed up by Android; cache can be evicted by the OS |
+
+Restoring or transferring a device therefore does not carry secrets, pairings, models, open tabs, indexes, or cached working data; users re-enter keys, re-pair devices, and re-download models. If users do not want settings/assets backed up at all, they can disable Android backup/device transfer in system settings. Any change adding files, preferences, or databases to backup must first pass a privacy/security review and update both rule files and [PRIVACY.md](PRIVACY.md).
+
+Secrets stored in app-private storage rely on Android's app sandbox and file-based encryption; with the exception of encrypted vault contents and passphrase-wrapped PGP/TLS material, files such as `latex_ai.xml` and `noBackupFilesDir/sync/account.json` are not separately encrypted by Polars. A rooted, compromised, or unlocked device can read them. Do not store production API keys on shared or untrusted devices.
+
+### 3.4 Encrypted folders (vault)
+
+`app/src/main/java/com/xnotes/crypto/VaultCrypto.kt`, `core/vault/VaultNames.kt`, and `VaultSession` implement encrypted folders. Current releases create **format 2**; legacy **format 1** remains readable.
+
+- **Password KDF:** Argon2id (Bouncy Castle, version 1.3), 16-byte random `SecureRandom` salt. Defaults: 64 MiB (`65,536` KiB) memory, 3 iterations, 1 lane. Accepted/stored bounds: memory 8,192–262,144 KiB, iterations 1–16, lanes 1–4. Header-supplied values outside those bounds are rejected before stretching, preventing attacker-controlled gigabyte allocations.
+- **Key hierarchy:** the password-derived key-encryption key wraps a random 256-bit data key with AES-256-GCM. The header stores magic `XNV1`, version byte, KDF cost, salt, nonce, and wrapped key. Header AAD is version-bound (`xnotes-vault-header-v1` / `xnotes-vault-header-v2`), so a modified header cannot downgrade a format-2 vault to plaintext-name handling. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it.
+- **File contents:** AES-256-GCM with a random 96-bit nonce per file and 128-bit authentication tag under AAD `xnotes-vault-file-v1`. Envelope magic is `XNE1`. Legacy files without envelope magic are passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is released.
+- **Format-2 names:** logical file/folder names are encrypted deterministically with AES-256-GCM-SIV (RFC 8452, Bouncy Castle) under a per-directory key derived by HMAC-SHA256 from the data key and a stable 128-bit directory id. File names are `xf.<base32 nonce>.<base32 ciphertext>`; folders are `xd.<hex dirId>.<base32 nonce>.<base32 ciphertext>`. Directory id is authenticated as AAD so child names remain bound when folders are renamed/moved; conflict suffixes are carried in extra `.s<base32 suffix>` tokens and decoded back to visible `(Device)`/numbered suffixes without breaking the encrypted base name. Output is lower-case base32/hex for case-insensitive SAF and sync providers.
+- **Opaque synchronization:** the `.xnotes-vault` root marker and all `xf.*`/`xd.*` entries are ordinary opaque files/folders. Google Drive sync, companion sync, and external folder-sync tools copy them as ciphertext without needing or receiving the data key, even while locked. A locked format-2 vault cannot be listed or edited through the app's virtual view; deletions remove encrypted entries directly instead of writing plaintext names to Trash metadata.
+- **Plaintext handling:** unlocked notes use private `filesDir/vaultwork/` working files. Locking/close overwrites them with zeros and deletes them (`secureDelete`/`secureDeleteTree`). Vault notes are excluded from link indexes, RAG indexes, recent lists, pins, Trash metadata, and on-disk view state. Format-2 vaults cannot be nested.
+- **Metadata leakage:** format-2 hides logical names and contents, not everything. The vault folder name, `.xnotes-vault` marker, tree shape, entry counts, sizes, timestamps, and deterministic equality of an unchanged name remain visible to storage/sync observers. Format-1 vaults expose original plaintext file/folder names. Neither format protects against traffic analysis by a sync provider beyond these visible patterns.
+- **No recovery:** Polars does not store vault passwords or recovery keys. Losing the password loses the vault data permanently. There is no password-strength meter beyond the UI minimum of 8 characters; users are responsible for choosing strong, unique passphrases.
+
+Zeroization in a managed runtime and on flash storage is best-effort. Immutable JVM strings, copies in renderer/native libraries, GC relocation, filesystem copy-on-write, wear leveling, and sync/provider version history can retain plaintext or old ciphertext beyond the app's overwrite calls. Use strong device encryption and avoid syncing plaintext working folders if that matters to your threat model.
+
+### 3.5 OpenPGP transfer
+
+`PgpKeyStore.kt` uses Bouncy Castle locally:
+
+- Keys are Ed25519 signing plus Curve25519/X25519 encryption (OpenPGP ECDH). No keyserver is queried; users exchange public keys out of band and must import/verify the expected trust key.
+- Messages are signed (SHA-512) and encrypted with AES-256 with integrity-protected encrypted data (modification detection). Import requires a trusted verification key and rejects tampering before returning plaintext.
+- Secret keys are stored armored in `filesDir/pgp/`, wrapped with AES-256 and an iterated S2K count of `0x96` (about 720k SHA-256 iterations). The directory is excluded from Android backup/transfer. Exported private keys remain passphrase-wrapped; the UI requires at least 8 characters for newly generated keys. Imported keys may have no passphrase, weakening protection at rest.
+- Decrypted import buffers are zeroed after use where the code owns the array, with the same managed-runtime/flash caveats as vault data.
+
+### 3.6 Optional network services and third-party telemetry
+
+All optional services are documented with their data flows in [PRIVACY.md](PRIVACY.md). Security summary:
+
+| Service / component | Authentication and transport | Data crossing the boundary |
+| --- | --- | --- |
+| GitHub Releases update check/download | HTTPS to `api.github.com` and release asset URL; no credentials | IP/User-Agent and public release metadata; no notes/keys |
+| Google Drive sync | OAuth 2.0 Authorization Code in system browser, PKCE S256, 24-byte `state`, one-time `127.0.0.1` loopback listener, scope `drive.file`; HTTPS Drive API v3 | OAuth code/tokens, account info, device name, notes/sidecars/thumbs or opaque vault ciphertext; no Polars relay |
+| LLM/VLM features | User's API key or custom endpoint; HTTPS normally; user-supplied `http://` stays unencrypted | Prompt, note text/metadata, page images/PDFs, chat history, summary, API key to chosen provider |
+| Handwritten-maths model | HTTPS GET to pinned Hugging Face revision; exact sizes + SHA-256 verification | IP/request metadata and model file requests; no notes |
+| ML Kit handwriting OCR | Google SDK/model management over HTTPS; strokes recognized on-device | Model requests and SDK diagnostics/telemetry to Google; not strokes from Polars code |
+| LAN desktop companion | Mutual TLS with per-device self-signed certificates, SHA-256 fingerprint pinning, 6-digit pairing code, per-file grants and create/delete approvals; direct LAN/USB `adb reverse` | Only granted files/edit data and pairing metadata; no relay |
+| Dormant legacy share server | TLS-only bearer token (256-bit, constant-time compare), per-file leases, 128 MiB PUT cap, auth-failure delay; not UI-wired | Only policy-selected local files if explicitly enabled in a future/custom build |
+| OpenPGP / export / import / sharing | Local parsing and crypto; Android share/picker for output | Leaves device only to apps/files the user explicitly chooses |
+
+**First-party telemetry:** Polars contains no Polars-operated telemetry, analytics, advertising, crash-reporting, or tracking code, and the project receives no app data.
+
+**Bundled third-party caveats:** the current APK is not free of third-party telemetry components:
+
+- **Microsoft ONNX Runtime 1.30.0** declares `ai.onnxruntime.TelemetryInitializer` and its own Android telemetry classes (`ai.onnxruntime.telemetry.*`). The telemetry initializer is a manifest ContentProvider initialized by Android at process start, and Polars does not currently disable it or call `OrtEnvironment.setTelemetry(false)`. It can collect app/device/OS/locale/time-zone/network/battery/device-class/Android ID information and send it to Microsoft. Inference itself is local.
+- **Google ML Kit Digital Ink Recognition** brings Google ML Kit/Firebase components and data-transport (`com.google.android.datatransport.*`) services that may send diagnostics/model requests to Google.
+- **Onyx BOOX SDK** is closed source, adds manifest permissions (`ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `BLUETOOTH`, `DUMP`, `SYSTEM_ALERT_WINDOW`, external storage, boot), and cannot be fully audited. Polars calls only its pen-input helper on BOOX hardware, but the libraries remain in every APK containing them.
+
+These components are disclosed in [PRIVACY.md](PRIVACY.md). Removing or disabling their telemetry/unauditable code requires source/build changes before the project can claim a telemetry-free APK.
+
+## 4. Security practices and engineering rules
+
+### 4.1 Cryptography and secret handling
+
+- Use vetted libraries (Bouncy Castle, platform `SecureRandom`, platform TLS) and standard constructions. Do not invent ciphers, PRNGs, password hashing, or key formats.
+- Every new encrypted format or field needs domain-separated AAD/labels, explicit versioning, bounds checks on attacker-controlled parameters, and backward compatibility with readable older formats. Never silently weaken an existing format or downgrade version-based AAD.
+- Password-based encryption must use a memory-hard/iterated KDF with a unique random salt and calibrated bounds. Do not log passwords, raw keys, plaintext buffers, or unlocked-note names/paths.
+- Use `SecureRandom` for keys, nonces, salts, tokens, PKCE verifiers, and pairing codes. Compare authentication tokens/MACs in constant time where applicable.
+- Zero key material and sensitive buffers when finished where the API permits, and document the limitations of managed-runtime zeroization.
+- Never place plaintext vault names/content in logs, sync records, indexes, Trash metadata, cached view state, crash reports, or filenames. Preserve opaque `.xnotes-vault`/`xf.*`/`xd.*` handling in sync and conflict naming.
+- Keep secret-bearing preferences/files out of settings backups, Android backup/device transfer, logs, and screenshots/examples in issues/docs.
+- Add or update unit tests whenever changing crypto, vault formats, sync naming, OAuth/PKCE, token comparison, signature verification, update parsing, or backup/logic that touches secrets. Existing pure-JVM tests include vault/AAD/name tests, OpenPGP, sync planning, update parsing, and LLM helpers.
+
+### 4.2 Input handling and app boundaries
+
+- Treat imported notes, PDFs, images, audio, SVG, DOCX/XLSX/PPTX, EPUB, `.sdocx`, `.pnote`, `.pcanva`, settings ZIPs, and LLM responses as untrusted input. Bound sizes/counts, validate paths (reject traversal), reject corrupt/truncated data, and write via temp+validate+rename so a failure cannot overwrite a good note.
+- Do not add exported components, deep links, intents, or file providers without a concrete need and permission/export review. Keep services non-exported and FileProvider paths minimal.
+- Keep WebViews scriptless with file/content/network access disabled unless a reviewed feature requires otherwise; never add JavaScript bridges or network loading to note-rendering WebViews.
+- Keep reader links and external share/export handoffs explicit; do not auto-open untrusted external URLs in-app.
+- Do not add permissions (especially location, contacts, camera, SMS, storage, overlay, accessibility, or package visibility) without updating [PRIVACY.md](PRIVACY.md) and justifying the need. Prefer system pickers/`FileProvider`.
+- Any new file, preference, database, cache, or model location must be classified as backup-excluded or explicitly added to the backup allowlist with privacy review. Keep `backup_rules.xml`, `data_extraction_rules.xml`, and [PRIVACY.md](PRIVACY.md) in sync.
+
+### 4.3 Dependencies and supply chain
+
+- Pin Gradle wrapper, AGP, Kotlin, SDK/NDK/CMake, AndroidX, and library versions in `gradle/wrapper/gradle-wrapper.properties`, `gradle/libs.versions.toml`, and `app/build.gradle.kts`; avoid dynamic versions (`+`, snapshots) for release dependencies.
+- Prefer official repositories (`google()` restricted to Android/Google/AndroidX groups, `mavenCentral()`, plugin portal) with fail-on-project-repos enforcement.
+- Vendored native sources and third-party binaries must be reviewed, licensed under REUSE, and listed in the in-app license browser. The Docker toolchain verifies the Android command-line tools archive checksum; the math model verifies exact sizes and SHA-256 of every downloaded file; updates are size-capped.
+- Adding/upgrading an SDK requires checking its manifest permissions/components, network/telemetry behavior, licence, R8 rules, and privacy impact. Do not silently adopt a dependency with tracking or hidden network behavior.
+- Run host JVM tests and `reuse lint` before merging. Pass `:app:assembleRelease` through R8/resource shrinking; keep ProGuard rules tight and update them only when a reflected/JNI dependency requires it. Baseline profile generation is disabled for reproducible release output; `dependenciesInfo` is omitted from the signing block.
+- AI-assisted contributions are allowed only with human understanding and review, as required by [CONTRIBUTING.md](CONTRIBUTING.md). Unreviewed generated code must not be merged into security-sensitive paths.
+
+## 5. Code signing and release policy
+
+### 5.1 Official distribution and release workflow
+
+Official release APKs are distributed **only** through GitHub Releases of `ResendeGHF/polars-notes`. The tag-triggered workflow `.github/workflows/release.yml` runs on `v*` tags and:
+
+1. Verifies the tag is dotted numeric `v<versionName>` and exactly matches `versionName` in `app/build.gradle.kts`.
+2. Requires all six repository secrets (signing plus Drive OAuth client) to be nonblank.
+3. Recreates ephemeral `release.jks`, `keystore.properties`, and `drive-credentials.properties` inside the runner workspace with mode `600`; they are never committed and are removed in an `if: always()` cleanup step.
+4. Builds the Dockerized Android toolchain image from the pinned Dockerfile, runs `:app:testDebugUnitTest` and `:app:assembleRelease` with Kotlin compilation in-process under a 6 GB Gradle heap, then verifies the APK with Android build-tools `apksigner`.
+5. Copies the signed APK to `Polars-<versionName>.apk`, creates/updates the GitHub Release for the tag, and uploads it with `contents: write` scoped to the job.
+
+Rules:
+
+- Build releases only from a commit on the intended mainline branch, with a constant `versionCode` monotonically increased for every published release and a matching `versionName`/tag. Do not reuse a `versionCode` for different published binaries.
+- Before first successful publication, a release tag may be force-moved only if needed for pre-release CI validation. **Once a release is published, never force-move its tag or replace its APK with different code under the same version.** Publish a new version/tag instead, except for a documented security incident where an asset must be removed/replaced.
+- Keep release workflows tag-triggered; do not expose signing/Drive secrets to `pull_request`, fork, or untrusted workflow contexts. Other workflows must use read-only permissions (the REUSE workflow uses `contents: read`). Prefer GitHub-hosted runners; do not use self-hosted runners for signed releases unless hardened, isolated, and explicitly approved.
+- Require review and branch/tag protection on the release branch and `v*` tags where GitHub settings allow it. Only maintainers with release responsibilities may push version tags or trigger releases.
+- Never publish unsigned release builds. Without a complete local `keystore.properties`, `assembleRelease` produces an unsigned APK for local inspection only; that artifact must not be distributed or uploaded as an official release.
+- The release key is used only by the release workflow or an offline maintainer build with the same rules. Do not sign debug builds, pull requests, test APKs, or third-party artifacts with it.
+- Keep `keystore.properties`, `*.jks`/`*.keystore`, `drive-credentials.properties`, and `local.properties` untracked (`.gitignore`), and keep them out of Docker build contexts (`.dockerignore`). Never print them, encode them into logs/artifacts, or paste them into issues/chat.
+
+### 5.2 Repository secrets
+
+Configure these under GitHub **Settings → Secrets and variables → Actions**:
+
+| Secret | Purpose | Handling |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the release keystore | Decoded only into the ephemeral runner workspace, mode `600` |
+| `ANDROID_KEYSTORE_PASSWORD` | Release keystore password | Injected into ephemeral `keystore.properties`, never printed |
+| `ANDROID_KEY_ALIAS` | Release key alias (`polars`) | Injected into ephemeral `keystore.properties` |
+| `ANDROID_KEY_PASSWORD` | Release key password | Injected into ephemeral `keystore.properties`, never printed |
+| `DRIVE_CLIENT_ID` | Google OAuth Desktop app client ID | Compiled into `BuildConfig`; not a secret in the APK sense |
+| `DRIVE_CLIENT_SECRET` | Google OAuth Desktop app client secret | Compiled into `BuildConfig`; installed-app client secrets are extractable and must not be treated as confidential server secrets |
+
+Google Drive OAuth security relies on the public-client model: PKCE S256, random `state`, loopback-only redirect, and the narrow `drive.file` scope. Keep the Google Cloud OAuth consent-screen app name and any public logo set to **Polars** server-side, and restrict the OAuth client to the intended Android/Linux/desktop use. If the client secret is abused or exposed in a way that causes problems, rotate it in Google Cloud Console and update the repository secret; rotation does not require an APK update for existing installs unless the OAuth client itself changes. `drive-credentials.properties` on a developer machine is ignored by git and must never be committed.
+
+### 5.3 Release signing key rules
+
+The official release key must be unique to Polars, stored offline in encrypted/access-controlled backup, and never checked into git or stored in cloud notes:
+
+- Use a strong private key. The current release key is RSA 4096-bit with a self-signed SHA384withRSA certificate, alias `polars`, valid from 22 December 2026 to 9 May 2054. New keys should be at least RSA 3072-bit or EC P-256 with long validity (25+ years) and a unique alias.
+- Back up the keystore and passwords in at least two secure offline locations with access limited to release maintainers. Losing the key means existing users cannot update in place (Android rejects an APK signed with a different key); the app would need a new application ID/package and migration path.
+- Do not share the keystore/password in chat, issues, pull requests, build logs, CI artifacts, or commit history. If a secret is committed or exposed, treat the key as compromised immediately.
+- **Key compromise response:** remove/disable the affected release/secrets, revoke GitHub tokens/Drive OAuth credentials as appropriate, pull or mark compromised release assets, publish a security advisory, rotate repository secrets, and build a new release with a newly generated key under a new application ID or an explicitly documented migration plan. Because Android will not silently accept a new signer for the same application ID, communicate the migration clearly.
+- **Key rotation:** avoid rotating the signing key for convenience. If rotation is unavoidable, announce the new certificate SHA-256 fingerprint before release, update this document and release notes, and provide migration instructions. Do not silently sign a new version with an unannounced key.
+- Store only base64-encoded keystore material in GitHub Secrets; never commit `release.jks` or `keystore.properties`. Keep local signing properties ignored by `.gitignore` and Docker contexts ignored by `.dockerignore`.
+
+### 5.4 Certificate fingerprint and verification
+
+Current official release certificate (key alias `polars`):
+
+- **Key/signature:** RSA 4096-bit, `SHA384withRSA`
+- **Validity:** 22 December 2026 – 9 May 2054
+- **Certificate DER SHA-256:** `08:CC:74:14:CF:49:47:4E:75:2F:1D:63:64:FB:E7:B4:35:AC:C1:40:AB:FF:87:94:7D:12:56:71:14:63:D0:8A`
+
+Verify a downloaded official APK before installing:
+
+```bash
+# Android build-tools apksigner prints the signer certificate SHA-256 digest
+apksigner verify --print-certs Polars-1.0.01.apk
+
+# Or inspect the APK certificate with keytool
+keytool -printcert -jarfile Polars-1.0.01.apk
+```
+
+Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and the package is `com.notes`. The in-app updater and Android package installer also enforce package/signature continuity, but do not rely on TLS alone if you need to verify release authenticity; compare the fingerprint from an independent source (this repository/release notes).
+
+## 6. Known limitations and user guidance
+
+- **App sandbox reliance:** app-private settings, databases, backups, and `latex_ai.xml` are protected by Android's sandbox/file-based encryption, not an additional Polars password manager. Root, debug builds (`run-as`), backup extraction on compromised devices, or a compromised OS can expose them. LLM keys and OAuth refresh tokens should be treated as sensitive device credentials.
+- **Legacy vault format 1:** readable for compatibility, but filenames/folder names are plaintext. New encrypted folders use format 2. Format 1 vaults should be migrated by creating a new format-2 vault if name privacy is required.
+- **Format-2 leakage:** root vault name, tree shape, entry counts, sizes, timestamps, and unchanged-name equality remain visible to sync/storage providers; files/folders are deterministic names. There is no deniable encryption or hiding of the existence of a vault.
+- **Sync encryption boundary:** Google Drive sync does not add end-to-end encryption to ordinary files. Format-2 vault ciphertext and opaque names are synced as-is; legacy/vault and PGP usage should follow the guidance in [PRIVACY.md](PRIVACY.md). External folder-sync tools are outside Polars' control.
+- **Third-party SDKs:** ONNX Runtime telemetry is not disabled; ML Kit may send diagnostics/model traffic to Google; Onyx SDK is proprietary/unauditable and adds permissions. `allowBackup` remains enabled with an allowlist, so settings/imported assets can still go to the OS backup provider. A hardened build that removes or disables these third-party components is a future/optional variant, not the current release.
+- **Update enforcement:** Polars' own update checker validates package name and size, but relies on Android's package installer for signature enforcement; it does not independently pin GitHub's TLS or the APK signer. Users needing stronger supply-chain assurance should verify the published certificate fingerprint and build from source.
+- **Screen/clipboard exposure:** no `FLAG_SECURE`, clipboard isolation, or secure-screen mode. Treat screenshots, recent-app previews, notifications, and copy/paste as user-controlled disclosures.
+- **Best-effort erase:** zeroization of vault working files and in-memory keys cannot guarantee physical flash erasure, eliminate copies in JVM strings/native libraries, or clear sync provider version history.
+- **No network anonymity:** direct connections to GitHub, Google, Hugging Face, LLM providers, or a LAN companion reveal your IP/connection metadata to those peers according to their policies.
+
+## 7. Contributor security checklist
+
+Before opening a security-relevant pull request:
+
+- [ ] No secrets, credentials, keystores, populated `drive-credentials.properties`, personal notes, or private logs are included.
+- [ ] New permissions/exports/services/WebViews/network calls are justified, minimal, and documented in [PRIVACY.md](PRIVACY.md) and this file as needed.
+- [ ] New storage/backup locations are classified and excluded from backup unless explicitly allowlisted with review; both backup XML files and privacy documentation are updated together.
+- [ ] Vault/name crypto changes preserve format-2 opacity, AAD/version binding, bounds checks, legacy format-1 readability, and add/update `VaultCryptoTest`/`SyncPathsTest` (and other affected tests).
+- [ ] No plaintext vault names/contents enter logs, indexes, Trash metadata, sync records, or sidecars; secrets are not logged or copied into settings backups.
+- [ ] Network calls use HTTPS by default (plain HTTP only for explicit user-configured local endpoints), validate responses, enforce size/redirect limits, and do not downgrade OAuth/TLS.
+- [ ] New/updated third-party dependencies are pinned, checked for permissions/telemetry/licence, added to REUSE and in-app license notices, and covered by ProGuard rules only where needed.
+- [ ] Host JVM tests and `reuse lint` pass; release-relevant changes are validated with `:app:assembleRelease` and signing checks where possible.
+- [ ] AI-generated code was reviewed and understood; follow [CONTRIBUTING.md](CONTRIBUTING.md) for AI-usage disclosure and commit rules.
+
+## 8. Policy changes
+
+This policy may be updated as the app, its dependencies, or release process changes. Updates are published in this repository with a new **Last updated** date. Security-relevant changes to signing, encryption formats, backup rules, or optional services should be reflected here and in [PRIVACY.md](PRIVACY.md) in the same change.

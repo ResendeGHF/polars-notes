@@ -8,7 +8,7 @@ Polars is a fork of the Android handwriting and PDF-annotation application **xno
 - **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
 - **Release channel:** GitHub Releases only; this repository carries no app-store metadata or alternate-distribution packaging
 
-Polars is local-first. Notes are ordinary files in a folder chosen through Android's Storage Access Framework (SAF). The app has no ads, analytics, telemetry, or mandatory account. Network access is limited to the optional functions documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography).
+Polars is local-first. Notes are ordinary files in a folder chosen through Android's Storage Access Framework (SAF). The app has no ads, no mandatory account, and no Polars-operated analytics or telemetry. Network access is limited to the optional functions documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography), and the full policies live in [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 ## Technical stack
 
@@ -372,7 +372,7 @@ Design notes and isolated device measurements for the text path are in `docs/tex
 
 ## Security, privacy, and cryptography
 
-Polars has no first-party backend and collects no telemetry. Its security-relevant flows are implemented locally and are opt-in except for the user-initiated update check and any network operation the user enables.
+Polars has no first-party backend and no Polars-operated telemetry. Its security-relevant flows are implemented locally and are opt-in except for the enabled-by-default update check and any network operation the user enables. The full policies, including bundled third-party SDK caveats, are in [SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md).
 
 ### Network destinations
 
@@ -387,14 +387,18 @@ Polars has no first-party backend and collects no telemetry. Its security-releva
 
 ### Android Backup and secret handling
 
-Backups and device-to-device transfer explicitly exclude:
+`backup_rules.xml` and `data_extraction_rules.xml` use an explicit allowlist. Android Auto Backup and device-to-device transfer may copy only `config/` (settings and local metadata, without LLM API keys), imported `fonts/`, `templates/`, `stamps/`, and `theme/`, and harmless panel-placement preferences (`zoombar.xml`, `pencilcase.xml`). Everything else is excluded by omission:
 
 - `vaultwork/` — temporary plaintext/working files for unlocked encrypted folders
 - `pgp/` — passphrase-wrapped OpenPGP secret keys
-- `note_thumbs/`, `session/`, `session-b/` — thumbnails and working session state that could hold note pixels or plaintext
-- `latex_ai.xml` — LLM API keys in private SharedPreferences
+- `share/` and companion preferences — TLS identity/token, pairing pins, companion grants database, addresses, and nicknames
+- `note_thumbs/`, `session/`, `session-b/`, `session_*`, `tab-sessions/`, and `pdfsrc*`/`noteimg*`/`savetmp*`/`batchpdf*`/`port*`/`pdfexport`/`pdfcommit`/`recordings` — thumbnails, sessions, and plaintext working/export files
+- `llm_rag.db`, `note_links.db` — local plaintext retrieval/link indexes
+- `addons/` and ML Kit-managed models — downloadable model files
+- `latex_ai.xml`, `note_tabs_workspace.xml`, and the app-owned Internal storage notes folder (`getExternalFilesDir(null)/Notes`)
+- `cacheDir/` (including update APKs) and `noBackupFilesDir/sync/` (Drive tokens, records, logs, covers) — excluded by Android's backup rules/no-backup storage
 
-Drive sync account tokens, sync records, logs, and companion state live under `noBackupFilesDir`/private app storage. LLM keys are stored in plain app-private SharedPreferences (protected by Android's app sandbox), excluded from both Android backup/transfer and settings backups.
+Drive sync account tokens, sync records, and logs live under `noBackupFilesDir`; companion state lives under `filesDir/share` and related prefs, excluded from backup. LLM keys are stored in plain app-private SharedPreferences (`latex_ai.xml`, protected by Android's app sandbox), excluded from both Android backup/transfer and settings backups. Restoring a backup therefore requires re-entering keys, re-pairing companions, and re-downloading models.
 
 ### Encrypted folders (vault)
 

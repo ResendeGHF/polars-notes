@@ -1,17 +1,30 @@
 # Polars privacy policy
 
-- **Applies to:** Polars for Android (fork version 1.0.00 and later, unless a later release publishes a replacement policy)
-- **Last updated:** 22 December 2026
+- **Applies to:** Polars for Android (`com.notes`, the open-source xnotes fork) version 1.0.01 and later releases until a replacement policy is published
+- **Last updated:** 23 December 2026
+- **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` (see [SECURITY.md](SECURITY.md) for signing and verification)
 
-Polars is a local-first handwriting, PDF, mathematics, and technical note-taking application. The Polars project does not operate an account system, advertising network, analytics service, crash-reporting service, or first-party cloud backend. We do not sell, rent, or share personal information, and the app does not send us your notes, usage history, or device identifiers.
+## 1. Summary
 
-Some features are optional and communicate directly with third-party services or include third-party software development kits (SDKs). Those services and SDKs have their own privacy practices, summarised below. This policy explains what Polars itself stores and sends, and which third parties are involved when you choose to use those features.
+Polars is a **local-first** handwriting, PDF, mathematics, and technical note-taking application. Notes are ordinary files in a folder you choose through Android's Storage Access Framework (SAF). The Polars project does not operate a backend, account system, advertising network, analytics service, crash-reporting service, or telemetry service. We do not collect, sell, rent, or share your notes, usage history, device identifiers, or other personal data, because the app does not send any of it to us.
 
-## 1. Data kept on your device
+**The Polars project collects no data from the app and includes no Polars-operated telemetry, analytics, trackers, or advertising SDKs.** You do not need an account, email address, or login with us to use Polars. The app works offline for local note-taking.
 
-### Notes and attachments
+Some features are optional and connect directly to third-party services you choose, or rely on third-party software development kits (SDKs) bundled in the APK. Those third parties have their own privacy and security practices. Third-party behavior matters even though Polars itself collects nothing:
 
-Polars reads and writes notes only in the notes folder you select through Android's Storage Access Framework (SAF), plus the app's own private storage. Notes are stored as ordinary `.pnote` paged documents and `.pcanva` canvases, along with PDF files, images, audio recordings, imported templates, and exported files you choose to create there.
+- Optional network features contact destinations you enable or invoke, such as GitHub, Google Drive, Hugging Face, ML Kit model servers, or an LLM provider you configure.
+- The current APK bundles Microsoft ONNX Runtime, which declares its own telemetry initializer and transport components, and Google ML Kit Digital Ink Recognition, whose Google libraries may send diagnostics/telemetry.
+- The current APK also bundles three unmodified proprietary Onyx BOOX SDK libraries for e-ink stylus input. They are closed source and cannot be fully audited. Polars only calls their pen-input classes on detected BOOX hardware, but the libraries remain in the APK on all devices.
+
+Sections 5 and 6 describe these components and services in detail. If you require an APK that contains no third-party SDK with independent network/telemetry behavior, do not use the current build containing ONNX Runtime, ML Kit, or the Onyx SDK.
+
+## 2. Architecture and data flow
+
+Polars has three data boundaries:
+
+1. **Your notes folder (SAF):** A folder on internal storage, an SD card, or a cloud-backed document provider that you grant through Android's folder picker, or the app's built-in app-owned **Internal storage** location (`getExternalFilesDir(null)/Notes`) exposed through its documents provider. Polars reads and writes only within the tree you choose, plus files you explicitly share or pick. Notes are stored as ordinary `.pnote` paged documents and `.pcanva` canvases, together with PDFs, images, audio, templates, and exported files you create. There is no proprietary cloud store.
+2. **App-private Android storage:** Settings, caches, temporary working files, keys, local indexes, sync bookkeeping, and downloaded models live in the app sandbox. Android's app sandbox and file-based encryption protect these files from other ordinary apps. Specific exclusions and backup behavior are described below and in [SECURITY.md](SECURITY.md).
+3. **Explicit network boundaries:** Only the optional functions listed in section 5 make network requests. Polars operates no server between you and those destinations. For example, Google Drive sync talks directly from the phone to Google, and LLM requests go directly from the phone to the endpoint you configure.
 
 Inside your notes folder, Polars keeps hidden helper data in `.xnote/`:
 
@@ -22,193 +35,243 @@ Inside your notes folder, Polars keeps hidden helper data in `.xnote/`:
 - `.xnote/syncignore`: local exclusions for Google Drive sync
 - `.xnote/trash/`: deleted items retained on the device and excluded from Drive sync
 
-These files sit alongside your notes and are not sent to the Polars project. If you enable a sync feature, the files in the chosen folder are handled as described in the relevant section below.
+These sidecar files sit alongside your notes and are not sent to the Polars project. If you enable a sync feature, the files in the chosen folder are handled as described in section 5.
+
+## 3. Data kept on your device
+
+### Notes, attachments, and sidecars
+
+Polars stores note documents, canva canvases, PDFs, images, audio recordings, colours, metadata, pins, templates, and exports where you choose. If you use the app's built-in Internal storage location, those files live in the app's external files directory under `getExternalFilesDir(null)/Notes`, are removed on uninstall, and are excluded from Polars' backup allowlist. They are ordinary files in app-specific external storage and are accessible according to the operating system's storage permissions and your device or file-manager setup. The app never moves your notes to a Polars service.
+
+In an **encrypted folder**, the contents, sidecars, assets, and filenames are protected as described in section 7 and [SECURITY.md](SECURITY.md). Format-2 encrypted folders (created by current releases) encrypt contents with AES-256-GCM and filename/folder names with deterministic AES-256-GCM-SIV. A plain `.xnotes-vault` marker remains at the vault root so that sync tools and the app can recognise it. Legacy format-1 encrypted folders remain readable: their contents are encrypted, but their original file and folder names remain plaintext.
 
 ### App-private storage
 
-Polars also stores the following in its Android app-private storage:
+Polars stores the following in its Android app-private storage:
 
-- Settings, preferences, toolbar/workspace configuration, recent items, pins, folder views, and UI state
-- Imported fonts, code themes, sticker library, templates, and settings-backup archives
-- Page render caches, thumbnails, temporary import/export files, and autosave/session recovery data
-- Temporary working files for notes opened from an encrypted folder (`vaultwork/`)
-- OpenPGP public and passphrase-wrapped private keys (`pgp/`)
-- Encrypted-folder markers/headers and encrypted notes, sidecars and assets in the user-chosen folder; in format-2 encrypted folders file and folder names are encrypted and obscured as lower-case base32/hex opaque entries, while legacy format-1 folders keep their original plaintext names with encrypted contents. Decrypted working data remains in private `vaultwork/` only while unlocked and is overwritten and deleted on lock/close
-- Google Drive OAuth tokens and sync bookkeeping under no-backup storage
-- Companion TLS identity, certificate pins, device/grant records, sync versions, and journals
-- Local LLM retrieval index (`llm_rag.db`), cached text extracted from page images, and cached local image summaries
-- LLM API keys in private SharedPreferences (`latex_ai.xml`), excluded from backups and settings exports
-- Downloaded handwriting-recognition models and the optional handwritten-maths model
+- **Settings and local state:** preferences, toolbar/workspace configuration, recent items, pins, folder views, created times, view state, audio positions, local metadata/page-count caches, and UI placement.
+- **Imported assets:** fonts, code themes, template library, stickers, and settings-backup archives you choose to import.
+- **Working files and caches:** page renders, thumbnails (`note_thumbs/`), open-note and tab working files (`session/`, `session-b/`, `session_*`, `tab-sessions/`), PDF/image/encode scratch directories (`pdfsrc*`, `noteimg*`, `savetmp*`, `batchpdf*`, `port*`), PDF export staging (`pdfexport/`, `pdfcommit/`), and temporary recording files. These can contain plaintext while a note is open and are not backed up or synced by Polars.
+- **Encrypted-folder working files:** `vaultwork/` holds temporary decrypted working copies while an encrypted folder is unlocked. On lock/close Polars overwrites these files with zeros and deletes them on a best-effort basis. They are excluded from Android backup and device transfer.
+- **OpenPGP material:** passphrase-wrapped private keys and public keys in `pgp/`. Secret keys are stored armored and encrypted with AES-256 and an iterated S2K passphrase; this directory is excluded from Android backup and device transfer.
+- **Companion/LAN state:** locally generated TLS certificate/private key and bearer token, pinned peer fingerprints, paired device records, per-file grants, addresses, nicknames, and sync journals under `share/` and related app directories. This material is excluded from Android backup and device transfer. The companion database is not encrypted at the application layer; it holds addresses, names, fingerprints, and grant metadata, not note contents. Its TLS private key is protected by the app sandbox and excluded from backup.
+- **Google Drive sync state:** OAuth refresh token, account email/display name, sync records, page tokens, and logs under `noBackupFilesDir/sync/`. The access token is kept in memory. This directory is excluded from Android backup by Android itself.
+- **Local AI indexes and caches:** `llm_rag.db` (SQLite) stores locally chunked note text, hashed bag-of-words embeddings, note metadata, and cached image summaries; `note_links.db` stores the local note-link graph. Both are app-private plaintext databases. Notes inside encrypted vault folders are excluded from these indexes. Neither database is included in Android backup or device transfer.
+- **LLM API keys:** stored per named profile in app-private SharedPreferences (`latex_ai.xml`), excluded from Android backup/device transfer and from settings exports.
+- **Downloaded models:** the optional handwritten-maths model (`encoder_model.onnx`, `decoder_model.onnx`, `tokenizer.json`) under `addons/math-ocr/`, plus ML Kit handwriting models managed by the ML Kit SDK. Models are excluded from backup and can be deleted or re-downloaded.
+- **Update cache:** downloaded APK files staged in the cache directory for Android's package installer. Cache files are not part of Android backup.
 
-Polars' encrypted-folder design follows the open design approach popularised by Cryptomator (obscured file and folder names plus authenticated encrypted contents). The formats are not interoperable: Polars uses its own vault format and does not open Cryptomator vaults directly. No Cryptomator code, binary, account or service is included or contacted; the implementation is independent Polars code credited in `CONTRIBUTING.md` and the in-app license browser.
+Polars does not intentionally keep an app-wide analytics, crash-reporting, or usage-log database, and app debug logs (logcat) stay on the device unless you extract them. Minimal UI placement preferences (`zoombar.xml`, `pencilcase.xml`) and local settings/assets are the only app data allowed into Android backup, as explained next.
 
-Android may include some app-private data in operating-system cloud backup or device-to-device transfer if you have enabled those services. Polars excludes `vaultwork/`, `pgp/`, `note_thumbs/`, `session/`, `session-b/`, and `latex_ai.xml` from Android backup and device transfer. Other settings and imported assets may be copied by Android to your chosen backup provider, which is typically Google. You control Android backup separately in system settings.
+### Android backup and device-to-device transfer
 
-### Microphone and audio
+Polars sets `android:allowBackup="true"`, but its backup rules use an explicit allowlist. With Android Auto Backup or device-to-device transfer enabled, Android may copy only:
 
-Polars requests microphone access only when you start an audio recording and records only while recording is active. A recording is saved inside the note or in the notes folder you selected. Polars does not upload recordings unless you explicitly share them or enable synchronization of the folder containing them.
+- portable app settings and local state under **`config/`** (this can include your settings, LLM profile definitions and endpoints, recent/pinned-item names and URIs, folder-view metadata, and other local UI/bookkeeping data; it does not include API keys or note contents)
+- imported **`fonts/`**, **`templates/`**, **`stamps/`**, and **`theme/`** assets
+- panel placement preferences (`zoombar.xml`, `pencilcase.xml`)
+
+Everything else is excluded by omission, including the built-in Internal storage notes folder (`getExternalFilesDir(null)/Notes`), `vaultwork/`, `pgp/`, `share/`, `note_thumbs/`, `session/`, `session-b/`, `session_*`, `tab-sessions/`, `pdfsrc*`, `noteimg*`, `savetmp*`, `batchpdf*`, `port*`, `pdfexport/`, `pdfcommit/`, `recordings/`, `addons/`, the SQLite databases (`llm_rag.db`, `note_links.db`), Drive sync no-backup storage, `latex_ai.xml`, `companion.xml` preferences, and `note_tabs_workspace.xml`. Restoring a backup or migrating to a new device does not restore LLM keys, Drive tokens, PGP keys, companion pairings/TLS identity, downloaded models, open tabs, or local indexes; re-enter keys, re-pair companions, and download models again as needed.
+
+Android's backup provider (typically Google for cloud backup) is chosen and controlled by your device settings. If you do not want even the allowed settings/assets copied off-device, disable Android backup and device transfer for Polars in Android settings. Uninstalling Polars may not delete notes stored in your chosen SAF folder.
+
+### Microphone, camera, and attachments
+
+Polars asks for microphone access only when you start an audio recording and records only while recording is active. A recording is saved in the note or the notes folder you selected. Polars does not upload recordings unless you explicitly share them, include them in an LLM request, or enable synchronization of the folder containing them.
+
+Polars does not request the `CAMERA` permission; insertion of photos uses Android's system camera/photo-picker flow. Files imported from other apps are read through Android's document picker, share intent, or the specific file you select.
 
 ### Device permissions
 
-Polars' own code requests:
+The app's own manifest requests:
 
-- `INTERNET` for the optional functions described below
-- `RECORD_AUDIO` for note recordings
-- Foreground-service permissions for recording, PDF export, Google Drive sync, and companion sync
-- Notification permission for foreground-service and sync/update notices
-- Network/Wi-Fi state, multicast, and wake-lock permissions for local-network sharing and transfers
-- `REQUEST_INSTALL_PACKAGES` only to hand a downloaded update APK to Android's package installer after you choose to install it
+| Permission | Purpose |
+| --- | --- |
+| `INTERNET` | Required for the optional network features listed in section 5; local note editing works without it |
+| `RECORD_AUDIO` | Audio recording while you are recording a note |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` | Keep recording alive with the screen off or another app in front |
+| `FOREGROUND_SERVICE_DATA_SYNC` | PDF export, Google Drive sync, and companion-related background transfer |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | LAN/desktop companion and legacy share service |
+| `POST_NOTIFICATIONS` | Foreground-service and update/sync notifications |
+| `ACCESS_NETWORK_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK` | Local-network discovery, transfer, and keeping transfers alive while the screen is off |
+| `REQUEST_INSTALL_PACKAGES` | Hand a downloaded update APK to Android's package installer after you choose to install it |
 
-Polars accesses the camera through Android's system camera/photo-picker flow rather than holding a direct camera permission. Files imported from other apps are read through Android's document picker or the share intent you invoke.
+The proprietary Onyx BOOX SDK adds manifest permissions that Polars' own code does not request or use: `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `BLUETOOTH`, `DUMP`, `SYSTEM_ALERT_WINDOW`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, and `RECEIVE_BOOT_COMPLETED`. Polars does not request runtime overlay or external-storage permissions for its own features. See **Onyx BOOX SDK** in section 6.
 
-As explained under **Onyx BOOX SDK** below, the bundled proprietary SDK contributes additional manifest permissions that Polars' own code does not use.
+Polars does not request location, contacts, calendar, SMS, call logs, `CAMERA`, or `READ_MEDIA_*` permissions.
 
-## 2. Optional network features and third-party services
+## 4. Data the Polars project receives
 
-Polars works offline for local note editing. The following functions contact external parties only in the circumstances described. No central Polars server receives the data.
-
-### GitHub Releases — application updates
-
-Polars checks for updates at the GitHub Releases API for this repository and downloads an `.apk` release asset when a newer version exists.
-
-- **When:** on launch if **Automatic updates** is enabled (default), or when you press **Check for updates**.
-- **Data sent to GitHub:** the normal HTTPS request including your IP address and standard request metadata, plus a User-Agent identifying the app and installed version.
-- **Data received:** public release metadata, release notes, and the update APK.
-- **Not sent:** notes, account credentials, API keys, or local file names.
-- **Third party:** GitHub, operated by GitHub, Inc./Microsoft Corporation, processes these requests under the GitHub Privacy Statement. Polars does not receive GitHub's server logs or your IP address.
-- **Your control:** turn off **Automatic updates** in the About screen; manual checks still contact GitHub only when you press the button.
-
-### Google Drive synchronization (optional)
-
-If you connect Google Drive in the Sync screen, Polars signs in through Google OAuth 2.0 using the system browser, a loopback redirect on `127.0.0.1`, and PKCE. It requests only the `drive.file` scope. That scope lets Polars create and access files and folders that Polars itself creates or opens; it does not give Polars access to the rest of your Drive.
-
-When connected, Polars:
-
-- Uploads the contents of the notes folder you select to a folder named `Polars` in your own Google Drive (an existing legacy `xnotes` folder is renamed to `Polars` in place on the first sync). This may include `.pnote`/`.pcanva` files, PDFs, sidecar files (colours, pins, abstracts/keywords, templates, sync-ignore rules), and compatible attachments.
-- Uploads a small cover image of a note's first page so the note can be listed on another device.
-- Downloads changes made by your other devices and asks you how to handle conflicting edits or deletes.
-- Sends Google your OAuth access/refresh tokens, API requests, and the device name recorded with uploads so conflicts can be attributed.
-- Stores the account email/display name returned by Google, the refresh token, sync records, and logs in app-private no-backup storage on the device.
-
-Files uploaded to Drive are not additionally end-to-end encrypted by Polars unless they are inside an encrypted folder. In a format-2 vault, contents (notes, sidecars and assets) and file/folder names are already encrypted on disk before upload; Drive and any other sync service see only opaque ciphertext entries plus the plain `.xnotes-vault` marker, the vault folder name itself, and ordinary filesystem metadata such as tree shape, entry counts, sizes and timestamps. Legacy format-1 vault contents are encrypted on upload but keep their old plaintext names. Google processes stored files and account data under the Google Privacy Policy and Google Drive terms. Sign-in and token exchanges are handled by Google.
-
-Polars' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. Polars uses Drive access solely to provide the user-requested file synchronization feature, does not use Google user data for advertising, and does not sell or transfer it to third parties except as necessary to provide that feature or as required by law.
-
-Disconnecting in the Sync screen revokes the refresh token to the extent Google accepts the revocation request, clears the local account/sync state, and leaves existing files in your Drive unchanged. To remove synced copies from Google Drive, delete the `Polars` folder or individual files through Google Drive; deleting local app data does not delete Drive copies. You can also revoke Polars' access from your Google Account permissions page.
-
-### LAN and desktop companion synchronization (optional)
-
-Polars can pair directly with a Linux desktop companion over mutual TLS on the local network, or over a USB cable using `adb reverse`. This is a direct device-to-device connection; the Polars project operates no relay or cloud service for it.
-
-- **Data sent to the paired desktop:** only files you explicitly grant to that companion, together with their paths, sizes, versions, page/ink/text/table/image/audio/markup data, viewport/live-editing events, and the device nickname/certificate fingerprint used for pairing. Files inside an encrypted vault remain encrypted on disk; if you grant a vault folder, its entries and marker travel as opaque ciphertext files/folders and are not decrypted for companion editing.
-- **Data stored locally for pairing:** companion name, address/port, certificate fingerprints, per-file grants, and sync versions/journals. Forgetting a companion removes its pin, grants, and remembered address.
-- **Security:** TLS certificates and pairing codes authenticate the two devices. The desktop companion software is separate software not operated by the Polars project; its storage, logs, and privacy practices are controlled by whoever installed or supplied it.
-- **Legacy HTTP sharing core:** the repository contains a dormant TLS-only local HTTP sharing service and protocol for explicit per-file policy sharing. It is not currently exposed through a user-facing switch. If enabled in a future build, it serves only files selected in the policy screen and uses the same locally generated TLS identity and bearer-token authentication.
-
-If you use a third-party folder-sync tool such as Syncthing, Resilio, a NAS client, or a cloud-sync provider on the same folder, that tool reads and transmits your notes under its own privacy policy and settings. In format-2 encrypted folders, such tools copy only the marker, opaque encrypted file/folder names, and ciphertext contents; they can still observe the chosen vault folder name, tree structure, entry counts, sizes, timestamps, and unchanged-name equality. Legacy format-1 vaults expose their old plaintext names to those tools. Polars detects Syncthing's `.stfolder` marker and displays a warning because two sync systems operating on the same folder can conflict. Polars does not control or receive data from those tools.
-
-### Optional AI / LLM / vision-model features
-
-Polars lets you save named LLM profiles for Gemini, OpenAI-compatible services, Claude, or a custom OpenAI-compatible endpoint (for example a local Ollama, LM Studio, or llama.cpp server). AI features are user-invoked; Polars does not send data to any LLM provider unless you run one of these features.
-
-Depending on the feature and settings, Polars may send the selected provider:
-
-- Your prompt and the current chat history or rolling summary
-- When you press **Name with AI** in a chat, the open note's title, the chat's current name, and a bounded excerpt of its recent conversation so that the background or selected model can return a short title
-- Note text, selected paragraph/selection, titles, keywords, abstracts, and locally retrieved note chunks (RAG)
-- Rendered page images or PDFs attached to chat, conversion, abstract generation, or trace-tuning requests
-- Previously extracted page-image text/descriptions and image payloads retained in chat history, according to your token-saving settings
-- The profile's API key in the provider's authentication header
-- Standard HTTPS request metadata such as your IP address
-
-The provider receives and processes this data under its own terms and privacy policy. For hosted services, that typically includes the operator of the chosen endpoint (for example Google for Gemini, Anthropic for Claude, OpenAI or another OpenAI-compatible host, or the operator of your custom endpoint). Providers may retain prompts and attachments according to their policies; check the provider's data controls before sending confidential, regulated, or unpublished material. Custom endpoints may be on your own network; if you configure a plain HTTP local endpoint, data on that connection is not protected by TLS.
-
-Locally, Polars stores the RAG index and cached extracted text/summaries in app-private SQLite (`llm_rag.db`). Notes inside encrypted vault folders are excluded from RAG/indexing and link indexing. API keys are stored in app-private SharedPreferences and are excluded from settings exports and Android backups. Deleting a saved profile removes its stored key; named chats and their messages are held only in the active app session (cleared when switching to another saved document or when the process ends) rather than persisted to disk or uploaded to us.
-
-### Handwritten-maths model download
-
-The optional handwritten-maths model (pix2text-mfr 1.5) is downloaded from a pinned revision on Hugging Face when you choose to download it. Inference runs locally on-device with ONNX Runtime after download.
-
-- **Data sent to Hugging Face:** requests for the model/tokenizer files, including normal HTTPS request metadata such as your IP address; Polars sends no note strokes or note content during the download.
-- **Third-party terms:** Hugging Face processes those requests under its own privacy policy.
-- **Local verification:** each downloaded file is checked against a pinned SHA-256 digest before use. You can delete the model from Preferences; recognition then falls back to the built-in structural method.
-
-ONNX Runtime itself has separate telemetry behaviour described under **Microsoft ONNX Runtime** below.
-
-### Optional Google ML Kit Digital Ink Recognition
-
-Polars uses the proprietary **Google ML Kit Digital Ink Recognition** SDK for the optional handwriting-to-text feature. The ML Kit libraries are bundled in the APK; the app's ML Kit initializer may run at app startup. A language-specific recognition model is downloaded on demand the first time you use a language, or when you press Download in Preferences.
-
-- **Handwriting processing:** selected strokes are passed to the ML Kit recognizer on the device for recognition. Polars itself does not send those strokes to Google or to the Polars project for recognition.
-- **Network/Google processing:** model downloads, component checks, and Google SDK telemetry or diagnostics may contact Google. ML Kit and its bundled Google Android library and data-transport components may process technical information such as app/device details, usage/diagnostic events, and network metadata under Google's terms.
-- **Third-party terms:** your use of ML Kit is governed by the Google APIs Terms of Service and Google ML Kit Terms of Service, and Google processes information under the Google Privacy Policy. Polars does not receive or control Google's telemetry.
-- **Your control:** the feature is only invoked when you run handwriting conversion or download a model. Downloaded models can be deleted in Preferences. You can avoid the feature entirely and still use the rest of Polars.
-
-### Proprietary Onyx BOOX SDK
-
-Polars bundles three unmodified proprietary Android libraries from **Onyx International Inc.** (`onyxsdk-base`, `onyxsdk-device`, and `onyxsdk-pen`) to support low-latency stylus input on Onyx BOOX e-ink devices. These libraries are closed source, are not covered by an open-source licence, and remain the property of Onyx International. Their use is subject to Onyx's own SDK terms and privacy policy.
-
-- **On BOOX hardware:** the app detects a BOOX device and uses the SDK's pen-input helper (`TouchHelper`, `RawInputCallback`, and related pen classes) to read raw Wacom digitizer stylus coordinates, pressure, eraser state, and timestamps, and to control the A2 e-ink waveform used for the live ink preview. No note content is intentionally sent to Onyx by Polars code.
-- **On non-BOOX hardware:** Polars disables the Onyx pen path and does not invoke its pen helper; ordinary Android stylus input is used. The SDK libraries remain in the APK, however.
-- **SDK contents and permissions:** because the SDK is proprietary and bundled unmodified, we cannot independently audit all of its behaviour. The SDK's manifest contributes permissions to the merged APK, including Wi-Fi state/change, Bluetooth, `DUMP`, `SYSTEM_ALERT_WINDOW`, read/write external storage, and wake-lock-related permissions. Polars' own code does not request runtime external-storage or overlay permissions or call the SDK's BOOX account, cloud, device-ID, or server API classes. The SDK bytecode does contain BOOX account/cloud/device-ID APIs and service endpoint strings, and may include internal logging or network functionality outside our control. Onyx's terms and privacy policy govern that SDK.
-- **Your choice:** users who require a build free of proprietary or unauditable SDK code should not use the Onyx BOOX pen integration/build containing these libraries. Polars labels the SDK as proprietary in its in-app Open Source Licenses screen.
-
-### Microsoft ONNX Runtime
-
-The optional handwritten-maths and OCR inference path bundles **ONNX Runtime for Android** from Microsoft. ONNX Runtime is open source under MIT, but its Android package includes a Microsoft telemetry initializer (`ai.onnxruntime.TelemetryInitializer`) and Android telemetry client that are registered in the merged manifest and may initialize when the app starts.
-
-Based on the bundled library code, ONNX Runtime telemetry can collect information such as the app package name and version, device manufacturer/model and Android/OS version, locale and time zone, network/battery/power status, and Android ID, and transmit it to Microsoft's telemetry endpoint. It does not receive your note strokes from Polars' telemetry code; inference itself is local. Polars does not currently disable this ONNX Runtime telemetry. This telemetry is controlled by Microsoft, not by the Polars project, and is governed by the Microsoft Privacy Statement and ONNX Runtime's terms. It may occur even if you do not use handwritten-maths recognition because the initializer is part of the bundled runtime. If you require a build with no ONNX Runtime telemetry component, use a build that excludes or patches that dependency.
-
-### OpenPGP export and import
-
-OpenPGP key generation, encryption, signing, decryption, and verification run locally with Bouncy Castle. Polars does not operate a keyserver and does not transmit keys or encrypted notes to us. Exported public/private keys and `.pgp` files leave the device only through the Android file picker, share intent, or sync features you explicitly use. Private keys are stored passphrase-wrapped in app-private storage, excluded from Android backups, and can be deleted in the app.
-
-### Sharing, importing, and external apps
-
-When you share a note/page, export a file, open a link, use **Translate/Search** on selected text, or send an encrypted/PDF/Samsung Notes file to another app, Android's share/open-with flow hands the selected data to the app you choose. That recipient app processes the data under its own privacy policy. Polars' read-only reader renders supported local documents in a scriptless Android WebView with file access and network loads disabled; clicking an external link or wiki link hands it to the chosen handler.
-
-### In-app licence browser
-
-The Open Source Licences screen is a local screen displaying bundled third-party notices and licence texts. It does not require a network request.
-
-## 3. What the Polars project receives
-
-The Polars project receives **no personal data from the app itself**:
+The Polars project receives **no personal data from the app**:
 
 - No account or sign-in with us
 - No analytics, advertising ID, tracking SDK, or crash-reporting SDK controlled by us
-- No collection of notes, usage statistics, device identifiers, or location
-- No sale or sharing of personal information
+- No collection of notes, prompts, files, usage statistics, device identifiers, or location
+- No sale, rental, or sharing of personal information
+- No first-party server or relay
 
-Android debug logs generated by the app remain on the device (logcat) and are not automatically uploaded. Third-party SDK/service telemetry described above goes to those third parties, not to the Polars project.
+If you file a public issue or security report, we receive what you choose to write there (for example your GitHub username, device details, reproduction steps, or logs). Do not include note contents, API keys, vault passwords, or other secrets in a public issue; follow [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
-## 4. Third-party privacy references
+## 5. Optional network features and services
 
-The following third parties may process data when you use the corresponding optional feature. Their policies are not controlled by the Polars project, and their policy names are listed without external hyperlinks here:
+Polars works offline for local note editing. The functions below contact external parties only in the circumstances described. All connections are initiated by the app directly to the named destination; no Polars server sits in the path.
+
+| Feature | Destination / mechanism | When | Data sent or collected |
+| --- | --- | --- | --- |
+| App updates | GitHub Releases API and release asset HTTPS URLs | On launch when **Automatic updates** is enabled (default), or when you press **Check for updates** | Standard HTTPS request metadata (IP address, User-Agent with app version, headers); no notes or keys. Receives public release metadata and APK bytes |
+| Google Drive sync | Google OAuth 2.0 and Drive API v3 over HTTPS | Only after you connect Drive in Sync | OAuth tokens and account info, files in the chosen folder (or opaque vault ciphertext), sidecars, metadata, device name; Google processes under its terms. Disconnect revokes refresh token and clears local sync state; Drive files remain until deleted |
+| LLM / vision features | User-selected Gemini, OpenAI, Anthropic/Claude, or custom OpenAI-compatible endpoint over HTTPS or user-configured HTTP | Only when you invoke a feature (chat, LaTeX/Markdown conversion, abstract/keywords, naming, trace tuning) | Prompts, note text/titles/metadata, selected pages/rendered images/PDFs, chat history, rolling summary, API key in the provider's auth header, standard request metadata. Provider processes and retains under its policy |
+| Handwritten-maths model download | Pinned Hugging Face revision over HTTPS | Only when you choose to download the optional model | Standard HTTPS request metadata and model file requests (no notes); files are size- and SHA-256-verified before use |
+| Handwriting recognition (ML Kit) | Google ML Kit model download/management and SDK components | Only when you use or download an ML Kit handwriting language model | Handwriting strokes are recognized on-device; model downloads and Google SDK telemetry/diagnostics may contact Google (see section 6) |
+| LAN / desktop companion | Direct mutual-TLS connection to a paired Linux companion on the local network or through `adb reverse` | Only after you enable Companion and pair/grant files | Only files/folders you grant, their paths/versions/edit data, and pairing/device info; no Polars relay |
+| External apps / sharing | Android share, open-with, document picker, and external link handling | When you choose to share/export/open | The file/text/page you select is handed to the app you choose; that app applies its own policy |
+
+### GitHub Releases — application updates
+
+Polars checks `api.github.com` for the latest release of this repository and, when a newer version exists, downloads the `.apk` asset. The request includes normal HTTPS metadata (IP address, standard headers, and a `User-Agent` identifying `Polars-Android/<version>`). No note content, local file names, credentials, or API keys are sent. GitHub, operated by GitHub, Inc. / Microsoft Corporation, processes these requests under the GitHub Privacy Statement. Turn off **Automatic updates** in the About screen to prevent the launch-time check; manual checks only occur when you press the button. Downloaded APKs are size-capped (300 MiB) and checked for the expected package name before Android's package installer is invoked; see [SECURITY.md](SECURITY.md) for signing verification.
+
+### Google Drive synchronization (optional)
+
+If you connect Google Drive in the Sync screen, Polars signs in through Google OAuth 2.0 in the system browser using a loopback redirect on `127.0.0.1`, PKCE S256, and a random `state`. It requests only the `https://www.googleapis.com/auth/drive.file` scope, which lets Polars see and modify files it creates or opens through the app, under its `Polars` folder in your Drive. An existing legacy `xnotes` folder is renamed in place to `Polars` on the first sync so existing sync records stay valid.
+
+When connected, Polars:
+
+- Uploads the contents of the notes folder you select to your `Polars` folder in your own Google Drive, including `.pnote`/`.pcanva` files, PDFs, sidecar files (colours, pins, abstracts/keywords, templates, sync-ignore rules), and compatible attachments.
+- Uploads a small cover thumbnail of a note so the note can be listed on another device before download.
+- Downloads changes made by your other devices and asks how to handle conflicts or deletes.
+- Sends Google your OAuth access/refresh tokens, Drive API requests, and the device name recorded with uploads so conflicts can be attributed.
+- Stores the account email/display name, refresh token, sync records, page tokens, and logs in app-private no-backup storage on the device.
+
+Ordinary files uploaded to Drive are **not** additionally end-to-end encrypted by Polars: note files outside an encrypted folder are uploaded as-is and rely on Google Drive account and transport security. In a format-2 encrypted folder, contents, sidecars, assets, and file/folder names are already encrypted on disk before upload; Google sees opaque ciphertext entries plus the plain `.xnotes-vault` marker, the vault folder name itself, and ordinary filesystem metadata such as tree shape, entry counts, sizes, timestamps, and deterministic equality of an unchanged name. Legacy format-1 vault files are encrypted but keep their old plaintext names. Use a format-2 encrypted folder or OpenPGP export for client-side confidentiality.
+
+Polars' use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements. Polars uses Drive access solely to provide the user-requested file synchronization feature, does not use Google user data for advertising, and does not sell or transfer it to third parties except as necessary to provide that feature or as required by law.
+
+Disconnecting in the Sync screen requests revocation of the refresh token, clears local account/sync state, and deletes cached Drive covers/work files, but leaves existing files in your Drive unchanged. To remove synced copies from Google Drive, delete the `Polars` folder or individual files in Google Drive; deleting local app data does not delete Drive copies. You can also revoke Polars' access from your Google Account permissions page. Google processes stored files and account data under the Google Privacy Policy and Google Drive terms.
+
+### AI / LLM / vision-model features (optional)
+
+Polars lets you save multiple named profiles for Gemini, OpenAI-compatible services, Claude, or a custom OpenAI-compatible endpoint (for example a local Ollama, LM Studio, or llama.cpp server). AI features are user-invoked; Polars contacts no LLM provider unless you run one of these features.
+
+Depending on the feature and settings, Polars sends the selected provider:
+
+- Your prompt and the current chat history or rolling summary
+- When you press **Name with AI** in a chat, the open note's title, the chat's current name, and a bounded excerpt of recent conversation
+- Note text, selected paragraph/selection, titles, keywords, abstracts, and locally retrieved note chunks (RAG)
+- Rendered page images or PDFs attached to chat, conversion, abstract generation, or trace-tuning requests
+- Previously extracted page-image text/descriptions and image payloads retained in chat history according to token-saving settings
+- The profile's API key in the provider's authentication header
+- Standard HTTPS request metadata such as your IP address
+
+The provider receives and processes this data under its own terms and privacy policy. For hosted services this is typically Google (Gemini), Anthropic (Claude), OpenAI, or another OpenAI-compatible host; for a custom endpoint it is whoever operates that endpoint. Providers may retain prompts and attachments according to their policies. Check the provider's data controls before sending confidential, regulated, or unpublished material. Custom endpoints may be on your own network; if you configure a plain `http://` endpoint, that connection is not protected by TLS.
+
+Locally, Polars stores the RAG index and cached extracted text/summaries in app-private SQLite (`llm_rag.db`) and stores API keys in app-private SharedPreferences (`latex_ai.xml`). Neither is included in Android backup/device transfer or in app settings exports. Notes inside encrypted vault folders are excluded from RAG and link indexes. Deleting a saved profile removes its stored key. Named chats and messages are held for the active app session and are not persisted to disk or uploaded to us.
+
+### Handwritten-maths model download
+
+The optional handwritten-maths model (`pix2text-mfr` 1.5) is downloaded from a pinned revision on Hugging Face when you choose to download it. Inference runs locally on-device with ONNX Runtime after download. During the download, Hugging Face receives normal HTTPS request metadata such as your IP address and requests for the model/tokenizer files; Polars sends no note strokes or note content. Each file is size-checked and checked against a pinned SHA-256 digest before use. You can delete the model in Preferences; recognition then falls back to the built-in structural method. Hugging Face processes those requests under its own privacy policy. ONNX Runtime itself has independent telemetry behavior described in section 6.
+
+### Optional Google ML Kit Digital Ink Recognition
+
+Polars uses Google ML Kit Digital Ink Recognition for the optional handwriting-to-text feature. The ML Kit libraries are bundled in the APK, and the ML Kit initializer may run at app startup. A language-specific recognition model is downloaded on demand the first time you use a language, or when you press Download in Preferences.
+
+- **Handwriting processing:** selected strokes are passed to the ML Kit recognizer on-device. Polars itself does not send those strokes to Google or to the Polars project for recognition.
+- **Network/Google processing:** model downloads, component checks, and Google SDK telemetry or diagnostics may contact Google. ML Kit and its bundled Google libraries may process technical information such as app/device details, usage/diagnostic events, and network metadata under Google's terms.
+- **Third-party terms:** Google APIs Terms of Service, Google ML Kit Terms of Service, and Google Privacy Policy apply. Polars does not receive or control Google's telemetry.
+- **Your control:** recognition runs only when you invoke handwriting conversion or download a model. Downloaded models can be deleted in Preferences. You can avoid the feature and still use the rest of Polars.
+
+### Proprietary Onyx BOOX SDK
+
+Polars bundles three unmodified proprietary Android libraries from Onyx International Inc. (`onyxsdk-base`, `onyxsdk-device`, and `onyxsdk-pen`) to support low-latency stylus input on Onyx BOOX e-ink devices. They are closed source and remain Onyx's property; use is subject to Onyx's SDK terms and privacy policy.
+
+- **On BOOX hardware:** Polars detects a BOOX device and uses the SDK's pen-input helper (`TouchHelper`, `RawInputCallback`, and related pen classes) to read Wacom digitizer stylus coordinates, pressure, eraser state, and timestamps, and to control the A2 e-ink waveform for live ink preview. Polars code does not intentionally send note content to Onyx.
+- **On non-BOOX hardware:** Polars disables the Onyx pen path and does not invoke the pen helper; ordinary Android stylus input is used. The libraries remain in the APK.
+- **SDK contents and permissions:** because the SDK is proprietary and bundled unmodified, we cannot independently audit all of its behavior. Its manifest adds permissions to the merged APK (for example Wi-Fi/Bluetooth state, `DUMP`, `SYSTEM_ALERT_WINDOW`, external storage, and boot-related permissions), and its bytecode contains BOOX account/cloud/device-ID API references and network strings. Polars' own code does not request runtime external-storage/overlay permissions or call the SDK's BOOX account, cloud, device-ID, or server API classes. The SDK could contain logging or network functionality outside our control. Onyx's terms and privacy policy govern that SDK.
+- **Your choice:** users who require a build free of proprietary or unauditable SDK code should not use a build containing the Onyx BOOX pen integration (current releases include it) or should use a build that excludes those AARs. Polars labels the SDK as proprietary in its in-app Open Source Licenses screen.
+
+### LAN and desktop companion synchronization (optional)
+
+Polars can pair directly with a Linux desktop companion over mutual TLS on the local network, or over USB using `adb reverse`. This is a direct device-to-device connection; the Polars project operates no relay or cloud service for it.
+
+- **Data sent to the paired desktop:** only files you explicitly grant to that companion, together with their paths, sizes, versions, page/ink/text/table/image/audio/markup data, viewport/live-editing events, and the device nickname/certificate fingerprint used for pairing. Files inside an encrypted vault remain encrypted on disk; if you grant a vault folder, its entries and marker travel as opaque ciphertext files/folders and are not decrypted for companion editing.
+- **Data stored locally for pairing:** companion name, address/port, certificate fingerprints, per-file grants, and sync versions/journals in app-private storage, excluded from Android backup. Forgetting a companion removes its pin, grants, and remembered address.
+- **Security:** locally generated TLS certificates and pairing codes authenticate the two devices. The desktop companion is separate software not operated by the Polars project; its storage, logs, and privacy practices are controlled by whoever installed or supplied it.
+- **Legacy HTTP sharing core:** the repository contains a dormant TLS-only local HTTP sharing service and protocol for explicit per-file policy sharing. It is not exposed through a user-facing switch in the current UI. If enabled in a future build or by custom tooling, it serves only files selected in the policy screen and uses the same locally generated TLS identity and bearer-token authentication.
+
+If you use a third-party folder-sync tool such as Syncthing, Resilio, a NAS client, or a cloud-sync provider on the same folder, that tool reads and transmits your notes under its own privacy policy and settings. In format-2 encrypted folders such tools copy only the marker, opaque encrypted file/folder names, and ciphertext contents; they can still observe the chosen vault folder name, tree structure, entry counts, sizes, timestamps, and unchanged-name equality. Legacy format-1 vaults expose their old plaintext names to those tools. Polars detects Syncthing's `.stfolder` marker and warns because two sync systems operating on one folder can conflict. Polars does not control or receive data from those tools.
+
+### OpenPGP export and import
+
+OpenPGP key generation, encryption, signing, decryption, and verification run locally with Bouncy Castle. Polars operates no keyserver and does not transmit keys or encrypted notes to us. Exported public/private keys and `.pgp` files leave the device only through the Android file picker, share intent, or sync features you explicitly use. Private keys are stored passphrase-wrapped in app-private storage, excluded from Android backup/device transfer, and can be deleted in the app.
+
+### Sharing, importing, readers, and external apps
+
+When you share a note/page, export a file, open a link, use **Translate/Search** on selected text, or send an encrypted/PDF/Samsung Notes file to another app, Android's share/open-with flow hands the selected data to the app you choose. That recipient processes the data under its own privacy policy. Polars' read-only reader renders supported local documents in a scriptless Android WebView with file access and network loads disabled; clicking an external link or wiki link hands it to the chosen handler. Chat Markdown is also rendered in a scriptless WebView that blocks navigation.
+
+The in-app **Open Source Licenses** screen is local and displays bundled notices and licence texts; it does not require a network request.
+
+## 6. Bundled third-party components with telemetry or unauditable behavior
+
+Polars itself has no first-party telemetry. The following third-party components are nevertheless part of the current APK and have their own behavior. This section is intentionally specific so the policy does not overstate what the APK does.
+
+### Microsoft ONNX Runtime for Android
+
+The locally running handwritten-maths and OCR inference path bundles **ONNX Runtime for Android 1.30.0** from Microsoft. ONNX Runtime is open source under MIT, but its Android package includes a Microsoft telemetry initializer (`ai.onnxruntime.TelemetryInitializer`) and Android telemetry client (`ai.onnxruntime.telemetry.*`). The initializer is declared as a ContentProvider in the merged manifest, so Android initializes it at process start. Polars does not currently disable that initializer or call `OrtEnvironment.setTelemetry(false)`.
+
+Based on the bundled library code and manifest, ONNX Runtime telemetry can collect information such as the app package name and version, device manufacturer/model and Android/OS version, locale and time zone, network/battery/power status, device class, and Android ID, and can transmit it to Microsoft's telemetry endpoint. It does not receive your note strokes from Polars' inference code; inference itself is local. ONNX Runtime's telemetry is controlled by Microsoft, not the Polars project, and is governed by the Microsoft Privacy Statement and ONNX Runtime terms. It may occur even if you do not use handwritten-maths recognition because the initializer is part of the bundled runtime. If you require a build without this component, use a build that excludes or patches ONNX Runtime.
+
+### Google ML Kit Digital Ink Recognition and Google data-transport libraries
+
+The bundled ML Kit Digital Ink Recognition dependency brings Google ML Kit common libraries, Firebase components, and Google data-transport (`com.google.android.datatransport.*`) components. These register initialization providers/services in the merged manifest and may send diagnostics/telemetry or model requests to Google. On-device recognition receives your strokes locally; Polars code does not send strokes to Google for remote recognition. Google processes any diagnostic/model data under its own terms and privacy policy, described in the ML Kit section above.
+
+### Onyx BOOX SDK
+
+The proprietary Onyx libraries described above are closed source and unmodified. Because they cannot be independently audited, their permission footprint and any internal logging/network behavior are a known trust boundary. Polars code only invokes their pen-input helper on detected BOOX hardware, but the libraries and permissions are present in every APK containing them.
+
+### Local-only libraries
+
+Bouncy Castle (vault and OpenPGP cryptography), PDFium (PDF rendering), PDFBox-Android (PDF operations), tree-sitter grammars, CommonMark/LaTeX renderers, AndroidX libraries, and the bundled fonts/data libraries perform their work locally in the app. Polars does not configure them to send note data to a server. This list describes Polars' use; third-party libraries and the Android platform may still have their own behaviors and terms.
+
+## 7. Encryption, security, and your responsibilities
+
+Detailed architecture, threat boundaries, signing rules, and security practices are in [SECURITY.md](SECURITY.md). In brief:
+
+- **Encrypted folders:** current releases create format-2 folders where contents are sealed with AES-256-GCM and file/folder names are encrypted with deterministic AES-256-GCM-SIV. The password is stretched with Argon2id and wraps a random 256-bit data key. The data key exists in process memory only while unlocked and is zeroed on lock. Plaintext working copies in `vaultwork/` are overwritten with zeros and deleted on lock/close on a best-effort basis, and are excluded from backups. There is no password recovery: losing the password makes the folder unrecoverable. Legacy format-1 vaults remain readable but expose original plaintext filenames to anyone who can list the folder.
+- **Format-2 metadata leakage:** the vault folder name, tree shape, entry counts, sizes, timestamps, the `.xnotes-vault` marker, and equality of an unchanged name remain observable to storage and sync providers; logical names and plaintext contents do not.
+- **OpenPGP:** Ed25519 signing plus Curve25519/X25519 encryption, AES-256 with integrity protection, and SHA-512 signatures. No keyserver or automatic key lookup.
+- **Google Drive:** ordinary Drive files are not end-to-end encrypted by Polars. Use a format-2 encrypted folder or OpenPGP if the Drive/Google account or transport is not within your trust boundary.
+- **Your device:** app-private storage and backup exclusions rely on Android's app sandbox, device lock, file-based encryption, and your OS backup settings. A rooted, compromised, or unlocked-without-screen-lock device can expose app data. Screenshots, screen recording, clipboard, and shared intents can expose content you display or share; Polars does not block OS screenshots or clipboard access.
+- **Custom endpoints and third-party SDKs:** a custom LLM endpoint configured with `http://` is unencrypted. Bundled third-party SDKs (ONNX Runtime, ML Kit, Onyx) operate under their own terms and may have independent telemetry as described in section 6.
+
+## 8. Retention, deletion, and your choices
+
+- **Notes and local data:** remain on your device until you delete them in the app, delete the files/folder, clear app storage, or uninstall Polars. Trash retains deleted items according to the configured retention policy. Uninstalling may not delete notes in a user-selected SAF folder.
+- **Encrypted vault data:** deleting a vault folder deletes its encrypted files and obscured entries; losing the vault password makes the data unrecoverable because Polars does not store the password or hold a recovery key. Locking zeroes the in-memory key and private working files. Format-2 vaults encrypt contents and names; legacy format-1 vaults remain readable with encrypted contents and original plaintext names.
+- **Google Drive:** disconnect in Sync to request token revocation and stop local syncing; delete the `Polars` folder/files in Google Drive to remove remote copies; revoke account access in Google Account settings. Drive backups/version history are governed by Google's retention.
+- **Companion sync:** forget a companion to remove its pin, address, and grants locally; the desktop companion manages its own copies and data.
+- **LLM profiles and keys:** delete a profile in Preferences to remove its saved API key; deleting app data removes all local profiles/keys. Requests already sent to a provider are governed by that provider's retention controls.
+- **Downloaded models:** delete handwriting models or the handwritten-maths model in Preferences to reclaim local storage; ONNX Runtime/ML Kit SDK behavior remains governed by their own terms.
+- **Android backup:** the allowlist means only settings/imported assets/panel placement can be copied; disable Android backup or device transfer in system settings to prevent even that, or clear app data/uninstall to remove app-private state. Backup providers retain their own copies according to their policies.
+- **Polars project:** we hold no app data to delete. If you contacted us through GitHub, manage or request deletion of your issue/comment through GitHub or the project issue tracker.
+
+## 9. Third-party privacy references
+
+The following parties may process data when you use the corresponding optional feature or bundled component. Their policies are not controlled by the Polars project; names are listed without external hyperlinks for a self-contained document:
 
 - **GitHub / Microsoft:** GitHub Privacy Statement — update checks and APK downloads
 - **Google Drive / Google APIs:** Google Privacy Policy, Google API Services User Data Policy (including Limited Use requirements), Google Drive terms — optional Drive sync
-- **Google ML Kit:** Google APIs Terms of Service, Google ML Kit Terms of Service, Google Privacy Policy — optional handwriting recognition and model downloads
+- **Google ML Kit / Google data transport:** Google APIs Terms of Service, Google ML Kit Terms of Service, Google Privacy Policy — optional handwriting recognition and model downloads
 - **Microsoft ONNX Runtime:** Microsoft Privacy Statement and ONNX Runtime terms — bundled optional local inference runtime telemetry
 - **Hugging Face:** Hugging Face Privacy Policy — handwritten-maths model download
 - **Your selected LLM provider:** that provider's privacy policy and data-processing terms — optional AI/LLM/vision requests
 - **Onyx International:** Onyx BOOX SDK terms and privacy policy — proprietary BOOX pen SDK
-- **Your desktop companion, backup provider, Syncthing/other folder-sync tool, or receiving app:** that operator's own policy and configuration
+- **Your desktop companion, Android backup provider, Syncthing/other folder-sync tool, or receiving app:** that operator's own policy and configuration
 
-## 5. Retention, deletion, and your choices
+Third-party services may process data in their own countries and under their own retention rules. Polars does not receive that data.
 
-- **Notes and local data:** remain on your device until you delete them in the app, delete the files/folder, clear app storage, or uninstall Polars. Trash retains deleted items according to the configured retention period. Uninstalling may not delete notes stored in a user-selected shared folder.
-- **Encrypted vault data:** deleting a vault folder deletes its encrypted files and obscured entries; losing the vault password makes the data unrecoverable because Polars does not store the password or hold a recovery key. Locking wipes the in-memory key and private working files. Format-2 vaults encrypt both contents and names; legacy format-1 vaults remain readable with encrypted contents and their original plaintext names.
-- **Google Drive:** disconnect in Sync to revoke the token and stop local syncing; delete the `xnotes` folder/files in Google Drive to remove remote copies; revoke account access in Google Account settings. Drive backups/version history are governed by Google's retention.
-- **Companion sync:** Forget a companion to remove its pin, address, and grants locally; the desktop companion manages its own copies and data.
-- **LLM profiles and keys:** delete a profile in Preferences to remove its saved API key; deleting app data removes all local profiles/keys. Requests already sent to a provider are governed by that provider's retention controls.
-- **Downloaded models:** delete handwriting models or the handwritten-maths model in Preferences to reclaim local storage; ONNX Runtime/ML Kit SDK behaviour remains governed by their own terms.
-- **Android backups:** disable or manage backups in Android system settings; Polars excludes its sensitive working/secret paths as described above, but backup providers retain their own copies according to their policies.
+## 10. Changes to this policy
 
-## 6. Changes to this policy
+We may update this policy as Polars adds, removes, or changes features and third-party components. The updated version will be published in the repository's privacy document with a new **Last updated** date. Continuing to use a feature after an update means the current policy applies to that use.
 
-We may update this policy as Polars adds, removes, or changes features and third-party components. The updated version will be published in the repository's privacy document with a new “Last updated” date. Continuing to use a feature after an update means the current policy applies to that use.
+## 11. Contact
 
-## 7. Contact
-
-Questions or privacy requests about Polars can be raised through the Polars project's issue tracker. Do not include confidential note contents or API keys in a public issue.
+Questions or privacy requests about Polars can be raised through the Polars project's issue tracker. Do not include confidential note contents, vault passwords, API keys, or other secrets in a public issue. For security vulnerabilities, use the private reporting process in [SECURITY.md](SECURITY.md).

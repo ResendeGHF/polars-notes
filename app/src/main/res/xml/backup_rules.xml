@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Polars backup allowlist.
+
+  Notes live in the user-selected SAF folder, not in app-private storage. Android Auto Backup
+  is limited to portable app settings (config/), imported visual assets, and harmless panel
+  placement preferences. Everything else is deliberately omitted, including unlocked working
+  files, plaintext sessions, temporary PDFs/images/recordings, plaintext retrieval and link
+  indexes, thumbnails, PGP keys, companion TLS/pairing data, update APKs, downloaded models,
+  and LLM API keys. Additions to this list require a privacy/security review.
+-->
 <full-backup-content>
-    <!-- Unlocked-note working files and passphrase-encrypted PGP keys stay off backups. -->
-    <exclude domain="file" path="vaultwork" />
-    <exclude domain="file" path="pgp" />
-    <!-- Thumbnails and working sessions can hold pixels/plaintext of an unlocked note. -->
-    <exclude domain="file" path="note_thumbs" />
-    <exclude domain="file" path="session" />
-    <exclude domain="file" path="session-b" />
-    <!-- Whole-note LaTeX API key: re-entered per device, never backed up. -->
-    <exclude domain="sharedpref" path="latex_ai.xml" />
+    <include domain="file" path="config" />
+    <include domain="file" path="fonts" />
+    <include domain="file" path="templates" />
+    <include domain="file" path="stamps" />
+    <include domain="file" path="theme" />
+    <include domain="sharedpref" path="zoombar.xml" />
+    <include domain="sharedpref" path="pencilcase.xml" />
 </full-backup-content>
