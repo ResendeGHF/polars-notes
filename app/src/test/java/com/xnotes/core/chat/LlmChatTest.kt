@@ -83,4 +83,30 @@ class LlmChatTest {
         assertTrue(LlmChat.attachmentLabel(listOf(0, 1)).contains("image"))
         assertTrue(LlmChat.attachmentLabel(listOf(0, 1, 2, 3, 4, 5)).contains("PDF"))
     }
+
+    @Test fun chatNamesAreCleanedBoundedAndUnique() {
+        assertEquals("Algebra questions", LlmChat.cleanChatName("  **Algebra questions.**  "))
+        assertEquals("Heat equation", LlmChat.cleanChatName("Title: \"Heat equation\"\nextra"))
+        assertTrue(LlmChat.cleanChatName("x".repeat(200)).length <= LlmChat.MAX_CHAT_NAME_CHARS)
+        assertEquals("Algebra questions (2)", LlmChat.uniqueChatName("Algebra questions", listOf("Algebra questions")))
+        assertEquals("Algebra (3)", LlmChat.uniqueChatName("Algebra", listOf("algebra", "Algebra (2)")))
+        assertTrue(LlmChat.titleFromPrompt("Explain the eigenstates of a quantum harmonic oscillator")!!.startsWith("Explain the eigenstates"))
+        assertEquals("Fallback", LlmChat.parseGeneratedName("  ", "Fallback"))
+        assertEquals("Schrödinger equation", LlmChat.parseGeneratedName("Title: Schrödinger equation.\n", "Fallback"))
+    }
+
+    @Test fun namePromptIsBoundedAndCarriesNoteAndConversationContext() {
+        val messages = listOf(
+            LlmChatMessage(LlmChatRole.USER, "How do I solve the heat equation?"),
+            LlmChatMessage(LlmChatRole.ASSISTANT, "Use separation of variables."),
+        )
+        val prompt = LlmChat.namePrompt("Physics notes", "Chat 1", messages)
+        assertTrue(prompt.contains("Physics notes"))
+        assertTrue(prompt.contains("Current chat name: Chat 1"))
+        assertTrue(prompt.contains("User: How do I solve the heat equation?"))
+        assertTrue(prompt.contains("Assistant: Use separation of variables."))
+        assertTrue(prompt.contains("Return only a short descriptive title"))
+        assertTrue(LlmChat.namePrompt("Notes", "Chat", (1..100).map { LlmChatMessage(LlmChatRole.USER, "message $it " + "x".repeat(800)) }).length < 7_000)
+        assertTrue(LlmChat.NAMER_SYSTEM_PROMPT.contains("only"))
+    }
 }

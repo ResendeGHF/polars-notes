@@ -114,6 +114,7 @@ Polars lets you save named LLM profiles for Gemini, OpenAI-compatible services, 
 Depending on the feature and settings, Polars may send the selected provider:
 
 - Your prompt and the current chat history or rolling summary
+- When you press **Name with AI** in a chat, the open note's title, the chat's current name, and a bounded excerpt of its recent conversation so that the background or selected model can return a short title
 - Note text, selected paragraph/selection, titles, keywords, abstracts, and locally retrieved note chunks (RAG)
 - Rendered page images or PDFs attached to chat, conversion, abstract generation, or trace-tuning requests
 - Previously extracted page-image text/descriptions and image payloads retained in chat history, according to your token-saving settings
@@ -122,7 +123,7 @@ Depending on the feature and settings, Polars may send the selected provider:
 
 The provider receives and processes this data under its own terms and privacy policy. For hosted services, that typically includes the operator of the chosen endpoint (for example Google for Gemini, Anthropic for Claude, OpenAI or another OpenAI-compatible host, or the operator of your custom endpoint). Providers may retain prompts and attachments according to their policies; check the provider's data controls before sending confidential, regulated, or unpublished material. Custom endpoints may be on your own network; if you configure a plain HTTP local endpoint, data on that connection is not protected by TLS.
 
-Locally, Polars stores the RAG index and cached extracted text/summaries in app-private SQLite (`llm_rag.db`). Notes inside encrypted vault folders are excluded from RAG/indexing and link indexing. API keys are stored in app-private SharedPreferences and are excluded from settings exports and Android backups. Deleting a saved profile removes its stored key; chat messages themselves are held in the active app session rather than uploaded to us.
+Locally, Polars stores the RAG index and cached extracted text/summaries in app-private SQLite (`llm_rag.db`). Notes inside encrypted vault folders are excluded from RAG/indexing and link indexing. API keys are stored in app-private SharedPreferences and are excluded from settings exports and Android backups. Deleting a saved profile removes its stored key; named chats and their messages are held only in the active app session (cleared when switching to another saved document or when the process ends) rather than persisted to disk or uploaded to us.
 
 ### Handwritten-maths model download
 

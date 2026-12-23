@@ -2451,6 +2451,17 @@
     <string name="toolbar_chat">AI chat</string>
     <string name="llm_chat_title">AI chat</string>
     <string name="llm_chat_close">Close chat</string>
+    <string name="llm_chat_new">New chat</string>
+    <string name="llm_chat_rename">Rename chat</string>
+    <string name="llm_chat_delete">Delete chat</string>
+    <string name="llm_chat_delete_title">Delete chat?</string>
+    <string name="llm_chat_delete_message">Delete “%1$s”? Its messages will be removed from this session.</string>
+    <string name="llm_chat_name_hint">Chat name</string>
+    <string name="llm_chat_auto_name">Chat %1$d · %2$s</string>
+    <string name="llm_chat_generate_name">Name with AI</string>
+    <string name="llm_chat_name_generating">Generating name…</string>
+    <string name="llm_chat_name_error">Could not generate a chat name.</string>
+    <string name="llm_chat_switch">Switch chat</string>
     <string name="llm_chat_model">Model</string>
     <string name="llm_chat_no_model">No model configured</string>
     <string name="llm_chat_pages">Pages</string>

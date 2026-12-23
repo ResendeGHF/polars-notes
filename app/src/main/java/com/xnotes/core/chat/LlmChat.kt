@@ -47,6 +47,7 @@ object LlmChat {
     const val MAX_RETRIEVED_CHARS = 10_000
     const val MAX_METADATA_CHARS = 6_000
     const val MAX_EXTRACTED_CHARS = 8_000
+    const val MAX_CHAT_NAME_CHARS = 60
 
     /**
      * Static system instructions kept first and identical on every turn so providers that cache
@@ -66,6 +67,11 @@ object LlmChat {
         "You maintain a compact rolling summary of a chat about the user's notes. " +
             "Preserve decisions, facts, formulas and open questions. Write at most 110 words of plain text. " +
             "Do not add commentary or formatting."
+
+    /** Static system instructions for naming a chat from its bounded context. */
+    const val NAMER_SYSTEM_PROMPT =
+        "You name chat conversations about the user's notes. Reply with only a concise descriptive title: " +
+            "at most 6 words and 60 characters, no quotes, no Markdown, and no final punctuation."
 
     /** Prompt sent with a page image when extracting its readable text and visual description once. */
     const val IMAGE_EXTRACTION_PROMPT =
@@ -97,6 +103,77 @@ object LlmChat {
     /** Bound a summary/model reply string to the rolling-summary budget. */
     fun clampSummary(text: String): String =
         text.take(MAX_SUMMARY_CHARS).trim()
+
+    /** Clean a chat title: one line, no Markdown/quotes/prefix, bounded at a word boundary. */
+    fun cleanChatName(raw: String): String {
+        val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return ""
+        var s = line.replace(Regex("^[#>*\\-+\\s]+"), "")
+        s = s.replace("**", "").replace("__", "").replace("`", "")
+        s = s.replace(Regex("^(?:chat\\s+)?(?:title|name)\\s*[:\\-–—]\\s*", RegexOption.IGNORE_CASE), "")
+        s = s.trim { it == '"' || it == '\'' || it == '“' || it == '”' || it == '‘' || it == '’' || it == '`' }
+        s = s.replace(Regex("\\s+"), " ").trim().trimEnd('.', ':', ';', ',', '!', '?', '。', '！', '？')
+        if (s.length > MAX_CHAT_NAME_CHARS) {
+            val cut = s.substring(0, MAX_CHAT_NAME_CHARS)
+            val at = cut.lastIndexOf(' ')
+            s = (if (at >= 20) cut.substring(0, at) else cut).trimEnd('.', ':', ';', ',', '!', '?', ' ')
+        }
+        return s
+    }
+
+    /** Local automatic title from the first user prompt, or null when it has no usable words. */
+    fun titleFromPrompt(prompt: String): String? {
+        val line = prompt.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() } ?: return null
+        val stripped = line.replace(Regex("^[#>*\\-+\\s]+"), "").replace("`", "").replace("**", "")
+        val words = stripped.split(Regex("\\s+")).filter { it.isNotBlank() }.take(8)
+        if (words.isEmpty()) return null
+        return cleanChatName(words.joinToString(" ")).takeIf { it.length >= 2 }
+    }
+
+    /** Model reply as a chat name; falls back to [fallback] when the reply is empty/garbage. */
+    fun parseGeneratedName(raw: String, fallback: String): String =
+        raw.lineSequence()
+            .map(::cleanChatName)
+            .firstOrNull { it.length >= 2 }
+            ?: cleanChatName(fallback).ifBlank { "Chat" }
+
+    /** Keep an automatically or manually chosen chat name unique among [taken], bounded in length. */
+    fun uniqueChatName(base: String, taken: Collection<String>): String {
+        val clean = cleanChatName(base).ifBlank { "Chat" }
+        val used = taken.mapTo(HashSet()) { it.trim().lowercase() }
+        if (clean.lowercase() !in used) return clean
+        var n = 2
+        while (true) {
+            val suffix = " ($n)"
+            val stem = clean.take((MAX_CHAT_NAME_CHARS - suffix.length).coerceAtLeast(1)).trimEnd()
+            val candidate = "$stem$suffix"
+            if (candidate.lowercase() !in used) return candidate
+            n++
+        }
+    }
+
+    /** Bounded request asking the LLM to name a chat from its note and message context. */
+    fun namePrompt(noteTitle: String, currentName: String, messages: List<LlmChatMessage>): String {
+        val out = StringBuilder(512)
+        if (noteTitle.isNotBlank()) out.append("Note title: ").append(noteTitle.take(160)).append('\n')
+        if (currentName.isNotBlank()) out.append("Current chat name: ").append(currentName.take(160)).append('\n')
+        out.append("Chat context:\n")
+        if (messages.isEmpty()) {
+            out.append("(no messages yet)\n")
+        } else {
+            val picked = if (messages.size <= 8) messages else messages.take(2) + messages.takeLast(6)
+            var used = 0
+            for (msg in picked) {
+                val text = msg.text.take(600).replace(Regex("\\s+"), " ").trim()
+                if (text.isEmpty()) continue
+                val line = "${if (msg.role == LlmChatRole.USER) "User" else "Assistant"}: $text\n"
+                if (used + line.length > 5_000) break
+                out.append(line)
+                used += line.length
+            }
+        }
+        out.append("Return only a short descriptive title for this chat.")
+        return out.toString()
+    }
 
     /** Build one bounded user prompt from history, optimisations and the current [prompt]. */
     fun buildPrompt(

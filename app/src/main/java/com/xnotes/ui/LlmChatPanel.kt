@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -45,17 +46,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,21 +94,127 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** One named conversation in the side-by-side AI chat panel. Held in the active app session only. */
+@Stable
+internal class LlmChatConversation(
+    val id: Long,
+    initialName: String,
+    pageSpec: String,
+) {
+    var name by mutableStateOf(initialName)
+    /** Bumped on every name change so a slower AI naming reply never overwrites a newer title. */
+    var nameEpoch = 0
+    /** True until the first prompt, a manual rename or an AI-generated title replaces the temporary name. */
+    var autoNamed by mutableStateOf(true)
+    val messages = mutableStateListOf<LlmChatMessage>()
+    var rollingSummary by mutableStateOf("")
+    var summarizedUpTo by mutableStateOf(0)
+    var pageSpec by mutableStateOf(pageSpec)
+    var prompt by mutableStateOf("")
+    var busy by mutableStateOf(false)
+    var naming by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
+/** The pane's list of named chats and which one is open. In-memory for the active session, like the messages. */
+@Stable
+internal class LlmChatBook {
+    private var nextId = 1L
+    val chats = mutableStateListOf<LlmChatConversation>()
+    var activeId by mutableStateOf(0L)
+
+    fun current(): LlmChatConversation? =
+        chats.firstOrNull { it.id == activeId } ?: chats.firstOrNull()?.also { activeId = it.id }
+
+    fun clear() {
+        chats.clear()
+        activeId = 0L
+        nextId = 1L
+    }
+
+    fun create(baseName: String, pageSpec: String): LlmChatConversation {
+        val chat = LlmChatConversation(
+            nextId++,
+            LlmChat.uniqueChatName(baseName, chats.map { it.name }),
+            pageSpec,
+        )
+        chats.add(chat)
+        activeId = chat.id
+        return chat
+    }
+
+    fun rename(chat: LlmChatConversation, rawName: String) {
+        val clean = LlmChat.cleanChatName(rawName)
+        if (clean.isEmpty()) return
+        chat.name = LlmChat.uniqueChatName(clean, chats.filter { it !== chat }.map { it.name })
+        chat.nameEpoch++
+        chat.autoNamed = false
+    }
+
+    /** First sent prompt gives an automatic local name only while the chat still has its temporary one. */
+    fun setAutoNameFromPrompt(chat: LlmChatConversation, prompt: String) {
+        if (!chat.autoNamed) return
+        LlmChat.titleFromPrompt(prompt)?.let { title ->
+            chat.name = LlmChat.uniqueChatName(title, chats.filter { it !== chat }.map { it.name })
+            chat.nameEpoch++
+        }
+        chat.autoNamed = false
+    }
+
+    fun setGeneratedName(chat: LlmChatConversation, rawName: String) {
+        val clean = LlmChat.cleanChatName(rawName)
+        if (clean.isEmpty()) return
+        chat.name = LlmChat.uniqueChatName(clean, chats.filter { it !== chat }.map { it.name })
+        chat.nameEpoch++
+        chat.autoNamed = false
+    }
+
+    fun delete(chat: LlmChatConversation): Boolean {
+        if (chats.size <= 1) return false
+        val index = chats.indexOf(chat)
+        if (index < 0) return false
+        chats.removeAt(index)
+        if (activeId == chat.id) {
+            activeId = chats.getOrNull(index)?.id ?: chats.lastOrNull()?.id ?: 0L
+        }
+        return true
+    }
+}
+
+private fun defaultChatPageSpec(editor: Editor): String =
+    if (editor.canvasOpen) "" else LlmChat.defaultPageSpec(editor.pageIndex + 1)
+
+private fun autoChatName(context: Context, editor: Editor, number: Int): String {
+    val note = editor.llmChatNoteTitle().trim().ifBlank { context.getString(R.string.llm_chat_title) }
+    return context.getString(R.string.llm_chat_auto_name, number, note)
+}
+
 /**
- * The side-by-side LLM chat panel. It sends the page(s) typed in the page field, defaulting to the
- * page in view when opened, lets the user choose one of the saved models (defaulting to the
- * Reasoning default), renders assistant Markdown and equations, and copies either side's text.
+ * The side-by-side LLM chat panel. It holds several named chats for the open note/canvas; each
+ * chat keeps its own messages, page selection, draft, rolling summary and error. A new chat gets
+ * an automatic note-based name, refined from its first prompt unless the user or the AI-name
+ * button gives it a title first. Messages are held only in the active app session.
  */
 @Composable
 internal fun LlmChatPanel(
     editor: Editor,
-    messages: SnapshotStateList<LlmChatMessage>,
+    book: LlmChatBook,
     modifier: Modifier = Modifier,
     onClose: () -> Unit = { editor.chatOpen = false },
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     BackHandler(onBack = onClose)
+    val chat = book.current()
+    if (chat == null) {
+        LaunchedEffect(book.chats.isEmpty()) {
+            if (book.chats.isEmpty()) {
+                book.create(autoChatName(context, editor, 1), defaultChatPageSpec(editor))
+            }
+        }
+        Box(modifier.fillMaxHeight().background(palette.panel.toComposeColor()))
+        return
+    }
     val prefs = remember(editor.prefsVersion) { editor.preferences }
     val models = prefs.llmModels
     val defaultModelId = remember(models, prefs.llmReasoningDefaultId) {
@@ -117,56 +226,65 @@ internal fun LlmChatPanel(
     val selectedModel = models.firstOrNull { it.id == modelId }
         ?: models.firstOrNull { it.id == defaultModelId }
         ?: models.firstOrNull()
-    var pageSpec by remember {
-        mutableStateOf(if (editor.canvasOpen) "" else LlmChat.defaultPageSpec(editor.pageIndex + 1))
-    }
-    var prompt by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var rollingSummary by remember { mutableStateOf("") }
-    var summarizedUpTo by remember { mutableStateOf(0) }
     var pageFocused by remember { mutableStateOf(false) }
     var promptFocused by remember { mutableStateOf(false) }
+    var chatMenuOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
     LaunchedEffect(pageFocused, promptFocused) {
         editor.panelFieldFocused = pageFocused || promptFocused
     }
     DisposableEffect(editor) {
         onDispose { editor.panelFieldFocused = false }
     }
-    val resolvedPages = if (editor.canvasOpen) emptyList() else LlmChat.resolvePages(pageSpec, editor.pageCount)
+    LaunchedEffect(chat.id) {
+        chatMenuOpen = false
+        renaming = false
+        deleting = false
+    }
+    val resolvedPages = if (editor.canvasOpen) emptyList() else LlmChat.resolvePages(chat.pageSpec, editor.pageCount)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val labels = remember(context) {
         ReaderHtml.Labels(empty = context.getString(R.string.reader_empty))
     }
 
+    fun newChat() {
+        val next = autoChatName(context, editor, book.chats.size + 1)
+        book.create(next, defaultChatPageSpec(editor))
+        chatMenuOpen = false
+    }
+
     fun send() {
-        val text = prompt.trim()
+        val text = chat.prompt.trim()
         val model = selectedModel
-        if (text.isEmpty() || busy) return
+        if (text.isEmpty() || chat.busy) return
         val blocker = editor.chatModelBlocker(model)
         if (blocker != null) {
-            error = blocker
+            chat.error = blocker
             return
         }
         if (model == null) return
-        val history = messages.toList()
+        val history = chat.messages.toList()
         val pages = resolvedPages
         val label = LlmChat.attachmentLabel(pages)
         val activeSelection = if (prefs.llmSendActiveSelection) editor.llmActiveSelectionText() else null
         val modelName = model.name.ifBlank { context.getString(R.string.llm_chat_assistant) }
-        error = null
-        busy = true
-        prompt = ""
-        messages.add(LlmChatMessage(LlmChatRole.USER, text, attachmentLabel = label))
+        chat.error = null
+        chat.busy = true
+        chat.prompt = ""
+        val firstMessage = chat.messages.isEmpty()
+        chat.messages.add(LlmChatMessage(LlmChatRole.USER, text, attachmentLabel = label))
+        if (firstMessage) book.setAutoNameFromPrompt(chat, text)
         scope.launch {
             val result = runCatching {
                 // Fold turns that fell out of the verbatim window into a cheap-model summary first.
                 val window = prefs.llmChatWindow.coerceIn(2, 20)
                 val olderCount = if (prefs.llmRollingSummary) (history.size - window).coerceAtLeast(0) else 0
-                var summary = rollingSummary
-                if (prefs.llmRollingSummary && olderCount > summarizedUpTo) {
-                    val from = summarizedUpTo.coerceIn(0, history.size)
+                var summary = chat.rollingSummary
+                if (prefs.llmRollingSummary && olderCount > chat.summarizedUpTo) {
+                    val from = chat.summarizedUpTo.coerceIn(0, history.size)
                     val to = olderCount.coerceIn(from, history.size)
                     val dropped = history.subList(from, to)
                     if (dropped.isNotEmpty()) {
@@ -177,9 +295,9 @@ internal fun LlmChatPanel(
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                             .take(LlmChat.MAX_SUMMARY_CHARS)
-                        rollingSummary = summary
+                        chat.rollingSummary = summary
                     }
-                    summarizedUpTo = olderCount
+                    chat.summarizedUpTo = olderCount
                 }
                 withContext(Dispatchers.IO) {
                     editor.generateLlmChatReply(
@@ -192,23 +310,93 @@ internal fun LlmChatPanel(
                     )
                 }
             }
-            busy = false
+            chat.busy = false
             result.onSuccess { reply ->
                 if (reply.isBlank()) {
-                    error = context.getString(R.string.llm_chat_empty_reply)
+                    chat.error = context.getString(R.string.llm_chat_empty_reply)
                 } else {
-                    messages.add(LlmChatMessage(LlmChatRole.ASSISTANT, reply, modelName))
+                    chat.messages.add(LlmChatMessage(LlmChatRole.ASSISTANT, reply, modelName))
                 }
             }.onFailure { failure ->
-                error = failure.message?.takeIf { it.isNotBlank() }
+                chat.error = failure.message?.takeIf { it.isNotBlank() }
                     ?: context.getString(R.string.llm_chat_error)
             }
         }
     }
 
-    LaunchedEffect(messages.size, busy, error) {
-        val last = messages.lastIndex + (if (busy) 1 else 0) + (if (error != null) 1 else 0)
-        if (messages.isNotEmpty() && last >= 0) runCatching { listState.animateScrollToItem(last) }
+    fun generateName() {
+        if (chat.naming) return
+        chat.error = null
+        chat.naming = true
+        val history = chat.messages.toList()
+        val currentName = chat.name
+        val epoch = chat.nameEpoch
+        val noteTitle = editor.llmChatNoteTitle()
+        val selected = selectedModel
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    editor.generateLlmChatName(history, currentName, noteTitle, selected)
+                }
+            }
+            chat.naming = false
+            result.onSuccess { generated ->
+                if (chat.nameEpoch == epoch) book.setGeneratedName(chat, generated)
+            }.onFailure { failure ->
+                chat.error = failure.message?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.llm_chat_name_error)
+            }
+        }
+    }
+
+    LaunchedEffect(chat.id, chat.messages.size, chat.busy, chat.error) {
+        val last = chat.messages.lastIndex + (if (chat.busy) 1 else 0) + (if (chat.error != null) 1 else 0)
+        if (chat.messages.isNotEmpty() && last >= 0) runCatching { listState.animateScrollToItem(last) }
+    }
+
+    if (renaming) {
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text(stringResource(R.string.llm_chat_rename)) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it.take(LlmChat.MAX_CHAT_NAME_CHARS) },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.llm_chat_name_hint)) },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = LlmChat.cleanChatName(renameText).isNotBlank(),
+                    onClick = {
+                        book.rename(chat, renameText)
+                        renaming = false
+                    },
+                ) { Text(stringResource(R.string.rename)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text(stringResource(R.string.llm_chat_delete_title)) },
+            text = { Text(stringResource(R.string.llm_chat_delete_message, chat.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        book.delete(chat)
+                        deleting = false
+                    },
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     Column(
@@ -248,6 +436,100 @@ internal fun LlmChatPanel(
         }
         HorizontalDivider(color = palette.border.toComposeColor())
         Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Box(Modifier.weight(1f)) {
+                val switchLabel = stringResource(R.string.llm_chat_switch)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClickLabel = switchLabel) { chatMenuOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        chat.name,
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        switchLabel,
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(expanded = chatMenuOpen, onDismissRequest = { chatMenuOpen = false }) {
+                    book.chats.forEach { entry ->
+                        val active = entry.id == chat.id
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    entry.name,
+                                    color = if (active) palette.accent.toComposeColor() else palette.text.toComposeColor(),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                )
+                            },
+                            leadingIcon = if (active) {
+                                { Icon(XnotesIcons.check, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                book.activeId = entry.id
+                                chatMenuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+            val newLabel = stringResource(R.string.llm_chat_new)
+            Tooltip(newLabel) {
+                IconButton(onClick = { newChat() }, modifier = Modifier.size(32.dp)) {
+                    Icon(XnotesIcons.plus, newLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                }
+            }
+            val renameLabel = stringResource(R.string.llm_chat_rename)
+            Tooltip(renameLabel) {
+                IconButton(
+                    onClick = { renameText = chat.name; renaming = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(XnotesIcons.edit, renameLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                }
+            }
+            val aiNameLabel = stringResource(if (chat.naming) R.string.llm_chat_name_generating else R.string.llm_chat_generate_name)
+            Tooltip(aiNameLabel) {
+                IconButton(onClick = { generateName() }, enabled = !chat.naming, modifier = Modifier.size(32.dp)) {
+                    if (chat.naming) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accent.toComposeColor(),
+                        )
+                    } else {
+                        Icon(XnotesIcons.magicWand, aiNameLabel, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (book.chats.size > 1) {
+                val deleteLabel = stringResource(R.string.llm_chat_delete)
+                Tooltip(deleteLabel) {
+                    IconButton(onClick = { deleting = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(XnotesIcons.trash, deleteLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = palette.border.toComposeColor())
+        Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -264,7 +546,7 @@ internal fun LlmChatPanel(
         HorizontalDivider(color = palette.border.toComposeColor())
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (messages.isEmpty() && !busy && error == null) {
+            if (chat.messages.isEmpty() && !chat.busy && chat.error == null) {
                 Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -292,11 +574,11 @@ internal fun LlmChatPanel(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(messages, key = { index, _ -> index }) { _, message ->
+                    itemsIndexed(chat.messages, key = { index, _ -> "${chat.id}:$index" }) { _, message ->
                         ChatMessageCard(message, labels)
                     }
-                    if (busy) {
-                        item(key = "busy") {
+                    if (chat.busy) {
+                        item(key = "busy-${chat.id}") {
                             Row(
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -315,8 +597,8 @@ internal fun LlmChatPanel(
                             }
                         }
                     }
-                    error?.let { message ->
-                        item(key = "error") { ChatErrorCard(message) }
+                    chat.error?.let { message ->
+                        item(key = "error-${chat.id}") { ChatErrorCard(message) }
                     }
                 }
             }
@@ -328,8 +610,8 @@ internal fun LlmChatPanel(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             OutlinedTextField(
-                value = pageSpec,
-                onValueChange = { pageSpec = it.take(80) },
+                value = chat.pageSpec,
+                onValueChange = { chat.pageSpec = it.take(80) },
                 singleLine = true,
                 enabled = !editor.canvasOpen,
                 label = { Text(stringResource(R.string.llm_chat_pages), fontSize = 12.sp) },
@@ -354,8 +636,8 @@ internal fun LlmChatPanel(
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it.take(LlmChat.MAX_CURRENT_PROMPT_CHARS) },
+                    value = chat.prompt,
+                    onValueChange = { chat.prompt = it.take(LlmChat.MAX_CURRENT_PROMPT_CHARS) },
                     modifier = Modifier.weight(1f).onFocusChanged { promptFocused = it.isFocused },
                     label = { Text(stringResource(R.string.llm_chat_prompt), fontSize = 12.sp) },
                     placeholder = { Text(stringResource(R.string.llm_chat_prompt_placeholder), fontSize = 12.sp) },
@@ -370,7 +652,7 @@ internal fun LlmChatPanel(
                 )
                 Spacer(Modifier.width(8.dp))
                 val sendLabel = stringResource(R.string.llm_chat_send)
-                val canSend = !busy && prompt.isNotBlank() && selectedModel != null
+                val canSend = !chat.busy && chat.prompt.isNotBlank() && selectedModel != null
                 Tooltip(sendLabel) {
                     Box(
                         Modifier
@@ -382,7 +664,7 @@ internal fun LlmChatPanel(
                             .clickable(enabled = canSend, role = Role.Button, onClick = { send() }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (busy) {
+                        if (chat.busy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,

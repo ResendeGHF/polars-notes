@@ -11852,6 +11852,38 @@ class Editor(
     fun chatModelBlocker(model: LlmModel?): String? =
         llmConfigBlocker(model, R.string.llm_chat_missing_model)
 
+    /** Title of the open note/canvas, used to seed and contextualise chat names. */
+    fun llmChatNoteTitle(): String = currentLlmTitle()
+
+    /**
+     * Ask the cheaper background model (when configured) or the selected chat model for a short
+     * descriptive title from the chat's recent context and the open note's title. Blocks; call off
+     * the main thread. Throws a user-readable error when no model can run.
+     */
+    fun generateLlmChatName(
+        messages: List<com.xnotes.core.chat.LlmChatMessage>,
+        currentName: String,
+        noteTitle: String,
+        selected: LlmModel?,
+    ): String {
+        val background = backgroundLlmModel()
+        val model = if (background != null && backgroundVlmBlocker() == null) background else selected
+        val blocker = chatModelBlocker(model)
+        if (blocker != null) error(blocker)
+        val chosen = model ?: error(appContext.getString(R.string.llm_chat_missing_model))
+        val config = vlmConfigFor(chosen)
+        val raw = com.xnotes.platform.VlmClient.chat(
+            prompt = com.xnotes.core.chat.LlmChat.namePrompt(noteTitle, currentName, messages),
+            images = emptyList(),
+            pdf = null,
+            config = config,
+            maxTokens = config.effectiveOutputTokens(128),
+            systemPrompt = com.xnotes.core.chat.LlmChat.NAMER_SYSTEM_PROMPT,
+        )
+        val fallback = com.xnotes.core.chat.LlmChat.cleanChatName(currentName).ifBlank { "Chat" }
+        return com.xnotes.core.chat.LlmChat.parseGeneratedName(raw, fallback)
+    }
+
     /**
      * Background-model helper for rolling chat summaries. Returns null when the background model
      * is not configured or the call fails, so the caller can fall back to a local summary.

@@ -2930,15 +2930,13 @@ private fun EditorPane(
     val glassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
     val paneWindow = androidx.compose.ui.platform.LocalView.current
     val glassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
-    val chatMessages = remember(editor) {
-        androidx.compose.runtime.mutableStateListOf<com.xnotes.core.chat.LlmChatMessage>()
-    }
+    val chatBook = remember(editor) { com.xnotes.ui.LlmChatBook() }
     var chatDocumentKey by remember(editor) { mutableStateOf(editor.openDocumentUri to editor.canvasOpen) }
     LaunchedEffect(editor.openDocumentUri, editor.canvasOpen) {
         val key = editor.openDocumentUri to editor.canvasOpen
-        // Switching to another saved document clears the conversation, but a new note's first
-        // save (null URI becoming a file URI) keeps it.
-        if (chatDocumentKey.first != null && key != chatDocumentKey) chatMessages.clear()
+        // Switching to another saved document clears its chats, but a new note's first
+        // save (null URI becoming a file URI) keeps them.
+        if (chatDocumentKey.first != null && key != chatDocumentKey) chatBook.clear()
         chatDocumentKey = key
     }
     var chatWidthFraction by remember(editor) {
@@ -3418,7 +3416,7 @@ private fun EditorPane(
         }
         com.xnotes.ui.LlmChatPanel(
             editor = editor,
-            messages = chatMessages,
+            book = chatBook,
             modifier = Modifier.width(chatPanelWidth).then(takeFocus),
         )
     }
