@@ -2761,7 +2761,7 @@ class InteractionController(
      */
     private fun maybeSwitchBackAfterSelect() {
         if (longPressPrevTool != null) return
-        if (tool != Tool.SELECT || !configFor(Tool.SELECT).switchBackAfterSelect) return
+        if (tool !in Tool.SELECTIONS || !configFor(tool).switchBackAfterSelect) return
         val back = toolBeforeSelect ?: return
         if (back.isStroke) setTool(back)
     }

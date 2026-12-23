@@ -77,15 +77,9 @@ internal fun TextToolConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             }
             add {
                 MenuRow(stringResource(R.string.colour)) {
-                    // Auto plus a picker dot, as the fork's text popup has always offered.
-                    ModeChip(stringResource(R.string.auto), config.color == null) { apply(config.copy(color = null)) }
-                    Spacer(Modifier.width(8.dp))
-                    ColorPickerDot(
-                        config.color,
-                        custom = config.color != null,
-                        onPick = { apply(config.copy(color = it)) },
-                        dismissOnPick = false,
-                    ) { d, p -> ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p) }
+                    ColorOrNone(stringResource(R.string.auto), config.color, editor.flowDefaultColor(), onChange = { apply(config.copy(color = it)) }) { d, p ->
+                        ColorPickerPopup(config.color ?: editor.flowDefaultColor(), editor.recentColors, d, p)
+                    }
                 }
             }
         })

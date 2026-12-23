@@ -1,5 +1,8 @@
 package com.xnotes.ui
 
+import com.hrm.latex.renderer.model.LatexTheme
+import com.hrm.latex.renderer.model.LatexConfig
+import com.hrm.latex.renderer.Latex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -198,6 +201,7 @@ internal fun MenuRow(label: String, content: @Composable RowScope.() -> Unit) {
 /**
  * A slider under its [label] and value. One a switch opens is its [child] and sits close under it.
  * It lands on whole numbers unless given another [step], so the value shown is the value given.
+ * [onType] takes a typed value in place of the slider's own handling, so it can widen the range.
  */
 @Composable
 internal fun MenuSlider(
@@ -207,20 +211,27 @@ internal fun MenuSlider(
     step: Float = 1f,
     child: Boolean = false,
     onChangeFinished: (() -> Unit)? = null,
+    onType: ((Float) -> Unit)? = null,
     onChange: (Float) -> Unit,
 ) {
-    val shown = if (step > 0f) menuSnapTo(value, range, step) else value.coerceIn(range.start, range.endInclusive)
+    val shown = if (step > 0f) snapTo(value, range, step) else value.coerceIn(range.start, range.endInclusive)
     val number = if (step % 1f != 0f) "%.1f".format(shown).trimEnd('0').trimEnd('.', ',') else "%.0f".format(shown)
     Column(Modifier.padding(start = 10.dp, end = 10.dp, top = if (child) 0.dp else 10.dp, bottom = 8.dp)) {
-        PanelCaption(label) { CaptionValue(number) }
-        Slider(
+        PanelCaption(label) {
+            CaptionValue(number) { v ->
+                if (onType != null) return@CaptionValue onType(v)
+                onChange(if (step > 0f) snapTo(v, range, step) else v.coerceIn(range.start, range.endInclusive))
+                onChangeFinished?.invoke()
+            }
+        }
+        StepSlider(
             value = shown,
-            onValueChange = { onChange(if (step > 0f) menuSnapTo(it, range, step) else it) },
+            onValueChange = { onChange(if (step > 0f) snapTo(it, range, step) else it) },
             onValueChangeFinished = onChangeFinished,
             valueRange = range,
             steps = if (step > 0f) (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0) else 0,
             // Stops this fine would draw as a speckled track; the value already names each one.
-            colors = if (step > 0f) menuNoTicks else SliderDefaults.colors(),
+            colors = if (step > 0f) NoTicks else SliderDefaults.colors(),
             modifier = Modifier.fillMaxWidth().height(32.dp),
         )
     }
@@ -256,7 +267,8 @@ internal fun WidthSlider(
 
 /**
  * A slider whose [shown] value reads dim while it follows a default ([own] false); with its own
- * value it takes the accent and, given [onReset], a way back to the default.
+ * value it takes the accent and, given [onReset], a way back to the default. [typed] turns a number
+ * typed over [shown] into the slider's own.
  */
 @Composable
 internal fun ParamSlider(
@@ -267,6 +279,7 @@ internal fun ParamSlider(
     own: Boolean,
     steps: Int = 0,
     child: Boolean = false,
+    typed: (Float) -> Float = { it },
     onReset: (() -> Unit)? = null,
     onChange: (Float) -> Unit,
 ) {
@@ -286,7 +299,9 @@ internal fun ParamSlider(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(shown, color = (if (own) palette.accent else palette.textDim).toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            TypedValue(shown, color = (if (own) palette.accent else palette.textDim).toComposeColor(), weight = FontWeight.Medium) {
+                onChange(typed(it).coerceIn(range.start, range.endInclusive))
+            }
             if (own && onReset != null) {
                 val tip = stringResource(R.string.use_default)
                 Tooltip(tip) {
@@ -301,12 +316,12 @@ internal fun ParamSlider(
                 }
             }
         }
-        Slider(
+        StepSlider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
             valueRange = range,
             steps = steps,
-            colors = if (steps > 0) menuNoTicks else SliderDefaults.colors(),
+            colors = if (steps > 0) NoTicks else SliderDefaults.colors(),
             modifier = Modifier.fillMaxWidth().height(32.dp),
         )
     }
@@ -319,7 +334,7 @@ internal fun ParamSlider(
 @Composable
 internal fun ColourRow(label: String, value: Rgba?, suggested: Rgba, store: SwatchStore, role: SwatchRole, onChange: (Rgba?) -> Unit) {
     MenuRow(label) {
-        ColorOrNoneCompat(stringResource(R.string.default_choice), value, suggested, onChange) { onDismiss, onPick ->
+        ColorOrNone(stringResource(R.string.default_choice), value, suggested, onChange) { onDismiss, onPick ->
             var last by remember { mutableStateOf<Rgba?>(null) }
             ColorPickerPopup(
                 initial = value ?: suggested,
@@ -410,23 +425,32 @@ private fun StepperEnd(icon: ImageVector, label: String, enabled: Boolean, onCli
 
 /** An icon tile of a single-choice grid, such as the shapes; the chosen one is filled. */
 @Composable
-internal fun MenuTile(icon: ImageVector, label: String, selected: Boolean, size: Dp, onClick: () -> Unit) {
+internal fun MenuTile(icon: ImageVector, label: String, selected: Boolean, size: Dp, latex: String? = null, outlined: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val tint = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor()
     Tooltip(label) {
         Box(
             Modifier
                 .size(size)
                 .clip(MaterialTheme.shapes.small)
                 .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+                .then(
+                    when {
+                        selected -> Modifier.border(1.5.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small)
+                        outlined -> Modifier.border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+                        else -> Modifier
+                    },
+                )
                 .clickable(role = Role.RadioButton, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
-                modifier = Modifier.size(22.dp),
-            )
+            if (latex == null) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+            } else {
+                Box(Modifier.size(size - 4.dp, 22.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                    Latex(latex, Modifier.scaleDownToFit(), LatexConfig(fontSize = 13.sp, theme = LatexTheme.light(tint, Color.Transparent)))
+                }
+            }
         }
     }
 }
@@ -450,92 +474,44 @@ internal fun MenuAction(label: String, icon: ImageVector, modifier: Modifier = M
     }
 }
 
-/** [value] moved to the nearest [step] from the start of [range], held at its ends (fork's helper is private). */
-private fun menuSnapTo(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float =
-    (range.start + ((value - range.start) / step).roundToInt() * step).coerceIn(range.start, range.endInclusive)
+/** Whether sliders carry - and + buttons. */
+internal val LocalSliderButtons = androidx.compose.runtime.staticCompositionLocalOf { true }
 
-/** Fine steps would draw as a speckled track; the value already names each one. */
-private val menuNoTicks: SliderColors
-    @Composable get() = SliderDefaults.colors(
-        activeTickColor = Color.Transparent,
-        inactiveTickColor = Color.Transparent,
-        disabledActiveTickColor = Color.Transparent,
-        disabledInactiveTickColor = Color.Transparent,
-    )
-
-/**
- * "None, or a colour" as one control: [noneLabel] beside the colour, each a tap away. A tap on the
- * colour while it is chosen opens [picker]; while none is chosen the colour shows the last one used
- * here, else [suggested]. Local copy of the upstream helper, which this fork's Popups does not have.
- */
+/** A Material slider that, with [LocalSliderButtons] on, sits between - and + buttons moving it one step. */
 @Composable
-internal fun ColorOrNoneCompat(
-    noneLabel: String,
-    value: Rgba?,
-    suggested: Rgba,
-    onChange: (Rgba?) -> Unit,
-    picker: @Composable (onDismiss: () -> Unit, onPick: (Rgba) -> Unit) -> Unit,
+internal fun StepSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+    colors: androidx.compose.material3.SliderColors = SliderDefaults.colors(),
+    interactionSource: androidx.compose.foundation.interaction.MutableInteractionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+    buttonStep: Float? = null,
 ) {
-    val palette = LocalPalette.current
-    val label = stringResource(R.string.material_custom_colour)
-    var kept by remember { mutableStateOf<Rgba?>(null) }
-    var open by remember { mutableStateOf(false) }
-    val on = value != null
-    val shown = value ?: kept ?: suggested
-    val outer = MaterialTheme.shapes.small
-    val inner = outer.nested(3.dp, LocalDensity.current)
-    val chosen = palette.selectionBackground.toComposeColor()
-    val onChosen = palette.selectionForeground.toComposeColor()
-    Row(
-        Modifier
-            .height(36.dp)
-            .clip(outer)
-            .background(palette.bg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), outer)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .clip(inner)
-                .background(if (on) Color.Transparent else chosen)
-                .semantics { selected = !on }
-                .clickable(role = Role.RadioButton) {
-                    kept = value ?: kept
-                    onChange(null)
-                }
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                noneLabel,
-                color = if (on) palette.textDim.toComposeColor() else onChosen,
-                fontSize = 13.sp,
-                fontWeight = if (on) FontWeight.Normal else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
-        Box {
-            Row(
-                Modifier
-                    .width(52.dp)
-                    .fillMaxHeight()
-                    .clip(inner)
-                    .background(if (on) chosen else Color.Transparent)
-                    .semantics {
-                        selected = on
-                        contentDescription = label
-                    }
-                    .clickable(role = Role.RadioButton) { if (on) open = true else onChange(shown) },
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(18.dp).clip(CircleShape).background(shown.toComposeColor()).border(1.dp, palette.border.toComposeColor(), CircleShape))
-                if (on) Icon(XnotesIcons.chevronDown, null, tint = onChosen, modifier = Modifier.size(12.dp))
-            }
-            // The picker edits live across several taps, so it stays until a tap outside.
-            if (open) picker({ open = false }, { onChange(it) })
-        }
+    @Composable
+    fun bar(m: Modifier) = Slider(
+        value = value, onValueChange = onValueChange, modifier = m, enabled = enabled, valueRange = valueRange,
+        steps = steps, onValueChangeFinished = onValueChangeFinished, colors = colors, interactionSource = interactionSource,
+    )
+    if (!LocalSliderButtons.current) return bar(modifier)
+    val span = valueRange.endInclusive - valueRange.start
+    // Continuous sliders get whole units when wide enough (callers often round to them), else a hundredth.
+    val step = buttonStep ?: if (steps > 0) span / (steps + 1) else if (span >= 20f) 1f else span / 100f
+    val tint = (if (enabled) LocalPalette.current.text else LocalPalette.current.textDim).toComposeColor()
+    @Composable
+    fun button(icon: ImageVector, sign: Int) = Box(
+        Modifier.size(28.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button) {
+            onValueChange((value + sign * step).coerceIn(valueRange.start, valueRange.endInclusive))
+            onValueChangeFinished?.invoke()
+        },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = tint, modifier = Modifier.size(16.dp)) }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        button(XnotesIcons.minus, -1)
+        bar(Modifier.weight(1f))
+        button(XnotesIcons.plus, 1)
     }
 }

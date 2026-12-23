@@ -196,11 +196,9 @@ internal fun PanelCaption(text: String, modifier: Modifier = Modifier, end: (@Co
     Spacer(Modifier.height(6.dp))
 }
 
-/** The accent figure at a caption's end, such as an edge's percentage. */
+/** The accent figure at a caption's end, such as an edge's percentage; given [onType], a tap types another. */
 @Composable
-internal fun CaptionValue(text: String) {
-    Text(text, color = LocalPalette.current.accent.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-}
+internal fun CaptionValue(text: String, onType: ((Float) -> Unit)? = null) = TypedValue(text, weight = FontWeight.Medium, onType = onType)
 
 /** A quiet hint at a caption's end. */
 @Composable

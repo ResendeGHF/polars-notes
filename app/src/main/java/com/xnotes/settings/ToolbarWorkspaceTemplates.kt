@@ -64,11 +64,11 @@ object ToolbarWorkspaceTemplates {
             "builtin-focus", "Distraction-free writing",
             ToolbarLook(position = ToolbarPosition.BOTTOM, size = ToolbarSize.COMPACT, floating = true),
             ToolbarWorkspace(listOf(bar("note-primary", "Writing", layout(
-                ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.LASSO,
+                ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.SELECT,
                 ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
             ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT))),
             ToolbarWorkspace(listOf(bar("canvas-primary", "Writing", layout(
-                ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.LASSO,
+                ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.SELECT,
                 ToolbarItem.COLORS, ToolbarItem.UNDO, ToolbarItem.REDO,
             ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT))),
         ),
@@ -82,7 +82,7 @@ object ToolbarWorkspaceTemplates {
                 )),
                 bar("writing", "Annotation", layout(
                     ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER,
-                    ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.COLORS,
+                    ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
             )),
             ToolbarWorkspace(listOf(
@@ -92,7 +92,7 @@ object ToolbarWorkspaceTemplates {
                 )),
                 bar("writing", "Annotation", layout(
                     ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER,
-                    ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.COLORS,
+                    ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
             )),
         ),
@@ -106,7 +106,7 @@ object ToolbarWorkspaceTemplates {
                 )),
                 bar("annotation", "Annotation", layout(
                     ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-                    ToolbarItem.LASSO, ToolbarItem.MARKUP, ToolbarItem.TEXT_BOX,
+                    ToolbarItem.SELECT, ToolbarItem.MARKUP, ToolbarItem.TEXT_BOX,
                     ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.CENTER_RIGHT, floating = true, scale = ToolbarScale.COMPACT),
             )),
@@ -117,7 +117,7 @@ object ToolbarWorkspaceTemplates {
                 )),
                 bar("annotation", "Annotation", layout(
                     ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-                    ToolbarItem.LASSO, ToolbarItem.WAND, ToolbarItem.IMAGE, ToolbarItem.COLORS,
+                    ToolbarItem.SELECT, ToolbarItem.WAND, ToolbarItem.IMAGE, ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.CENTER_RIGHT, floating = true, scale = ToolbarScale.COMPACT),
             )),
         ),
@@ -127,7 +127,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("note-primary", "Strokes", twoRows(
                     listOf(ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.HIGHLIGHTER),
-                    listOf(ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.RULER),
+                    listOf(ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.RULER),
                 ), anchor = ToolbarAnchor.CENTER_LEFT, floating = true, scale = ToolbarScale.COMPACT),
                 bar("palette", "Colors", layout(ToolbarItem.COLORS, ToolbarItem.STYLES),
                     anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
@@ -137,7 +137,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("canvas-primary", "Strokes", twoRows(
                     listOf(ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.HIGHLIGHTER),
-                    listOf(ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.WAND),
+                    listOf(ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.WAND),
                 ), anchor = ToolbarAnchor.CENTER_LEFT, floating = true, scale = ToolbarScale.COMPACT),
                 bar("palette", "Colors", layout(ToolbarItem.COLORS, ToolbarItem.STYLES),
                     anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
@@ -151,7 +151,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("note-primary", "Markup", layout(
                     ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER,
-                    ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.RULER,
+                    ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.RULER,
                     ToolbarItem.SHAPE, ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
                 bar("document", "Document", layout(
@@ -161,7 +161,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("canvas-primary", "Markup", layout(
                     ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER,
-                    ToolbarItem.ERASER, ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.COLORS,
+                    ToolbarItem.ERASER, ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.COLORS,
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true, scale = ToolbarScale.COMPACT),
                 bar("document", "Document", layout(
                     ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.UNDO, ToolbarItem.REDO,
@@ -174,14 +174,14 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(bar("note-primary", "Organized", regions(
                 start = listOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.UNDO, ToolbarItem.REDO),
                 center = listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-                    ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.IMAGE,
+                    ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.IMAGE,
                     ToolbarItem.COLORS),
                 end = listOf(ToolbarItem.PAGE_NAV),
             )))),
             ToolbarWorkspace(listOf(bar("canvas-primary", "Organized", regions(
                 start = listOf(ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.UNDO, ToolbarItem.REDO),
                 center = listOf(ToolbarItem.PEN, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER,
-                    ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
+                    ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
                 end = listOf(ToolbarItem.WAYPOINTS),
             )))),
         ),
@@ -191,7 +191,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("note-primary", "Tools", twoRows(
                     listOf(ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
-                    listOf(ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
+                    listOf(ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true),
                 bar("navigation", "Navigation", layout(
                     ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.PAGE_NAV,
@@ -201,7 +201,7 @@ object ToolbarWorkspaceTemplates {
             ToolbarWorkspace(listOf(
                 bar("canvas-primary", "Tools", twoRows(
                     listOf(ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER),
-                    listOf(ToolbarItem.LASSO, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
+                    listOf(ToolbarItem.SELECT, ToolbarItem.SHAPE, ToolbarItem.IMAGE, ToolbarItem.COLORS),
                 ), anchor = ToolbarAnchor.BOTTOM_CENTER, floating = true),
                 bar("navigation", "Navigation", layout(
                     ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.WAYPOINTS,

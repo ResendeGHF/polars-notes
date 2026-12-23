@@ -291,9 +291,13 @@ private fun ToolbarItemView(
         ToolbarItem.CHAT ->
             ToolbarIcon(XnotesIcons.chat, stringResource(R.string.toolbar_chat), active = activeChat) { onToggleChat() }
 
+        ToolbarItem.SELECT -> {
+            val shown = shownOf(Tool.SELECTIONS, editor.tool, editor.lastSelection)
+            ToolButton(editor, shown, toolIcons[shown], configForTool, setConfigForTool)
+        }
         ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
         ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.ERASER, ToolbarItem.PAN,
-        ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.SCREENSHOT, ToolbarItem.SHAPE,
+        ToolbarItem.SCREENSHOT, ToolbarItem.SHAPE,
         ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.TABLE, ToolbarItem.TAPE, ToolbarItem.INSERT_SPACE -> {
             val tool = Tool.fromId(item.id)
             if (tool != null) ToolButton(editor, tool, toolIcons[tool], configForTool, setConfigForTool)
@@ -440,6 +444,9 @@ private val PAGED_TOOL_KEYS = mapOf(
     Tool.SHAPE to "S",
     Tool.TEXT to "T",
 )
+
+/** Which member of [family] a merged toolbar button shows: the armed one, else [last], the one last armed there. */
+internal fun shownOf(family: List<Tool>, armed: Tool, last: Tool): Tool = if (armed in family) armed else last
 
 /** Renames the open note: a small prefilled text field; the ".pnote" suffix is implicit. */
 @Composable

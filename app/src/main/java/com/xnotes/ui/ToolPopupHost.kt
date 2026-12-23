@@ -58,6 +58,12 @@ interface ToolPopupHost : SwatchHost {
     /** Shape chips and picker pages, by key, that Preferences hides from the shape popup. */
     val hostHiddenShapes: Set<String> get() = emptySet()
 
+    /** The paper under the nib: the page in view, or the canvas. */
+    val hostPaperColor: Rgba get() = Rgba(255, 255, 255, 255)
+
+    /** Screen px to a content px, which sizes the stroke preview as the nib would draw it. */
+    val hostZoom: Double get() = 1.0
+
     /** Whether the open note has a PDF, whose text markups the eraser can take. */
     val hostHasPdf: Boolean get() = false
 

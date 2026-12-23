@@ -28,8 +28,8 @@ enum class ToolbarItem(val id: String) {
 
     /** Switches a paged note to reading: the bar shrinks to reading controls and nothing edits. */
     READER("reader"),
+    /** Rectangle select and lasso behind one button that shows the selection kind in use. */
     SELECT("select"),
-    LASSO("lasso"),
     SCREENSHOT("screenshot"),
     WAND("wand"),
     TAPE("tape"),
@@ -76,7 +76,9 @@ enum class ToolbarItem(val id: String) {
     INSERT_SPACE("insert_space");
 
     companion object {
-        fun fromId(id: String?): ToolbarItem? = entries.firstOrNull { it.id == id }
+        /** "lasso" was the old separate lasso button; stored layouts migrate it to the merged select button. */
+        fun fromId(id: String?): ToolbarItem? =
+            if (id == "lasso") SELECT else entries.firstOrNull { it.id == id }
     }
 }
 
@@ -382,12 +384,12 @@ data class ToolbarLayout(
             ToolbarItem.VIEW to ToolbarItem.STYLES,
             ToolbarItem.SETTINGS to ToolbarItem.VIEW,
             ToolbarItem.MARGINS to ToolbarItem.STYLES,
-            ToolbarItem.WAND to ToolbarItem.LASSO,
+            ToolbarItem.WAND to ToolbarItem.SELECT,
             ToolbarItem.TABLE to ToolbarItem.IMAGE,
             ToolbarItem.SEARCH to ToolbarItem.PAGE_NAV,
             ToolbarItem.CHAT to ToolbarItem.SEARCH,
             ToolbarItem.TAPE to ToolbarItem.WAND,
-            ToolbarItem.INSERT_SPACE to ToolbarItem.LASSO,
+            ToolbarItem.INSERT_SPACE to ToolbarItem.SELECT,
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
             ToolbarItem.READER to ToolbarItem.PAN,
             ToolbarItem.PENCILCASE to ToolbarItem.PAN,
@@ -407,7 +409,7 @@ data class ToolbarLayout(
             ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.TABS,
             ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
-            ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.WAND,
+            ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
             ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
             ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
@@ -427,7 +429,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
             listOf(ToolbarItem.COLORS),
@@ -444,7 +446,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.TEXT_BOX),
             listOf(ToolbarItem.IMAGE),
             listOf(ToolbarItem.COLORS),

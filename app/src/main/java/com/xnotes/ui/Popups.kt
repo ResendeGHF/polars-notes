@@ -122,38 +122,37 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Stroke-tool configuration popup (spec 10 §3): PRESSURE / SENSITIVITY, then the
- * tool's signature control: MULTIPLIER (calligraphy), THINNING / SMOOTHING / TOP SPEED (speed pen) or
- * TIP WIDTH PERCENTAGE (taper pen), then WIDTH, a STABILIZATION toggle (with STRENGTH and
- * CROSSOVER), and a NEON toggle (with INTENSITY) on any stroke tool but the highlighter.
+ * A stroke tool's menu, in three cards: the stroke itself (preview, colour, width and the
+ * highlighter's or dashed pen's controls), how it answers the hand (pressure, signature control
+ * and stabilization) and how it sits on the page (neon, inverse, scale and shape snapping).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
-    val base = remember { editor.toolConfig(tool) }
-    var pressure by remember { mutableStateOf(base.pressureEnabled) }
-    var sensitivity by remember { mutableStateOf(ToolConversions.minFactorToSensitivity(base.pressureMinFactor).toFloat()) }
-    var multiplier by remember { mutableStateOf(ToolConversions.directionStrengthToMultiplier(base.directionStrength).toFloat()) }
-    var speed by remember { mutableStateOf(ToolConversions.strengthToSpeed(base.speedStrength).toFloat()) }
-    var smoothing by remember { mutableStateOf(ToolConversions.blurToSmoothing(base.speedSmoothing).toFloat()) }
-    var topSpeed by remember { mutableStateOf(ToolConversions.dpPerMsToTopSpeed(base.speedTop).toFloat()) }
-    var taperTip by remember { mutableStateOf((base.taperMinFactor * 100).toFloat()) }
-    var width by remember { mutableStateOf(ToolConversions.snapWidth(tool, base.baseWidth).toFloat()) }
-    var glow by remember { mutableStateOf(base.neon) }
-    var glowIntensity by remember { mutableStateOf(ToolConversions.neonStrengthToIntensity(base.neonStrength).toFloat()) }
-    var dashLen by remember { mutableStateOf(base.dashLength.toFloat()) }
-    var gapLen by remember { mutableStateOf(base.dashGap.toFloat()) }
-    var straight by remember { mutableStateOf(base.straightLine) }
-    var scale by remember { mutableStateOf(base.scale) }
-    var intensity by remember { mutableStateOf(ToolConversions.highlighterAlphaToIntensity(base.highlighterAlpha).toFloat()) }
-    var inverse by remember { mutableStateOf(base.highlighterInverse) }
-    var colorOverride by remember { mutableStateOf(base.colorOverride) }
-    var snapShapes by remember { mutableStateOf(editor.snapHeldToShapes) }
-    var steady by remember { mutableStateOf(base.stabilize) }
-    var steadyStrength by remember { mutableStateOf(ToolConversions.trailToStrength(base.stabilizeTrail).toFloat()) }
-    var crossover by remember { mutableStateOf(ToolConversions.dpPerSToCrossover(base.stabilizeCrossover).toFloat()) }
+    val base = remember(tool) { editor.toolConfig(tool) }
+    var pressure by remember(tool) { mutableStateOf(base.pressureEnabled) }
+    var sensitivity by remember(tool) { mutableStateOf(ToolConversions.minFactorToSensitivity(base.pressureMinFactor).toFloat()) }
+    var multiplier by remember(tool) { mutableStateOf(ToolConversions.directionStrengthToMultiplier(base.directionStrength).toFloat()) }
+    var speed by remember(tool) { mutableStateOf(ToolConversions.strengthToSpeed(base.speedStrength).toFloat()) }
+    var smoothing by remember(tool) { mutableStateOf(ToolConversions.blurToSmoothing(base.speedSmoothing).toFloat()) }
+    var topSpeed by remember(tool) { mutableStateOf(ToolConversions.dpPerMsToTopSpeed(base.speedTop).toFloat()) }
+    var taperTip by remember(tool) { mutableStateOf((base.taperMinFactor * 100).toFloat()) }
+    var width by remember(tool) { mutableStateOf(ToolConversions.snapWidth(tool, base.baseWidth).toFloat()) }
+    var glow by remember(tool) { mutableStateOf(base.neon) }
+    var glowIntensity by remember(tool) { mutableStateOf(ToolConversions.neonStrengthToIntensity(base.neonStrength).toFloat()) }
+    var dashLen by remember(tool) { mutableStateOf(base.dashLength.toFloat()) }
+    var gapLen by remember(tool) { mutableStateOf(base.dashGap.toFloat()) }
+    var straight by remember(tool) { mutableStateOf(base.straightLine) }
+    var scale by remember(tool) { mutableStateOf(base.scale) }
+    var intensity by remember(tool) { mutableStateOf(ToolConversions.highlighterAlphaToIntensity(base.highlighterAlpha).toFloat()) }
+    var inverse by remember(tool) { mutableStateOf(base.highlighterInverse) }
+    var colorOverride by remember(tool) { mutableStateOf(base.colorOverride) }
+    var snapShapes by remember(tool) { mutableStateOf(editor.snapHeldToShapes) }
+    var steady by remember(tool) { mutableStateOf(base.stabilize) }
+    var steadyStrength by remember(tool) { mutableStateOf(ToolConversions.trailToStrength(base.stabilizeTrail).toFloat()) }
+    var crossover by remember(tool) { mutableStateOf(ToolConversions.dpPerSToCrossover(base.stabilizeCrossover).toFloat()) }
 
-    fun emit() {
+    fun current(): ToolConfig {
         val m = ToolConversions.sensitivityToMinFactor(sensitivity.toDouble())
         val ds = if (tool == Tool.CALLIGRAPHY) ToolConversions.multiplierToDirectionStrength(multiplier.toDouble()) else 0.0
         val sp = if (tool == Tool.SPEED) ToolConversions.speedToStrength(speed.toDouble()) else 0.0
@@ -161,113 +160,113 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
         val top = if (tool == Tool.SPEED) ToolConversions.topSpeedToDpPerMs(topSpeed.toDouble()) else base.speedTop
         val tmf = if (tool == Tool.TAPER) taperTip.toDouble() / 100.0 else base.taperMinFactor
         val ha = if (tool == Tool.HIGHLIGHTER) ToolConversions.intensityToHighlighterAlpha(intensity.toDouble()) else base.highlighterAlpha
-        editor.updateToolConfig(
-            tool,
-            base.copy(
-                baseWidth = ToolConversions.snapWidth(tool, width.toDouble()),
-                pressureEnabled = pressure,
-                pressureMinFactor = m,
-                directionStrength = ds,
-                speedStrength = sp,
-                speedSmoothing = blur,
-                speedTop = top,
-                taperMinFactor = tmf,
-                neon = glow,
-                neonStrength = ToolConversions.intensityToNeonStrength(glowIntensity.toDouble()),
-                dashLength = dashLen.toDouble(),
-                dashGap = gapLen.toDouble(),
-                straightLine = straight,
-                scale = scale,
-                highlighterAlpha = ha,
-                highlighterInverse = inverse,
-                colorOverride = colorOverride,
-                stabilize = steady,
-                stabilizeTrail = ToolConversions.strengthToTrail(steadyStrength.toDouble()),
-                stabilizeCrossover = ToolConversions.crossoverToDpPerS(crossover.toDouble()),
-            ),
+        return base.copy(
+            baseWidth = ToolConversions.snapWidth(tool, width.toDouble()),
+            pressureEnabled = pressure,
+            pressureMinFactor = m,
+            directionStrength = ds,
+            speedStrength = sp,
+            speedSmoothing = blur,
+            speedTop = top,
+            taperMinFactor = tmf,
+            neon = glow,
+            neonStrength = ToolConversions.intensityToNeonStrength(glowIntensity.toDouble()),
+            dashLength = dashLen.toDouble(),
+            dashGap = gapLen.toDouble(),
+            straightLine = straight,
+            scale = scale,
+            highlighterAlpha = ha,
+            highlighterInverse = inverse,
+            colorOverride = colorOverride,
+            stabilize = steady,
+            stabilizeTrail = ToolConversions.strengthToTrail(steadyStrength.toDouble()),
+            stabilizeCrossover = ToolConversions.crossoverToDpPerS(crossover.toDouble()),
         )
     }
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            PopupTitle(stringResource(tool.labelRes))
-            // COLOUR override: "Default" follows the toolbar's active ink colour; pick a hue to pin
-            // this tool to it regardless of the toolbar selection.
-            StyleCaption(stringResource(R.string.caption_colour))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ModeChip(stringResource(R.string.default_choice), colorOverride == null) { colorOverride = null; emit() }
-                ColorPickerDot(
-                    colorOverride,
-                    custom = colorOverride != null,
-                    onPick = { colorOverride = it; emit() },
-                    dismissOnPick = false,
-                ) { d, p ->
-                    ColorPickerPopup(
-                        initial = colorOverride ?: editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex),
-                        recents = editor.hostRecentColors,
-                        onDismiss = d,
-                        onPick = p,
-                    )
+    fun emit() = editor.updateToolConfig(tool, current())
+
+    val active = editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex)
+    val ink = colorOverride ?: active ?: LocalPalette.current.text
+    val hasPressure = tool == Tool.PEN || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER
+    // Glow is offered on every stroke tool except the highlighter (translucent) and the
+    // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
+    val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
+    val range = ToolConversions.widthRange(tool)
+
+    ToolMenu(stringResource(tool.labelRes), onDismiss) {
+        // The stroke itself: how it comes out, its colour and its width.
+        MenuCard(buildList<MenuGroup> {
+            add {
+                StrokePreview(tool, current().copy(rgba = ink), editor, Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp))
+                // "Default" follows the toolbar's active ink colour; a colour picked here pins the tool to it.
+                MenuRow(stringResource(R.string.caption_colour)) {
+                    ColorOrNone(
+                        stringResource(R.string.default_choice),
+                        colorOverride,
+                        suggested = active ?: LocalPalette.current.text,
+                        onChange = { colorOverride = it; emit() },
+                    ) { d, p ->
+                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
+                    }
                 }
             }
-            Spacer(Modifier.size(12.dp))
-            val hasPressure = tool == Tool.PEN || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER
-            if (hasPressure) {
-                ToggleRow(stringResource(R.string.caption_pressure), pressure) { pressure = it; emit() }
-                SliderRow(stringResource(R.string.caption_sensitivity), sensitivity, 0f..100f, enabled = pressure) { sensitivity = it; emit() }
+            add {
+                MenuSlider(
+                    stringResource(R.string.caption_thickness), width,
+                    range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
+                    onType = {
+                        width = ToolConversions.snapWidth(tool, it.toDouble()).toFloat()
+                        emit()
+                    },
+                ) { width = it; emit() }
             }
-            if (tool == Tool.CALLIGRAPHY) {
-                SliderRow(stringResource(R.string.caption_multiplier), multiplier, 1f..5f) { multiplier = it; emit() }
-            }
-            if (tool == Tool.SPEED) {
-                SliderRow(stringResource(R.string.caption_thinning), speed, 0f..100f) { speed = it; emit() }
-                SliderRow(stringResource(R.string.caption_smoothing), smoothing, 0f..100f) { smoothing = it; emit() }
-                SliderRow(stringResource(R.string.caption_top_speed), topSpeed, 0f..100f) { topSpeed = it; emit() }
-            }
-            if (tool == Tool.TAPER) {
-                SliderRow(stringResource(R.string.caption_tip_width), taperTip, 0f..100f) { taperTip = it; emit() }
-            }
-            val range = ToolConversions.widthRange(tool)
-            SliderRow(
-                stringResource(R.string.caption_width), width,
-                range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
-            ) { width = it; emit() }
-            // SCALE off: ink keeps a constant on-screen thickness whatever zoom you draw at.
-            ToggleRow(stringResource(R.string.caption_scale), scale) { scale = it; emit() }
-            // Global dwell shape detection (holding the pen still). Off for the highlighter, which never dwells.
-            if (tool.isStroke && tool != Tool.HIGHLIGHTER) {
-                ToggleRow(stringResource(R.string.caption_snap_to_shapes), snapShapes) { snapShapes = it; editor.snapHeldToShapes = it }
-            }
+            if (tool == Tool.HIGHLIGHTER) add { MenuSlider(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() } }
             if (tool == Tool.DASHED) {
-                SliderRow(stringResource(R.string.caption_dash), dashLen, 2f..40f) { dashLen = it; emit() }
-                SliderRow(stringResource(R.string.caption_gap), gapLen, 2f..40f) { gapLen = it; emit() }
+                add { MenuSlider(stringResource(R.string.caption_dash), dashLen, 2f..40f) { dashLen = it; emit() } }
+                add { MenuSlider(stringResource(R.string.caption_gap), gapLen, 2f..40f) { gapLen = it; emit() } }
             }
-            // The highlighter's strength (translucency) and an optional straight-segment lock
-            // (for ruling/underlining).
-            if (tool == Tool.HIGHLIGHTER) {
-                SliderRow(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() }
-                ToggleRow(stringResource(R.string.caption_straight_line), straight) { straight = it; emit() }
-                // INVERSE swaps the multiply blend for a screen one, so the marker lightens the
-                // page instead of darkening it. A multiply has nothing to darken on a dark page.
-                ToggleRow(stringResource(R.string.caption_inverse), inverse) { inverse = it; emit() }
+        })
+        // How it answers the hand.
+        MenuCard(buildList<MenuGroup> {
+            if (hasPressure) add {
+                MenuSwitch(stringResource(R.string.caption_pressure), pressure) { pressure = it; emit() }
+                if (pressure) MenuSlider(stringResource(R.string.caption_sensitivity), sensitivity, 0f..100f, child = true) { sensitivity = it; emit() }
             }
+            if (tool == Tool.CALLIGRAPHY) add { MenuSlider(stringResource(R.string.caption_multiplier), multiplier, 1f..5f) { multiplier = it; emit() } }
+            if (tool == Tool.SPEED) {
+                add { MenuSlider(stringResource(R.string.caption_thinning), speed, 0f..100f) { speed = it; emit() } }
+                add { MenuSlider(stringResource(R.string.caption_smoothing), smoothing, 0f..100f) { smoothing = it; emit() } }
+                add { MenuSlider(stringResource(R.string.caption_top_speed), topSpeed, 0f..100f) { topSpeed = it; emit() } }
+            }
+            if (tool == Tool.TAPER) add { MenuSlider(stringResource(R.string.caption_tip_width), taperTip, 0f..100f) { taperTip = it; emit() } }
+            // A straight-segment lock, for ruling and underlining.
+            if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_straight_line), straight) { straight = it; emit() } }
             // STABILIZATION steadies the path while drawing; a straight line has nothing to steady.
-            if (tool.isStroke && !(tool == Tool.HIGHLIGHTER && straight)) {
-                ToggleRow(stringResource(R.string.caption_stabilization), steady) { steady = it; emit() }
+            if (tool.isStroke && !(tool == Tool.HIGHLIGHTER && straight)) add {
+                MenuSwitch(stringResource(R.string.caption_stabilization), steady) { steady = it; emit() }
                 if (steady) {
-                    SliderRow(stringResource(R.string.caption_strength), steadyStrength, 0f..100f) { steadyStrength = it; emit() }
-                    SliderRow(stringResource(R.string.caption_crossover), crossover, 0f..100f) { crossover = it; emit() }
+                    MenuSlider(stringResource(R.string.caption_strength), steadyStrength, 0f..100f, child = true) { steadyStrength = it; emit() }
+                    MenuSlider(stringResource(R.string.caption_crossover), crossover, 0f..100f, child = true) { crossover = it; emit() }
                 }
             }
-            // Glow is offered on every stroke tool except the highlighter (translucent) and the
-            // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
-            if (tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED) {
-                ToggleRow(stringResource(R.string.caption_neon), glow) { glow = it; emit() }
-                if (glow) {
-                    SliderRow(stringResource(R.string.caption_glow_intensity), glowIntensity, 0f..100f) { glowIntensity = it; emit() }
-                }
+        })
+        // How it sits on the page.
+        MenuCard(buildList<MenuGroup> {
+            if (hasGlow) add {
+                MenuSwitch(stringResource(R.string.caption_neon), glow) { glow = it; emit() }
+                if (glow) MenuSlider(stringResource(R.string.caption_glow_intensity), glowIntensity, 0f..100f, child = true) { glowIntensity = it; emit() }
             }
-        }
+            // INVERSE swaps the multiply blend for a screen one, so the marker lightens the
+            // page instead of darkening it. A multiply has nothing to darken on a dark page.
+            if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_inverse), inverse) { inverse = it; emit() } }
+            // SCALE off: ink keeps a constant on-screen thickness whatever zoom you draw at.
+            add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
+            // Global dwell shape detection (holding the pen still). Off for the highlighter, which never dwells.
+            if (tool.isStroke && tool != Tool.HIGHLIGHTER) add {
+                MenuSwitch(stringResource(R.string.caption_snap_to_shapes), snapShapes) { snapShapes = it; editor.snapHeldToShapes = it }
+            }
+        })
     }
 }
 
@@ -1190,11 +1189,11 @@ private fun ZoomLimitRow(label: String, enabled: Boolean, value: Int, onToggle: 
     }
 }
 
-/** Eraser configuration popup: a STROKE/AREA mode picker and a SIZE slider (the eraser radius). */
+/** Eraser configuration popup: a STROKE/AREA mode picker, a SIZE slider and the eraser behaviours. */
 @Composable
 fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.ERASER) }
-    var area by remember { mutableStateOf(base.eraseMode == EraseMode.AREA) }
+    var mode by remember { mutableStateOf(base.eraseMode) }
     var size by remember { mutableStateOf(base.baseWidth.toFloat()) }
     var switchBack by remember { mutableStateOf(base.switchBackAfterErase) }
     var scale by remember { mutableStateOf(base.scale) }
@@ -1205,7 +1204,7 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
         Tool.ERASER,
         base.copy(
             baseWidth = size.toDouble(),
-            eraseMode = if (area) EraseMode.AREA else EraseMode.STROKE,
+            eraseMode = mode,
             switchBackAfterErase = switchBack,
             scale = scale,
             eraseMarkups = markups,
@@ -1213,24 +1212,35 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
         ),
     )
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            PopupTitle(stringResource(R.string.title_eraser))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ModeChip(stringResource(R.string.eraser_stroke), selected = !area) { area = false; emit() }
-                ModeChip(stringResource(R.string.eraser_area), selected = area) { area = true; emit() }
+    ToolMenu(stringResource(R.string.title_eraser), onDismiss) {
+        MenuCard(buildList<MenuGroup> {
+            add {
+                val modes = listOf(EraseMode.STROKE, EraseMode.AREA)
+                MenuSegmented(
+                    listOf(stringResource(R.string.eraser_stroke), stringResource(R.string.eraser_area)),
+                    modes.indexOf(mode).coerceAtLeast(0),
+                ) { mode = modes[it]; emit() }
+                val r = ToolConversions.widthRange(Tool.ERASER)
+                MenuSlider(
+                    stringResource(R.string.caption_size), size,
+                    r.start.toFloat()..r.endInclusive.toFloat(),
+                    onType = {
+                        size = ToolConversions.snapWidth(Tool.ERASER, it.toDouble()).toFloat()
+                        emit()
+                    },
+                ) { size = it; emit() }
             }
-            val r = ToolConversions.widthRange(Tool.ERASER)
-            SliderRow(stringResource(R.string.caption_size), size, r.start.toFloat()..r.endInclusive.toFloat()) { size = it; emit() }
+        })
+        MenuCard(buildList<MenuGroup> {
             // SCALE off: the eraser holds a constant on-screen size whatever zoom you are at.
-            ToggleRow(stringResource(R.string.caption_scale), scale) { scale = it; emit() }
+            add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
             // Re-arm the previous pen/highlighter once an erase lifts, so a quick fix doesn't strand
             // you in the eraser.
-            ToggleRow(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() }
-            if (editor.hostHasPdf) ToggleRow(stringResource(R.string.caption_erase_markups), markups) { markups = it; emit() }
+            add { MenuSwitch(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() } }
+            if (editor.hostHasPdf) add { MenuSwitch(stringResource(R.string.caption_erase_markups), markups) { markups = it; emit() } }
             // A pen scribbled over ink erases it without picking up the eraser.
-            ToggleRow(stringResource(R.string.caption_scribble_erase), scribble) { scribble = it; emit() }
-        }
+            add { MenuSwitch(stringResource(R.string.caption_scribble_erase), scribble) { scribble = it; emit() } }
+        })
     }
 }
 
@@ -1263,9 +1273,9 @@ private fun selectKindIcon(k: SelectKind): ImageVector = when (k) {
 }
 
 /**
- * Select/lasso configuration popup: rectangle or lasso ([onPick] re-arms the toolbar select as the
- * other), which kinds of item a selection picks up (shared by both), whether it needs items fully
- * inside it, plus the select tool's SWITCH BACK and, on a paged note, snap to the text margins.
+ * Select/lasso configuration popup: rectangle or lasso ([onPick] switches to the other), which
+ * kinds of item a selection picks up (shared by both), whether it needs items fully inside it,
+ * switch-back and, on a paged select, snap to the text margins.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1281,23 +1291,30 @@ fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.SELECT, onPick: (
         editor.updateToolConfig(Tool.SELECT, editor.toolConfig(Tool.SELECT).copy(selectKinds = kinds))
     }
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            PopupTitle(stringResource(if (tool == Tool.LASSO) R.string.tool_lasso else R.string.title_select))
-            Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                KindChip(XnotesIcons.select, stringResource(R.string.shape_rectangle), tool == Tool.SELECT) { if (tool != Tool.SELECT) onPick(Tool.SELECT) }
-                KindChip(XnotesIcons.lasso, stringResource(R.string.tool_lasso), tool == Tool.LASSO) { if (tool != Tool.LASSO) onPick(Tool.LASSO) }
-            }
-            StyleCaption(stringResource(R.string.caption_select_kinds))
-            KindChips(kinds, Modifier.padding(bottom = 8.dp)) { kinds = it; emit() }
-            ToggleRow(stringResource(R.string.caption_select_whole_items), whole) { whole = it; emit() }
-            // Re-arm the previous pen/highlighter once a selection action (move, resize, delete,
-            // cut, copy, duplicate) finishes, so a quick edit doesn't strand you in select.
-            if (tool == Tool.SELECT) {
-                ToggleRow(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() }
-                if (editor.hostIsPaged) ToggleRow(stringResource(R.string.caption_snap_to_margins), snap) { snap = it; emit() }
+    ToolMenu(stringResource(if (tool == Tool.LASSO) R.string.tool_lasso else R.string.title_select), onDismiss) {
+        PanelCard(padding = PaddingValues(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                MenuTile(XnotesIcons.select, stringResource(R.string.shape_rectangle), tool == Tool.SELECT, 44.dp, outlined = true) {
+                    if (tool != Tool.SELECT) onPick(Tool.SELECT)
+                }
+                MenuTile(XnotesIcons.lasso, stringResource(R.string.tool_lasso), tool == Tool.LASSO, 44.dp, outlined = true) {
+                    if (tool != Tool.LASSO) onPick(Tool.LASSO)
+                }
             }
         }
+        PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 12.dp)) {
+            PanelCaption(stringResource(R.string.caption_select_kinds))
+            KindChips(kinds) { kinds = it; emit() }
+        }
+        MenuCard(buildList<MenuGroup> {
+            add { MenuSwitch(stringResource(R.string.caption_select_whole_items), whole) { whole = it; emit() } }
+            // Re-arm the previous pen/highlighter once a selection action (move, resize, delete,
+            // cut, copy, duplicate) finishes, so a quick edit doesn't strand you in select.
+            add { MenuSwitch(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() } }
+            if (editor.hostIsPaged && tool == Tool.SELECT) add {
+                MenuSwitch(stringResource(R.string.caption_snap_to_margins), snap) { snap = it; emit() }
+            }
+        })
     }
 }
 
@@ -1577,7 +1594,7 @@ internal val NoTicks
     )
 
 /** [value] moved to the nearest [step] from the start of [range], held at its ends. */
-private fun snapTo(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
+internal fun snapTo(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
     return (range.start + ((value - range.start) / step).roundToInt() * step)
         .coerceIn(range.start, range.endInclusive)
 }
@@ -1616,9 +1633,9 @@ internal fun KindChip(icon: ImageVector, label: String, selected: Boolean, latex
     Tooltip(label) {
         Box(
             Modifier
-                .clip(MaterialTheme.shapes.extraSmall)
+                .clip(MaterialTheme.shapes.small)
                 .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-                .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.extraSmall)
+                .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
                 .clickable(onClick = onClick)
                 // A LaTeX chip trades side padding for width so it stays as wide as an icon chip.
                 .padding(horizontal = if (latex == null) 8.dp else 1.dp, vertical = 8.dp),
@@ -1635,7 +1652,7 @@ internal fun KindChip(icon: ImageVector, label: String, selected: Boolean, latex
 }
 
 /** Measures the content at its natural size and shrinks it, centred, until it fits the space given. */
-private fun Modifier.scaleDownToFit() = layout { measurable, constraints ->
+internal fun Modifier.scaleDownToFit() = layout { measurable, constraints ->
     val p = measurable.measure(Constraints())
     val s = minOf(1f, constraints.maxWidth.toFloat() / p.width.coerceAtLeast(1), constraints.maxHeight.toFloat() / p.height.coerceAtLeast(1))
     layout(constraints.maxWidth, constraints.maxHeight) {

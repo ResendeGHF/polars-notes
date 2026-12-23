@@ -24,7 +24,7 @@ class ToolbarLayoutTest {
             d.sections[2].visibleEntries.map { it.item },
         )
         assertEquals(
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.LASSO, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
             d.sections[3].entries.map { it.item },
         )
         assertEquals(
@@ -507,17 +507,27 @@ class ToolbarLayoutTest {
         assertTrue(ToolbarItem.TAPE in ToolbarLayout.CANVAS_ITEMS)
     }
 
-    @Test fun insertSpaceSlotsInRightAfterTheLassoOnBothBars() {
+    @Test fun insertSpaceSlotsInRightAfterTheMergedSelectOnBothBars() {
         val note = ToolbarLayout.fromRaw(listOf(listOf("pan" to true, "lasso" to true, "screenshot" to true)))
         val items = note.items()
-        assertEquals(items.indexOf(ToolbarItem.LASSO) + 1, items.indexOf(ToolbarItem.INSERT_SPACE))
+        // The legacy separate lasso id migrates to the merged select button.
+        assertTrue(ToolbarItem.SELECT in items)
+        assertEquals(items.indexOf(ToolbarItem.SELECT) + 1, items.indexOf(ToolbarItem.INSERT_SPACE))
         assertTrue(ToolbarItem.INSERT_SPACE in ToolbarLayout.CANVAS_ITEMS)
         assertTrue(ToolbarItem.INSERT_SPACE in ToolbarLayout.CANVAS_DEFAULT.items())
         val canvas = ToolbarLayout.fromRaw(listOf(listOf("pan" to true, "lasso" to true)), ToolbarLayout.CANVAS_ITEMS, ToolbarLayout.CANVAS_DEFAULT)
         val canvasItems = canvas.items()
-        assertEquals(canvasItems.indexOf(ToolbarItem.LASSO) + 1, canvasItems.indexOf(ToolbarItem.INSERT_SPACE))
+        assertEquals(canvasItems.indexOf(ToolbarItem.SELECT) + 1, canvasItems.indexOf(ToolbarItem.INSERT_SPACE))
         val restored = ToolbarLayout.fromRaw(listOf(listOf("lasso" to true, "insert_space" to true)), ToolbarLayout.CANVAS_ITEMS, ToolbarLayout.CANVAS_DEFAULT)
         assertTrue(ToolbarItem.INSERT_SPACE in restored.items())
+    }
+
+    @Test fun legacyLassoIdMigratesToSelect() {
+        val raw = ToolbarLayout.DEFAULT.toRaw().map { s -> s.map { (id, vis) -> if (id == "select") "lasso" to vis else id to vis } }
+            .map { s -> s.filterNot { it.first == "insert_space" || it.first == "wand" } }
+        val back = ToolbarLayout.fromRaw(raw)
+        assertEquals(1, back.items().count { it == ToolbarItem.SELECT })
+        assertTrue(ToolbarItem.INSERT_SPACE in back.items())
     }
 
     @Test fun searchJoinsAStoredNoteBarLastInASectionOfItsOwn() {

@@ -942,6 +942,10 @@ class Editor(
     var tool by mutableStateOf(Tool.DEFAULT)
         private set
 
+    /** The last selection kind armed, shown on the merged selection toolbar button. */
+    var lastSelection by mutableStateOf(Tool.SELECT)
+        private set
+
     /** Reader mode: the note can be read, searched and followed through links, but not changed. */
     var readerMode by mutableStateOf(false)
         private set
@@ -1981,6 +1985,7 @@ class Editor(
         onSelectionChanged = { selected -> hasSelection = selected; flowSelTick++; refreshTextBar() },
         onToolChanged = { t ->
             tool = t
+            if (t in Tool.SELECTIONS) lastSelection = t
             onyxPen?.setInkPreviewActive(t.isStroke || t == Tool.ERASER)
             if (t != Tool.TEXT) {
                 endTableEdit()
@@ -12479,6 +12484,7 @@ class Editor(
         val armed = if (markupResting) Tool.PAN else t
         controller.setTool(armed)
         tool = armed
+        if (armed in Tool.SELECTIONS) lastSelection = armed
     }
 
 
@@ -12706,6 +12712,16 @@ class Editor(
     override val hostActiveColorIndex: Int get() = activeColorIndex
     override val hostRecentColors: List<Rgba> get() = recentColors
     override val hostHasPdf: Boolean get() = hasPdf
+    override val hostPaperColor: Rgba
+        get() {
+            val page = currentPage ?: return state.palette.paper
+            val paper = state.paperColor(page)
+            // A PDF page shows its paper through the View menu's filter, an invert turning white dark.
+            // With a page colour of its own, its white shows as that colour.
+            val filter = if (page.pdfPage != null && state.effectivePageColor(page) == null) pdfPageFilter().pageMatrix else null
+            return filter?.let { com.xnotes.canvas.PdfColorFilter.apply(it, paper) } ?: paper
+        }
+    override val hostZoom: Double get() = state.zoom
     override val hostIsPaged: Boolean get() = true
 
     override val hostHiddenShapes: Set<String> get() = settings.prefs.hiddenShapes

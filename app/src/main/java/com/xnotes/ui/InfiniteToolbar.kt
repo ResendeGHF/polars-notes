@@ -36,7 +36,6 @@ private val CANVAS_TOOL_OF: Map<ToolbarItem, Tool> = mapOf(
     ToolbarItem.ERASER to Tool.ERASER,
     ToolbarItem.PAN to Tool.PAN,
     ToolbarItem.SELECT to Tool.SELECT,
-    ToolbarItem.LASSO to Tool.LASSO,
     ToolbarItem.SHAPE to Tool.SHAPE,
     ToolbarItem.TEXT_BOX to Tool.TEXT_BOX,
     ToolbarItem.TAPE to Tool.TAPE,
@@ -121,13 +120,13 @@ fun InfiniteToolbar(
                     ToolbarItem.TITLE -> if (!LocalBar.current.vertical) Label(if (editor.document.displayName == null && editor.document.path == null) stringResource(R.string.untitled) else editor.title, Modifier.padding(end = 4.dp))
 
                     in CANVAS_TOOL_OF -> {
-                        val tool = CANVAS_TOOL_OF.getValue(item)
+                        val tool = if (item == ToolbarItem.SELECT) shownOf(Tool.SELECTIONS, editor.tool, editor.lastSelection) else CANVAS_TOOL_OF.getValue(item)
                         val icon = toolIcons[tool]
                         if (icon != null) {
                             Box {
                                 // Tapping the armed tool again opens its settings, as the paged bar does.
                                 val armed = editor.tool == tool
-                                val configurable = tool.isStroke || tool == Tool.ERASER || tool == Tool.SHAPE || tool == Tool.SELECT || tool == Tool.TAPE || tool == Tool.INSERT_SPACE
+                                val configurable = tool.isStroke || tool == Tool.ERASER || tool == Tool.SHAPE || tool in Tool.SELECTIONS || tool == Tool.TAPE || tool == Tool.INSERT_SPACE
                                 ToolbarIcon(
                                     icon,
                                     stringResource(tool.labelRes),

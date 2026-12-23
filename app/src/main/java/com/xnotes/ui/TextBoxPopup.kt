@@ -83,25 +83,35 @@ private val FIRST_FILL = Rgba(255, 241, 150, 255)
 /** The thickness a border takes when its colour is picked while it has none. */
 private const val FIRST_BORDER = 1.5
 
+/** Sharp, Rounded and Soft corners, as the corner style preference names them. */
+private val CORNER_PRESETS = listOf(0.0, 8.0, 16.0)
+
 /**
  * A card of a text box's frame: fill and border colour, each with None, then border thickness and
  * corner roundness. [onChange] hears every move; its flag is true while a slider is still dragged.
  */
 @Composable
-private fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxStyle, preview: Boolean) -> Unit) {
+private fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxStyle, Boolean) -> Unit) {
     val ink = LocalPalette.current.text
     val none = stringResource(R.string.none)
+    // A +/- tap or a typed value drags then settles before a recompose, so settle must send what was just dragged.
+    var last = style
+    fun drag(next: BoxStyle) {
+        last = next
+        onChange(next, true)
+    }
+    val settle = { onChange(last, false) }
     MenuCard(buildList<MenuGroup> {
         add {
             MenuRow(stringResource(R.string.box_fill)) {
-                ColorOrNoneCompat(none, style.fill, FIRST_FILL, onChange = { onChange(style.copy(fill = it), false) }) { d, p ->
+                ColorOrNone(none, style.fill, FIRST_FILL, onChange = { onChange(style.copy(fill = it), false) }) { d, p ->
                     ColorPickerPopup(style.fill ?: FIRST_FILL, recents, d, p)
                 }
             }
         }
         add {
             MenuRow(stringResource(R.string.box_border)) {
-                ColorOrNoneCompat(
+                ColorOrNone(
                     none, style.border.takeIf { style.outlined }, style.border ?: ink,
                     // A colour with no thickness would show nothing, so the first pick brings a thin line.
                     onChange = { onChange(style.copy(border = it, borderWidth = if (it == null || style.borderWidth > 0.0) style.borderWidth else FIRST_BORDER), false) },
@@ -111,14 +121,18 @@ private fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxSty
         add {
             MenuSlider(
                 stringResource(R.string.box_thickness), style.borderWidth.toFloat(), 0f..BoxStyle.MAX_BORDER.toFloat(),
-                onChangeFinished = { onChange(style, false) },
-            ) { onChange(style.copy(borderWidth = it.toDouble()), true) }
+                onChangeFinished = settle,
+            ) { drag(style.copy(borderWidth = it.toDouble())) }
         }
         add {
+            MenuSegmented(
+                listOf(stringResource(R.string.corners_sharp), stringResource(R.string.corners_rounded), stringResource(R.string.corners_soft)),
+                CORNER_PRESETS.indexOf(style.corner),
+            ) { onChange(style.copy(corner = CORNER_PRESETS[it]), false) }
             MenuSlider(
                 stringResource(R.string.box_corners), style.corner.toFloat(), 0f..BoxStyle.MAX_CORNER.toFloat(),
-                step = 1f, onChangeFinished = { onChange(style, false) },
-            ) { onChange(style.copy(corner = it.toDouble()), true) }
+                step = 1f, onChangeFinished = settle,
+            ) { drag(style.copy(corner = it.toDouble())) }
         }
     })
 }
@@ -151,7 +165,7 @@ internal fun TextBoxConfigPopup(editor: Editor, onDismiss: () -> Unit) {
             }
             add {
                 MenuRow(stringResource(R.string.colour)) {
-                    ColorOrNoneCompat(stringResource(R.string.auto), d.color, palette.text, onChange = { editor.saveBoxDefaults(d.copy(color = it)) }) { dismiss, pick ->
+                    ColorOrNone(stringResource(R.string.auto), d.color, palette.text, onChange = { editor.saveBoxDefaults(d.copy(color = it)) }) { dismiss, pick ->
                         ColorPickerPopup(d.color ?: palette.text, editor.recentColors, dismiss, pick)
                     }
                 }
