@@ -66,29 +66,73 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### Docker build (optional)
 
-A ready-to-use Android toolchain image is provided for hosts without the SDK, NDK, or CMake installed. The image contains JDK 21, Android SDK Platform 36, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.22.1. The repository is bind-mounted into the container, so the normal host workflow (`./gradlew :app:assembleDebug`) is unchanged.
+A ready-to-use Android toolchain image is provided for hosts without the SDK, NDK, or CMake installed. The image contains JDK 21, Android SDK Platform 36, build-tools 35.0.0, NDK 27.0.12077973, and CMake 3.22.1. Docker is optional: the normal host workflow (`./gradlew :app:assembleDebug`) remains unchanged.
+
+#### Requirements
+
+- Docker Engine or Docker Desktop with the Compose v2 plugin (`docker compose version` must work)
+- At least 8 GB of memory available to the container build
+- Several GB of free disk space for the image and the NDK, plus space for Gradle caches and APK outputs
+- Network access on the first image build and the first Gradle run (the SDK packages, Gradle wrapper, and Maven dependencies are downloaded once and cached)
+
+#### Build the image and debug APK
 
 ```bash
-# Build the toolchain image and run the default debug build:
 docker compose build
 docker compose run --rm android
+```
 
-# Or run any other Gradle task:
+`docker compose run --rm android` runs the default command `./gradlew :app:assembleDebug --console=plain`. The APK is written to the host checkout at `app/build/outputs/apk/debug/app-debug.apk` and can be installed as usual:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+#### Run other Gradle tasks
+
+Any Gradle task can be run in the same image; the working tree and `gradle-cache` volume are reused between runs:
+
+```bash
+# JVM unit tests
 docker compose run --rm android ./gradlew :app:testDebugUnitTest --console=plain
+
+# Compile Kotlin only
+docker compose run --rm android ./gradlew :app:compileDebugKotlin --console=plain
+
+# Unsigned release APK (see signing note below)
 docker compose run --rm android ./gradlew :app:assembleRelease --console=plain
 ```
 
-The APK appears in the normal host output path, e.g. `app/build/outputs/apk/debug/app-debug.apk`. A named volume (`gradle-cache`) persists the Gradle wrapper and dependency cache between runs. Allow at least 8 GB of memory for the container build.
+#### How the container is wired
 
-Notes:
+- The repository is bind-mounted at `/workspace`; the Dockerfile contains the toolchain only and never copies source or credentials into the image.
+- The named volume `gradle-cache` is mounted at `/home/builder/.gradle`, persisting the Gradle wrapper distribution, downloaded dependencies, and build caches between container runs.
+- `docker/sdk.properties` (containing `sdk.dir=/opt/android-sdk`) is mounted over `/workspace/local.properties`, so a host SDK path in `local.properties` does not leak into the container.
+- `docker/empty.properties` is mounted over `/workspace/keystore.properties`, so container release builds are unsigned by default. Host release signing (`keystore.properties`) continues to work unchanged for local `./gradlew` builds; to sign inside Docker, mount a signing keystore and a `keystore.properties` whose `storeFile` points to the mounted path.
+- A local, gitignored `drive-credentials.properties` is visible through the bind-mounted workspace and is read by `app/build.gradle.kts`; it is never baked into the image. If absent or empty, the build still succeeds with Drive sync disabled.
+- Generated files are written back to the host checkout with the UID/GID used when building the image. The defaults are `1000:1000`; if your host user has a different UID/GID, build the image with matching ownership:
 
-- `docker/sdk.properties` is mounted over `local.properties` inside the container, so a host SDK path in `local.properties` is ignored there.
-- `keystore.properties` is masked by `docker/empty.properties`, so container release builds are unsigned unless you add your own mount for a signing keystore.
-- A local, gitignored `drive-credentials.properties` is visible inside the bind-mounted workspace and is picked up by the Docker build; it is never baked into the image.
-- If your host UID/GID is not `1000`, build the image with matching ownership so generated files stay writable:
-  ```bash
-  DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose build
-  ```
+```bash
+DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose build
+```
+
+#### Rebuild and cache management
+
+- After changing source files, just re-run `docker compose run --rm android`; the image does not need rebuilding.
+- After changing `Dockerfile`, `docker-compose.yml`, or the toolchain versions, rebuild the image:
+
+```bash
+docker compose build
+```
+
+- To discard the Gradle cache volume and rebuild everything from scratch:
+
+```bash
+docker compose down -v
+docker compose build --no-cache
+```
+
+- The image build downloads the Android command-line tools from Google and verifies its pinned SHA-1 before installing the SDK packages.
 
 ### Optional Google Drive sync credentials
 
