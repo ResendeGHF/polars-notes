@@ -6,14 +6,34 @@
 
 ## 1. Summary
 
-- **Local-first:** Polars stores notes as ordinary `.pnote`/`.pcanva` files, PDFs, media, and `.xnote/` sidecars in a folder you choose through Android's Storage Access Framework (SAF), or in its app-owned Internal storage. It works offline and requires no account with us.
-- **No Polars collection or first-party telemetry:** the Polars project operates no backend, account system, advertising network, analytics service, crash-reporting service, or telemetry service. We do not collect, sell, rent, or share your notes, usage history, device identifiers, or other personal data. **The Polars project collects no data from the app and includes no Polars-operated telemetry, analytics, trackers, or advertising SDKs.**
-- **Optional network features:** only features you enable or invoke contact external services: GitHub Releases for updates, Google Drive for sync, a provider you configure for LLM/VLM requests, Hugging Face for the optional handwritten-maths model, Google ML Kit for handwriting models, and a paired Linux desktop companion over your local network.
-- **Google Drive synchronization:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive is the destination you connect; Polars operates no relay or intermediary server. Other optional features described below are separate and only run when you enable or invoke them.
-- **Bundled third-party SDKs:** the current APK includes Microsoft ONNX Runtime (which declares its own telemetry initializer and transport components), Google ML Kit Digital Ink Recognition (whose Google libraries may send diagnostics/telemetry), and proprietary Onyx BOOX SDK libraries for e-ink stylus input. These have independent behavior disclosed in sections 5–6; they are not Polars-operated telemetry.
-- **Your control:** disable automatic updates, avoid optional services, disable Android backup/device transfer, disconnect Drive, delete LLM profiles, remove downloaded models, or clear app data. Sections 8–11 explain retention, deletion, third-party references, changes, and contact.
-
-Some features are optional and connect directly to third-party services you choose, or rely on third-party SDKs bundled in the APK. Sections 5 and 6 describe those components and services in detail. If you require an APK that contains no third-party SDK with independent network/telemetry behavior, do not use the current build containing ONNX Runtime, ML Kit, or the Onyx SDK.
+- [2. Architecture and data flow](#2-architecture-and-data-flow)
+- [3. Data kept on your device](#3-data-kept-on-your-device)
+  - [Notes, attachments, and sidecars](#notes-attachments-and-sidecars)
+  - [App-private storage](#app-private-storage)
+  - [Android backup and device-to-device transfer](#android-backup-and-device-to-device-transfer)
+  - [Microphone, camera, and attachments](#microphone-camera-and-attachments)
+  - [Device permissions](#device-permissions)
+- [4. Data the Polars project receives](#4-data-the-polars-project-receives)
+- [5. Optional network features and services](#5-optional-network-features-and-services)
+  - [GitHub Releases — application updates](#github-releases--application-updates)
+  - [Google Drive synchronization (optional)](#google-drive-synchronization-optional)
+  - [AI / LLM / vision-model features (optional)](#ai--llm--vision-model-features-optional)
+  - [Handwritten-maths model download](#handwritten-maths-model-download)
+  - [Optional Google ML Kit Digital Ink Recognition](#optional-google-ml-kit-digital-ink-recognition)
+  - [Proprietary Onyx BOOX SDK](#proprietary-onyx-boox-sdk)
+  - [LAN and desktop companion synchronization (optional)](#lan-and-desktop-companion-synchronization-optional)
+  - [OpenPGP export and import](#openpgp-export-and-import)
+  - [Sharing, importing, readers, and external apps](#sharing-importing-readers-and-external-apps)
+- [6. Bundled third-party components with telemetry or unauditable behavior](#6-bundled-third-party-components-with-telemetry-or-unauditable-behavior)
+  - [Microsoft ONNX Runtime for Android](#microsoft-onnx-runtime-for-android)
+  - [Google ML Kit Digital Ink Recognition and Google data-transport libraries](#google-ml-kit-digital-ink-recognition-and-google-data-transport-libraries)
+  - [Onyx BOOX SDK](#onyx-boox-sdk)
+  - [Local-only libraries](#local-only-libraries)
+- [7. Encryption, security, and your responsibilities](#7-encryption-security-and-your-responsibilities)
+- [8. Retention, deletion, and your choices](#8-retention-deletion-and-your-choices)
+- [9. Third-party privacy references](#9-third-party-privacy-references)
+- [10. Changes to this policy](#10-changes-to-this-policy)
+- [11. Contact](#11-contact)
 
 ## 2. Architecture and data flow
 

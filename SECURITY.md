@@ -9,13 +9,27 @@ Polars is a local-first Android note-taking, handwriting, PDF, mathematics, and 
 
 ## Summary
 
-- **Local-first and private by default:** Polars has no backend, accounts, or Polars-operated analytics/telemetry. Notes live in a user-chosen SAF folder or app-private storage; optional network features and bundled third-party SDK caveats are documented below and in [PRIVACY.md](PRIVACY.md).
-- **Encryption:** current encrypted folders use format-2 AES-256-GCM content encryption, deterministic AES-256-GCM-SIV file/folder names, Argon2id password stretching, and version-bound AAD; legacy format-1 remains readable. OpenPGP uses Ed25519 signing, Curve25519/X25519 encryption, AES-256 integrity protection, and SHA-512 signatures.
-- **Secrets and backups:** LLM API keys, PGP keys, Drive tokens, companion TLS/pairing data, plaintext sessions/indexes, and encrypted-folder working files are excluded from Android backup and device transfer by an allowlist. App-private secrets rely on Android's sandbox and file-based encryption.
-- **Optional services:** GitHub Releases updates, Google Drive OAuth with PKCE S256 and the `drive.file` scope, user-configured LLM/VLM providers, pinned and SHA-256-verified Hugging Face maths-model downloads, ML Kit, and LAN companion mutual TLS. ONNX Runtime, ML Kit, and Onyx SDK third-party caveats are detailed in §3.6.
-- **Release integrity:** official signed APKs come only from GitHub Releases built by the tag-triggered workflow with ephemeral secrets; verify the signer certificate fingerprint in §5.4. Key custody, secret rotation, and signing rules are in §5.
-- **Reporting and support:** report vulnerabilities privately through GitHub Security Advisories as described in §1; only the latest official GitHub Release is supported.
-- **Known boundaries:** security depends on the Android sandbox and device lock; format-2 hides names and contents but not tree metadata; zeroization is best-effort; third-party SDK behavior is disclosed rather than controlled by Polars.
+- [1. Reporting a vulnerability](#1-reporting-a-vulnerability)
+- [2. Supported versions and release authenticity](#2-supported-versions-and-release-authenticity)
+- [3. Threat model and security architecture](#3-threat-model-and-security-architecture)
+  - [3.1 Local-first data model](#31-local-first-data-model)
+  - [3.2 Android platform hardening](#32-android-platform-hardening)
+  - [3.3 Secret storage and Android backup](#33-secret-storage-and-android-backup)
+  - [3.4 Encrypted folders (vault)](#34-encrypted-folders-vault)
+  - [3.5 OpenPGP transfer](#35-openpgp-transfer)
+  - [3.6 Optional network services and third-party telemetry](#36-optional-network-services-and-third-party-telemetry)
+- [4. Security practices and engineering rules](#4-security-practices-and-engineering-rules)
+  - [4.1 Cryptography and secret handling](#41-cryptography-and-secret-handling)
+  - [4.2 Input handling and app boundaries](#42-input-handling-and-app-boundaries)
+  - [4.3 Dependencies and supply chain](#43-dependencies-and-supply-chain)
+- [5. Code signing and release policy](#5-code-signing-and-release-policy)
+  - [5.1 Official distribution and release workflow](#51-official-distribution-and-release-workflow)
+  - [5.2 Repository secrets](#52-repository-secrets)
+  - [5.3 Release signing key rules](#53-release-signing-key-rules)
+  - [5.4 Certificate fingerprint and verification](#54-certificate-fingerprint-and-verification)
+- [6. Known limitations and user guidance](#6-known-limitations-and-user-guidance)
+- [7. Contributor security checklist](#7-contributor-security-checklist)
+- [8. Policy changes](#8-policy-changes)
 
 ## 1. Reporting a vulnerability
 

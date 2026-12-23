@@ -10,10 +10,50 @@ Polars is a fork of the Android handwriting and PDF-annotation application **xno
 
 ## Summary
 
-- **Local-first notes:** Polars is an Android notebook for handwriting, PDF annotation, mathematics, and study workflows. Notes are ordinary `.pnote`/`.pcanva` files, PDFs, media, and `.xnote/` sidecars in a folder chosen through Android's Storage Access Framework (SAF), or in app-owned Internal storage.
-- **No Polars backend or telemetry:** there are no ads, no mandatory account, and no Polars-operated analytics or telemetry. Optional network features are documented under [Security, privacy, and cryptography](#security-privacy-and-cryptography), with full policies in [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
-- **Optional features:** Google Drive sync (`drive.file`), encrypted folders and OpenPGP export, a Linux desktop companion, ML Kit and optional maths OCR/LaTeX models, Math Studio, and user-configured LLM/VLM providers. Network access occurs only when you enable or invoke a feature; bundled third-party SDK caveats are disclosed in [PRIVACY.md](PRIVACY.md).
-- **Release and contribution rules:** official signed APKs are published only on GitHub Releases; security and signing rules live in [SECURITY.md](SECURITY.md), and contribution rules, testing, licensing, and encrypted-folder requirements live in [CONTRIBUTING.md](CONTRIBUTING.md).
+- [Technical stack](#technical-stack)
+- [Build from source](#build-from-source)
+  - [Requirements](#requirements)
+  - [Commands](#commands)
+  - [Docker build (optional)](#docker-build-optional)
+    - [Requirements](#requirements-1)
+    - [Build the image and debug APK](#build-the-image-and-debug-apk)
+    - [Run other Gradle tasks](#run-other-gradle-tasks)
+    - [How the container is wired](#how-the-container-is-wired)
+    - [Rebuild and cache management](#rebuild-and-cache-management)
+  - [Optional Google Drive sync credentials](#optional-google-drive-sync-credentials)
+  - [Release signing and reproducibility](#release-signing-and-reproducibility)
+- [File format and storage model](#file-format-and-storage-model)
+  - [Native note bundles](#native-note-bundles)
+  - [Sidecar directory](#sidecar-directory)
+  - [Settings backup](#settings-backup)
+- [Core xnotes features retained](#core-xnotes-features-retained)
+  - [Ink, tools, and editing](#ink-tools-and-editing)
+  - [PDF, reading, and export](#pdf-reading-and-export)
+  - [Stylus support](#stylus-support)
+  - [Organising notes](#organising-notes)
+- [Polars fork additions](#polars-fork-additions)
+  - [Workspace, navigation, and UI](#workspace-navigation-and-ui)
+  - [Import, conversion, and interoperability](#import-conversion-and-interoperability)
+  - [Mathematics, OCR, and data-analysis tools](#mathematics-ocr-and-data-analysis-tools)
+  - [Automatic updates](#automatic-updates)
+- [Performance and algorithmic complexity reductions](#performance-and-algorithmic-complexity-reductions)
+- [Security, privacy, and cryptography](#security-privacy-and-cryptography)
+  - [Network destinations](#network-destinations)
+  - [Android Backup and secret handling](#android-backup-and-secret-handling)
+  - [Encrypted folders (vault)](#encrypted-folders-vault)
+  - [OpenPGP export/import](#openpgp-exportimport)
+  - [Google Drive authentication and sync security](#google-drive-authentication-and-sync-security)
+  - [LAN / desktop companion transport](#lan--desktop-companion-transport)
+  - [Integrity and update boundaries](#integrity-and-update-boundaries)
+  - [Privacy-relevant permissions](#privacy-relevant-permissions)
+- [File synchronization](#file-synchronization)
+  - [1. Google Drive sync (optional)](#1-google-drive-sync-optional)
+  - [2. Linux desktop companion (mutual-TLS live sync)](#2-linux-desktop-companion-mutual-tls-live-sync)
+  - [3. Manual exchange](#3-manual-exchange)
+- [Repository layout](#repository-layout)
+- [Testing](#testing)
+- [Licensing and source references](#licensing-and-source-references)
+- [Known limits](#known-limits)
 
 ## Technical stack
 

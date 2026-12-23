@@ -8,12 +8,15 @@ The rules below apply to every pull request. A poorly prepared pull request can 
 
 ## Summary
 
-- **Focused, tested contributions:** use small pull requests you understand and can explain; unreviewed AI output is not accepted, and every PR must name the device model, Android version, and stylus used for testing.
-- **AI and review disclosure:** every PR description must include an **AI usage** section naming models and environments, or state that none were used. Review is not guaranteed, and the maintainer may push, squash, or reimplement changes.
-- **Commit style:** plain imperative titles without type prefixes or trailing periods, wrapped bodies explaining what was wrong and why the change fixes it, and no AI attribution trailers; credit is recorded in commit history.
-- **Screenshots and recordings:** expected wherever they make a UI or behaviour change easier to review, with before/after recordings for changes that alter behaviour.
-- **License and REUSE:** contributions are MIT-licensed; keep `REUSE.toml` annotations, `LICENSES/`, the in-app license list, and `reuse lint` in sync.
-- **Vault and sync safety:** preserve format-2 opaque encrypted folders/names, AAD version binding, legacy format-1 readability, and add or update `VaultCryptoTest` and `SyncPathsTest` for cryptographic or sync changes.
+- [AI-generated code](#ai-generated-code)
+- [Testing](#testing)
+- [Screenshots and recordings](#screenshots-and-recordings)
+- [Bug fixes and UI changes](#bug-fixes-and-ui-changes)
+- [Commits](#commits)
+- [Review and credit](#review-and-credit)
+- [License](#license)
+- [Thank you to the open-source community](#thank-you-to-the-open-source-community)
+- [Encrypted folders and synchronization contributions](#encrypted-folders-and-synchronization-contributions)
 
 ## AI-generated code
 
