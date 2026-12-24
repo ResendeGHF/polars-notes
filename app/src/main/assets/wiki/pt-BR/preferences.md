@@ -4,7 +4,7 @@ As alterações em Configurações aplicam-se imediatamente e salvam automaticam
 
 ## Aparência
 
-- **Ícone do app:** escolha um dos oito ícones integrados (troca o alias real na gaveta de apps) ou importe pacotes **`.zip` no estilo IconKitchen**. Ícones personalizados podem ser adicionados e excluídos livremente; integrados não podem ser excluídos. Selecionar um ícone personalizado o ativa no app, ícone de Recentes e fixa um atalho na tela inicial para testar a marca; o Android só permite aliases do manifesto na gaveta de apps. Ícones integrados continuam como alternativa segura.
+- **Ícone do app:** o Polars traz um único ícone integrado para a gaveta de apps, **Clássico** (o urso em polígonos), que troca o alias real, ou você pode importar pacotes **`.zip` no estilo IconKitchen**. Ícones personalizados podem ser adicionados e excluídos livremente; o ícone Clássico integrado não pode ser excluído. Selecionar um ícone personalizado o ativa no app, ícone de Recentes e fixa um atalho na tela inicial para testar a marca; o Android só permite aliases do manifesto na gaveta de apps. O urso Clássico continua como alternativa segura.
 - **Tema:** Sistema, Escuro, Claro ou Preto OLED.
 - **Cores do sistema / Cores:** cores do papel de parede no Android 12+ ou semente de destaque/superfície personalizada; estilos Material Suave (Tonal Spot), Vívido (Vibrant), Original (Fidelity), Divertido (Expressive), Fresco (Fruit Salad), Limpo (Rainbow), Discreto (Neutral), Escala de cinza (Monochrome).
 - **Contraste:** de reduzido a alto.

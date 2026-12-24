@@ -10,15 +10,8 @@ import androidx.core.graphics.drawable.toBitmap
 import com.xnotes.R
 import java.util.concurrent.Executors
 
-/** A launcher icon xnotes ships, in the order the picker shows them: its activity alias and its adaptive icon. */
+/** The shipped launcher icon: the current Classic polygon bear, and the only built-in option for now. */
 enum class AppIcon(val alias: String, @param:DrawableRes val icon: Int, @param:StringRes val label: Int) {
-    BUBBLEGUM("com.xnotes.MainActivity", R.mipmap.ic_launcher, R.string.icon_bubblegum),
-    CREAM_ROSE("com.xnotes.IconCreamRose", R.mipmap.ic_launcher_cream_rose, R.string.icon_cream_rose),
-    INK_TILE("com.xnotes.IconInkTile", R.mipmap.ic_launcher_ink_tile, R.string.icon_ink_tile),
-    GRAPHITE("com.xnotes.IconGraphite", R.mipmap.ic_launcher_graphite, R.string.icon_graphite),
-    SUMI("com.xnotes.IconSumi", R.mipmap.ic_launcher_sumi, R.string.icon_sumi),
-    POW("com.xnotes.IconPow", R.mipmap.ic_launcher_pow, R.string.icon_pow),
-    MARBLING("com.xnotes.IconMarbling", R.mipmap.ic_launcher_marbling, R.string.icon_marbling),
     CLASSIC("com.xnotes.IconClassic", R.mipmap.ic_launcher_classic, R.string.icon_classic),
 }
 
@@ -40,17 +33,27 @@ object AppIcons {
     // One at a time, so quick taps cannot interleave and leave every alias off.
     private val worker = Executors.newSingleThreadExecutor()
 
-    // Aliases of icons no longer offered, kept so a launcher entry using one stays; each draws as the icon it maps to.
-    private val retired = mapOf(
-        "com.xnotes.IconLime" to AppIcon.BUBBLEGUM,
-        "com.xnotes.IconAqua" to AppIcon.BUBBLEGUM,
-        "com.xnotes.IconCreamTile" to AppIcon.INK_TILE,
-    )
+    private const val MAIN_ACTIVITY_ALIAS = "com.xnotes.MainActivity"
+
+    // Removed built-in aliases stay in the manifest as migration shims so an existing launcher
+    // entry never vanishes; every one of them now draws the one Classic bear.
+    private val retired = listOf(
+        MAIN_ACTIVITY_ALIAS,
+        "com.xnotes.IconCreamRose",
+        "com.xnotes.IconInkTile",
+        "com.xnotes.IconGraphite",
+        "com.xnotes.IconSumi",
+        "com.xnotes.IconPow",
+        "com.xnotes.IconMarbling",
+        "com.xnotes.IconLime",
+        "com.xnotes.IconAqua",
+        "com.xnotes.IconCreamTile",
+    ).associateWith { AppIcon.CLASSIC }
 
     fun current(context: Context): AppIcon =
         AppIcon.entries.firstOrNull { isOn(context, it.alias) }
             ?: retired.entries.firstOrNull { isOn(context, it.key) }?.value
-            ?: AppIcon.BUBBLEGUM
+            ?: AppIcon.CLASSIC
 
     /** The icon to draw in the app: the selected custom icon, otherwise the enabled built-in alias. */
     fun currentChoice(context: Context): AppIconChoice =
@@ -58,7 +61,7 @@ object AppIcons {
             ?: AppIconChoice.BuiltIn(current(context))
 
     /** Whether built-in [icon] is the one on the launcher. */
-    fun shows(context: Context, icon: AppIcon): Boolean = isOn(context, icon.alias)
+    fun shows(context: Context, icon: AppIcon): Boolean = current(context) == icon
 
     /** Show a built-in [icon] and clear any selected custom icon. */
     fun apply(context: Context, icon: AppIcon) {
@@ -105,7 +108,8 @@ object AppIcons {
     private fun isOn(context: Context, alias: String): Boolean =
         when (runCatching { context.packageManager.getComponentEnabledSetting(ComponentName(context, alias)) }.getOrNull()) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> alias == AppIcon.BUBBLEGUM.alias // the manifest enables it alone
+            // MainActivity is the manifest's default launcher entry; aliases default to off.
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> alias == MAIN_ACTIVITY_ALIAS
             else -> false
         }
 

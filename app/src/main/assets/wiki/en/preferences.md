@@ -4,7 +4,7 @@ Preferences changes apply immediately and save automatically. Use the search fie
 
 ## Appearance
 
-- **App icon:** choose one of the eight built-in launcher icons (switches the real app-drawer alias) or import custom **IconKitchen-style `.zip`** icon packs. Custom icons can be added and deleted freely; built-in icons cannot be deleted. Selecting a custom icon activates it throughout the app, Recents task icon, and pins a Home-screen shortcut so you can test branding; Android only permits manifest aliases for the app-drawer icon. Built-in icons remain the safe fallback.
+- **App icon:** Polars ships with one built-in launcher icon, **Classic** (the polygon bear), which switches the real app-drawer alias, or you can import custom **IconKitchen-style `.zip`** icon packs. Custom icons can be added and deleted freely; the built-in Classic icon cannot be deleted. Selecting a custom icon activates it throughout the app, Recents task icon, and pins a Home-screen shortcut so you can test branding; Android only permits manifest aliases for the app-drawer icon. The Classic bear remains the safe fallback.
 - **Theme:** System, Dark, Light, or OLED black.
 - **System colours / Colours:** use Android 12+ wallpaper colours or pick a custom accent and surface seed; Material styles Soft (Tonal Spot), Vivid (Vibrant), Original (Fidelity), Playful (Expressive), Fresh (Fruit Salad), Clean (Rainbow), Muted (Neutral), Grayscale (Monochrome).
 - **Contrast:** reduced to high Material contrast.
