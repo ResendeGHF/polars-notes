@@ -1403,9 +1403,18 @@
     <string name="license_note_onyx">Used only on Onyx e-ink devices for the low-latency stylus path. No open-source licence is granted for these libraries.</string>
     <string name="license_note_bouncy_castle">bcprov, bcpg and bcpkix for OpenPGP sync encryption.</string>
     <string name="icon_classic">Classic</string>
+    <string name="icon_blue">Blue</string>
+    <string name="icon_green">Green</string>
+    <string name="icon_inverse">Inverse</string>
+    <string name="icon_orange">Orange</string>
+    <string name="icon_pink">Pink</string>
+    <string name="icon_purple">Purple</string>
+    <string name="icon_red">Red</string>
+    <string name="icon_solid">Solid</string>
+    <string name="icon_yellow">Yellow</string>
     <string name="pref_app_icon">App icon</string>
-    <string name="pref_app_icon_desc">Choose the built-in Classic polygon-bear launcher icon.</string>
-    <string name="app_icon_built_in">Built-in icon</string>
+    <string name="pref_app_icon_desc">Choose one of the built-in launcher icons.</string>
+    <string name="app_icon_built_in">Built-in icons</string>
 
     <!-- Text formatting -->
     <string name="checkbox_item">Checkbox item</string>

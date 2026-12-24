@@ -4,7 +4,7 @@ Preferences changes apply immediately and save automatically. Use the search fie
 
 ## Appearance
 
-- **App icon:** Polars ships with the built-in **Classic** (polygon bear) launcher icon, which switches the real app-drawer alias. Android only allows built-in launcher icons to replace the app-drawer icon, so importing custom icons is not offered. More built-in icon options can be added in future updates.
+- **App icon:** choose among the built-in launcher icons: **Classic** (polygon bear) plus **Blue**, **Green**, **Inverse**, **Orange**, **Pink**, **Purple**, **Red**, **Solid**, and **Yellow** atom icons. Each switches the real app-drawer alias. Android only allows built-in launcher icons to replace the app-drawer icon, so importing custom icons is not offered. More built-in options can be added in future updates.
 - **Theme:** System, Dark, Light, or OLED black.
 - **System colours / Colours:** use Android 12+ wallpaper colours or pick a custom accent and surface seed; Material styles Soft (Tonal Spot), Vivid (Vibrant), Original (Fidelity), Playful (Expressive), Fresh (Fruit Salad), Clean (Rainbow), Muted (Neutral), Grayscale (Monochrome).
 - **Contrast:** reduced to high Material contrast.

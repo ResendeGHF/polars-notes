@@ -4,7 +4,7 @@ As alterações em Configurações aplicam-se imediatamente e salvam automaticam
 
 ## Aparência
 
-- **Ícone do app:** o Polars traz o ícone integrado **Clássico** (urso em polígonos) para a gaveta de apps, que troca o alias real. O Android só permite que ícones integrados substituam o ícone da gaveta de apps, então a importação de ícones personalizados não é oferecida. Mais opções de ícones integrados podem ser adicionadas em atualizações futuras.
+- **Ícone do app:** escolha entre os ícones integrados para a gaveta de apps: **Clássico** (urso em polígonos) e os ícones de átomo **Azul**, **Verde**, **Inverso**, **Laranja**, **Rosa**, **Roxo**, **Vermelho**, **Sólido** e **Amarelo**. Cada um troca o alias real na gaveta de apps. O Android só permite que ícones integrados substituam o ícone da gaveta de apps, então a importação de ícones personalizados não é oferecida. Mais opções integradas podem ser adicionadas em atualizações futuras.
 - **Tema:** Sistema, Escuro, Claro ou Preto OLED.
 - **Cores do sistema / Cores:** cores do papel de parede no Android 12+ ou semente de destaque/superfície personalizada; estilos Material Suave (Tonal Spot), Vívido (Vibrant), Original (Fidelity), Divertido (Expressive), Fresco (Fruit Salad), Limpo (Rainbow), Discreto (Neutral), Escala de cinza (Monochrome).
 - **Contraste:** de reduzido a alto.
