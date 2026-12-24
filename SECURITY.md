@@ -1,7 +1,7 @@
 # Security Policy
 
-- **Applies to:** Polars for Android (`com.notes`), version 1.0.02 and later releases until replaced
-- **Last updated:** 23 December 2026
+- **Applies to:** Polars for Android (`com.notes`), version 1.0.03 and later releases until replaced
+- **Last updated:** 24 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` only
 - **Related policy:** [PRIVACY.md](PRIVACY.md) describes optional services, third-party components, and data handling in detail
 
@@ -242,10 +242,10 @@ Verify a downloaded official APK before installing:
 
 ```bash
 # Android build-tools apksigner prints the signer certificate SHA-256 digest
-apksigner verify --print-certs Polars-1.0.02.apk
+apksigner verify --print-certs Polars-1.0.03.apk
 
 # Or inspect the APK certificate with keytool
-keytool -printcert -jarfile Polars-1.0.02.apk
+keytool -printcert -jarfile Polars-1.0.03.apk
 ```
 
 Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and the package is `com.notes`. The in-app updater and Android package installer also enforce package/signature continuity, but do not rely on TLS alone if you need to verify release authenticity; compare the fingerprint from an independent source (this repository/release notes).

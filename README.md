@@ -2,7 +2,7 @@
 
 Polars is a fork of the Android handwriting and PDF-annotation application **xnotes**, aimed at scientific, engineering, and study workflows. It is based on xnotes v0.9.14, includes selected changes from Sponka, and carries fork-specific work for mathematics, symbolic and numeric calculus, CAS, OCR, LLM-assisted workflows, metadata, encryption, desktop synchronization, a linux companion, and workflow tooling. Its encrypted-folder layout follows the open design principles of Cryptomator (encrypted contents and obscured file/folder names) without bundling Cryptomator code; Polars uses its own vault format and does not open Cryptomator vaults directly. See the attribution under [Licensing and source references](#licensing-and-source-references).
 
-- **Fork version:** `1.0.03` (`versionCode` 108)
+- **Fork version:** `1.0.03` (`versionCode` 108) — see [CHANGELOG.md](CHANGELOG.md)
 - **Application ID:** `com.notes` (debug builds: `com.notes.debug`, suffix `-debug`)
 - **Platform:** Android 8.0+ (API 26), `compileSdk`/`targetSdk` 36, `arm64-v8a`
 - **Source license:** MIT for project-authored code, with REUSE-annotated third-party components
