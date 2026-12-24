@@ -54,6 +54,7 @@ import com.xnotes.settings.SwatchRole
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.CornerStyle
 import com.xnotes.settings.ExplorerLayout
+import com.xnotes.platform.AppIcons
 import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.MaterialStyle
 import com.xnotes.core.tools.InkPalette
@@ -97,6 +98,7 @@ internal fun SubPage(s: PrefsState, sub: PrefSub, onBack: () -> Unit) {
     when (sub) {
         PrefSub.COLOUR_NAMES -> ColourNamesPage(s.editor, onBack)
         PrefSub.WORKSPACES -> ToolbarPreferencesPane(s.editor, onBack)
+        PrefSub.APP_ICONS -> AppIconSettingsPage(s.editor, onBack)
     }
 }
 
@@ -309,8 +311,18 @@ private fun appearanceGroups(s: PrefsState): List<PrefGroup> {
         p.glassIntensity < Preferences.GLASS_DEFAULT -> stringResource(R.string.glass_more_clear)
         else -> stringResource(R.string.glass_more_tinted)
     }
+    val ctx = LocalContext.current
+    val appIconChoice = remember(s.editor.appIconsVersion) { AppIcons.currentChoice(ctx) }
     return listOf(
         PrefGroup(listOf(choiceItem(stringResource(R.string.pref_theme), themes, p.uiAppearance) { s.update(p.copy(uiAppearance = it)) })),
+        PrefGroup(listOf(
+            navItem(
+                title = stringResource(R.string.pref_app_icon),
+                desc = stringResource(R.string.pref_app_icon_desc),
+                trailing = { AppIconImage(appIconChoice, 36.dp, null) },
+                onClick = { s.open(PrefCategory.APPEARANCE, PrefSub.APP_ICONS) },
+            ),
+        )),
         PrefGroup(
             buildList {
                 // Below Android 12 there are no wallpaper colours, and the default accent stands in.

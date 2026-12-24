@@ -116,7 +116,7 @@ internal val PrefCategory.icon: ImageVector
     }
 
 /** A page a category's row opens, one level under the category's own. */
-internal enum class PrefSub { COLOUR_NAMES, WORKSPACES }
+internal enum class PrefSub { COLOUR_NAMES, WORKSPACES, APP_ICONS }
 
 /** The preferences being edited, and how a page reaches the editor and the rest of the pane. */
 @Stable
@@ -368,7 +368,7 @@ private fun CategoryRow(c: PrefCategory, selected: Boolean, chevron: Boolean, on
 
 /** A page's scrolling column, its cards held to [PAGE_MAX]; [id] gives each page its own scroll. */
 @Composable
-private fun PrefScroll(id: Any, content: @Composable ColumnScope.() -> Unit) {
+internal fun PrefScroll(id: Any, content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val narrow = maxWidth < 520.dp
         val scroll = key(id) { rememberScrollState() }

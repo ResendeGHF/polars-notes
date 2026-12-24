@@ -1362,6 +1362,18 @@
     <string name="icon_pow">Pow</string>
     <string name="icon_marbling">Marbling</string>
     <string name="icon_classic">Classic</string>
+    <string name="pref_app_icon">App icon</string>
+    <string name="pref_app_icon_desc">Choose a built-in icon or import IconKitchen-style .zip icon packs.</string>
+    <string name="app_icon_built_in">Built-in icons</string>
+    <string name="app_icon_custom">Custom icons</string>
+    <string name="app_icon_custom_hint">Imported icons appear inside the app and can be pinned as a Home-screen shortcut. Android only allows built-in icons to replace the app-drawer icon.</string>
+    <string name="app_icon_import">Import icon .zip</string>
+    <string name="app_icon_empty">No custom icons yet.</string>
+    <string name="app_icon_imported">Imported %1$s</string>
+    <string name="app_icon_import_failed">Could not read this icon pack.</string>
+    <string name="app_icon_deleted">Deleted %1$s</string>
+    <string name="app_icon_delete">Delete %1$s</string>
+    <string name="app_icon_shortcut_long">Polars — %1$s</string>
 
     <!-- Text formatting -->
     <string name="checkbox_item">Checkbox item</string>

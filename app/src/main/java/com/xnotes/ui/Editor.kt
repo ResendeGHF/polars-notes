@@ -1168,6 +1168,10 @@ class Editor(
     /** Bumped on every preferences change so open panes refresh (e.g. after an .scm import). */
     var prefsVersion by mutableStateOf(0)
         private set
+
+    /** Bumped whenever the active app icon or the imported custom icon list changes. */
+    var appIconsVersion by mutableStateOf(0)
+        private set
     var editingField by mutableStateOf<EditingField?>(null)
         private set
 
@@ -15585,6 +15589,39 @@ class Editor(
             .onFailure { message = it.message ?: appContext.getString(R.string.err_import_font) }
         fontsChanged()
     }
+
+    /** Import an IconKitchen-style icon zip; reports via [message] and refreshes icon UIs. */
+    fun importAppIcon(bytes: ByteArray, sourceName: String?) {
+        autosaveScope.launch {
+            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.xnotes.platform.CustomAppIcons.importZip(appContext, bytes, sourceName)
+            }
+            result
+                .onSuccess {
+                    message = appContext.getString(R.string.app_icon_imported, it.name)
+                    appIconsVersion++
+                }
+                .onFailure {
+                    message = it.message?.takeIf { m -> m.isNotBlank() } ?: appContext.getString(R.string.app_icon_import_failed)
+                }
+        }
+    }
+
+    /** Delete a user-imported icon (built-in icons are never in this store). */
+    fun removeAppIcon(icon: com.xnotes.platform.CustomAppIcon) {
+        autosaveScope.launch {
+            val ok = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.xnotes.platform.CustomAppIcons.remove(appContext, icon.id)
+            }
+            if (ok) {
+                message = appContext.getString(R.string.app_icon_deleted, icon.name)
+                appIconsVersion++
+            }
+        }
+    }
+
+    /** UI-facing selection changed, so recents/About/appearance previews refresh. */
+    fun appIconChanged() { appIconsVersion++ }
 
     /** Adopt the template file at [uri], plain or packaged, reporting the outcome as a message. */
     fun importTemplate(uri: android.net.Uri) {

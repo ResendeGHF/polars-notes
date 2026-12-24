@@ -134,7 +134,7 @@ fun Onboarding(editor: Editor) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             when (step) {
                                 OnboardingStep.WELCOME -> {
-                                    val icon = remember { AppIcons.current(context) }
+                                    val icon = remember { AppIcons.currentChoice(context) }
                                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                             AppIconImage(icon, 64.dp, "Polars")
