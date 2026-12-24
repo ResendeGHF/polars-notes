@@ -929,7 +929,7 @@
     <string name="unpin_from_top">Desafixar do topo</string>
     <string name="err_pin_note">Não foi possível fixar a nota.</string>
     <string name="pref_backup">Backup</string>
-    <string name="pref_backup_help">Suas canetas e ferramentas, barras de ferramentas, cores, tema, gestos e botões da caneta, os padrões para novas notas, telas e tabelas, visualizações do explorador, fontes importadas e tema de código, em um único arquivo para levar a outro dispositivo. A pasta de notas, os fixados, os recentes e as configurações de desempenho deste dispositivo não são incluídos.</string>
+    <string name="pref_backup_help">Todas as configurações do app — aparência, barras de ferramentas, canetas e gestos, padrões, explorador, importações, sincronização, OCR/IA, desempenho e atualizações — além de fontes, modelos, adesivos e tema de código importados, em um arquivo para outro dispositivo ou instalação nova. Notas, a pasta de notas, fixados, recentes, estado da janela e segredos como chaves de API não são incluídos.</string>
     <string name="export_settings">Exportar configurações…</string>
     <string name="import_settings">Importar configurações…</string>
     <string name="import_settings_title">Importar configurações?</string>
@@ -1202,7 +1202,7 @@
     <string name="tutorial_pref_device_summary">Ajusta memória e renderização do dispositivo e reúne backups e redefinições de configurações. Os padrões servem para a maioria dos dispositivos.</string>
     <string name="tutorial_pref_device_bullet_1">Memória e cache: Memória do cache controla o cache de imagens de página; Memória das abas controla quantas abas de fundo ficam prontas; Resolução máxima do cache define o maior lado das imagens de página em cache. Automático dimensiona para o seu dispositivo.</string>
     <string name="tutorial_pref_device_bullet_2">Desenho: Desativar buffering frontal envia a tinta pelo caminho comum do canvas; use só se um dispositivo piscar ou atrasar atrás da ponta. Dividir configurações em categorias liga ou desliga a lista de categorias de Configurações.</string>
-    <string name="tutorial_pref_device_bullet_3">Backup: Exportar configurações grava barras de ferramentas, canetas, cores, tema, gestos, padrões de notas, visualizações do explorador, fontes importadas e tema de código em um arquivo; Importar configurações restaura tudo. Notas, a pasta de notas, fixados, recentes, ajustes de desempenho e chaves de API não são incluídos.</string>
+    <string name="tutorial_pref_device_bullet_3">Backup: Exportar configurações grava todas as preferências do app, barras de ferramentas, canetas, cores, tema, gestos, padrões de notas, visualizações do explorador, opções de sincronização, perfis de OCR/IA, opções de desempenho, fontes importadas e tema de código em um arquivo; Importar configurações restaura tudo. Notas, a pasta de notas, fixados, recentes, estado da janela e chaves de API não são incluídos.</string>
     <string name="tutorial_pref_device_bullet_4">Redefinir: Redefinir esta página redefine apenas as preferências de Dispositivo; Redefinir tudo volta todas as preferências aos padrões sem alterar notas.</string>
 
     <string name="app_tagline">Um aplicativo de anotações e esboços manuscritos para Android</string>
@@ -2326,7 +2326,7 @@
     <string name="pref_drive_folder_desc">Espelha a pasta de notas do Início.</string>
     <string name="pref_drive_folder_value">Polars, em Meu Drive</string>
     <string name="pref_on_this_device">Neste dispositivo</string>
-    <string name="pref_on_this_device_info">O backup de configurações não inclui estas opções, então cada dispositivo mantém as suas.</string>
+    <string name="pref_on_this_device_info">As opções de sincronização são salvas com as demais configurações do app e entram nos backups de configurações.</string>
     <string name="pref_sync_download_info">Ao abrir: notas que outro dispositivo colocou no Drive aparecem aqui e são baixadas na primeira vez que você abrir uma delas. Automaticamente: são baixadas assim que a sincronização as encontra.</string>
     <string name="pref_wifi_only_desc">Aguarda enquanto usa dados móveis ou outra rede limitada.</string>
     <string name="pref_status">Status</string>

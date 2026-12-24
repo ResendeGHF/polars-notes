@@ -984,7 +984,7 @@
     <string name="unpin_from_top">Unpin from top</string>
     <string name="err_pin_note">Couldn’t pin the note.</string>
     <string name="pref_backup">Backup</string>
-    <string name="pref_backup_help">Your pens and tools, toolbars, colours, theme, gestures and stylus buttons, the defaults for new notes, canvases and tables, explorer views, imported fonts and code theme, in one file to carry to another device. The notes folder, pins, recents and this device’s performance settings stay behind.</string>
+    <string name="pref_backup_help">All app settings — appearance, toolbars, pens and gestures, defaults, explorer, imports, sync, OCR/AI, performance and updates — plus imported fonts, templates, stickers and code theme, in one file for another device or a fresh install. Notes, the notes folder, pins, recents, window state and secrets such as API keys stay behind.</string>
     <string name="export_settings">Export settings…</string>
     <string name="import_settings">Import settings…</string>
     <string name="import_settings_title">Import settings?</string>
@@ -1286,7 +1286,7 @@
     <string name="tutorial_pref_device_summary">Tunes device memory and rendering, and holds settings backups and resets. The defaults suit most devices.</string>
     <string name="tutorial_pref_device_bullet_1">Memory and cache: Cache memory controls the page image cache; Tab memory controls how many background tabs stay ready; Max cache resolution sets the largest edge for cached page images. Automatic sizes these to your device.</string>
     <string name="tutorial_pref_device_bullet_2">Drawing: Disable front buffering sends ink through the ordinary canvas path; use it only if a device flickers or lags behind the nib. Split settings into categories turns the Preferences category list on or off.</string>
-    <string name="tutorial_pref_device_bullet_3">Backup: Export settings writes toolbars, pens, colours, theme, gestures, note defaults, explorer views, imported fonts, and code theme to a file; Import settings restores it. Notes, the notes folder, pins, recents, performance settings, and API keys are not included.</string>
+    <string name="tutorial_pref_device_bullet_3">Backup: Export settings writes all app preferences, toolbars, pens, colours, theme, gestures, note defaults, explorer views, sync options, OCR/AI profiles, performance options, imported fonts, and code theme to a file; Import settings restores it. Notes, the notes folder, pins, recents, window state, and API keys are not included.</string>
     <string name="tutorial_pref_device_bullet_4">Reset: Reset this page resets only Device preferences; Reset everything returns all preferences to defaults without changing notes.</string>
 
     <!-- About -->
@@ -2546,7 +2546,7 @@
     <string name="pref_drive_folder_desc">Mirrors the notes folder on Home.</string>
     <string name="pref_drive_folder_value">Polars, in My Drive</string>
     <string name="pref_on_this_device">On this device</string>
-    <string name="pref_on_this_device_info">A settings backup leaves these out, so each device keeps its own.</string>
+    <string name="pref_on_this_device_info">Sync choices are saved with your other app settings and travel in settings backups.</string>
     <string name="pref_sync_download_info">When opened: notes another device put on Drive show here, and come down the first time you open one. Automatically: they come down as soon as sync sees them.</string>
     <string name="pref_wifi_only_desc">Waits while on mobile data or another metered network.</string>
     <string name="pref_status">Status</string>

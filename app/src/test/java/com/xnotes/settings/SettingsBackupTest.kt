@@ -69,7 +69,7 @@ class SettingsBackupTest {
         assertFalse(File(to.parentFile, "evil").exists())
     }
 
-    @Test fun anExportLeavesThisDeviceBehind() {
+    @Test fun anExportLeavesDeviceStateBehindButKeepsEveryPreference() {
         val out = SettingsBackup.portable(mine.toJson())
         assertFalse(out.has("browse_root"))
         assertFalse(out.has("recent_docs"))
@@ -77,16 +77,33 @@ class SettingsBackupTest {
         assertEquals(3, out.getInt("toolbar_color_count"))
         val prefs = out.getJSONObject("prefs")
         assertTrue(prefs.getBoolean("finger_draws"))
-        assertFalse(prefs.has("max_cache_resolution"))
-        assertFalse(prefs.has("code_theme_path"))
-        assertFalse(prefs.has("auto_import_sdocx"))
+        assertEquals(4096, prefs.getInt("max_cache_resolution"))
+        assertEquals("/data/mine.toml", prefs.getString("code_theme_path"))
+        assertTrue(prefs.getBoolean("auto_import_sdocx"))
+        assertTrue(prefs.getBoolean("automatic_updates"))
     }
 
     @Test fun anImportTakesWhatItCarriesAndKeepsTheRest() {
         val theirs = Settings(
             browseRoot = "content://tree/theirs",
             toolbarColorCount = 9,
-            prefs = Preferences(fingerDraws = false, maxCacheResolution = 1024, pageColor = Rgba(1, 2, 3, 255)),
+            recentDocs = listOf(RecentDoc("content://b", "b", 2L)),
+            prefs = Preferences(
+                fingerDraws = false,
+                maxCacheResolution = 1024,
+                cacheMemoryMb = 512,
+                tabMemoryMb = 128,
+                disableFrontBuffering = true,
+                startFullscreen = true,
+                codeThemePath = "/data/theirs.toml",
+                codeThemeName = "Theirs",
+                syncDownloads = "auto",
+                syncInterval = 15,
+                syncWifiOnly = true,
+                autoImportSdocx = false,
+                automaticUpdates = false,
+                pageColor = Rgba(1, 2, 3, 255),
+            ),
         )
         val incoming = SettingsBackup.portable(theirs.toJson())
         incoming.remove("toolbar_layout")
@@ -95,14 +112,73 @@ class SettingsBackupTest {
         assertEquals(9, next.toolbarColorCount)
         assertFalse(next.prefs.fingerDraws)
         assertEquals(Rgba(1, 2, 3, 255), next.prefs.pageColor)
-        // This device's own folder, recents, cache size and code theme stay.
+        // This device's own folder and recents stay; every preference travels with the backup.
         assertEquals("content://tree/mine", next.browseRoot)
         assertEquals(1, next.recentDocs.size)
-        assertEquals(4096, next.prefs.maxCacheResolution)
-        assertEquals("/data/mine.toml", next.prefs.codeThemePath)
-        assertTrue(next.prefs.autoImportSdocx)
+        assertEquals(1024, next.prefs.maxCacheResolution)
+        assertEquals(512, next.prefs.cacheMemoryMb)
+        assertEquals(128, next.prefs.tabMemoryMb)
+        assertTrue(next.prefs.disableFrontBuffering)
+        assertEquals(true, next.prefs.startFullscreen)
+        assertEquals("/data/theirs.toml", next.prefs.codeThemePath)
+        assertEquals("Theirs", next.prefs.codeThemeName)
+        assertEquals("auto", next.prefs.syncDownloads)
+        assertEquals(15, next.prefs.syncInterval)
+        assertTrue(next.prefs.syncWifiOnly)
+        assertFalse(next.prefs.autoImportSdocx)
+        assertFalse(next.prefs.automaticUpdates)
         assertTrue(next.onboardingDone)
         assertEquals(mine.toolbarLayout, next.toolbarLayout)
+    }
+
+    @Test fun everyAppPreferenceRoundTripsThroughBackupZipAndPortableMerge() {
+        val prefs = Preferences(
+            uiAppearance = "light",
+            materialMode = MaterialColourMode.CUSTOM,
+            materialAccent = Rgba(1, 2, 3, 255),
+            materialSurface = Rgba(4, 5, 6, 255),
+            materialStyle = MaterialStyle.FIDELITY,
+            materialContrast = 0.5,
+            cornerStyle = CornerStyle.SHARP,
+            liquidGlass = true,
+            glassIntensity = 70,
+            startFullscreen = false,
+            pageTemplatePdf = "/templates/course.pdf",
+            pageColor = Rgba(7, 8, 9, 255),
+            fingerDraws = true,
+            invertColorsByDefault = true,
+            showZoomBar = true,
+            showPencilcase = true,
+            detectShapes = false,
+            snapRotation90 = true,
+            autoScrollSpeed = 45,
+            cacheMemoryMb = 512,
+            maxCacheResolution = 4096,
+            tabMemoryMb = 256,
+            disableFrontBuffering = true,
+            codeThemePath = "/tmp/code.toml",
+            codeThemeName = "Mine",
+            syncDownloads = "auto",
+            syncInterval = 15,
+            syncWifiOnly = true,
+            autoImportSdocx = true,
+            automaticUpdates = false,
+            hiddenShapes = setOf("line"),
+        )
+        val source = Settings(prefs = prefs)
+
+        val portable = SettingsBackup.portable(source.toJson())
+        val viaPortable = Settings.fromJson(SettingsBackup.merged(JSONObject(), portable))
+        assertEquals(prefs, viaPortable.prefs)
+
+        val from = tempDir()
+        File(from, "theme").mkdirs()
+        File(from, "theme/code.toml").writeText("theme")
+        val zip = ByteArrayOutputStream().also { SettingsBackup.export(source.toJson(), from, it) }.toByteArray()
+        val to = tempDir()
+        val adopted = SettingsBackup.import(ByteArrayInputStream(zip), JSONObject(), to)!!
+        val expected = prefs.copy(codeThemePath = File(to, "theme/code.toml").path)
+        assertEquals(expected, Settings.fromJson(adopted).prefs)
     }
 
     @Test fun aBackupWithoutPreferencesKeepsThem() {

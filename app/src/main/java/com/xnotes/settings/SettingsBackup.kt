@@ -13,11 +13,11 @@ import java.util.zip.ZipOutputStream
  *
  * - [export]/[import] write and read one portable zip: `settings.json` plus the user's imported
  *   fonts, templates, stickers and code theme. The math add-on is not in it (it downloads again);
- *   what only means something on this device (the chosen folder, recent files) is left out on
- *   export and kept on import.
- * - [portable]/[merged] form the JSON settings backup the editor shares, taking out what belongs to
- *   this device or its folders; an import takes on every key a backup holds and keeps the rest, so
- *   an older or newer backup still reads.
+ *   every app preference travels, while device-bound state (the chosen folder, recent files,
+ *   window/session flags) is left out on export and kept on import.
+ * - [portable]/[merged] form the JSON settings backup the editor shares, taking out only
+ *   device-bound state; every preference travels and an import takes on every key a backup holds
+ *   and keeps the rest, so an older or newer backup still reads.
  */
 object SettingsBackup {
 
@@ -29,16 +29,10 @@ object SettingsBackup {
     /** Folders under the app's files dir that travel with the settings. */
     private val ASSET_DIRS = listOf("fonts", "templates", "stamps", "theme")
 
-    /** Settings about this device or its folders: the notes folder, pins, recents, per-folder views, window state. */
+    /** Device-bound state: notes folder, pins, recents, per-folder views, window state and one-shot flags. */
     private val DEVICE_SETTINGS = setOf(
         "browse_root", "sidebar_visible", "backstage_rail", "pinned_folders", "folder_views", "recent_docs",
-        "last_folder", "render_scale", "finger_draw_auto_checked", "onboarding_done",
-    )
-
-    /** The same among the preferences: performance switches, and paths to this device's own files. */
-    private val DEVICE_PREFS = setOf(
-        "cache_memory_mb", "max_cache_resolution", "tab_memory_mb", "disable_front_buffering", "start_fullscreen", "code_theme_path", "code_theme_name", "page_template_pdf",
-        "sync_downloads", "sync_interval", "sync_paused", "sync_wifi_only", "auto_import_sdocx",
+        "last_folder", "render_scale", "finger_draw_auto_checked", "onboarding_done", "pdf_notifications_asked",
     )
 
     private const val CODE_THEME = "theme/code.toml"
@@ -47,7 +41,6 @@ object SettingsBackup {
     fun portable(settings: JSONObject): JSONObject {
         val out = JSONObject(settings.toString())
         for (k in DEVICE_SETTINGS) out.remove(k)
-        out.optJSONObject("prefs")?.let { p -> for (k in DEVICE_PREFS) p.remove(k) }
         return out
     }
 
@@ -59,7 +52,7 @@ object SettingsBackup {
             if (k == "prefs") {
                 val mine = out.optJSONObject("prefs") ?: JSONObject()
                 val theirs = incoming.optJSONObject("prefs") ?: continue
-                for (pk in theirs.keys()) if (pk !in DEVICE_PREFS) mine.put(pk, theirs.get(pk))
+                for (pk in theirs.keys()) mine.put(pk, theirs.get(pk))
                 out.put("prefs", mine)
             } else {
                 out.put(k, incoming.get(k))

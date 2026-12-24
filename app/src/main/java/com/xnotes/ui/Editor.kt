@@ -4709,6 +4709,7 @@ class Editor(
             editor.prefsVersion++
             editor.view.requestRender()
         }
+        com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly)
         settingsRepo.save(settings)
         tabsOrNull?.let { tabs ->
             tabs.budgetChanged()
@@ -15532,6 +15533,8 @@ class Editor(
         for ((name, bytes) in backup.fonts) com.xnotes.platform.FontCatalog.importFont(appContext, bytes, name)
         fontsChanged()
         backup.codeTheme?.let { (name, bytes) -> importCodeTheme(bytes, name) } ?: run { if (backup.keepsBuiltInCodeTheme) resetCodeTheme() }
+        // Apply every restored preference live too (fullscreen, tabs, sync cadence, page setup, etc.).
+        applyPreferences(settings.prefs)
         message = appContext.getString(R.string.settings_imported)
     }
 

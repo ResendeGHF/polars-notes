@@ -240,7 +240,7 @@ Folder colours, metadata, pins, and templates travel with the notes folder. Note
 
 ### Settings backup
 
-Preferences → Export & import → Backup writes a portable ZIP containing settings, imported fonts, templates, stickers, and the imported code theme. Device-specific entries (notes folder, recent files, window state, cache/performance settings, sync cadence, etc.) stay on the source device. LLM API keys are never included in settings backups and are stored separately in private app preferences. Import merges only portable keys and validates archive paths before writing assets.
+Preferences → Export & import → Backup writes a portable ZIP containing **every app preference** (appearance, toolbars, tools and gestures, defaults, explorer, imports, sync behavior, OCR/AI profiles, performance, updates, etc.), imported fonts, templates, stickers, and the imported code theme. Device-local state (notes folder URI, pins, recents, per-folder view records, window/session flags, one-shot onboarding/notification flags) stays on the source device. LLM API keys and other credentials are never included in settings backups and remain in private app storage. Import merges all app preferences while preserving device-local state and validates archive paths before writing assets.
 
 ---
 
