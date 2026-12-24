@@ -12400,11 +12400,13 @@ class Editor(
 
     /**
      * Generates editable metadata (abstract + keywords) for [srcUri] using the Light default
-     * model. The whole note is converted to PDF first, then each rendered page is sent; page
-     * summaries are merged into one bounded [NoteMeta] the UI can let the user edit before saving.
-     * Abstract and keywords are requested in the app interface language regardless of note language.
-     * Blocks; call off the main thread. Throws [com.xnotes.format.DocumentCodec.WriteCancelled]
-     * when cancelled, or a user-readable message on failure.
+     * model. A whole book is not sent: at most [com.xnotes.core.text.VlmAbstract.MAX_SAMPLE_PAGES]
+     * representative pages are rendered directly (no whole-document PDF export) at a bounded
+     * resolution and sent together in one vision request. The parsed result is one bounded
+     * [NoteMeta] the UI can let the user edit before saving. Abstract and keywords are requested
+     * in the app interface language regardless of note language. Blocks; call off the main thread.
+     * Throws [com.xnotes.format.DocumentCodec.WriteCancelled] when cancelled, or a user-readable
+     * message on failure.
      */
     fun generateNoteMeta(
         srcUri: String,
@@ -12418,24 +12420,62 @@ class Editor(
         val blocker = llmAbstractBlocker()
         if (blocker != null) error(blocker)
         val loaded = readXnote(srcUri) ?: error("note could not be read")
-        val config = lightVlmConfig()
-        val trimFormatting = settings.prefs.llmTrimFormatting
-        val outputLanguage = interfaceLanguageForModel()
-        val parts = ArrayList<com.xnotes.core.text.VlmAbstract.PageSummary>()
-        forStoredNotePdfPages(loaded, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
-            if (png != null) {
-                val raw = com.xnotes.platform.VlmClient.askRaw(
-                    png,
-                    com.xnotes.core.text.VlmAbstract.promptFor(index, total, outputLanguage),
-                    config,
-                    maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
-                )
-                com.xnotes.core.text.VlmAbstract.parsePage(raw, trimFormatting)?.let { parts += it }
+        try {
+            val config = lightVlmConfig()
+            val trimFormatting = settings.prefs.llmTrimFormatting
+            val outputLanguage = interfaceLanguageForModel()
+            val sampled = com.xnotes.core.text.VlmAbstract.samplePages(loaded.pages.size)
+            if (sampled.isEmpty()) error(appContext.getString(R.string.llm_abstract_empty))
+            val maxDim = minOf(config.maxImageDimPx, com.xnotes.core.text.VlmAbstract.MAX_PAGE_DIM_PX)
+            val images = ArrayList<ByteArray>(sampled.size)
+            val sampledIndices = ArrayList<Int>(sampled.size)
+            onProgress(0, sampled.size)
+            for ((done, index) in sampled.withIndex()) {
+                if (isCancelled()) throw com.xnotes.format.DocumentCodec.WriteCancelled()
+                val png = runCatching { renderStoredNotePagePng(loaded, index, maxDim) }.getOrNull()
+                if (png != null) {
+                    images += png
+                    sampledIndices += index
+                }
+                onProgress(done + 1, sampled.size)
             }
+            if (images.isEmpty()) error(appContext.getString(R.string.llm_abstract_empty))
+            val raw = com.xnotes.platform.VlmClient.chat(
+                prompt = com.xnotes.core.text.VlmAbstract.promptFor(sampledIndices, loaded.pages.size, outputLanguage),
+                images = images,
+                pdf = null,
+                config = config,
+                maxTokens = com.xnotes.core.text.VlmAbstract.MAX_OUTPUT_TOKENS,
+            )
+            if (isCancelled()) throw com.xnotes.format.DocumentCodec.WriteCancelled()
+            return com.xnotes.core.text.VlmAbstract.parsePage(raw, trimFormatting)?.toNoteMeta()
+                ?: error(appContext.getString(R.string.llm_abstract_empty))
+        } finally {
+            discardWorkFile(loaded.pdfFile)
+            deleteImageTemps(loaded)
         }
-        val merged = com.xnotes.core.text.VlmAbstract.merge(parts)
-            ?: error(appContext.getString(R.string.llm_abstract_empty))
-        return merged.toNoteMeta().normalized()
+    }
+
+    /** Renders one page of an already-read note directly to a bounded PNG for lightweight vision tasks. IO. */
+    private fun renderStoredNotePagePng(
+        doc: com.xnotes.core.model.Document,
+        index: Int,
+        maxDim: Int,
+    ): ByteArray? {
+        val page = doc.pages.getOrNull(index) ?: return null
+        val cover = exportFootprint(doc, page)
+        val longest = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+        val scale = maxDim.coerceIn(256, 2048) / longest
+        val w = (cover.w * scale).roundToInt().coerceAtLeast(1)
+        val h = (cover.h * scale).roundToInt().coerceAtLeast(1)
+        val bmp = paintDocPage(doc, index, w, h, scale, 0, com.xnotes.canvas.PdfPageFilter.NONE) ?: return null
+        return try {
+            java.io.ByteArrayOutputStream().use { out ->
+                if (!bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) null else out.toByteArray()
+            }
+        } finally {
+            bmp.recycle()
+        }
     }
 
     /**

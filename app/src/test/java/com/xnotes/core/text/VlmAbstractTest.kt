@@ -8,14 +8,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VlmAbstractTest {
-    @Test fun promptNamesPageLanguageAndAsksForStrictJson() {
-        val p = VlmAbstract.promptFor(1, 3, "English (en-US)")
-        assertTrue(p.contains("page 2 of 3"))
+    @Test fun promptNamesSampledPagesLanguageAndAsksForStrictJson() {
+        val p = VlmAbstract.promptFor(listOf(0, 2), 3, "English (en-US)")
+        assertTrue(p.contains("2 sampled pages"))
+        assertTrue(p.contains("with 3 pages: 1, 3"))
+        assertTrue(p.contains("Do not assume the rest of the document was seen"))
         assertTrue(p.contains("\"abstract\""))
         assertTrue(p.contains("\"keywords\""))
         assertTrue(p.contains("English (en-US)"))
         assertTrue(p.contains("regardless of the language the note is written in"))
         assertTrue(p.contains("JSON only"))
+    }
+
+    @Test fun samplePagesCoversShortNotesAndBoundsWholeBooks() {
+        assertEquals(emptyList<Int>(), VlmAbstract.samplePages(0))
+        assertEquals(listOf(0), VlmAbstract.samplePages(1))
+        assertEquals(listOf(0, 1, 2), VlmAbstract.samplePages(3))
+        assertEquals(listOf(0, 4, 9), VlmAbstract.samplePages(10))
+        assertEquals(listOf(0, 49, 99), VlmAbstract.samplePages(100))
+        assertEquals(listOf(0, 99), VlmAbstract.samplePages(100, maxPages = 2))
+        assertEquals(listOf(0), VlmAbstract.samplePages(100, maxPages = 1))
     }
 
     @Test fun parsesFencedJsonAndNormalizesFields() {
@@ -42,8 +54,8 @@ class VlmAbstractTest {
 
     @Test fun mergeDeduplicatesAndCaps() {
         val parts = listOf(
-            VlmAbstract.PageSummary("First page.", List(10) { "k$it" }),
-            VlmAbstract.PageSummary("First page.", List(10) { "K${it}" }),
+            VlmAbstract.PageSummary("First page.", List(4) { "k$it" }),
+            VlmAbstract.PageSummary("First page.", List(4) { "K${it}" }),
             VlmAbstract.PageSummary("Second page.", listOf("new", "new", "other")),
         )
         val merged = VlmAbstract.merge(parts)!!
@@ -51,6 +63,8 @@ class VlmAbstractTest {
         assertTrue(merged.keywords.size <= VlmAbstract.MAX_KEYWORDS)
         assertEquals("k0", merged.keywords.first())
         assertTrue(merged.keywords.contains("new"))
+        val full = VlmAbstract.merge(listOf(VlmAbstract.PageSummary("Many.", List(20) { "tag$it" })))!!
+        assertEquals(VlmAbstract.MAX_KEYWORDS, full.keywords.size)
         assertNull(VlmAbstract.merge(emptyList()))
     }
 
