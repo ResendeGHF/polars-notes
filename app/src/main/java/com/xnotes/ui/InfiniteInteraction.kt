@@ -2293,6 +2293,8 @@ class InfiniteInteraction(
         if (rec.kind == ShapeKind.LINE && shape is ShapeItem) {
             // Continue with the shape tool's fixed-start endpoint drag, committing only on lift.
             pendingShape = shape
+            shapeAnchor = shape.start
+            shapeAspect = null
             mode = CanvasPointerMode.SHAPE
             setInteractive(false, false)
             onPendingShape(shape)

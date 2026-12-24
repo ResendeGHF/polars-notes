@@ -2462,6 +2462,8 @@ class InteractionController(
             // Keep the recognized line live until lift, using the shape tool's endpoint drag.
             // Its ink style and starting point come from the stroke, not the selected shape preset.
             pendingShape = shape
+            shapeAnchor = shape.start
+            shapeAspect = null
             shapePageIndex = pageIndex
             liveStroke = null
             strokePageIndex = null
