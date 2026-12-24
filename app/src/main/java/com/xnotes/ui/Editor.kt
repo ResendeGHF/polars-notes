@@ -6770,21 +6770,34 @@ class Editor(
         onboardingOpen = false
         settings = settings.copy(onboardingDone = true)
         settingsRepo.save(settings)
+        // The interactive walkthrough follows setup immediately so first-time users see where
+        // notes, menus, Preferences, and the Wiki live. Skipping setup also lands here.
+        startInteractiveTutorial()
     }
 
-    /** Interactive tutorial overlay; runs on a temporary unsaved practice note. */
+    /** Interactive tutorial state; the walkthrough points modal cards at real UI anchors. */
     var tutorialOpen by mutableStateOf(false)
         private set
+    internal var tutorialStep by mutableStateOf(TutorialStep.WELCOME)
+    var tutorialBackstageRequest by mutableStateOf<BackstageView?>(null)
+    /** Note tile URI whose three-dot menu the tutorial has opened, or null. */
+    internal var tutorialNoteMenuUri by mutableStateOf<String?>(null)
+    internal val tutorialAnchors = androidx.compose.runtime.mutableStateMapOf<TutorialAnchor, androidx.compose.ui.geometry.Rect>()
     private var tutorialOriginalFingerDraws: Boolean? = null
+    private var tutorialPracticeLive = false
 
-    /** Start the hands-on tutorial on a fresh unsaved note, restoring preferences when it ends. */
+    /** Start the modal guided tour from Home, restoring temporary preferences when it ends. */
     fun startInteractiveTutorial() {
         if (tutorialOpen) return
         tutorialOriginalFingerDraws = settings.prefs.fingerDraws
         if (!settings.prefs.fingerDraws) applyPreferences(settings.prefs.copy(fingerDraws = true))
-        newNote()
-        selectTool(Tool.PEN)
+        tutorialStep = TutorialStep.WELCOME
+        tutorialNoteMenuUri = null
+        tutorialPracticeLive = false
+        tutorialAnchors.clear()
+        tutorialBackstageRequest = BackstageView.HOME
         tutorialOpen = true
+        if (noteOpen) goHome(preserveTutorial = true)
     }
 
     private fun restoreTutorialPrefs() {
@@ -6795,11 +6808,59 @@ class Editor(
         }
     }
 
+    private fun clearTutorialInteractionState() {
+        tutorialNoteMenuUri = null
+        tray.preferencesOpen = false
+        dismissContextMenu()
+    }
+
+    /** Send the walkthrough backstage while keeping the tutorial open, closing its practice note. */
+    fun tutorialGoBackstage(view: BackstageView) {
+        clearTutorialInteractionState()
+        tutorialPracticeLive = false
+        if (noteOpen) goHome(preserveTutorial = true)
+        tutorialBackstageRequest = view
+    }
+
+    /** Ensure the temporary unsaved practice note is the open paged note for note/settings steps. */
+    fun ensureTutorialPracticeNote() {
+        if (noteOpen && tutorialPracticeLive && !canvasOpen) return
+        tutorialPracticeLive = false
+        newNote()
+        selectTool(Tool.PEN)
+        tutorialPracticeLive = true
+    }
+
+    /** Open the real canvas long-press menu at the centre of the practice page. */
+    fun openTutorialLongPressMenu() {
+        if (!noteOpen || canvasOpen) return
+        val x = state.viewportW / 2.0
+        val y = state.viewportH / 2.0
+        val content = state.viewportToContent(com.xnotes.core.geometry.Pt(x, y))
+        contextMenu = ContextMenuTarget(x, y, content, null)
+    }
+
+    /** A real note/canvas file in the current folder whose three-dot menu can be demonstrated. */
+    fun tutorialFindNoteMenuUri(): String? {
+        val root = browseRoot ?: return null
+        val id = browseRootDocId(root)
+        val children = runCatching { browseChildren(root, id) }.getOrNull().orEmpty()
+        fun kindOf(e: BrowseEntry) = com.xnotes.core.util.DocumentKind.ofName(e.name)
+        return children.firstOrNull { !it.isDir && !it.cloud && kindOf(it) == com.xnotes.core.util.DocumentKind.NOTE }?.documentUri
+            ?: children.firstOrNull { !it.isDir && !it.cloud && kindOf(it) == com.xnotes.core.util.DocumentKind.CANVAS }?.documentUri
+    }
+
     /** End the tutorial, restore temporary preferences, and leave the unsaved practice note. */
     fun finishInteractiveTutorial() {
         if (!tutorialOpen) return
         tutorialOpen = false
+        tutorialStep = TutorialStep.WELCOME
+        tutorialNoteMenuUri = null
+        tutorialPracticeLive = false
+        tray.preferencesOpen = false
+        dismissContextMenu()
         restoreTutorialPrefs()
+        tutorialBackstageRequest = BackstageView.HOME
         if (noteOpen) goHome()
     }
 
@@ -16849,9 +16910,12 @@ class Editor(
 
     /** Pop back to backstage: detach the current note (flush autosave, drop the binding) and clear
      *  [noteOpen] so the editor is removed from the stack. The document stays as an inert buffer. */
-    fun goHome(onLeft: (() -> Unit)? = null) {
-        if (tutorialOpen) {
+    fun goHome(preserveTutorial: Boolean = false, onLeft: (() -> Unit)? = null) {
+        if (tutorialOpen && !preserveTutorial) {
             tutorialOpen = false
+            tutorialStep = TutorialStep.WELCOME
+            tutorialPracticeLive = false
+            clearTutorialInteractionState()
             restoreTutorialPrefs()
         }
         cancelOpenInProgress()

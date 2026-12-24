@@ -496,7 +496,7 @@ private fun BackstageContent(
             // The sheet floats over the desk with rounded corners and inset pill rows.
             Layout(
                 content = {
-                    BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), nav) { setRailed(false) }
+                    BackstageRail(Modifier.width(RAIL_WIDTH - SHEET_MARGIN), editor, nav) { setRailed(false) }
                     BackstageSidebar(Modifier.width(SIDEBAR_WIDTH - SHEET_MARGIN), editor, nav) { setRailed(true) }
                 },
                 modifier = Modifier
@@ -572,7 +572,7 @@ private class SidebarNav(
 @Composable
 private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav, onCollapse: () -> Unit) {
     val palette = LocalPalette.current
-    Column(modifier.fillMaxHeight().padding(vertical = 8.dp)) {
+    Column(modifier.fillMaxHeight().tutorialAnchor(editor, TutorialAnchor.SIDEBAR).padding(vertical = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 2.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -638,17 +638,25 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
                 nav.onSelectView(BackstageView.SYNC)
             }
         }
-        Command(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES || nav.view == BackstageView.TOOLBARS) { nav.onSelectView(BackstageView.PREFERENCES) }
-        if (nav.showAbout) Command(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT) { nav.onSelectView(BackstageView.ABOUT) }
+        Command(
+            XnotesIcons.sliders, stringResource(R.string.preferences),
+            selected = nav.view == BackstageView.PREFERENCES || nav.view == BackstageView.TOOLBARS,
+            modifier = Modifier.tutorialAnchor(editor, TutorialAnchor.SIDEBAR_PREFS),
+        ) { nav.onSelectView(BackstageView.PREFERENCES) }
+        if (nav.showAbout) Command(
+            XnotesIcons.info, stringResource(R.string.about),
+            selected = nav.view == BackstageView.ABOUT,
+            modifier = Modifier.tutorialAnchor(editor, TutorialAnchor.SIDEBAR_ABOUT),
+        ) { nav.onSelectView(BackstageView.ABOUT) }
     }
 }
 
 /** The sidebar collapsed to icons on wide screens, on the same floating sheet; its menu button expands it back. */
 @Composable
-private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> Unit) {
+private fun BackstageRail(modifier: Modifier, editor: Editor, nav: SidebarNav, onExpand: () -> Unit) {
     val palette = LocalPalette.current
     Column(
-        modifier.fillMaxHeight().padding(vertical = 8.dp),
+        modifier.fillMaxHeight().tutorialAnchor(editor, TutorialAnchor.SIDEBAR).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Tooltip(stringResource(R.string.expand_sidebar), side = TipSide.RIGHT) {
@@ -685,8 +693,12 @@ private fun BackstageRail(modifier: Modifier, nav: SidebarNav, onExpand: () -> U
                 SyncCount(rail = true, selected, nav.syncLive, Modifier.align(Alignment.TopStart).offset(x = 31.dp, y = 2.dp))
             }) { nav.onSelectView(BackstageView.SYNC) }
         }
-        RailItem(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES || nav.view == BackstageView.TOOLBARS) { nav.onSelectView(BackstageView.PREFERENCES) }
-        if (nav.showAbout) RailItem(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT) { nav.onSelectView(BackstageView.ABOUT) }
+        Box(Modifier.tutorialAnchor(editor, TutorialAnchor.SIDEBAR_PREFS)) {
+            RailItem(XnotesIcons.sliders, stringResource(R.string.preferences), selected = nav.view == BackstageView.PREFERENCES || nav.view == BackstageView.TOOLBARS) { nav.onSelectView(BackstageView.PREFERENCES) }
+        }
+        if (nav.showAbout) Box(Modifier.tutorialAnchor(editor, TutorialAnchor.SIDEBAR_ABOUT)) {
+            RailItem(XnotesIcons.info, stringResource(R.string.about), selected = nav.view == BackstageView.ABOUT) { nav.onSelectView(BackstageView.ABOUT) }
+        }
     }
 }
 
@@ -778,11 +790,12 @@ private fun Command(
     onLongClick: (() -> Unit)? = null,
     mark: (@Composable (tint: Color) -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
     Row(
-        Modifier
+        modifier
             .sidebarRow(selected)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(SIDEBAR_ROW_PADDING),
@@ -2359,7 +2372,7 @@ private fun ExplorerSection(
                 val headerWidth = maxWidth
                 Row(Modifier.fillMaxWidth().height(EXPLORER_HEADER), verticalAlignment = Alignment.CenterVertically) {
                     if (!sidebarOpen) {
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(48.dp).tutorialAnchor(editor, TutorialAnchor.HOME_MENU_BUTTON), contentAlignment = Alignment.Center) {
                             Tooltip(stringResource(R.string.show_sidebar)) {
                                 Box(
                                     Modifier.size(40.dp).floatingBacking(liftNow, CircleShape, floatFill, floatEdge)
@@ -2539,7 +2552,8 @@ private fun ExplorerSection(
                     val name = picked.singleOrNull()?.takeIf { it.isDir }?.name ?: stack.lastOrNull()?.second ?: rootName ?: context.getString(R.string.folder)
                     calls.exportPdfs(picked, name) { selection.clear() }
                 },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
+                    .tutorialAnchor(editor, TutorialAnchor.HOME_CREATE),
                 folders = !showTemplates,
             )
         }

@@ -1188,7 +1188,11 @@ fun LongPressMenu(
     val xDp = with(density) { target.viewportX.toFloat().toDp() }
     val yDp = with(density) { target.viewportY.toFloat().toDp() }
 
-    Box(modifier = Modifier.offset(xDp, yDp).size(1.dp)) {
+    Box(
+        modifier = Modifier.offset(xDp, yDp).size(1.dp).then(
+            if (host is Editor) Modifier.tutorialAnchor(host, TutorialAnchor.LONG_PRESS_TARGET) else Modifier,
+        ),
+    ) {
         DropdownMenu(expanded = true, onDismissRequest = { host.dismissContextMenu() }) {
             val locked = target.locked
             if (locked != null) {

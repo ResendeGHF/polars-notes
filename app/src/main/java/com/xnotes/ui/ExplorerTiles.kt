@@ -468,7 +468,12 @@ private fun EntryMenuButton(b: ExplorerBody, e: BrowseEntry, tint: Color, size: 
     // A folder only on Drive has nothing to do but open; its slot stays so rows keep their columns.
     if (e.cloud && e.isDir) return Spacer(Modifier.size(width = size, height = 36.dp))
     var open by remember { mutableStateOf(false) }
-    Box {
+    val editor = b.editor
+    val tutorialTarget = !e.isDir && editor.tutorialNoteMenuUri == e.documentUri
+    LaunchedEffect(editor.tutorialNoteMenuUri, e.documentUri) {
+        if (tutorialTarget) open = true else if (open) open = false
+    }
+    Box(if (tutorialTarget) Modifier.tutorialAnchor(editor, TutorialAnchor.NOTE_MORE) else Modifier) {
         Tooltip(stringResource(R.string.more)) {
             IconButton(onClick = { open = true }, modifier = Modifier.size(width = size, height = 36.dp)) {
                 Icon(XnotesIcons.more, stringResource(R.string.more_for, b.label(e)), tint = tint, modifier = Modifier.size(17.dp))

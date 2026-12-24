@@ -157,7 +157,10 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
                 AboutButton(XnotesIcons.magicWand, stringResource(R.string.about_tutorial)) {
                     editor.startInteractiveTutorial()
                 }
-                AboutButton(XnotesIcons.bookOpen, stringResource(R.string.about_wiki)) {
+                AboutButton(
+                    XnotesIcons.bookOpen, stringResource(R.string.about_wiki),
+                    modifier = Modifier.tutorialAnchor(editor, TutorialAnchor.ABOUT_WIKI),
+                ) {
                     wikiOpen = true
                 }
             }
@@ -303,7 +306,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
 
 /** A link button: line glyph above a label. Fills with the selection container while pressed. */
 @Composable
-private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RowScope.AboutButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
     // Keep the pressed fill visible for a minimum time so even a millisecond tap registers.
@@ -336,6 +339,7 @@ private fun RowScope.AboutButton(icon: ImageVector, label: String, onClick: () -
         Modifier
             .weight(1f)
             .fillMaxHeight()
+            .then(modifier)
             .clip(MaterialTheme.shapes.medium)
             .background(if (pressed) palette.selectionBackground.toComposeColor() else Color.Transparent)
             .border(1.dp, if (pressed) accent else palette.border.toComposeColor(), MaterialTheme.shapes.medium)

@@ -193,6 +193,9 @@ fun PreferencesPane(
     }
     // Follow changes made outside the pane too, such as the code theme a picker brings back.
     LaunchedEffect(editor.prefsVersion) { s.prefs = editor.preferences }
+    val tutorialPrefs = editor.tutorialOpen && onClose != null
+    val tutorialSearchModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_SEARCH) else Modifier
+    val tutorialCategoryModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_CATEGORY) else Modifier
 
     // The leading button of the list's title: close the sheet, back to Home, or bring the sidebar back.
     val leading: (@Composable () -> Unit)? = when {
@@ -207,7 +210,7 @@ fun PreferencesPane(
         BackHandler(enabled = false) {}
         PrefScroll("all") {
             ListTitle(leading)
-            SearchField(query) { query = it }
+            SearchField(query, modifier = tutorialSearchModifier) { query = it }
             for (c in PrefCategory.entries) {
                 PrefCaption(stringResource(c.title))
                 PrefGroups(prefGroups(s, c))
@@ -229,10 +232,13 @@ fun PreferencesPane(
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.width(312.dp).fillMaxHeight()) {
                     ListTitle(leading)
-                    SearchField(query) { query = it }
+                    SearchField(query, modifier = tutorialSearchModifier) { query = it }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         PrefCategory.entries.forEach { c ->
-                            CategoryRow(c, selected = query.isEmpty() && c == shown, chevron = false) { s.open(c, null) }
+                            CategoryRow(
+                                c, selected = query.isEmpty() && c == shown, chevron = false,
+                                modifier = if (c == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
+                            ) { s.open(c, null) }
                         }
                         Spacer(Modifier.height(12.dp))
                     }
@@ -262,12 +268,17 @@ fun PreferencesPane(
                 if (c == null) {
                     Column(Modifier.fillMaxSize()) {
                         ListTitle(leading)
-                        SearchField(query) { query = it }
+                        SearchField(query, modifier = tutorialSearchModifier) { query = it }
                         if (query.isNotBlank()) {
                             PrefScroll("search") { SearchResults(s, query.trim()) }
                         } else {
                             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                PrefCategory.entries.forEach { cat -> CategoryRow(cat, selected = false, chevron = true) { s.open(cat, null) } }
+                                PrefCategory.entries.forEach { cat ->
+                                    CategoryRow(
+                                        cat, selected = false, chevron = true,
+                                        modifier = if (cat == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
+                                    ) { s.open(cat, null) }
+                                }
                                 Spacer(Modifier.height(12.dp))
                             }
                         }
@@ -303,7 +314,7 @@ private fun LeadingButton(icon: ImageVector, label: String, onClick: () -> Unit)
 
 /** Search over every setting; ringed in the accent while it holds a search. */
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+private fun SearchField(query: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.small
     Row(
@@ -314,7 +325,8 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
             .clip(shape)
             .background(panelColors().card)
             .border(1.5.dp, if (query.isNotEmpty()) palette.accent.toComposeColor() else Color.Transparent, shape)
-            .padding(start = 14.dp, end = 4.dp),
+            .padding(start = 14.dp, end = 4.dp)
+            .then(modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(XnotesIcons.search, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(20.dp))
@@ -344,10 +356,11 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
 
 /** A category in the list: its icon, name and what it holds; a chevron when it opens over the list. */
 @Composable
-private fun CategoryRow(c: PrefCategory, selected: Boolean, chevron: Boolean, onClick: () -> Unit) {
+private fun CategoryRow(c: PrefCategory, selected: Boolean, chevron: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier
+            .then(modifier)
             .fillMaxWidth()
             .height(if (chevron) 60.dp else 58.dp)
             .clip(MaterialTheme.shapes.medium)

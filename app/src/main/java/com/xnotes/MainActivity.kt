@@ -117,6 +117,8 @@ import com.xnotes.ui.externalDropTarget
 import com.xnotes.ui.Editor
 import com.xnotes.ui.Toolbar
 import com.xnotes.ui.ToolbarAround
+import com.xnotes.ui.TutorialAnchor
+import com.xnotes.ui.tutorialAnchor
 import com.xnotes.ui.ToolbarDragSurface
 import com.xnotes.ui.WorkspaceFloatingBars
 import com.xnotes.ui.NoteTabBar
@@ -533,6 +535,12 @@ private fun EditorScreen(
         // so switching tabs does not carry a Settings/Trash screen over to the other one.
         val backstageViews = remember { HashMap<Editor, androidx.compose.runtime.MutableState<com.xnotes.ui.BackstageView>>() }
         var backstageView by backstageViews.getOrPut(editor) { mutableStateOf(com.xnotes.ui.BackstageView.HOME) }
+        // The interactive tutorial drives the real backstage pane (Home, About/Wiki) through requests.
+        LaunchedEffect(editor, editor.tutorialBackstageRequest) {
+            val requested = editor.tutorialBackstageRequest ?: return@LaunchedEffect
+            backstageView = requested
+            editor.tutorialBackstageRequest = null
+        }
         var showShareChooser by remember { mutableStateOf(false) }
         var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
         var pendingAfterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -2832,7 +2840,8 @@ private fun WorkspaceToolbar(
         Modifier.onGloballyPositioned { occlusion.bar = it.boundsInRoot() }
     } else Modifier
     Box(measured
-        .then(if (!editor.canvasOpen) Modifier.endsPageSelection(editor) else Modifier)) {
+        .then(if (!editor.canvasOpen) Modifier.endsPageSelection(editor) else Modifier)
+        .then(if (!editor.canvasOpen) Modifier.tutorialAnchor(editor, TutorialAnchor.NOTE_TOOLBAR) else Modifier)) {
         // The frame (scroll position and tool animation) survives focus changes; popups do not.
         com.xnotes.ui.SharedToolbarFrame(if (editor.canvasOpen) editor.infinite.tool else editor.tool, layout, geometry) {
             androidx.compose.runtime.key(editor, editor.canvasOpen) {
@@ -3172,7 +3181,7 @@ private fun EditorPane(
                     Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
                         AndroidView(
                             factory = { detached(editor.surfaces) },
-                            modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
+                            modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
                             update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
                         )
                         editor.editingField?.let { field ->
@@ -3306,7 +3315,7 @@ private fun EditorPane(
                         Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
                             AndroidView(
                                 factory = { detached(editor.surfaces) },
-                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() },
+                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
                                 update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
                             )
                             editor.editingField?.let { field ->
