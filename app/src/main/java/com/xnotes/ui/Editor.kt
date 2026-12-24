@@ -11887,10 +11887,30 @@ class Editor(
     /** Blocker for "LLM to Abstract", which uses the Light default model. */
     fun llmAbstractBlocker(): String? = llmConfigBlocker(settings.prefs.lightLlmModel(), R.string.latex_ai_missing_light_default)
 
-    /** Model chosen by the user's background-task routing preference. */
+    /**
+     * Model chosen by the user's background-task routing preference, falling back to the other
+     * role's profile when the preferred role is missing or unusable (for example only Reasoning
+     * was configured while the default background role is Light). This keeps background vision
+     * tasks such as trace auto-tuning working across named-profile setups.
+     */
     private fun backgroundLlmModel(): LlmModel? {
         val prefs = settings.prefs
-        return if (prefs.llmBackgroundModelRole == "reasoning") prefs.reasoningLlmModel() else prefs.lightLlmModel()
+        val reasoning = prefs.llmBackgroundModelRole == "reasoning"
+        val preferred = if (reasoning) prefs.reasoningLlmModel() else prefs.lightLlmModel()
+        val missing = if (reasoning) {
+            R.string.latex_ai_missing_reasoning_default
+        } else {
+            R.string.latex_ai_missing_light_default
+        }
+        if (preferred != null && llmConfigBlocker(preferred, missing) == null) return preferred
+        val other = if (reasoning) prefs.lightLlmModel() else prefs.reasoningLlmModel()
+        val otherMissing = if (reasoning) {
+            R.string.latex_ai_missing_light_default
+        } else {
+            R.string.latex_ai_missing_reasoning_default
+        }
+        if (other != null && other.id != preferred?.id && llmConfigBlocker(other, otherMissing) == null) return other
+        return preferred
     }
 
     /** Blocker for lightweight background vision tasks such as trace auto-tuning. */

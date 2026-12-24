@@ -284,6 +284,7 @@ fun TraceScanDialog(
         tuneMessage = null
         val page = pageIndex
         val summary = currentSettingsSummary()
+        val config = editor.backgroundVlmConfig()
         val snapCrop = crop()
         val snapFine = fineDegrees
         // Copy synchronously: the preview pipeline may retire this generation
@@ -321,15 +322,14 @@ fun TraceScanDialog(
                 } ?: throw IllegalStateException(context.getString(R.string.trace_ai_failed))
                 val png = withContext(Dispatchers.Default) {
                     val bmp = built.first
-                    val (tw, th) = VlmLatex.rasterSize(bmp.width.toFloat(), bmp.height.toFloat(), editor.backgroundVlmConfig().maxImageDimPx)
+                    val (tw, th) = VlmLatex.rasterSize(bmp.width.toFloat(), bmp.height.toFloat(), config.maxImageDimPx)
                     val scaled = Bitmap.createScaledBitmap(bmp, tw, th, true)
-                    bmp.recycle()
+                    if (scaled !== bmp) bmp.recycle()
                     val out = ByteArrayOutputStream()
                     val ok = scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
                     scaled.recycle()
                     if (!ok) null else out.toByteArray()
                 } ?: throw IllegalStateException(context.getString(R.string.trace_ai_failed))
-                val config = editor.backgroundVlmConfig()
                 val raw = withContext(Dispatchers.IO) {
                     VlmClient.askRaw(png, VlmTraceTune.promptFor(summary), config)
                 }
@@ -338,11 +338,12 @@ fun TraceScanDialog(
                 // No automatic modes, ever: stray `true` values fall back to an
                 // explicit recipe (Otsu level for the threshold).
                 val sparse = VlmTraceTune.normalizeManual(parsed, built.second)
-                // Materialize the full recipe: model-set fields win, anything it
-                // omitted keeps following the dialog. Stored for this page only —
-                // globals stay untouched, and the page switches to custom mode.
+                // Materialize the full recipe: model-set fields win, other omitted
+                // fields keep following the dialog, and automatic modes are always
+                // off. Stored for this page only — globals stay untouched, and the
+                // page switches to custom mode.
                 val full = EffectiveTraceParams(
-                    autoThreshold = sparse.autoThreshold ?: eff.autoThreshold,
+                    autoThreshold = sparse.autoThreshold ?: false,
                     threshold = (sparse.threshold ?: eff.threshold).coerceIn(1, 254),
                     brightness = sparse.brightness ?: eff.brightness,
                     contrast = (sparse.contrast ?: eff.contrast).coerceIn(50, 200),
@@ -350,7 +351,7 @@ fun TraceScanDialog(
                     removeLines = sparse.removeLines ?: eff.removeLines,
                     printedText = sparse.printedText ?: eff.printedText,
                     invert = sparse.invert ?: eff.invert,
-                    enhance = sparse.enhance ?: eff.enhance,
+                    enhance = sparse.enhance ?: false,
                     quarterTurns = (sparse.quarterTurns ?: eff.quarterTurns).coerceIn(0, 3),
                 )
                 pageCustom[page] = full

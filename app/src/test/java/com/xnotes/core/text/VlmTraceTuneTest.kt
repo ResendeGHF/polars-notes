@@ -17,6 +17,8 @@ class VlmTraceTuneTest {
         assertTrue(p, p.contains("MUST be false"))
         assertTrue(p, p.contains("\"printed_text\""))
         assertTrue(p, p.contains("\"quarter_turns\""))
+        assertTrue(p, p.contains("\"auto_threshold\": false"))
+        assertTrue(p, p.contains("\"enhance\": false"))
         assertTrue(p, p.contains("ONLY"))
     }
 
@@ -87,12 +89,31 @@ class VlmTraceTuneTest {
         assertEquals(140, out.threshold)
     }
 
-    @Test fun normalizeManualLeavesOmissionsAlone() {
-        val t = VlmTraceTune.TraceTune(brightness = -5)
+    @Test fun normalizeManualForcesRecipeOutOfAutomaticModesWhenOmitted() {
+        val t = VlmTraceTune.TraceTune(brightness = -5, threshold = 142)
         val out = VlmTraceTune.normalizeManual(t, fallbackThreshold = 150)
-        assertNull(out.autoThreshold)
-        assertNull(out.threshold)
-        assertNull(out.enhance)
+        assertEquals(false, out.autoThreshold)
+        assertEquals(false, out.enhance)
+        assertEquals(142, out.threshold)
         assertEquals(-5, out.brightness)
+    }
+
+    @Test fun normalizeManualUsesOtsuFallbackOnlyForExplicitAutoThreshold() {
+        val auto = VlmTraceTune.TraceTune(autoThreshold = true, brightness = 3)
+        val out = VlmTraceTune.normalizeManual(auto, fallbackThreshold = 150)
+        assertEquals(false, out.autoThreshold)
+        assertEquals(150, out.threshold)
+        assertEquals(false, out.enhance)
+        assertEquals(3, out.brightness)
+    }
+
+    @Test fun parseHandlesQuotedAndDecimalJsonValues() {
+        val t = VlmTraceTune.parseRecommendation(
+            """{"threshold": "141", "brightness": -4.0, "contrast": 123, "remove_lines": "true"}""",
+        )!!
+        assertEquals(141, t.threshold)
+        assertEquals(-4, t.brightness)
+        assertEquals(123, t.contrast)
+        assertEquals(true, t.removeLines)
     }
 }

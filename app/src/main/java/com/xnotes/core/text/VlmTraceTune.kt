@@ -1,5 +1,7 @@
 package com.xnotes.core.text
 
+import org.json.JSONObject
+
 /**
  * Vision-model assisted tuning of the scan-to-strokes parameters: what to ask
  * for and how to read the answer. Pure Kotlin (no Android imports) so the
@@ -12,9 +14,10 @@ package com.xnotes.core.text
  * with a JSON object naming only the settings it wants changed. Every field
  * is optional: [TraceTune] carries null for anything the model left out, and
  * the dialog applies just the non-null fields (clamped to the sliders'
- * ranges). Automatic modes are never used: the model must always give
- * explicit threshold/brightness/contrast numbers (the dialog normalizes any
- * stray `true` back to manual), so a recipe stays exactly as prescribed.
+ * ranges). Automatic modes are never used: every AI recipe is normalized to
+ * manual thresholding and no auto-enhance, even when the model omits those
+ * keys or the dialog was previously following automatic modes, so a recipe
+ * stays exactly as prescribed.
  */
 object VlmTraceTune {
 
@@ -54,7 +57,7 @@ Current settings: $current
 Rules:
 - Output ONLY a flat JSON object. No fences, no explanations, no commentary.
 - REQUIRED keys (always include all three): "threshold" 1..254, "brightness" -100..100, "contrast" 50..200. Concrete numbers, tuned to THIS page.
-- "auto_threshold" and "enhance" MUST be false or omitted. Never use automatic modes: give explicit values instead. Ink is darker than "threshold".
+- "auto_threshold" and "enhance" MUST be false (or omitted, which is treated as false). Never use automatic modes: give explicit values instead. Ink is darker than "threshold".
 - Optional keys:
   "denoise": 0..60. Drops ink blobs smaller than this many pixels. Remove dust WITHOUT eating dots and accents.
   "remove_lines": boolean. True removes paper furniture so only handwriting and drawings trace: ruled lines, grid squares, margin lines, date/score boxes, logos, footers. Set true whenever ANY of that is visible in PHOTO, even faintly. Hand-drawn underlines and emphasis strokes are content: keep them.
@@ -63,22 +66,19 @@ Rules:
   "quarter_turns": 0..3. Clockwise 90-degree steps to make the page upright (0 = already upright).
 - When unsure whether a faint mark is content or noise, keep it.
 - Before answering, re-check the EDGES panel for leftover straight grid/line pixels or pre-printed boxes: if any remain, set "remove_lines" true and adjust "threshold"/"denoise" until only text and drawings would remain.
-- Example: {"threshold": 140, "brightness": 5, "contrast": 120, "denoise": 6, "remove_lines": true, "printed_text": false, "quarter_turns": 0}""".trimIndent()
+- Example: {"threshold": 140, "brightness": 5, "contrast": 120, "auto_threshold": false, "denoise": 6, "remove_lines": true, "printed_text": false, "enhance": false, "quarter_turns": 0}""".trimIndent()
 
     /**
-     * Enforce the no-automatic-modes rule on a parsed [tune]: an explicit
-     * `auto_threshold: true` becomes manual with [fallbackThreshold] (the
-     * page's Otsu level, used only when the model gave no threshold), and an
-     * explicit `enhance: true` becomes false. Omitted fields stay omitted, so
-     * they keep following the dialog. Never throws.
+     * Enforce the no-automatic-modes rule on a parsed [tune]: every AI recipe
+     * runs with manual thresholding and without auto-enhance, including when
+     * the model omitted those keys or the dialog was previously in automatic
+     * mode. A missing threshold uses [fallbackThreshold] (the page's Otsu
+     * level) only when `auto_threshold: true` was explicitly requested; other
+     * omitted values stay omitted and keep following the dialog. Never throws.
      */
     fun normalizeManual(tune: TraceTune, fallbackThreshold: Int): TraceTune {
-        var out = tune
-        if (out.autoThreshold == true) {
-            out = out.copy(autoThreshold = false, threshold = out.threshold ?: fallbackThreshold.coerceIn(1, 254))
-        }
-        if (out.enhance == true) out = out.copy(enhance = false)
-        return out
+        val threshold = tune.threshold ?: if (tune.autoThreshold == true) fallbackThreshold.coerceIn(1, 254) else null
+        return tune.copy(autoThreshold = false, threshold = threshold, enhance = false)
     }
 
     /**
@@ -105,7 +105,34 @@ Rules:
             return m.groupValues[1].toIntOrNull()?.coerceIn(lo, hi)
         }
 
-        val tune = TraceTune(
+        fun fromJson(obj: JSONObject): TraceTune {
+            fun jsonBool(key: String): Boolean? = when (val v = obj.opt(key)) {
+                is Boolean -> v
+                is String -> v.trim().lowercase().let { if (it == "true") true else if (it == "false") false else null }
+                is Number -> if (v.toDouble() == 0.0) false else true
+                else -> null
+            }
+            fun jsonInt(key: String, lo: Int, hi: Int): Int? = when (val v = obj.opt(key)) {
+                is Number -> v.toDouble().let { if (it.isFinite()) kotlin.math.round(it).toInt() else null }
+                is String -> v.trim().toIntOrNull() ?: v.trim().toDoubleOrNull()?.let { kotlin.math.round(it) }?.toInt()
+                else -> null
+            }?.coerceIn(lo, hi)
+            return TraceTune(
+                autoThreshold = jsonBool("auto_threshold"),
+                threshold = jsonInt("threshold", 1, 254),
+                brightness = jsonInt("brightness", -100, 100),
+                contrast = jsonInt("contrast", 50, 200),
+                denoise = jsonInt("denoise", 0, 60),
+                removeLines = jsonBool("remove_lines"),
+                printedText = jsonBool("printed_text"),
+                invert = jsonBool("invert"),
+                enhance = jsonBool("enhance"),
+                quarterTurns = jsonInt("quarter_turns", 0, 3),
+            )
+        }
+
+        val parsed = runCatching { fromJson(JSONObject(body)) }.getOrNull()
+        val tune = parsed ?: TraceTune(
             autoThreshold = bool("auto_threshold"),
             threshold = int("threshold", 1, 254),
             brightness = int("brightness", -100, 100),
