@@ -1219,7 +1219,7 @@
     <string name="about_fork_tagline">Polars, um app de anotações e esboços manuscritos para Android</string>
     <string name="about_updates">Atualizações</string>
     <string name="about_auto_updates">Atualizações automáticas</string>
-    <string name="about_auto_updates_desc">Verifica uma nova versão no GitHub ao abrir e baixa automaticamente.</string>
+    <string name="about_auto_updates_desc">Verifica uma nova versão ou build atualizado no GitHub ao abrir e baixa automaticamente.</string>
     <string name="about_check_updates">Verificar atualizações</string>
     <string name="about_install_update">Instalar atualização</string>
     <string name="update_checking">Verificando atualizações…</string>

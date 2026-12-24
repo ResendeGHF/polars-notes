@@ -14,7 +14,7 @@ internal fun UpdatePrompt() {
     val prompt by UpdateManager.prompt.collectAsState()
     val release = prompt ?: return
     val context = LocalContext.current
-    val message = stringResource(R.string.update_available_message, release.version)
+    val message = stringResource(R.string.update_available_message, release.displayVersion)
     val notes = release.notes.trim().take(800)
     SheetDialog(
         title = stringResource(R.string.update_available_title),

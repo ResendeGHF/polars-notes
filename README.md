@@ -203,6 +203,8 @@ keyPassword=...
 
 Without that file, the release APK is built unsigned for local inspection. With it, the release variant uses that signing config, enables R8 minification and resource shrinking, and disables the AGP-generated baseline profile task because that profile is not host-independent. Official releases are signed APKs published on GitHub Releases only. The pinned Gradle, AGP, Kotlin, NDK, CMake, and native sources are intended to keep output stable across build hosts. Version metadata lives in `app/build.gradle.kts`.
 
+For a minor fix, bump only `versionCode` while keeping `versionName` unchanged. A push to `main` touching `app/build.gradle.kts` (or a manual **Release** workflow dispatch) refreshes the existing `v<versionName>` release asset without moving its tag or creating a new release; its title becomes `Polars <versionName> (<versionCode>)` and its body records `Version code: <versionCode>`. Installed builds see the higher `versionCode` in the automatic update check and offer the replacement APK.
+
 ---
 
 ## File format and storage model
@@ -357,10 +359,10 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 ### Automatic updates
 
 - **GitHub Releases update checker:** checks `https://api.github.com/repos/ResendeGHF/polars-notes/releases/latest` on launch when automatic updates are enabled.
-- **Version comparison:** parses dotted numeric version components from the release tag and compares them with the installed `versionName`.
-- **Automatic APK download:** selects the first `.apk` asset in the release, downloads over HTTPS (following redirects, capped at 300 MiB) to `cache/updates/`, and verifies the APK package name against the installed app's package name.
+- **Version comparison:** parses dotted numeric version components from the release tag and compares them with the installed `versionName`. When the names match, it compares the release's advertised build `versionCode` (`Version code: <N>` in the release body or a trailing `(<N>)` in the release title) against the installed package `versionCode`, so a `versionCode`-only minor refresh is offered without a new version or release.
+- **Automatic APK download:** selects the first `.apk` asset in the release, downloads over HTTPS (following redirects, capped at 300 MiB) to `cache/updates/` using a filename that includes the advertised build code, and verifies the APK package name and advertised `versionCode` against the release metadata before offering installation.
 - **Install prompt:** once downloaded, shows an “Update available” dialog with release notes and **Install update** / **Later** actions. Installation uses a `FileProvider` content URI and Android's package installer; if Android requires “install unknown apps” permission, the app opens that settings screen and resumes the pending install on return.
-- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.02`; update APKs must carry a higher numeric version to be offered.
+- **User control:** Preferences → About has an **Automatic updates** toggle (default on, persisted), a **Check for updates** button, progress/status feedback, and an **Install update** action when a downloaded APK is ready. Automatic checks run at most once per process. The in-app version is `1.0.02`; update APKs are offered when they carry a higher numeric `versionName`, or the same `versionName` with a strictly higher `versionCode`.
 
 ---
 

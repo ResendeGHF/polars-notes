@@ -213,7 +213,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
                 is com.xnotes.platform.UpdateState.Downloading -> {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        stringResource(R.string.update_downloading, st.release.version, (st.progress * 100f).toInt().coerceIn(0, 100)),
+                        stringResource(R.string.update_downloading, st.release.displayVersion, (st.progress * 100f).toInt().coerceIn(0, 100)),
                         color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -236,7 +236,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
                 is com.xnotes.platform.UpdateState.Ready -> {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        stringResource(R.string.update_ready, st.release.version),
+                        stringResource(R.string.update_ready, st.release.displayVersion),
                         color = palette.textDim.toComposeColor(), fontSize = 12.sp, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )

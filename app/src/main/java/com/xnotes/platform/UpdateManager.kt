@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.xnotes.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +34,12 @@ data class AvailableUpdate(
     val apkUrl: String?,
     val pageUrl: String,
     val size: Long,
-)
+    val versionCode: Long? = null,
+) {
+    /** User-facing version label, including the build code when the release advertises one. */
+    val displayVersion: String
+        get() = versionCode?.let { "$version ($it)" } ?: version
+}
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -53,6 +59,12 @@ object UpdateManager {
     private const val RELEASES_API = "https://api.github.com/repos/ResendeGHF/polars-notes/releases/latest"
     private const val UPDATES_DIR = "updates"
     private const val MAX_DOWNLOAD_BYTES = 300L * 1024L * 1024L
+
+    /** Explicit build marker written by the release workflow into the release body. */
+    private val VERSION_CODE_LINE = Regex("""(?im)^[ \t]*Version[ \t]+code[ \t]*:[ \t]*(\d+)[ \t]*\r?$""")
+
+    /** Fallback for release titles written as `Polars 1.0.02 (108)` or `... (build 108)`. */
+    private val VERSION_CODE_TITLE = Regex("""(?i)^[ \t]*Polars[ \t]+\S+[ \t]+\((?:build[ \t]+)?(\d+)\)[ \t]*$""")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val busy = AtomicBoolean(false)
@@ -80,14 +92,16 @@ object UpdateManager {
         scope.launch {
             try {
                 val current = currentVersion(app)
+                val currentCode = currentVersionCode(app)
                 val release = fetchLatestRelease(app)
-                if (release == null || !isNewerVersion(release.version, current)) {
+                if (release == null || !isNewerVersion(release.version, current, release.versionCode, currentCode)) {
                     _state.value = UpdateState.UpToDate(current)
                     return@launch
                 }
                 val apkUrl = release.apkUrl ?: throw IOException(app.getString(R.string.update_no_apk))
                 val dir = File(app.cacheDir, UPDATES_DIR).apply { mkdirs() }
-                val safeVersion = release.version.replace(Regex("[^0-9A-Za-z._-]"), "_")
+                val safeVersion = release.version.replace(Regex("[^0-9A-Za-z._-]"), "_") +
+                    (release.versionCode?.let { "-$it" } ?: "")
                 val target = File(dir, "Polars-$safeVersion.apk")
                 val reusable = target.isFile && target.length() > 0L &&
                     (release.size <= 0L || target.length() == release.size)
@@ -95,7 +109,7 @@ object UpdateManager {
                     target.delete()
                     downloadApk(app, apkUrl, release, target)
                 }
-                validateApk(app, target)
+                validateApk(app, target, release.versionCode)
                 _state.value = UpdateState.Ready(release, target)
                 _prompt.value = release
             } catch (cancelled: CancellationException) {
@@ -154,6 +168,13 @@ object UpdateManager {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty().ifBlank { "0.0.0" }
+
+    private fun currentVersionCode(context: Context): Long =
+        runCatching {
+            PackageInfoCompat.getLongVersionCode(
+                context.packageManager.getPackageInfo(context.packageName, 0),
+            )
+        }.getOrDefault(0L)
 
     private fun fetchLatestRelease(context: Context): AvailableUpdate? {
         val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
@@ -245,7 +266,7 @@ object UpdateManager {
         }
     }
 
-    private fun validateApk(context: Context, apk: File) {
+    private fun validateApk(context: Context, apk: File, expectedVersionCode: Long? = null) {
         val message = context.getString(R.string.update_invalid_apk)
         val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
         if (info == null) {
@@ -253,6 +274,10 @@ object UpdateManager {
             throw IOException(message)
         }
         if (info.packageName != context.packageName) {
+            apk.delete()
+            throw IOException(message)
+        }
+        if (expectedVersionCode != null && PackageInfoCompat.getLongVersionCode(info) != expectedVersionCode) {
             apk.delete()
             throw IOException(message)
         }
@@ -267,6 +292,13 @@ object UpdateManager {
         if (tag.isEmpty()) return null
         val version = versionFromTag(tag)
         if (version.isEmpty()) return null
+        val name = json.optString("name", tag)
+        val rawBody = json.optString("body", "")
+        val versionCode = VERSION_CODE_LINE.find(rawBody)?.groupValues?.get(1)?.toLongOrNull()
+            ?: VERSION_CODE_TITLE.find(name.trim())?.groupValues?.get(1)?.toLongOrNull()
+        val notes = VERSION_CODE_LINE.replace(rawBody, "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
         var apkUrl: String? = null
         var size = 0L
         val assets = json.optJSONArray("assets")
@@ -282,9 +314,10 @@ object UpdateManager {
         }
         return AvailableUpdate(
             version = version,
+            versionCode = versionCode,
             tag = tag,
-            name = json.optString("name", tag),
-            notes = json.optString("body", ""),
+            name = name,
+            notes = notes,
             apkUrl = apkUrl,
             pageUrl = json.optString("html_url", ""),
             size = size,
@@ -296,8 +329,17 @@ object UpdateManager {
         Regex("\\d+(?:\\.\\d+)*").find(tag)?.value
             ?: tag.trim().removePrefix("v").removePrefix("V")
 
-    /** Whether [remote] is a newer dotted version than [current]. */
-    internal fun isNewerVersion(remote: String, current: String): Boolean {
+    /**
+     * Whether [remote] is newer than [current]. Version names compare first; when they are equal
+     * a strictly higher advertised [remoteCode] (usually build.gradle versionCode) makes a minor
+     * release refresh newer even though versionName and the GitHub release tag did not change.
+     */
+    internal fun isNewerVersion(
+        remote: String,
+        current: String,
+        remoteCode: Long? = null,
+        currentCode: Long = 0L,
+    ): Boolean {
         val remoteParts = versionParts(remote)
         if (remoteParts.isEmpty()) return false
         val currentParts = versionParts(current)
@@ -307,7 +349,7 @@ object UpdateManager {
             val c = currentParts.getOrElse(i) { 0 }
             if (r != c) return r > c
         }
-        return false
+        return remoteCode != null && remoteCode > currentCode
     }
 
     private fun versionParts(version: String): List<Int> =

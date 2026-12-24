@@ -1304,7 +1304,7 @@
     <string name="about_fork_tagline">Polars, a handwriting notes and sketching app for Android</string>
     <string name="about_updates">Updates</string>
     <string name="about_auto_updates">Automatic updates</string>
-    <string name="about_auto_updates_desc">Check GitHub for a new version on launch and download it automatically.</string>
+    <string name="about_auto_updates_desc">Check GitHub for a new version or updated build on launch and download it automatically.</string>
     <string name="about_check_updates">Check for updates</string>
     <string name="about_install_update">Install update</string>
     <string name="update_checking">Checking for updates…</string>
