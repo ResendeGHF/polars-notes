@@ -65,8 +65,8 @@ data class ViewSettings(
     companion object {
         val ROTATIONS = listOf(0, 90, 180, 270)
 
-        /** The defaults until the user saves their own: dark and OLED invert PDF pages, and images keep their colours. */
-        fun factory(dark: Boolean): ViewSettings = ViewSettings(invert = if (dark) 95 else 0, keepImages = true)
+        /** The defaults until the user saves their own: no colour inversion or other filters in either theme, and embedded PDF images keep their colours. */
+        fun factory(dark: Boolean): ViewSettings = ViewSettings(keepImages = true)
 
         /** Snap any degree value onto the supported quarter turns. */
         fun normalizeRotation(deg: Int): Int = (((deg % 360) + 360) % 360) / 90 * 90

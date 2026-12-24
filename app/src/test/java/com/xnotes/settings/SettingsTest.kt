@@ -42,6 +42,21 @@ class SettingsTest {
         assertFalse(Settings.fromJson(off.toJson()).prefs.scrollMomentum)
     }
 
+    @Test fun viewDefaultsStartWithoutColorInversionInEitherTheme() {
+        val light = com.xnotes.canvas.ViewSettings.factory(dark = false)
+        val dark = com.xnotes.canvas.ViewSettings.factory(dark = true)
+        assertEquals(0, light.invert)
+        assertEquals(0, dark.invert)
+        assertTrue(light.keepImages)
+        assertTrue(dark.keepImages)
+        val defaults = Settings()
+        assertEquals(0, defaults.viewDefaultsLight.invert)
+        assertEquals(0, defaults.viewDefaultsDark.invert)
+        val back = Settings.fromJson(defaults.toJson())
+        assertEquals(0, back.viewDefaultsLight.invert)
+        assertEquals(0, back.viewDefaultsDark.invert)
+    }
+
     @Test fun viewDefaultsRoundTrip() {
         val original = Settings(
             viewDefaults = com.xnotes.canvas.ViewSettings(
