@@ -312,14 +312,14 @@ private fun appearanceGroups(s: PrefsState): List<PrefGroup> {
         else -> stringResource(R.string.glass_more_tinted)
     }
     val ctx = LocalContext.current
-    val appIconChoice = remember(s.editor.appIconsVersion) { AppIcons.currentChoice(ctx) }
+    val appIcon = remember(s.editor.appIconsVersion) { AppIcons.current(ctx) }
     return listOf(
         PrefGroup(listOf(choiceItem(stringResource(R.string.pref_theme), themes, p.uiAppearance) { s.update(p.copy(uiAppearance = it)) })),
         PrefGroup(listOf(
             navItem(
                 title = stringResource(R.string.pref_app_icon),
                 desc = stringResource(R.string.pref_app_icon_desc),
-                trailing = { AppIconImage(appIconChoice, 36.dp, null) },
+                trailing = { AppIconImage(appIcon, 36.dp, null) },
                 onClick = { s.open(PrefCategory.APPEARANCE, PrefSub.APP_ICONS) },
             ),
         )),

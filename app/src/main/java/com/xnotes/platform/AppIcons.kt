@@ -15,19 +15,6 @@ enum class AppIcon(val alias: String, @param:DrawableRes val icon: Int, @param:S
     CLASSIC("com.xnotes.IconClassic", R.mipmap.ic_launcher_classic, R.string.icon_classic),
 }
 
-/** What the app is showing as its icon: a shipped launcher alias or an imported custom icon. */
-sealed interface AppIconChoice {
-    val key: String
-
-    data class BuiltIn(val icon: AppIcon) : AppIconChoice {
-        override val key: String get() = "builtin:${icon.alias}"
-    }
-
-    data class Custom(val icon: CustomAppIcon) : AppIconChoice {
-        override val key: String get() = "custom:${icon.id}"
-    }
-}
-
 /** Which launcher icon shows. Exactly one alias is enabled; the system keeps that across updates. */
 object AppIcons {
     // One at a time, so quick taps cannot interleave and leave every alias off.
@@ -55,46 +42,14 @@ object AppIcons {
             ?: retired.entries.firstOrNull { isOn(context, it.key) }?.value
             ?: AppIcon.CLASSIC
 
-    /** The icon to draw in the app: the selected custom icon, otherwise the enabled built-in alias. */
-    fun currentChoice(context: Context): AppIconChoice =
-        CustomAppIcons.active(context)?.let { AppIconChoice.Custom(it) }
-            ?: AppIconChoice.BuiltIn(current(context))
-
-    /** Whether built-in [icon] is the one on the launcher. */
-    fun shows(context: Context, icon: AppIcon): Boolean = current(context) == icon
-
-    /** Show a built-in [icon] and clear any selected custom icon. */
+    /** Show built-in [icon] on the launcher. */
     fun apply(context: Context, icon: AppIcon) {
-        CustomAppIcons.clearActive(context)
         enqueueAlias(context, icon)
     }
 
-    /**
-     * Select [choice]: built-ins switch the launcher alias; custom icons become the active in-app,
-     * recents and shortcut icon while the current built-in alias stays as Android's launcher
-     * fallback. A newly selected custom icon also offers to pin its home-screen shortcut.
-     */
-    fun applyChoice(context: Context, choice: AppIconChoice, offerShortcut: Boolean = true) {
-        when (choice) {
-            is AppIconChoice.BuiltIn -> {
-                CustomAppIcons.clearActive(context)
-                enqueueAlias(context, choice.icon)
-            }
-            is AppIconChoice.Custom -> CustomAppIcons.setActive(context, choice.icon.id)
-        }
-        CustomAppIcons.updateShortcut(context, choice, promptIfMissing = offerShortcut && choice is AppIconChoice.Custom)
-    }
-
-    fun choiceLabel(context: Context, choice: AppIconChoice): String = when (choice) {
-        is AppIconChoice.BuiltIn -> context.getString(choice.icon.label)
-        is AppIconChoice.Custom -> choice.icon.name
-    }
-
-    /** [sizePx] square bitmap of [choice], for recents/shortcut icons. */
-    fun bitmap(context: Context, choice: AppIconChoice, sizePx: Int): Bitmap? = when (choice) {
-        is AppIconChoice.BuiltIn -> runCatching { context.getDrawable(choice.icon.icon)?.toBitmap(sizePx, sizePx) }.getOrNull()
-        is AppIconChoice.Custom -> CustomAppIcons.previewBitmap(choice.icon, sizePx)
-    }
+    /** [sizePx] square bitmap of built-in [icon], for the Recents task icon. */
+    fun bitmap(context: Context, icon: AppIcon, sizePx: Int): Bitmap? =
+        runCatching { context.getDrawable(icon.icon)?.toBitmap(sizePx, sizePx) }.getOrNull()
 
     private fun enqueueAlias(context: Context, icon: AppIcon) {
         val app = context.applicationContext

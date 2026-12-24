@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
-import com.xnotes.platform.AppIconChoice
+import com.xnotes.platform.AppIcon
 import com.xnotes.platform.AppIcons
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -97,7 +97,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
         return
     }
 
-    var icon by remember { mutableStateOf(AppIcons.currentChoice(ctx)) }
+    var icon by remember { mutableStateOf(AppIcons.current(ctx)) }
     var picking by remember { mutableStateOf(false) }
     val openPicker = remember { { picking = true } }
     val version = remember {
@@ -298,7 +298,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
         }
     }
     if (picking) IconPicker(icon, onPick = { picked ->
-        AppIcons.applyChoice(ctx, picked)
+        AppIcons.apply(ctx, picked)
         icon = picked
         editor.appIconChanged()
     }, onDismiss = { picking = false })

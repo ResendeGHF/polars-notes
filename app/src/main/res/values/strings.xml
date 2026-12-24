@@ -1404,17 +1404,8 @@
     <string name="license_note_bouncy_castle">bcprov, bcpg and bcpkix for OpenPGP sync encryption.</string>
     <string name="icon_classic">Classic</string>
     <string name="pref_app_icon">App icon</string>
-    <string name="pref_app_icon_desc">Use the Classic polygon-bear icon or import IconKitchen-style .zip icon packs.</string>
+    <string name="pref_app_icon_desc">Choose the built-in Classic polygon-bear launcher icon.</string>
     <string name="app_icon_built_in">Built-in icon</string>
-    <string name="app_icon_custom">Custom icons</string>
-    <string name="app_icon_custom_hint">Imported icons appear inside the app and can be pinned as a Home-screen shortcut. Android only allows the built-in Classic icon to replace the app-drawer icon.</string>
-    <string name="app_icon_import">Import icon .zip</string>
-    <string name="app_icon_empty">No custom icons yet.</string>
-    <string name="app_icon_imported">Imported %1$s</string>
-    <string name="app_icon_import_failed">Could not read this icon pack.</string>
-    <string name="app_icon_deleted">Deleted %1$s</string>
-    <string name="app_icon_delete">Delete %1$s</string>
-    <string name="app_icon_shortcut_long">Polars — %1$s</string>
 
     <!-- Text formatting -->
     <string name="checkbox_item">Checkbox item</string>

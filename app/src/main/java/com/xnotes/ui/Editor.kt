@@ -1169,7 +1169,7 @@ class Editor(
     var prefsVersion by mutableStateOf(0)
         private set
 
-    /** Bumped whenever the active app icon or the imported custom icon list changes. */
+    /** Bumped whenever the selected built-in app icon changes. */
     var appIconsVersion by mutableStateOf(0)
         private set
     var editingField by mutableStateOf<EditingField?>(null)
@@ -15680,36 +15680,6 @@ class Editor(
             .onSuccess { message = appContext.getString(R.string.font_imported, it.id) }
             .onFailure { message = it.message ?: appContext.getString(R.string.err_import_font) }
         fontsChanged()
-    }
-
-    /** Import an IconKitchen-style icon zip; reports via [message] and refreshes icon UIs. */
-    fun importAppIcon(bytes: ByteArray, sourceName: String?) {
-        autosaveScope.launch {
-            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.xnotes.platform.CustomAppIcons.importZip(appContext, bytes, sourceName)
-            }
-            result
-                .onSuccess {
-                    message = appContext.getString(R.string.app_icon_imported, it.name)
-                    appIconsVersion++
-                }
-                .onFailure {
-                    message = it.message?.takeIf { m -> m.isNotBlank() } ?: appContext.getString(R.string.app_icon_import_failed)
-                }
-        }
-    }
-
-    /** Delete a user-imported icon (built-in icons are never in this store). */
-    fun removeAppIcon(icon: com.xnotes.platform.CustomAppIcon) {
-        autosaveScope.launch {
-            val ok = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.xnotes.platform.CustomAppIcons.remove(appContext, icon.id)
-            }
-            if (ok) {
-                message = appContext.getString(R.string.app_icon_deleted, icon.name)
-                appIconsVersion++
-            }
-        }
     }
 
     /** UI-facing selection changed, so recents/About/appearance previews refresh. */

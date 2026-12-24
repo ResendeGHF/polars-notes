@@ -225,12 +225,11 @@ class MainActivity : ComponentActivity() {
             // One editor now hosts every tab; switching a tab swaps the document in its active pane.
             val ed = remember { Editor(context).also { editor = it } }
 
-            // Keep the Recents task icon in step with the selected app icon (including imports),
-            // since only built-in icons can use manifest activity aliases in the launcher drawer.
+            // Keep the Recents task icon in step with the selected built-in app icon.
             val appIconVersion = ed.appIconsVersion
             LaunchedEffect(appIconVersion) {
-                val choice = com.xnotes.platform.AppIcons.currentChoice(context)
-                val bmp = com.xnotes.platform.AppIcons.bitmap(context, choice, 192)
+                val icon = com.xnotes.platform.AppIcons.current(context)
+                val bmp = com.xnotes.platform.AppIcons.bitmap(context, icon, 192)
                 if (bmp != null) {
                     runCatching {
                         setTaskDescription(android.app.ActivityManager.TaskDescription(getString(R.string.app_name), bmp))

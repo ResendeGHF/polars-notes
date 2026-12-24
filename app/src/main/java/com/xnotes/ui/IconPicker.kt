@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -38,8 +37,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import com.xnotes.platform.AppIcon
-import com.xnotes.platform.AppIconChoice
-import com.xnotes.platform.CustomAppIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,37 +73,13 @@ internal fun AppIconImage(icon: AppIcon, size: Dp, contentDescription: String?, 
     if (bitmap != null) Image(bitmap, contentDescription, modifier.size(size)) else Box(modifier.size(size))
 }
 
-/** The selected icon, whether a shipped launcher alias or a user-imported one. */
+/** Every built-in launcher icon, in rows of four, the one in use wearing the selection. */
 @Composable
-internal fun AppIconImage(choice: AppIconChoice, size: Dp, contentDescription: String?, modifier: Modifier = Modifier) {
-    when (choice) {
-        is AppIconChoice.BuiltIn -> AppIconImage(choice.icon, size, contentDescription, modifier)
-        is AppIconChoice.Custom -> {
-            val px = with(LocalDensity.current) { size.roundToPx() }
-            val icon = choice.icon
-            val bitmap = remember(icon.id, icon.stamp, px) {
-                runCatching { CustomAppIcons.previewBitmap(icon, px)?.asImageBitmap() }.getOrNull()
-            }
-            if (bitmap != null) {
-                Image(
-                    bitmap, contentDescription, modifier.size(size).clip(MaterialTheme.shapes.medium),
-                    contentScale = ContentScale.Crop,
-                )
-            } else Box(modifier.size(size))
-        }
-    }
-}
-
-/** Every launcher icon, in rows of four, the one in use wearing the selection; a tap switches to one at once. */
-@Composable
-internal fun IconPicker(current: AppIconChoice, onPick: (AppIconChoice) -> Unit, onDismiss: () -> Unit) {
-    val context = LocalContext.current
+internal fun IconPicker(current: AppIcon, onPick: (AppIcon) -> Unit, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.large
-    val customs = remember { CustomAppIcons.list(context) }
-    val choices = remember(customs) {
-        AppIcon.entries.map { AppIconChoice.BuiltIn(it) } + customs.map { AppIconChoice.Custom(it) }
-    }
+    // No user-imported icons exist: Android only lets manifest aliases replace the app-drawer icon.
+    val choices = AppIcon.entries
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.padding(24.dp)) {
             val size = ((maxWidth - FRAME_PAD * 2 - GAP * 3) / 4 - CELL_PAD * 2).coerceIn(40.dp, 64.dp)
@@ -133,13 +106,10 @@ internal fun IconPicker(current: AppIconChoice, onPick: (AppIconChoice) -> Unit,
 }
 
 @Composable
-private fun IconChoice(icon: AppIconChoice, selected: Boolean, size: Dp, onPick: () -> Unit) {
+private fun IconChoice(icon: AppIcon, selected: Boolean, size: Dp, onPick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
-    val label = when (icon) {
-        is AppIconChoice.BuiltIn -> stringResource(icon.icon.label)
-        is AppIconChoice.Custom -> icon.icon.name
-    }
+    val label = stringResource(icon.label)
     Box(
         Modifier
             .clip(shape)
