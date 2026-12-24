@@ -60,7 +60,6 @@ import com.xnotes.platform.AppStorageDocumentsProvider
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.NotesBrandFont
 import com.xnotes.ui.theme.toComposeColor
 
 private enum class OnboardingStep { WELCOME, STORAGE, APPEARANCE, WRITING, IMPORTS, OPTIONAL, DONE }
@@ -142,10 +141,8 @@ fun Onboarding(editor: Editor) {
                                             Text(
                                                 "Polars",
                                                 color = palette.text.toComposeColor(),
-                                                fontFamily = NotesBrandFont,
-                                                fontWeight = FontWeight.Normal,
+                                                fontWeight = FontWeight.Bold,
                                                 fontSize = 30.sp,
-                                                letterSpacing = 1.2.sp,
                                             )
                                         }
                                         Spacer(Modifier.height(16.dp))

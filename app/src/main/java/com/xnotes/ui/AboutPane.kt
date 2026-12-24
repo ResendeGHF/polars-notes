@@ -58,7 +58,6 @@ import com.xnotes.R
 import com.xnotes.platform.AppIcons
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
-import com.xnotes.ui.theme.NotesBrandFont
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -122,7 +121,7 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
         ) {
             AppIconImage(icon, 72.dp, "Polars", Modifier.holdForIconPicker(openPicker))
             Spacer(Modifier.height(16.dp))
-            Text("Polars", color = palette.text.toComposeColor(), fontFamily = NotesBrandFont, fontWeight = FontWeight.Normal, fontSize = 22.sp, letterSpacing = 1.2.sp)
+            Text("Polars", color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 22.sp)
             Spacer(Modifier.height(5.dp))
             Text(
                 stringResource(R.string.about_fork_tagline),

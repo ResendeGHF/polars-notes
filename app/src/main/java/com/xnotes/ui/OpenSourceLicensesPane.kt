@@ -260,13 +260,6 @@ private val licenseSections = listOf(
                 bodyAsset = "fonts/lora/LICENSE.txt",
             ),
             LicenseEntry(
-                name = "Michroma",
-                license = "SIL Open Font License 1.1",
-                copyright = "Copyright 2011 The Michroma Project Authors (https://github.com/googlefonts/Michroma-font)",
-                bodyAsset = "fonts-licenses/Michroma-OFL.txt",
-                noteRes = R.string.license_note_michroma,
-            ),
-            LicenseEntry(
                 name = "Montserrat",
                 license = "SIL Open Font License 1.1",
                 copyright = "Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)",

@@ -1345,7 +1345,6 @@
     <string name="license_note_onnx">On-device inference for the optional handwriting-maths model.</string>
     <string name="license_note_material_color">Vendored source for dynamic colour schemes and contrast calculations.</string>
     <string name="license_note_kuiver">Vendored graph-drawing library.</string>
-    <string name="license_note_michroma">Brand wordmark font.</string>
     <string name="license_note_pdfium">PDF rendering engine, including local patches for image caching and transform matrices.</string>
     <string name="license_note_tree_sitter">Incremental parsing for code blocks.</string>
     <string name="license_note_tree_sitter_grammars">Syntax grammars for the bundled code-block languages.</string>

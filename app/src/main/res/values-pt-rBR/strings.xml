@@ -1260,7 +1260,6 @@
     <string name="license_note_onnx">Inferência no dispositivo para o modelo opcional de matemática manuscrita.</string>
     <string name="license_note_material_color">Código incorporado para esquemas de cores dinâmicos e cálculos de contraste.</string>
     <string name="license_note_kuiver">Biblioteca de desenho de grafos incorporada.</string>
-    <string name="license_note_michroma">Fonte da marca no título.</string>
     <string name="license_note_pdfium">Mecanismo de renderização de PDF, incluindo patches locais para cache de imagens e matrizes de transformação.</string>
     <string name="license_note_tree_sitter">Análise incremental para blocos de código.</string>
     <string name="license_note_tree_sitter_grammars">Gramáticas de sintaxe para as linguagens de bloco de código incluídas.</string>
