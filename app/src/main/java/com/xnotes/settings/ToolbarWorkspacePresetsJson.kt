@@ -13,7 +13,7 @@ data class ToolbarWorkspacePreset(
     val workspaces: ToolbarWorkspaces,
     val look: ToolbarLook = ToolbarLook(),
     val colors: List<Rgba> = InkPalette.dark,
-    val colorCount: Int = 5,
+    val colorCount: Int = 7,
 )
 
 internal object ToolbarWorkspacePresetsJson {
@@ -61,7 +61,7 @@ internal object ToolbarWorkspacePresetsJson {
             }
             result.add(ToolbarWorkspacePreset(
                 id, name, profiles, look, colors,
-                entry.optInt("color_count", 5).coerceIn(1, InkPalette.MAX_SWATCHES),
+                entry.optInt("color_count", 7).coerceIn(1, InkPalette.MAX_SWATCHES),
             ))
         }
         return result

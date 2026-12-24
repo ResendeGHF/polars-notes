@@ -20,12 +20,12 @@ class SettingsTest {
         val s = Settings.fromJson(JSONObject())
         assertEquals(InkPalette.dark, s.toolbarColorsDark)
         assertEquals(InkPalette.light, s.toolbarColorsLight)
-        assertEquals(5, s.toolbarColorCount)
+        assertEquals(7, s.toolbarColorCount)
         assertEquals(0, s.activeColor)
         assertEquals(1.0, s.renderScale, 1e-9)
         assertFalse(s.sidebarVisible)
         assertEquals(PageSize.A4, s.prefs.defaultPageSize)
-        assertEquals("system", s.prefs.uiAppearance)
+        assertEquals("dark", s.prefs.uiAppearance)
         assertEquals(com.xnotes.canvas.ViewSettings(), s.viewDefaults)
     }
 
@@ -379,9 +379,9 @@ class SettingsTest {
         assertEquals(PageSize.CUSTOM_MIN_MM, back.customPageHeightMm, 1e-9)
     }
 
-    @Test fun malformedAppearanceFallsBackToSystem() {
+    @Test fun malformedAppearanceFallsBackToDark() {
         val o = JSONObject().put("prefs", JSONObject().put("ui_appearance", "rainbow"))
-        assertEquals("system", Settings.fromJson(o).prefs.uiAppearance)
+        assertEquals("dark", Settings.fromJson(o).prefs.uiAppearance)
     }
 
     @Test fun toolbarColorsPaddedToFifteen() {
@@ -429,8 +429,19 @@ class SettingsTest {
         assertEquals(InkPalette.dark.size, InkPalette.light.size)
     }
 
-    @Test fun toolbarColorCountDefaultsToFive() {
-        assertEquals(5, Settings.fromJson(JSONObject()).toolbarColorCount)
+    @Test fun toolbarColorCountDefaultsToSeven() {
+        assertEquals(7, Settings.fromJson(JSONObject()).toolbarColorCount)
+    }
+
+    @Test fun defaultInkPickerUsesTheRequestedSevenColors() {
+        val expected = listOf(
+            Rgba(234, 234, 234, 255), Rgba(21, 72, 144, 255), Rgba(180, 30, 34, 255),
+            Rgba(24, 106, 59, 255), Rgba(180, 83, 9, 255), Rgba(149, 149, 149, 255),
+            Rgba(255, 235, 0, 255),
+        )
+        assertEquals(expected, InkPalette.dark.take(7))
+        assertEquals(expected, InkPalette.light.take(7))
+        assertEquals(expected.first(), InkPalette.DEFAULT)
     }
 
     @Test fun toolbarColorCountRoundTripsAndClamps() {
@@ -634,13 +645,20 @@ class SettingsTest {
         }
     }
 
-    @Test fun materialDefaultsUseSystemWithBubblegumReady() {
+    @Test fun materialDefaultsUseTheRequestedDarkDualToneTheme() {
         val defaults = Preferences.fromJson(JSONObject())
-        assertEquals(MaterialColourMode.SYSTEM, defaults.materialMode)
-        assertEquals(Rgba(255, 107, 154), defaults.materialAccent)
-        assertEquals(Rgba(122, 92, 255), defaults.materialSurface)
-        val keys = listOf("material_mode", "material_seed", "material_single_seed", "material_dual_seed", "material_surface_seed", "material_surface_auto")
-        for (key in keys) assertFalse(key, defaults.toJson().has(key))
+        assertEquals("dark", defaults.uiAppearance)
+        assertEquals(MaterialColourMode.CUSTOM, defaults.materialMode)
+        assertEquals(Rgba(0, 141, 183), defaults.materialAccent)
+        assertEquals(Rgba(87, 113, 142), defaults.materialSurface)
+        assertEquals(MaterialStyle.VIBRANT, defaults.materialStyle)
+        assertEquals(CornerStyle.SOFT, defaults.cornerStyle)
+        val json = defaults.toJson()
+        assertEquals("dual", json.getString("material_mode"))
+        assertEquals("#008db7", json.getString("material_dual_seed"))
+        assertEquals("#57718e", json.getString("material_surface_seed"))
+        assertFalse(json.has("material_style"))
+        assertFalse(json.has("corner_style"))
     }
 
     @Test fun legacySingleToneLoadsAsAnAccentWithoutSurface() {
@@ -696,7 +714,7 @@ class SettingsTest {
         assertTrue(dual.getBoolean("material_dual_tone"))
     }
 
-    @Test fun untouchedMorningMovesToBubblegum() {
+    @Test fun untouchedMorningMovesToCurrentDefault() {
         // What a two-tone install that never changed its colours saved while Morning was the default.
         val loaded = Preferences.fromJson(JSONObject().put("material_mode", "dual")
             .put("material_seed", "#9a7c42").put("material_dual_tone", true).put("material_surface_seed", "#3d75e6"))
@@ -706,7 +724,7 @@ class SettingsTest {
         assertEquals(loaded, Preferences.fromJson(loaded.toJson()))
     }
 
-    @Test fun morningChosenSinceBubblegumStays() {
+    @Test fun morningChosenSinceCurrentDefaultStays() {
         val morning = Preferences(materialMode = MaterialColourMode.CUSTOM,
             materialAccent = Rgba(154, 124, 66), materialSurface = Rgba(61, 117, 230))
         assertEquals(morning, Preferences.fromJson(morning.toJson()))
@@ -719,11 +737,11 @@ class SettingsTest {
     @Test fun customMaterialOptionsDefaultForgivingly() {
         for (value in listOf<Any>(JSONObject.NULL, "unknown", "medium", "high", 123, JSONObject())) {
             val p = Preferences.fromJson(JSONObject().put("material_style", value).put("material_contrast", value))
-            assertEquals(MaterialStyle.TONAL_SPOT, p.materialStyle)
+            assertEquals(MaterialStyle.VIBRANT, p.materialStyle)
             assertFalse(p.toJson().has("material_contrast"))
         }
         val defaults = Preferences.fromJson(JSONObject())
-        assertEquals(MaterialStyle.TONAL_SPOT, defaults.materialStyle)
+        assertEquals(MaterialStyle.VIBRANT, defaults.materialStyle)
         assertFalse(defaults.toJson().has("material_style"))
         assertFalse(defaults.toJson().has("material_contrast"))
     }
@@ -734,7 +752,7 @@ class SettingsTest {
                 .put("material_mode", value).put("material_dual_tone", value)
                 .put("material_seed", value).put("material_single_seed", value)
                 .put("material_dual_seed", value).put("material_surface_seed", value))
-            assertEquals(MaterialColourMode.SYSTEM, loaded.materialMode)
+            assertEquals(MaterialColourMode.CUSTOM, loaded.materialMode)
             assertEquals(Preferences.DEFAULT_MATERIAL_ACCENT, loaded.materialAccent)
             assertEquals(Preferences.DEFAULT_MATERIAL_SURFACE, loaded.materialSurface)
         }
@@ -770,12 +788,12 @@ class SettingsTest {
         assertEquals(0.0, Preferences.fromJson(JSONObject().put("material_contrast", 1.5)).materialContrast, 0.0)
     }
 
-    @Test fun cornerStyleRoundTripsAndDefaultsToRounded() {
+    @Test fun cornerStyleRoundTripsAndDefaultsToSoft() {
         for (style in CornerStyle.entries) {
             val p = Preferences(cornerStyle = style)
             assertEquals(p, Preferences.fromJson(p.toJson()))
         }
-        assertEquals(CornerStyle.ROUNDED, Preferences.fromJson(JSONObject().put("corner_style", "blobby")).cornerStyle)
+        assertEquals(CornerStyle.SOFT, Preferences.fromJson(JSONObject().put("corner_style", "blobby")).cornerStyle)
     }
 
     @Test fun toolbarLookRoundTripsAndDefaults() {

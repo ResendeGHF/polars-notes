@@ -956,7 +956,7 @@ class Editor(
     var palette by mutableStateOf(state.palette)
         private set
     /** How round the chrome is, [Preferences.cornerStyle]. */
-    var cornerStyle by mutableStateOf(CornerStyle.ROUNDED)
+    var cornerStyle by mutableStateOf(CornerStyle.SOFT)
         private set
     /** How the toolbar is drawn, [Preferences.toolbarLook]. */
     var toolbarLook by mutableStateOf(ToolbarLook())
@@ -996,7 +996,7 @@ class Editor(
         private set
     private var otherSwatches = InkPalette.light
     private var swatchesDark = true
-    var toolbarColorCount by mutableStateOf(5)
+    var toolbarColorCount by mutableStateOf(7)
         private set
     var toolbarLayout by mutableStateOf(ToolbarLayout.DEFAULT)
 
@@ -4512,7 +4512,7 @@ class Editor(
         val m = when (p.materialMode) {
             MaterialColourMode.CUSTOM -> MaterialColors.seeded(p.materialAccent, dark, p.materialStyle, p.materialSurface, p.materialContrast)
             MaterialColourMode.SYSTEM -> dynamicMaterialColors(appContext, dark = dark)
-                ?: MaterialColors.seeded(Preferences.DEFAULT_MATERIAL_ACCENT, dark, surfaceSeed = Preferences.DEFAULT_MATERIAL_SURFACE)
+                ?: MaterialColors.seeded(Preferences.DEFAULT_MATERIAL_ACCENT, dark, com.xnotes.settings.MaterialStyle.VIBRANT, Preferences.DEFAULT_MATERIAL_SURFACE)
         }
         return Palette.material(appearance, m)
     }

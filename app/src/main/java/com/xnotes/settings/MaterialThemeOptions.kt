@@ -11,7 +11,7 @@ enum class MaterialStyle(val id: String) {
     MONOCHROME("monochrome");
 
     companion object {
-        fun fromId(id: String): MaterialStyle = entries.find { it.id == id } ?: TONAL_SPOT
+        fun fromId(id: String): MaterialStyle = entries.find { it.id == id } ?: VIBRANT
     }
 }
 
@@ -22,6 +22,6 @@ enum class CornerStyle(val id: String, val scale: Float) {
     SOFT("soft", 1.75f);
 
     companion object {
-        fun fromId(id: String): CornerStyle = entries.find { it.id == id } ?: ROUNDED
+        fun fromId(id: String): CornerStyle = entries.find { it.id == id } ?: SOFT
     }
 }

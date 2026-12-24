@@ -18,7 +18,7 @@ fun Rgba.toComposeColor(): Color = Color(r, g, b, a)
 val LocalPalette = staticCompositionLocalOf { Palette.DEFAULT }
 
 @Composable
-fun XnotesTheme(palette: Palette, corners: CornerStyle = CornerStyle.ROUNDED, content: @Composable () -> Unit) {
+fun XnotesTheme(palette: Palette, corners: CornerStyle = CornerStyle.SOFT, content: @Composable () -> Unit) {
     val shapes = remember(corners) { uiShapes(corners) }
     CompositionLocalProvider(LocalPalette provides palette) {
         MaterialTheme(colorScheme = palette.composeColorScheme(), shapes = shapes, content = content)

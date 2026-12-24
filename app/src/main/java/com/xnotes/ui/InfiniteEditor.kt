@@ -2422,7 +2422,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     var toolbarColors by mutableStateOf(InkPalette.dark)
     var activeColorIndex by mutableStateOf(0)
     var recentColors by mutableStateOf<List<Rgba>>(emptyList())
-    var toolbarColorCount by mutableStateOf(5)
+    var toolbarColorCount by mutableStateOf(7)
 
     /** How this bar is arranged, handed over by the host, which owns the settings file. */
     var toolbarLayout by mutableStateOf(com.xnotes.core.tools.ToolbarLayout.CANVAS_DEFAULT)

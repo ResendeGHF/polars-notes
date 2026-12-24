@@ -109,7 +109,7 @@ fun BoxScope.WorkspaceFloatingBars(
     onMoveBar: (id: String, anchor: ToolbarAnchor) -> Unit,
     primaryContent: @Composable () -> Unit,
     content: @Composable (ToolbarBar) -> Unit,
-    colorCount: Int = 5,
+    colorCount: Int = 7,
 ) {
     var paneBounds by remember { mutableStateOf(Rect.Zero) }
     val baseLook = LocalToolbarLook.current
