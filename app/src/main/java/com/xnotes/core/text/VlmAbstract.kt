@@ -14,11 +14,11 @@ import org.json.JSONObject
  */
 object VlmAbstract {
     const val MAX_RAW_CHARS = 16_000
-    const val MAX_OUTPUT_TOKENS = 384
+    const val MAX_OUTPUT_TOKENS = 512
     const val MAX_ABSTRACT_CHARS = 600
-    const val MAX_KEYWORDS = 8
+    const val MAX_KEYWORDS = 12
     const val MAX_KEYWORD_CHARS = 48
-    const val MAX_SAMPLE_PAGES = 3
+    const val MAX_SAMPLE_PAGES = 4
     const val MAX_PAGE_DIM_PX = 768
 
     /** Immutable per-page result returned by [parsePage] and [merge]. */
@@ -31,24 +31,48 @@ object VlmAbstract {
 
     /**
      * Zero-based page indices to sample from a [pageCount]-page note or book: all pages when
-     * short, otherwise evenly spaced first/middle/last representatives, at most [maxPages].
+     * short, otherwise the first pages (for cover/title/course/instructor details), evenly
+     * spaced middle pages, and the last page, at most [maxPages].
      */
     fun samplePages(pageCount: Int, maxPages: Int = MAX_SAMPLE_PAGES): List<Int> {
         if (pageCount <= 0) return emptyList()
         val count = maxPages.coerceAtLeast(1)
         if (pageCount <= count) return (0 until pageCount).toList()
         if (count == 1) return listOf(0)
-        return (0 until count).map { i -> (i * (pageCount - 1) / (count - 1)) }.distinct()
+        if (count == 2) return listOf(0, pageCount - 1)
+        val head = if (count >= 4) 2 else 1
+        val middle = count - head - 1
+        val out = ArrayList<Int>(count)
+        for (i in 0 until head) out += i
+        for (i in 1..middle) {
+            val index = (pageCount * i / (middle + 1)).coerceIn(head, pageCount - 2)
+            if (index !in out) out += index
+        }
+        out += pageCount - 1
+        return out.distinct().sorted()
     }
 
     fun promptFor(pages: List<Int>, pageCount: Int, outputLanguage: String = "English"): String {
         val nums = pages.sorted().joinToString(", ") { (it + 1).toString() }
         val noun = if (pages.size == 1) "page" else "pages"
-        return """You are given ${pages.size} sampled $noun from a handwritten note or book with $pageCount pages: $nums. Do not assume the rest of the document was seen; describe the whole work from this limited sample.
+        return """You are given ${pages.size} sampled $noun from a handwritten note, lecture notebook, or book with $pageCount pages: $nums. The sample may include a cover, title page, syllabus, lecture headings, or textbook pages. Do not assume the rest of the document was seen; describe the whole work from this limited sample.
 Return ONLY one flat JSON object with exactly two keys:
-- "abstract": two or three concise plain-text sentences describing the note's overall subject and purpose. No markdown, no commentary, max 300 characters.
-- "keywords": an array of up to 8 short topical keywords or phrases (no hashtags, no duplicates, max 32 characters each).
-Ignore drawings and doodles unless they are central content. Write the "abstract" and every keyword in the app interface language: $outputLanguage, regardless of the language the note is written in; translate the content into $outputLanguage when needed. Keep mathematical notation and proper nouns intact when they have no standard translation. If all sampled pages are blank or unreadable, return {"abstract":"","keywords":[]}.
+- "abstract": two to four concise plain-text sentences (max 600 characters) that identify:
+  1. the kind of document and its subject, course, or field;
+  2. the title if it is visible;
+  3. every clearly legible professor, instructor, lecturer, or author name and their role (for example, "Professor Ana Souza" or "by Ana Souza"); and
+  4. several specific topics, concepts, themes, or chapters covered, not just a generic subject label.
+  Always include a visible professor/instructor/lecturer name in the abstract, and never invent a name that is not written in the pages. No markdown, no commentary, no labels.
+- "keywords": an array of up to 12 short, distinct keywords or phrases (no hashtags, no duplicates, max 48 characters each). Include:
+  - each visible professor/instructor/lecturer/author name as its own keyword;
+  - the course, subject, or book title when visible; and
+  - the main topics, concepts, or chapter names, preferring specific terms over generic words such as "notes" or "book".
+Rules:
+- Inspect headers, margins, title/cover pages, stamps, and handwritten annotations for names and course titles.
+- When a professor/instructor/lecturer/author name is visible, it must appear in both the abstract and the keywords.
+- Ignore drawings and doodles unless they are central content.
+- Write the "abstract" and every keyword in the app interface language: $outputLanguage, regardless of the language the note is written in; translate the content into $outputLanguage when needed. Keep person names, titles, mathematical notation, and proper nouns intact when they have no standard translation.
+- If all sampled pages are blank or unreadable, return {"abstract":"","keywords":[]}.
 Output JSON only; no code fences or explanation.""".trimIndent()
     }
 

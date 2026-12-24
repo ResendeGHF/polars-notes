@@ -178,7 +178,7 @@ Depending on the feature and settings, Polars sends the selected provider:
 - Your prompt and the current chat history or rolling summary
 - When you press **Name with AI** in a chat, the open note's title, the chat's current name, and a bounded excerpt of recent conversation
 - Note text, selected paragraph/selection, titles, keywords, abstracts, and locally retrieved note chunks (RAG)
-- Rendered page images or PDFs attached to chat, conversion, or trace-tuning requests; for **LLM to Abstract**, at most three sampled representative pages rendered at reduced resolution and sent together in one request rather than every page of a long note
+- Rendered page images or PDFs attached to chat, conversion, or trace-tuning requests; for **LLM to Abstract**, at most four sampled representative pages (opening, middle, and final pages where available) rendered at reduced resolution and sent together in one request rather than every page of a long note
 - Previously extracted page-image text/descriptions and image payloads retained in chat history according to token-saving settings
 - The profile's API key in the provider's authentication header
 - Standard HTTPS request metadata such as your IP address

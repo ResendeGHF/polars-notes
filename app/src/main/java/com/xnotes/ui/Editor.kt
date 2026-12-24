@@ -12401,10 +12401,12 @@ class Editor(
     /**
      * Generates editable metadata (abstract + keywords) for [srcUri] using the Light default
      * model. A whole book is not sent: at most [com.xnotes.core.text.VlmAbstract.MAX_SAMPLE_PAGES]
-     * representative pages are rendered directly (no whole-document PDF export) at a bounded
-     * resolution and sent together in one vision request. The parsed result is one bounded
-     * [NoteMeta] the UI can let the user edit before saving. Abstract and keywords are requested
-     * in the app interface language regardless of note language. Blocks; call off the main thread.
+     * representative pages (opening pages plus middle/last where available) are rendered directly
+     * (no whole-document PDF export) at a bounded resolution and sent together in one vision
+     * request. The prompt asks for visible instructor/author names and specific topics in both the
+     * abstract and keywords. The parsed result is one bounded [NoteMeta] the UI can let the user
+     * edit before saving. Abstract and keywords are requested in the app interface language
+     * regardless of note language. Blocks; call off the main thread.
      * Throws [com.xnotes.format.DocumentCodec.WriteCancelled] when cancelled, or a user-readable
      * message on failure.
      */
