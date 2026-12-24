@@ -2716,6 +2716,17 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
         WorkspaceToolbar(active, extraBar.layout, actions, occlusion, extraBar.geometry,
             reportOcclusion = false, tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
     }
+    // The editor backdrop under the panes: the canvas paper (honouring inversion) or the page desk.
+    val backdrop = run {
+        if (active.canvasOpen) {
+            active.infinite.backgroundRevision // follow canvas background changes
+            val bg = active.infinite.document.background
+            val paper = bg.paperColor ?: active.palette.paper
+            (if (bg.invertColors) paper.inverted() else paper).toComposeColor()
+        } else {
+            active.palette.desk.toComposeColor()
+        }
+    }
     val sharedBar: @Composable () -> Unit = {
         val primary = sharedPrimary
         if (primary != null && !primary.geometry.floating) {
@@ -2725,7 +2736,9 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
             ) { sharedPrimaryBar() }
         } else sharedPrimaryBar()
     }
-    Column(Modifier.fillMaxSize().then(SwallowTouches).imePadding()) {
+    // Opaque editor background: while a docked bar is lifted and dragged away from its slot,
+    // the vacated strip must show the editor backdrop, never the Backstage screen underneath.
+    Column(Modifier.fillMaxSize().background(backdrop).then(SwallowTouches).imePadding()) {
         if (split) {
             com.xnotes.ui.SplitWorkspaceHeader(editor, second, mixed, onClose = actions.onClosePane)
         }
@@ -2975,6 +2988,18 @@ private fun EditorPane(
             ),
         )
     }
+    // The pane's own backdrop, so a docked bar lifted away from its slot reveals the same
+    // canvas paper or page desk behind it instead of a transparent gap over Backstage.
+    val paneBackdrop = if (editor.canvasOpen) {
+        editor.infinite.backgroundRevision
+        val bg = editor.infinite.document.background
+        val paper = bg.paperColor ?: palette.paper
+        (if (bg.invertColors) paper.inverted() else paper).toComposeColor()
+    } else if (editor.readerMode) {
+        palette.bg.toComposeColor()
+    } else {
+        palette.desk.toComposeColor()
+    }
     CompositionLocalProvider(
         com.xnotes.ui.LocalToolbarCover provides cover,
         com.xnotes.ui.glass.LocalGlassBackdrop provides glassBackdrop.takeIf { glassShown },
@@ -2995,7 +3020,7 @@ private fun EditorPane(
     Column(
         Modifier
             .fillMaxSize()
-            .background(palette.bg.toComposeColor())
+            .background(paneBackdrop)
             .then(takeFocus)
             .focusRequester(focusRequester)
             .focusable()
