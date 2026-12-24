@@ -294,6 +294,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (ready) com.xnotes.ui.UpdatePrompt()
                         if (ready && ed.onboardingOpen) com.xnotes.ui.Onboarding(ed)
+                        if (ready && ed.tutorialOpen) com.xnotes.ui.InteractiveTutorialOverlay(ed)
                         com.xnotes.ui.EyedropperOverlay()
                     }
                 }

@@ -6772,6 +6772,37 @@ class Editor(
         settingsRepo.save(settings)
     }
 
+    /** Interactive tutorial overlay; runs on a temporary unsaved practice note. */
+    var tutorialOpen by mutableStateOf(false)
+        private set
+    private var tutorialOriginalFingerDraws: Boolean? = null
+
+    /** Start the hands-on tutorial on a fresh unsaved note, restoring preferences when it ends. */
+    fun startInteractiveTutorial() {
+        if (tutorialOpen) return
+        tutorialOriginalFingerDraws = settings.prefs.fingerDraws
+        if (!settings.prefs.fingerDraws) applyPreferences(settings.prefs.copy(fingerDraws = true))
+        newNote()
+        selectTool(Tool.PEN)
+        tutorialOpen = true
+    }
+
+    private fun restoreTutorialPrefs() {
+        val original = tutorialOriginalFingerDraws ?: return
+        tutorialOriginalFingerDraws = null
+        if (original != settings.prefs.fingerDraws) {
+            applyPreferences(settings.prefs.copy(fingerDraws = original))
+        }
+    }
+
+    /** End the tutorial, restore temporary preferences, and leave the unsaved practice note. */
+    fun finishInteractiveTutorial() {
+        if (!tutorialOpen) return
+        tutorialOpen = false
+        restoreTutorialPrefs()
+        if (noteOpen) goHome()
+    }
+
     /** The pins under the current explorer root; the rest wait for their folder to be the root again. */
     val sidebarPins: List<com.xnotes.settings.PinnedFolder>
         get() = browseRoot?.let { root -> pinnedFolders.filter { isUnderTree(it.uri, root) } }.orEmpty()
@@ -16819,6 +16850,10 @@ class Editor(
     /** Pop back to backstage: detach the current note (flush autosave, drop the binding) and clear
      *  [noteOpen] so the editor is removed from the stack. The document stays as an inert buffer. */
     fun goHome(onLeft: (() -> Unit)? = null) {
+        if (tutorialOpen) {
+            tutorialOpen = false
+            restoreTutorialPrefs()
+        }
         cancelOpenInProgress()
         if (!noteOpen) { onLeft?.invoke(); return }
         saveTabUiState() // the tab keeps its chrome for when it is reopened

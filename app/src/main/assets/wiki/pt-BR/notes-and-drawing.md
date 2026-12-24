@@ -1,0 +1,59 @@
+# Notas, desenho e páginas
+
+## Dois tipos de documento
+
+- **Notas (`.pnote`)** têm páginas de tamanho fixo, com tamanho de papel e orientação. Use-as para anotações de aula, exercícios, PDFs e páginas que você pode imprimir ou exportar.
+- **Telas (`.pcanva`)** são uma superfície infinita. Use-as para mapas mentais, diagramas grandes e brainstormings que crescem em qualquer direção.
+
+Os dois usam as mesmas ferramentas de tinta, edição, seleção e Math Studio. A nota gerencia páginas; a tela cresce para sempre.
+
+## Início rápido
+
+1. Escolha uma **pasta de notas** na configuração ou use o armazenamento privado do app. As notas são salvas automaticamente.
+2. Crie uma **nota** ou uma **tela** pela tela Início. Mantenha vários documentos abertos em **abas**, se quiser.
+3. Escreva com stylus, ou ative **Desenhar com o dedo** em Configurações → Toque e teclas. Use pinça para zoom e arraste para mover.
+4. Abra as configurações da **Barra de ferramentas** para escolher quais ferramentas aparecem e onde a barra fica.
+5. Use o menu **Inserir** para câmeras, imagens, digitalizações, adesivos, áudio, modelos e links entre notas.
+
+## A barra de ferramentas
+
+A barra é totalmente configurável em **Configurações → Barra de ferramentas** e **Configurar barras de ferramentas**. Ferramentas e controles disponíveis:
+
+- **Canetas:** Caneta, Caligrafia, Caneta de velocidade, Caneta afunilada, Caneta tracejada, Lápis e Marcador. Toque numa ferramenta armada novamente para abrir seus ajustes; configurações de fita/toque longo abrem o popup correspondente.
+- **Borracha:** borracha de traço (traços inteiros), borracha de área (divide e apara), apagar com rabisco opcional e comportamento de botão lateral/suspensão da stylus.
+- **Formas:** linha, seta, retângulo, quadrado, elipse, círculo, triângulo, polígono, polilinha, estrela, balões, nuvem, cilindro, tablete, cubo, fluxograma, UML, circuitos, lógica, gráficos de função, curvas suaves e muito mais. Chips de **Perfeito**, **do centro**, **preenchimento**, **tracejado** e **conector** estão disponíveis; segure parado após um traço livre para encaixá-lo numa forma reconhecida. Gráficos de função, polígonos e curvas mantêm vértices editáveis quando suportado.
+- **Selecionar e Laço:** selecione objetos ou arraste um laço livre. Itens selecionados podem ser movidos, redimensionados, girados, espelhados, reestilizados, agrupados, reordenados, copiados, recortados, duplicados, excluídos, bloqueados ou vinculados.
+- **Texto e Caixa de texto:** digite caixas nativas; use a barra de texto para fonte, tamanho, negrito, itálico, sublinhado, tachado, alinhamento, cor, títulos, listas, tabelas, código, matemática inline e atalhos Markdown.
+- **Tabela:** grades editáveis com texto de célula, adicionar/remover linhas e colunas, mesclar células, copiar como CSV/LaTeX/Markdown e estilizar bordas/preenchimentos.
+- **Fita:** faixas decorativas em estilos reto, livre ou estampado, com larguras/padrões selecionáveis.
+- **Inserir espaço:** abre ou fecha espaço dentro de uma página para adicionar material entre traços existentes.
+- **Marcação:** seleciona ou anota texto em nota com PDF (marca-texto, sublinhado, tachado, notas).
+- **Varinha mágica:** tinta temporária que desaparece.
+- **Régua:** auxilia linhas retas/encaixe e transporte de ângulos; pode ser movida, girada e redimensionada.
+- **Math Studio:** abre o espaço matemático completo. **Instância do Math Studio** insere um ícone móvel independente do estúdio numa página ou tela.
+- **Menu Inserir:** tirar/escolher foto, **Digitalizar páginas**, inserir página de imagem, adicionar adesivos, gravar/anexar áudio, criar links de nota e inserir modelos.
+- **Controles do documento:** Desfazer, Refazer, página anterior/próxima ou ir para página, Buscar, Estilos/modelos, Margens, Visualização, Configurações da nota, Zoom +/− e menu de zoom, Ajustar largura/página, Bloquear zoom, Tela cheia, Estojo e amostras de cor de tinta.
+- **Controles do espaço de trabalho:** Início/voltar à biblioteca, título/renomear nota, painel lateral, alternar abas e alternar chat de IA.
+
+## Escrita e edição
+
+- **Tinta ao vivo** tem sensibilidade à pressão e suavização. Estabilização, rastro e cruzamento ficam no popup da caneta e em Configurações → Caneta e stylus.
+- **Segure para encaixar em formas:** com *Encaixar traços segurados em formas* ativo em Configurações → Caneta e stylus, pare no fim de um traço livre e ele vira uma forma limpa (linha, retângulo, círculo, elipse, polígono, polilinha, curva suave ou gráfico de função reconhecido). Uma linha reta encaixada continua editável pelas pontas até levantar a caneta.
+- **Modo linha reta** está disponível no Marcador para linhas pautadas.
+- **Calibração da stylus** corrige tinta que aparece ao lado da ponta: Configurações → Caneta e stylus → Calibração da stylus, ou ajuste fino X/Y manual.
+- **Desfazer e Refazer** cobrem toda edição, inclusive páginas e formatação; há atalhos na barra e teclado (`Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`). Botões laterais, teclas de volume, toques de dedo e botões da stylus podem ser mapeados em Configurações.
+- **Abas:** abra arquivos em abas persistentes estilo navegador, opcionalmente uma aba por arquivo, com orçamento de memória e visualização dividida em dois painéis independentes.
+
+## Páginas, PDFs e leitura
+
+- Os controles de página adicionam, duplicam, excluem, reordenam, giram e alteram o tamanho da página. O painel lateral mostra miniaturas para documentos longos.
+- **Modelos e estilos:** escolha cor de página, padrões pautados/grade/pontos/personalizados, margens, modelos de fundo PDF e salve modelos reutilizáveis de nota/página. Modelos também podem ser gerados por um assistente de IA a partir de um guia incluído.
+- **Margens:** adicione ou reduza margens laterais sem tocar no conteúdo.
+- **Zoom e rolagem:** pinça para zoom, arraste para mover, use botões de zoom ou zooms favoritos salvos, ajuste largura/página e bloqueie o zoom se quiser. A inércia da rolagem é configurável.
+- **Notas PDF:** importe um PDF como nota PDF ou converta em nota editável do Polars. Anote texto do PDF com Marcação, siga links, use marcadores/índice e exporte visualizações filtradas ou anotadas.
+- **Modo leitor:** abra MD, DOCX, PPTX, XLSX, CSV e PDF como documentos somente leitura com busca na página, zoom, modo claro/escuro e conversão em notas editáveis ou PDF.
+- **Telas infinitas:** mova em qualquer direção, use o minimapa, coloque itens em qualquer ponto e guarde instâncias independentes do Math Studio ou planos de fundo. O limite de zoom da tela é definido separadamente em Configurações → Notas.
+
+## Atalhos úteis
+
+Teclas da barra e atalhos de modelo podem ser alterados em Configurações. Teclas padrão em notas paginadas: `P` Caneta, `C` Caligrafia, `H` Marcador, `E` Borracha, `V` Selecionar, `L` Laço, `S` Forma, `T` Texto. `Ctrl+Z`/`Ctrl+Y` desfaz/refaz; `Ctrl+S` salva; outras teclas controlam páginas, zoom, tela cheia e painel de chat.

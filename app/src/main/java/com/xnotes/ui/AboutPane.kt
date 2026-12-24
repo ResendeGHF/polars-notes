@@ -79,12 +79,14 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
     val ctx = LocalContext.current
     val updateState by com.xnotes.platform.UpdateManager.state.collectAsState()
 
-    var tutorialOpen by remember { mutableStateOf(false) }
-    if (tutorialOpen) {
-        TutorialPane(
+    var wikiOpen by remember { mutableStateOf(false) }
+    if (wikiOpen) {
+        WikiPane(
             editor,
-            onOpenPreferences = { tutorialOpen = false; onOpenPreferences() },
-            onClose = { tutorialOpen = false },
+            onOpenPreferences = { wikiOpen = false; onOpenPreferences() },
+            onRunSetup = { wikiOpen = false; editor.restartOnboarding() },
+            onStartTutorial = { wikiOpen = false; editor.startInteractiveTutorial() },
+            onClose = { wikiOpen = false },
         )
         return
     }
@@ -152,8 +154,11 @@ fun AboutPane(editor: Editor, onOpenPreferences: () -> Unit = {}) {
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AboutButton(XnotesIcons.bookOpen, stringResource(R.string.about_tutorial)) {
-                    tutorialOpen = true
+                AboutButton(XnotesIcons.magicWand, stringResource(R.string.about_tutorial)) {
+                    editor.startInteractiveTutorial()
+                }
+                AboutButton(XnotesIcons.bookOpen, stringResource(R.string.about_wiki)) {
+                    wikiOpen = true
                 }
             }
 

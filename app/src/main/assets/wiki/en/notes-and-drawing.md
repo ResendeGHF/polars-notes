@@ -1,0 +1,59 @@
+# Notes, drawing, and pages
+
+## Two document types
+
+- **Notes (`.pnote`)** have fixed-size pages with a paper size and orientation. Use them for class notes, worksheets, PDFs, and pages you may print or export.
+- **Canvases (`.pcanva`)** are one endless surface. Use them for mind maps, large diagrams, and brainstorming that grows in any direction.
+
+Both use the same ink, editing, selection, and Math Studio tools. A note manages pages; a canvas grows forever.
+
+## Quick start
+
+1. Pick a **notes folder** in setup or private app storage. Notes are saved automatically.
+2. Create a **note** or a **canvas** from Home. Keep several documents open in **tabs** if you like.
+3. Write with a stylus, or enable **Draw with finger** in Preferences → Touch and keys. Pinch to zoom and drag to pan.
+4. Open **Toolbar** settings to choose which tools appear and where the bar sits.
+5. Use the **Insert** menu for cameras, images, scans, stickers, audio, templates, and note links.
+
+## The toolbar
+
+The toolbar is fully configurable in **Preferences → Toolbar** and **Configure toolbars**. Available tools and controls include:
+
+- **Pen tools:** Pen, Calligraphy, Speed pen, Tapered pen, Dashed pen, Pencil, and Highlighter. Tap an armed tool again for its settings; tape-style or long-press configurations open the matching popup.
+- **Eraser:** Stroke eraser (whole strokes), Area eraser (splits and trims), optional scribble-to-erase, and stylus side-button/hover behaviour.
+- **Shapes:** Line, arrow, rectangle, square, ellipse, circle, triangle, polygon, polyline, star, callouts, cloud, cylinder, tablet, cube, flowchart symbols, UML, circuits, logic, function graphs, smooth curves, and more. **Perfect** proportions, **from centre**, **fill**, **dashed**, and **connector** chips are available; hold still after a freehand stroke to snap it to a recognized shape. Function graphs, polygons, and curves keep editable vertices where supported.
+- **Select and Lasso:** select objects or drag a freehand loop. Selected items can be moved, resized, rotated, mirrored, restyled, grouped, reordered, copied, cut, duplicated, deleted, locked, or linked.
+- **Text and Text box:** type native text boxes; use the text toolbar for font, size, bold, italic, underline, strike, alignment, colour, headings, lists, tables, code, inline maths, and Markdown shortcuts.
+- **Table:** draw editable grids with cell text, add/remove rows and columns, merge cells, copy as CSV/LaTeX/Markdown, and style borders/fills.
+- **Tape:** lays decorative tape strips in straight, freehand, or patterned styles with selectable widths/patterns.
+- **Insert space:** opens or closes room inside a page for adding material between existing strokes.
+- **Markup:** select or annotate text in a PDF-backed note (highlights, underlines, strikethrough, notes).
+- **Magic wand:** temporary disappearing ink.
+- **Ruler:** hold straight/snap line drawing and transfer angles; can be moved, rotated, and resized.
+- **Math Studio:** opens the full maths workspace. **Math Studio instance** inserts an independent movable studio icon onto a page or canvas.
+- **Insert menu:** take/choose a photo, **Scan pages**, insert an image page, add stickers, record/attach audio, create note links, and insert templates.
+- **Document controls:** Undo, Redo, previous/next page or page jump, Search, Styles/templates, Margins, View, note Settings, Zoom in/out and zoom menu, Fit width/page, Zoom lock, Fullscreen, Pencilcase, and ink colour swatches.
+- **Workspace controls:** Home/back to library, note title/rename, side panel, tabs toggle, and AI chat toggle.
+
+## Writing and editing
+
+- **Live ink** is pressure-sensitive and smoothed. Stabilization, trail, and crossover settings live in the pen tool popup and Preferences → Pen and stylus.
+- **Hold still to snap to shapes:** with *Snap held strokes to shapes* on in Preferences → Pen and stylus, pause at the end of a freehand stroke and it becomes a clean shape (line, rectangle, circle, ellipse, polygon, polyline, smooth curve, or recognized function graph). A snapped straight line stays editable from its endpoints until you lift.
+- **Straight line mode** is available on the Highlighter for ruled lines.
+- **Stylus calibration** fixes ink that appears beside the nib: Preferences → Pen and stylus → Stylus calibration, or fine-tune X/Y offsets manually.
+- **Undo and Redo** cover every edit, including pages and formatting; shortcuts are available on the toolbar and keyboard (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`). Back/forward buttons, volume keys, finger taps, and stylus buttons can be mapped in Preferences.
+- **Tabs:** open files in persistent browser-style tabs, optionally give every file its own tab, set a tab memory budget, and use split view with two independent panes.
+
+## Pages, PDFs, and reading
+
+- Page controls add, duplicate, delete, reorder, rotate, and change page size. The side panel shows page thumbnails for long documents.
+- **Templates and styles:** choose page colour, lined/grid/dot/custom patterns, margins, PDF background templates, and save your own reusable note/page templates. Templates can also be generated by an AI assistant from a bundled guide.
+- **Margins:** add or reduce side page margins without touching content.
+- **Zoom and scroll:** pinch to zoom, drag to move, use zoom buttons or saved favourite zooms, fit width/page, and optionally lock zoom. Scroll momentum is configurable.
+- **PDF notes:** import a PDF as a PDF-backed note or convert it to an editable Polars note. Annotate PDF text with Markup, follow links, use bookmarks/outline, and export filtered or annotated views.
+- **Reader mode:** open MD, DOCX, PPTX, XLSX, CSV, and PDF files as read-only documents with find-in-page, zoom, light/dark mode, and conversion to editable notes or PDF.
+- **Infinite canvases:** pan in any direction, use the minimap, place items at any point, and store independent Math Studio instances or background styles. Canvas zoom range is set separately in Preferences → Notes.
+
+## Useful shortcuts
+
+Toolbar keys and model shortcuts can be changed in Preferences. Default paged-note tool keys: `P` Pen, `C` Calligraphy, `H` Highlighter, `E` Eraser, `V` Select, `L` Lasso, `S` Shape, `T` Text. `Ctrl+Z`/`Ctrl+Y` undo/redo; `Ctrl+S` saves; other keys control pages, zoom, fullscreen, and the chat panel.
