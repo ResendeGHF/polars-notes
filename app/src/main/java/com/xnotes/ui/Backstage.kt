@@ -2390,13 +2390,7 @@ private fun ExplorerSection(
                         PrimaryButton(XnotesIcons.camera, stringResource(R.string.trace_from_camera), onClick = calls.traceCamera)
                     } })
                 }
-                layout == ExplorerLayout.GRID -> {
-                    val gridCols = gridColumns(screenWidthDp, view.tileSize)
-                    // Lay tiles at one fixed width so folding the sidebar never remeasures their contents.
-                    val expandedWidth = if (compactScreen) railedWidth else (railedWidth - (SIDEBAR_WIDTH - RAIL_WIDTH)).coerceAtLeast(0.dp)
-                    val tileWidth = gridTileWidth(expandedWidth, railedWidth, gridCols)
-                    GridBody(body, gridState, gridCols, chipRow, gridTop, Modifier.fillMaxSize(), cellWidth = tileWidth)
-                }
+                layout == ExplorerLayout.GRID -> GridBody(body, gridState, gridColumns(screenWidthDp, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
                 layout == ExplorerLayout.GALLERY -> GalleryBody(body, galleryState, galleryColumns(railedWidth, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
                 layout == ExplorerLayout.LIST -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     ListBody(
