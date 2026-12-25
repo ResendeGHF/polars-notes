@@ -69,7 +69,8 @@ interface PenMenuHost : ToolPopupHost {
 /** Whether [this] tool has a settings popup on the toolbar: the ones the pen menu can open. */
 internal val Tool.hasSettings: Boolean
     get() = isStroke || this == Tool.SHAPE || this == Tool.ERASER || this == Tool.SELECT ||
-        this == Tool.LASSO || this == Tool.TEXT || this == Tool.TABLE || this == Tool.MARKUP || this == Tool.PAN
+        this == Tool.LASSO || this == Tool.TEXT || this == Tool.TABLE || this == Tool.MARKUP || this == Tool.TAPE ||
+        this == Tool.PAN
 
 /** The armed tool's settings at the pen, the same popups as the toolbar's. */
 @Composable
@@ -88,6 +89,7 @@ fun PenMenu(host: PenMenuHost) {
                 tool == Tool.SHAPE -> ShapeConfigPopup(host, close)
                 tool == Tool.TABLE -> (host as? Editor)?.let { TableConfigPopup(it, close) }
                 tool == Tool.ERASER -> EraserConfigPopup(host, close)
+                tool == Tool.TAPE -> TapeConfigPopup(host, close)
                 tool == Tool.PAN -> PanConfigPopup(host, close)
                 tool == Tool.SELECT || tool == Tool.LASSO -> SelectConfigPopup(host, tool, onPick = { next ->
                     when (host) {

@@ -1437,12 +1437,8 @@ fun TableConfigPopup(editor: Editor, onDismiss: () -> Unit) {
     }
 }
 
-/**
- * Tape popup: what a drag lays (a straight strip, a rectangle or a freehand band), its colour and
- * pattern, the width of a strip or band, and Reveal all / Cover all for every tape in the note or
- * canvas. Like the pens, tape follows the toolbar's ink colour unless a colour is picked here.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** Tape popup: what a drag lays (Straight, Rectangle or Freehand), its colour and pattern,
+ * **Thickness** and **Scale**, and **Reveal all** / **Cover all** for every tape in the note or canvas. */
 @Composable
 fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.TAPE) }
@@ -1460,49 +1456,50 @@ fun TapeConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
         ),
     )
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
-        Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
-            PopupTitle(stringResource(R.string.tool_tape))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (m in TapeMode.entries) ModeChip(stringResource(m.labelRes), selected = mode == m) { mode = m; emit() }
-            }
-            Spacer(Modifier.size(8.dp))
-            StyleCaption(stringResource(R.string.caption_colour))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ModeChip(stringResource(R.string.default_choice), colorOverride == null) { colorOverride = null; emit() }
-                ColorPickerDot(
-                    colorOverride,
-                    custom = colorOverride != null,
-                    onPick = { colorOverride = it; emit() },
-                    dismissOnPick = false,
-                ) { d, p ->
-                    ColorPickerPopup(
-                        initial = colorOverride ?: editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex),
-                        recents = editor.hostRecentColors,
-                        onDismiss = d,
-                        onPick = p,
-                    )
+    ToolMenu(stringResource(R.string.tool_tape), onDismiss) {
+        MenuCard(buildList<MenuGroup> {
+            add {
+                val active = editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex)
+                val preview = base.copy(
+                    tapeMode = mode, tapePattern = pattern, baseWidth = ToolConversions.snapWidth(Tool.TAPE, width.toDouble()),
+                    scale = scale, colorOverride = colorOverride, rgba = active ?: LocalPalette.current.text,
+                )
+                StrokePreview(Tool.TAPE, preview, editor, Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp))
+                val modes = TapeMode.entries
+                MenuSegmented(modes.map { stringResource(it.labelRes) }, modes.indexOf(mode)) { mode = modes[it]; emit() }
+                MenuRow(stringResource(R.string.caption_colour)) {
+                    ColorOrNone(
+                        stringResource(R.string.default_choice),
+                        colorOverride,
+                        suggested = active ?: LocalPalette.current.text,
+                        onChange = { colorOverride = it; emit() },
+                    ) { d, p ->
+                        ColorPickerPopup(initial = colorOverride ?: active, recents = editor.hostRecentColors, onDismiss = d, onPick = p)
+                    }
                 }
             }
-            Spacer(Modifier.size(8.dp))
-            StyleCaption(stringResource(R.string.caption_pattern))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (p in TapePattern.entries) ModeChip(stringResource(p.labelRes), selected = pattern == p) { pattern = p; emit() }
+            add {
+                Column(Modifier.padding(10.dp)) {
+                    PanelCaption(stringResource(R.string.caption_pattern))
+                    val patterns = TapePattern.entries
+                    PanelSegmented(patterns.map { stringResource(it.labelRes) }, patterns.indexOf(pattern), { pattern = patterns[it]; emit() })
+                }
             }
             // A rectangle is as tall as it is dragged, so only a strip and a band take a width.
             if (mode != TapeMode.RECTANGLE) {
-                Spacer(Modifier.size(4.dp))
-                val range = ToolConversions.widthRange(Tool.TAPE)
-                SliderRow(
-                    stringResource(R.string.caption_width), width,
-                    range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
-                ) { width = it; emit() }
-                ToggleRow(stringResource(R.string.caption_scale), scale) { scale = it; emit() }            }
-            Spacer(Modifier.size(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ModeChip(stringResource(R.string.tape_reveal_all), selected = false) { editor.setAllTapePeeled(true) }
-                ModeChip(stringResource(R.string.tape_cover_all), selected = false) { editor.setAllTapePeeled(false) }
+                add {
+                    val range = ToolConversions.widthRange(Tool.TAPE)
+                    MenuSlider(
+                        stringResource(R.string.caption_thickness), width,
+                        range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
+                    ) { width = it; emit() }
+                }
+                add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
             }
+        })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuAction(stringResource(R.string.tape_reveal_all), XnotesIcons.eye, Modifier.weight(1f)) { editor.setAllTapePeeled(true) }
+            MenuAction(stringResource(R.string.tape_cover_all), XnotesIcons.eyeOff, Modifier.weight(1f)) { editor.setAllTapePeeled(false) }
         }
     }
 }
