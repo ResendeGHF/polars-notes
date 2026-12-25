@@ -30,7 +30,7 @@
 
 - No Polars accounts, ads, analytics, or telemetry.
 - Notes stay on device unless you enable sync/companion or export them.
-- Android system backup and settings backups include only settings and allowlisted appearance assets; notes, encrypted folders, and secrets/credentials are excluded. Local plaintext indexes such as the link graph are excluded too; the graph is rebuilt from note files when notes are opened and when Graph refreshes.
+- Android system backup and settings backups include only settings and allowlisted appearance assets; notes, encrypted folders, and secrets/credentials are excluded. Local plaintext indexes such as the link graph and the normalized keyword/name search index are excluded too; the graph is rebuilt from note files when notes are opened and when Graph refreshes, and keyword search rebuilds from folder metadata sidecars when needed.
 - API keys live in a private key store and never enter settings backups.
 
 ## Settings backups

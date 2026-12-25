@@ -22,7 +22,7 @@ Sidebar sections can be hidden in Preferences → Home and files. Home can open 
 - **Sorting and display:** sort by name, modified, created, or size; toggle folder counts, extensions, dot files/folders, and date style.
 - **Create:** New note, New canvas, New folder, encrypted folder, template, and file imports from the New button or Explorer menu.
 - **Selection actions:** move, copy, cut, duplicate, merge notes, rename, delete, pin, colour-label, share, save a copy, export, and convert supported reader files to notes.
-- **Search:** the quick filter and search panel find files by name, metadata, note text, abstracts, keywords, and tags. Search results can open directly or filter the explorer.
+- **Search:** the quick filter and search panel find files by name, metadata, note text, abstracts, keywords, and tags. Explorer name/keyword search uses a local normalized inverted index (updated incrementally from folder metadata), so it answers quickly even in very large libraries. Search results can open directly or filter the explorer.
 - **Trash:** deleted items stay for the chosen number of days (or forever); restore them or empty Trash permanently. Tabs of deleted files are closed automatically.
 - **Colour names:** Preferences → Home and files lets you name each colour code so labels read as meaningful names.
 

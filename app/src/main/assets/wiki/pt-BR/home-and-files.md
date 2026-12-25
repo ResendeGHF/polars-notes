@@ -22,7 +22,7 @@ As seções podem ser ocultadas em Configurações → Início e arquivos. O In�
 - **Ordenação e exibição:** por nome, modificação, criação ou tamanho; contagem de pastas, extensões, arquivos/pastas ocultos com ponto e estilo de data.
 - **Criar:** Nova nota, Nova tela, Nova pasta, pasta criptografada, modelo e importações pelo botão Novo ou menu do Explorador.
 - **Ações de seleção:** mover, copiar, recortar, duplicar, mesclar notas, renomear, excluir, fixar, marcar cor, compartilhar, salvar cópia, exportar e converter arquivos do leitor em notas.
-- **Busca:** filtro rápido e painel de busca encontram arquivos por nome, metadados, texto, resumos, palavras-chave e tags. Resultados podem abrir direto ou filtrar o explorador.
+- **Busca:** filtro rápido e painel de busca encontram arquivos por nome, metadados, texto, resumos, palavras-chave e tags. A busca por nome/palavras-chave do explorador usa um índice invertido local normalizado (atualizado incrementalmente a partir dos metadados das pastas), então responde rápido mesmo em bibliotecas muito grandes. Resultados podem abrir direto ou filtrar o explorador.
 - **Lixeira:** itens excluídos ficam pelo número de dias escolhido (ou para sempre); restaure ou esvazie permanentemente. Abas de arquivos excluídos fecham automaticamente.
 - **Nomes de cores:** Configurações → Início e arquivos permite nomear cada código de cor para rótulos legíveis.
 

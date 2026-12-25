@@ -91,7 +91,7 @@ Everything else is excluded by omission, including:
 | Encrypted-folder plaintext working dir | `filesDir/vaultwork/` | Excluded; overwritten with zeros and deleted on lock/close |
 | Companion TLS private key/token, pins, grants DB, pairing | `filesDir/share/`, companion/note-tabs prefs | Excluded |
 | Open-note/tab sessions and plaintext working files | `session/`, `session-b/`, `session_*`, `tab-sessions/`, `pdfsrc*`, `noteimg*`, `savetmp*`, `batchpdf*`, `port*`, `pdfexport/`, `pdfcommit/`, `recordings/`, `note_thumbs/` | Excluded |
-| Local plaintext indexes | `databases/llm_rag.db`, `databases/note_links.db` | Excluded; the link graph is rebuilt from note files when notes open and when Graph refreshes |
+| Local plaintext indexes | `databases/llm_rag.db`, `databases/note_links.db`, `databases/note_keywords.db` | Excluded; link graph and keyword search index are rebuildable from note files/sidecars on open, refresh, or cold search |
 | Downloaded models | `filesDir/addons/` and ML Kit-managed model storage | Excluded |
 | Note tabs / companion preferences | `note_tabs_workspace.xml`, `companion.xml` | Excluded |
 | Update APKs and general caches | `cacheDir/` | Not backed up by Android; cache can be evicted by the OS |

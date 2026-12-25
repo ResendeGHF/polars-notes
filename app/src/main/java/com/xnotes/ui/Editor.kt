@@ -865,6 +865,8 @@ class Editor(
     private val docMeta = com.xnotes.platform.DocMetaStore(com.xnotes.platform.JsonStore.docMeta(appContext))
     /** Which documents carry which colour (learned while browsing + on every colour edit), for the instant colour filter. */
     private val colorIndex = ColorIndex(com.xnotes.platform.JsonStore.colorIndex(appContext))
+    /** Disk-backed inverted index of note names and keywords; lets search answer without walking folders. */
+    private val keywordIndex = com.xnotes.platform.NoteKeywordIndex(appContext)
     /** Folder item counts, persisted so rows show them on the first paint after a restart. */
     private val folderCountStore = com.xnotes.platform.FolderCountStore(com.xnotes.platform.JsonStore.folderCounts(appContext))
     /** Last-seen folder listings, persisted so folders paint instantly on a cold start. */
@@ -6872,6 +6874,7 @@ class Editor(
         sidecarMetaFileCache.clear()
         rootNameCache.clear()
         colorIndex.clear()
+        keywordIndex.clear()
         folderCountStore.clear()
         folderListings.clear()
         reloadTemplateLibrary()
@@ -7319,6 +7322,7 @@ class Editor(
         createdStore.clear() // and every tracked creation time — the keys only meant anything for that folder
         docMeta.clear()
         colorIndex.clear()
+        keywordIndex.clear()
         folderCountStore.clear()
         folderListings.clear()
         synchronized(noteThumbs) { noteThumbs.evictAll() }
@@ -7447,6 +7451,7 @@ class Editor(
             key = com.xnotes.crypto.VaultCrypto.open(header, password)
             vaultFormatCache[id] = hidesNames
             com.xnotes.crypto.VaultSession.unlock(id, key, hidesNames)
+            keywordIndex.invalidateWarm()
             return true
         } catch (_: Exception) {
             return false
@@ -7474,6 +7479,7 @@ class Editor(
             com.xnotes.crypto.VaultCrypto.secureDeleteTree(vaultWorkFor(folderId))
             purgeVaultDiskRows(folderId)
             colorIndex.dropVault(folderId)
+            keywordIndex.dropVault(folderId)
             for (ed in panes) {
                 // A session snapshot holds the note's plaintext. Overwrite it rather than merely
                 // unlinking it, then drop decoded thumbnails that the explorer could still show.
@@ -8487,6 +8493,7 @@ class Editor(
                 browseCache.clear()
                 folderCountStore.clear()
                 folderListings.clear()
+                keywordIndex.invalidateWarm()
                 relistTree()
             }
             created
@@ -8510,6 +8517,7 @@ class Editor(
                 browseCache.clear()
                 folderCountStore.clear()
                 folderListings.clear()
+                keywordIndex.invalidateWarm()
                 relistTree()
             }
             created
@@ -8912,6 +8920,7 @@ class Editor(
             viewStates.rekeyTree(from, to)
             docMeta.rekeyTree(from, to)
             colorIndex.moved(from, to, parentDocIdOf(newUri))
+            keywordIndex.moved(oldUri, newUri, newName)
             rekeyTabUi(from, to)
             // Rows/counts keyed by the old ids are stale, and the new parents changed shape.
             dropListingCaches(from.substringBefore('|'), from.substringAfter('|'), to.substringAfter('|'))
@@ -9046,6 +9055,7 @@ class Editor(
         createdStore.removeMatching { it == keyPrefix || it.startsWith("$keyPrefix/") }
         docMeta.removeMatching { com.xnotes.core.util.DocKeys.within(it, keyPrefix) }
         colorIndex.removeMatching { com.xnotes.core.util.DocKeys.within(it, keyPrefix) }
+        keywordIndex.removeTree(auth.orEmpty(), delId)
         dropListingCaches(auth, delId)
         tabZoomLocked.keys.removeAll { com.xnotes.core.util.DocKeys.within(it, keyPrefix) }
         tabSidebarVisible.keys.removeAll { com.xnotes.core.util.DocKeys.within(it, keyPrefix) }
@@ -9168,8 +9178,11 @@ class Editor(
      * rather than failing. (A folder can't be byte-streamed, so a folder name clash still fails.)
      * IO, call off-thread.
      */
-    fun copyDocumentInto(treeUri: String, sourceUri: String, targetParentDocId: String): Boolean =
-        copyDocumentAs(treeUri, sourceUri, targetParentDocId) != null
+    fun copyDocumentInto(treeUri: String, sourceUri: String, targetParentDocId: String): Boolean {
+        val ok = copyDocumentAs(treeUri, sourceUri, targetParentDocId) != null
+        if (ok) keywordIndex.invalidateWarm()
+        return ok
+    }
 
     /** [copyDocumentInto], returning the copy's name, or null when it failed. */
     private fun copyDocumentAs(treeUri: String, sourceUri: String, targetParentDocId: String): String? = runCatching {
@@ -9276,6 +9289,7 @@ class Editor(
         }
         setItemColors(treeUri, targetParentDocId, colors)
         setNoteMetadataChanges(treeUri, targetParentDocId, metas)
+        if (copied > 0) keywordIndex.invalidateWarm()
         return copied
     }
 
@@ -10944,6 +10958,7 @@ class Editor(
         sidecarMetaFileCache.clear()
         folderCountStore.clear()
         folderListings.clear()
+        keywordIndex.invalidateWarm()
         treeVersion++
     }
 
@@ -11047,6 +11062,31 @@ class Editor(
         // Feed the colour index: every coloured entry is learned, uncoloured ones drop
         // their row, all with zero extra IO (the sidecar was just read).
         colorIndex.noteFolder(tree.authority ?: "", parentDocId, result, { e -> documentKey(e.documentUri) }, coveringVault)
+        // Keep the keyword/search index in step with this folder's sidecar metadata and names.
+        // Sealed vault entries go to a RAM-only half of the index, never to the on-disk database.
+        runCatching {
+            val sources = result.asSequence().filterNot { it.isDir }.map { e ->
+                com.xnotes.platform.NoteKeywordIndex.Source(
+                    documentUri = e.documentUri,
+                    docId = browseDocId(e.documentUri),
+                    parentDocId = e.parentDocId,
+                    name = e.name,
+                    size = e.size,
+                    modified = e.modified,
+                    created = e.created,
+                    colorHex = e.color?.let { Rgba.toHex(it) },
+                    abstractText = e.abstractText,
+                    keywords = e.keywords,
+                )
+            }.toList()
+            keywordIndex.syncFolder(
+                authority = tree.authority ?: "",
+                treeUri = treeUri,
+                parentDocId = parentDocId,
+                sources = sources,
+                vaultId = coveringVault,
+            )
+        }
         browseCache["$treeUri|$parentDocId"] = result
         // Remember the listing's free metadata so the folder paints instantly on a cold
         // start; the live query above rewrites it on every visit. Sealed parents and
@@ -11621,6 +11661,8 @@ class Editor(
             }
         }
         colorIndex.markWarmed(auth)
+        keywordIndex.pruneFolders(auth, seen)
+        keywordIndex.markWarmed(auth)
         return out.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
     }
 
@@ -11637,7 +11679,7 @@ class Editor(
                     val root = browseRoot ?: return@runCatching
                     val tree = android.net.Uri.parse(root)
                     val auth = tree.authority ?: return@runCatching
-                    if (colorIndex.isWarmed(auth)) return@runCatching
+                    if (colorIndex.isWarmed(auth) && keywordIndex.isWarmed(auth)) return@runCatching
                     val seen = HashSet<String>()
                     val stack = ArrayDeque<String>().apply { addLast(browseRootDocId(root)) }
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LOWEST)
@@ -11651,6 +11693,8 @@ class Editor(
                         }
                     }
                     colorIndex.markWarmed(auth)
+                    keywordIndex.pruneFolders(auth, seen)
+                    keywordIndex.markWarmed(auth)
                 }
             }
         }
@@ -11757,14 +11801,39 @@ class Editor(
     }
 
     /**
-     * Recursively finds notes at or below [startDocId] in tree [treeUri] whose name (sans `.pnote`)
-     * contains [query], case-insensitively. Folders are descended into but not themselves returned;
-     * results follow the explorer's chosen sort order. Does one provider query per folder, so it's IO
-     * and can be slow on deep trees — call off-thread (and debounce the keystrokes that drive it).
+     * Finds files at or below [startDocId] in tree [treeUri] whose name (sans extension) or user
+     * keywords match [query] (case-insensitive; every whitespace-separated token must match).
+     *
+     * Once [NoteKeywordIndex] is warm for the tree this is a posting-list intersection against
+     * the local SQLite index — independent of the number of folders or notes and without SAF
+     * folder walks or sidecar reads. A cold index falls back to one full walk that also warms it,
+     * and normally the background prewarm has already done that.
      */
     fun searchNotes(treeUri: String, startDocId: String, query: String): List<BrowseEntry> {
         val needle = query.trim()
         if (needle.isEmpty()) return emptyList()
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull() ?: return emptyList()
+        val auth = tree.authority.orEmpty()
+        if (auth.isNotEmpty() && keywordIndex.isWarmed(auth)) {
+            val hits = runCatching { keywordIndex.search(auth, startDocId, needle) }.getOrNull()
+            if (hits != null) {
+                return hits.map { h ->
+                    BrowseEntry(
+                        name = h.name,
+                        documentUri = h.documentUri,
+                        isDir = false,
+                        size = h.size,
+                        modified = h.modified,
+                        created = h.created,
+                        parentDocId = h.parentDocId,
+                        color = h.colorHex?.let { Rgba.fromHex(it) },
+                        abstractText = h.abstractText,
+                        keywords = h.keywords,
+                    )
+                }.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
+            }
+        }
+        // Cold: one walk both answers and fills the index (browseChildren syncs each folder).
         val out = ArrayList<BrowseEntry>()
         val seen = HashSet<String>()
         val stack = ArrayDeque<String>().apply { addLast(startDocId) }
@@ -11779,6 +11848,11 @@ class Editor(
                     if (com.xnotes.core.search.NoteSearch.matches(display, NoteMeta(e.abstractText, e.keywords), needle)) out.add(e)
                 }
             }
+        }
+        val rootId = runCatching { browseRootDocId(treeUri) }.getOrNull()
+        if (auth.isNotEmpty() && startDocId == rootId) {
+            keywordIndex.pruneFolders(auth, seen)
+            keywordIndex.markWarmed(auth)
         }
         return out.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
     }
@@ -11892,6 +11966,7 @@ class Editor(
                 onDocumentMoved(e.documentUri, moved.toString())
                 // Trashed items live under the hidden sidecar: never colour-filterable.
                 colorIndex.drop(documentKey(moved.toString()))
+                keywordIndex.dropUri(moved.toString())
                 dropPinsWithin(moved.toString())
                 dropRecentsWithin(moved.toString())
                 TrashItem(wrapperId, e.copy(documentUri = moved.toString(), parentDocId = wrapperId), path, now)
@@ -11978,6 +12053,7 @@ class Editor(
         item.entry.color?.let { setItemColor(treeUri, dest, name, it) }
         val restoredMeta = NoteMeta(item.entry.abstractText, item.entry.keywords)
         if (!restoredMeta.isEmpty) setNoteMetadata(treeUri, dest, name, restoredMeta)
+        if (restoredMeta.isEmpty && item.entry.color == null) keywordIndex.invalidateWarm()
         runCatching { android.provider.DocumentsContract.deleteDocument(resolver, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, item.wrapperDocId)) }
         refreshTrashCount(treeUri)
         true
@@ -17268,6 +17344,7 @@ class Editor(
 
         override fun replaced(uri: String) {
             invalidateThumb(uri)
+            keywordIndex.invalidateWarm()
             autosaveScope.launch {
                 tabsOrNull?.reload(uri)
                 treeVersion++
@@ -17288,6 +17365,7 @@ class Editor(
         }
 
         override fun changed() {
+            keywordIndex.invalidateWarm()
             autosaveScope.launch {
                 withContext(Dispatchers.IO) {
                     loadColorNames()

@@ -237,7 +237,7 @@ Per-folder state lives beside the notes in a hidden `.xnote/` directory inside t
 | `.xnote/syncignore` | Gitignore-style list for Drive sync exclusions |
 | `.xnote/trash/` | Local Trash; never synced |
 
-`metadata.json` has the form `{"version":1,"notes":{"<file name>":{"abstract":"...","keywords":[...]}}}`. Abstracts are capped at 4,000 characters; keywords are capped at 32 entries of 64 characters each. The abstract and keyword chips appear in Preview and in the Info card, are editable through the shared metadata editor, and are matched by explorer search.
+`metadata.json` has the form `{"version":1,"notes":{"<file name>":{"abstract":"...","keywords":[...]}}}`. Abstracts are capped at 4,000 characters; keywords are capped at 32 entries of 64 characters each. The abstract and keyword chips appear in Preview and in the Info card, are editable through the shared metadata editor, and are matched by explorer search. Explorer search is backed by the app-private `note_keywords.db` inverted index (normalized terms, Unicode trigram map, and posting lists updated incrementally from each folder listing), so keyword/name queries stay fast without walking the folder tree; the database is a rebuildable cache excluded from Android backup.
 
 Folder colours, metadata, pins, and templates travel with the notes folder. Notes inside an encrypted folder keep their sidecar data encrypted as well; in format-2 encrypted folders the sidecar files and folders are hidden behind encrypted names too.
 
@@ -425,7 +425,7 @@ Polars has no first-party backend and no Polars-operated telemetry. Its security
 - `pgp/` — passphrase-wrapped OpenPGP secret keys
 - `share/` and companion preferences — TLS identity/token, pairing pins, companion grants database, addresses, and nicknames
 - `note_thumbs/`, `session/`, `session-b/`, `session_*`, `tab-sessions/`, and `pdfsrc*`/`noteimg*`/`savetmp*`/`batchpdf*`/`port*`/`pdfexport`/`pdfcommit`/`recordings` — thumbnails, sessions, and plaintext working/export files
-- `llm_rag.db`, `note_links.db` — local plaintext retrieval/link indexes (the link graph is a rebuildable cache, self-healed from note files on open and Graph refresh)
+- `llm_rag.db`, `note_links.db`, `note_keywords.db` — local plaintext retrieval/link/keyword search indexes (the link graph and keyword index are rebuildable caches: the graph self-heals from note files on open/Graph refresh, and keyword search rebuilds from per-folder metadata sidecars when needed)
 - `addons/` and ML Kit-managed models — downloadable model files
 - `latex_ai.xml`, `note_tabs_workspace.xml`, and the app-owned Internal storage notes folder (`getExternalFilesDir(null)/Notes`)
 - `cacheDir/` (including update APKs) and `noBackupFilesDir/sync/` (Drive tokens, records, logs, covers) — excluded by Android's backup rules/no-backup storage
