@@ -148,6 +148,27 @@ fun Toolbar(
     var configForTool by remember { mutableStateOf<Tool?>(null) }
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
     var renaming by remember { mutableStateOf(false) }
+    // Tutorial settings stops open the real tool popup for the highlighted tool, then close it.
+    val tutorialToolConfig = if (editor.tutorialOpen) when (editor.tutorialStep) {
+        TutorialStep.NOTE_PEN_SETTINGS -> Tool.PEN
+        TutorialStep.NOTE_HIGHLIGHTER_SETTINGS -> Tool.HIGHLIGHTER
+        TutorialStep.NOTE_ERASER -> Tool.ERASER
+        TutorialStep.NOTE_SHAPE -> Tool.SHAPE
+        else -> null
+    } else null
+    var tutorialDrivenTool by remember { mutableStateOf<Tool?>(null) }
+    LaunchedEffect(tutorialToolConfig) {
+        if (tutorialToolConfig != null) {
+            tutorialDrivenTool = tutorialToolConfig
+            configForTool = tutorialToolConfig
+        } else {
+            val driven = tutorialDrivenTool
+            if (driven != null) {
+                if (configForTool == driven) configForTool = null
+                tutorialDrivenTool = null
+            }
+        }
+    }
     @Composable
     fun Item(entry: ToolbarEntry) = ToolbarItemView(
         editor = editor,

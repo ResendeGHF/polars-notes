@@ -1071,11 +1071,17 @@ private fun NewItemMenuItems(
     // icons carry ~1dp of their own inset, so an equal split reads as tight on the text side.
     val row = Modifier.height(52.dp)
     val pad = PaddingValues(start = 14.dp, end = 18.dp)
+    val tutorial = LocalTutorialEditor.current
     @Composable
-    fun item(icon: ImageVector, label: String, onPick: () -> Unit) = DropdownMenuItem(
+    fun item(icon: ImageVector, label: String, allowInTutorial: Boolean = false, onPick: () -> Unit) = DropdownMenuItem(
         text = { Text(label, fontSize = 16.sp) },
         leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp)) },
-        onClick = { onClose(); onPick() },
+        onClick = {
+            onClose()
+            val step = tutorial?.takeIf { it.tutorialOpen }?.tutorialStep
+            if (step != null && !(step == TutorialStep.HOME_ENCRYPTED_FOLDER && allowInTutorial)) return@DropdownMenuItem
+            onPick()
+        },
         modifier = row,
         contentPadding = pad,
     )
@@ -1087,7 +1093,7 @@ private fun NewItemMenuItems(
     item(XnotesIcons.camera, stringResource(R.string.trace_from_camera)) { onTraceCamera() }
     if (folders) {
         item(XnotesIcons.newFolder, stringResource(R.string.new_folder_menu)) { onCreateMode(CreateMode.FOLDER) }
-        item(XnotesIcons.lock, stringResource(R.string.new_encrypted_folder_menu)) { onCreateMode(CreateMode.ENCRYPTED_FOLDER) }
+        item(XnotesIcons.lock, stringResource(R.string.new_encrypted_folder_menu), allowInTutorial = true) { onCreateMode(CreateMode.ENCRYPTED_FOLDER) }
         item(XnotesIcons.lock, stringResource(R.string.import_encrypted_menu)) { onImportEncrypted() }
     }
 }
@@ -1186,7 +1192,16 @@ private fun CreateButton(
     modifier: Modifier = Modifier,
     folders: Boolean = true,
 ) {
+    val tutorial = LocalTutorialEditor.current
     var menuOpen by remember { mutableStateOf(false) }
+    // The tour opens the create menu for the encrypted-folder stop and closes it on every other stop.
+    LaunchedEffect(tutorial?.tutorialOpen, tutorial?.tutorialStep) {
+        if (tutorial?.tutorialOpen == true) {
+            menuOpen = tutorial.tutorialStep == TutorialStep.HOME_ENCRYPTED_FOLDER
+        } else if (menuOpen) {
+            menuOpen = false
+        }
+    }
     val createLabel = stringResource(R.string.create_new)
     val exportLabel = stringResource(R.string.export_pdf_action)
     Box(modifier) {
@@ -1204,7 +1219,16 @@ private fun CreateButton(
                 shape = CircleShape,
             )
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        val tutorialOpen = tutorial?.tutorialOpen == true
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            properties = androidx.compose.ui.window.PopupProperties(
+                focusable = !tutorialOpen,
+                dismissOnBackPress = !tutorialOpen,
+                dismissOnClickOutside = !tutorialOpen,
+            ),
+        ) {
             NewItemMenuItems({ menuOpen = false }, onCreateMode, onImportPdf, onImportEncrypted, onTraceScan, onTraceCamera, folders)
         }
     }
@@ -1302,6 +1326,28 @@ private fun ExplorerSection(
     var askUnlock by remember(root) { mutableStateOf(false) }
     var lockVaultRequest by remember(root, currentDocId) { mutableStateOf<String?>(null) }
     var vaultBusy by remember(root) { mutableStateOf(false) }
+    // The tour opens the real vault dialog for its dialog stop and closes it when that stop ends.
+    val tutorialEditor = LocalTutorialEditor.current
+    var tutorialVaultDriven by remember { mutableStateOf(false) }
+    LaunchedEffect(tutorialEditor?.tutorialOpen, tutorialEditor?.tutorialStep, createMode, vaultBusy) {
+        val open = tutorialEditor?.tutorialOpen == true
+        val step = tutorialEditor?.tutorialStep
+        if (open && step == TutorialStep.HOME_ENCRYPTED_FOLDER && createMode == CreateMode.ENCRYPTED_FOLDER && !tutorialVaultDriven) {
+            tutorialVaultDriven = true
+            tutorialEditor.tutorialStep = TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG
+        } else if (open && step == TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG) {
+            if (createMode == CreateMode.NONE && !vaultBusy) {
+                tutorialVaultDriven = true
+                onCreateMode(CreateMode.ENCRYPTED_FOLDER)
+            }
+        } else if (tutorialVaultDriven && createMode == CreateMode.ENCRYPTED_FOLDER) {
+            onCreateMode(CreateMode.NONE)
+            tutorialVaultDriven = false
+        } else if (!open && tutorialVaultDriven) {
+            if (createMode == CreateMode.ENCRYPTED_FOLDER) onCreateMode(CreateMode.NONE)
+            tutorialVaultDriven = false
+        }
+    }
     val vaultEpoch = com.xnotes.crypto.VaultSession.epoch
     // Per-folder vault + listing state, reset on navigation: a stale folder's list or gate
     // can never paint under the new breadcrumb (the empty-with-create-buttons flash). The
@@ -3254,7 +3300,10 @@ internal fun EntryMenu(
     var page by remember { mutableStateOf<String?>(null) }
     var showColors by remember { mutableStateOf(false) }
     LaunchedEffect(expanded) { if (!expanded) { page = null; showColors = false } }
-    val run: (() -> Unit) -> () -> Unit = { f -> { onDismiss(); onAction(); f() } }
+    val tutorialEditor = LocalTutorialEditor.current
+    val tutorialDemo = tutorialEditor?.tutorialOpen == true &&
+        (tutorialEditor.tutorialStep == TutorialStep.HOME_NOTE_MENU || tutorialEditor.tutorialStep == TutorialStep.HOME_ENCRYPTED_SHARE)
+    val run: (() -> Unit) -> () -> Unit = { f -> { if (tutorialDemo) onDismiss() else { onDismiss(); onAction(); f() } } }
     val colourRows = listOfNotNull(
         onColor?.let { EntryMenuRow(stringResource(R.string.colour_code), XnotesIcons.palette) { showColors = true; page = null } },
         onNameColor?.let { EntryMenuRow(stringResource(R.string.name_colour_ellipsis), XnotesIcons.palette, run(it)) },
@@ -3289,10 +3338,18 @@ internal fun EntryMenu(
         EntryMenuGroup("use_in", R.string.use_in, XnotesIcons.layers, useInRows),
         EntryMenuGroup("export", R.string.menu_export, XnotesIcons.exportDoc, exportRows),
     )
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.PopupProperties(
+            focusable = !tutorialDemo,
+            dismissOnBackPress = !tutorialDemo,
+            dismissOnClickOutside = !tutorialDemo,
+        ),
+    ) {
         val open = groups.firstOrNull { it.id == page }
         when {
-            showColors -> ColorCodeMenuContent(onBack = { showColors = false }) { c -> onDismiss(); onAction(); onColor?.invoke(c) }
+            showColors -> ColorCodeMenuContent(onBack = { showColors = false }) { c -> onDismiss(); if (!tutorialDemo) { onAction(); onColor?.invoke(c) } }
             open != null -> {
                 MenuBack(stringResource(open.title)) { page = null }
                 for (r in open.rows) MenuItem(r.label, r.icon, onClick = r.action)

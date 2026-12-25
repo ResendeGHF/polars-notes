@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -116,7 +117,6 @@ internal enum class TutorialAnchor {
     PREFS_SEARCH,
     PREFS_CATEGORY,
     PREFS_THEME,
-    PREFS_APP_ICON,
     PREFS_TOOLBAR_LOOK,
     PREFS_TOOLBAR_CONFIGURE,
     PREFS_PEN_BUTTONS,
@@ -152,16 +152,36 @@ internal enum class TutorialStep {
     HOME_NOTES,
     HOME_NOTE_MENU,
     HOME_SIDEBAR,
+    PREFS_SEARCH,
+    PREFS_CATEGORIES,
+    PREFS_APPEARANCE,
+    PREFS_TOOLBAR,
+    PREFS_PEN,
+    PREFS_TOUCH,
+    PREFS_NOTES,
+    PREFS_NEW_NOTES,
+    PREFS_TEXT,
+    PREFS_HOME,
+    PREFS_SYNC,
+    PREFS_SECURITY,
+    PREFS_OCR,
+    PREFS_LLM_PROVIDER,
+    PREFS_LLM_OPTIONS,
+    PREFS_DEVICE,
     HOME_ENCRYPTED_FOLDER,
+    HOME_ENCRYPTED_FOLDER_DIALOG,
     HOME_ENCRYPTED_SHARE,
     NOTE_BASICS,
     NOTE_PEN_SETTINGS,
     PRACTICE_DRAW,
     PRACTICE_UNDO,
     PRACTICE_COLOR,
+    NOTE_HIGHLIGHTER_SETTINGS,
     PRACTICE_HIGHLIGHT,
     NOTE_ERASER,
+    PRACTICE_ERASE,
     NOTE_SHAPE,
+    PRACTICE_SHAPE,
     PRACTICE_ZOOM,
     PRACTICE_SELECT,
     PRACTICE_TEXT,
@@ -184,23 +204,6 @@ internal enum class TutorialStep {
     CANVAS_MINIMAP,
     CANVAS_SETTINGS,
     CANVAS_ZOOM,
-    PREFS_SEARCH,
-    PREFS_CATEGORIES,
-    PREFS_APPEARANCE,
-    PREFS_APP_ICON,
-    PREFS_TOOLBAR,
-    PREFS_PEN,
-    PREFS_TOUCH,
-    PREFS_NOTES,
-    PREFS_NEW_NOTES,
-    PREFS_TEXT,
-    PREFS_HOME,
-    PREFS_SYNC,
-    PREFS_SECURITY,
-    PREFS_OCR,
-    PREFS_LLM_PROVIDER,
-    PREFS_LLM_OPTIONS,
-    PREFS_DEVICE,
     LLM_CHAT_MODEL,
     LLM_CHAT_PROMPT,
     ABOUT_WIKI,
@@ -209,8 +212,12 @@ internal enum class TutorialStep {
     val isPractice: Boolean
         get() = this in setOf(
             PRACTICE_DRAW, PRACTICE_UNDO, PRACTICE_COLOR, PRACTICE_HIGHLIGHT,
-            PRACTICE_ZOOM, PRACTICE_SELECT, PRACTICE_TEXT, CANVAS_DRAW,
+            PRACTICE_ERASE, PRACTICE_SHAPE, PRACTICE_ZOOM, PRACTICE_SELECT, PRACTICE_TEXT, CANVAS_DRAW,
         )
+
+    /** Steps where the highlighted control itself stays live for the learner to tap. */
+    val allowsTargetTap: Boolean
+        get() = this == HOME_NOTES
 
     val usesPracticeDoc: Boolean
         get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= LLM_CHAT_PROMPT.ordinal
@@ -230,13 +237,8 @@ internal enum class TutorialStep {
     val isNote: Boolean
         get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= NOTE_MATH.ordinal && !isMath
 
-    fun prefSub(): PrefSub? = when (this) {
-        PREFS_APP_ICON -> PrefSub.APP_ICONS
-        else -> null
-    }
-
     fun prefCategory(): PrefCategory? = when (this) {
-        PREFS_APPEARANCE, PREFS_APP_ICON -> PrefCategory.APPEARANCE
+        PREFS_APPEARANCE -> PrefCategory.APPEARANCE
         PREFS_TOOLBAR -> PrefCategory.TOOLBAR
         PREFS_PEN -> PrefCategory.PEN
         PREFS_TOUCH -> PrefCategory.TOUCH
@@ -252,17 +254,20 @@ internal enum class TutorialStep {
     }
 
     fun targetAnchors(): List<TutorialAnchor> = when (this) {
-        HOME_NOTES, HOME_ENCRYPTED_FOLDER -> listOf(TutorialAnchor.HOME_CREATE)
-        HOME_NOTE_MENU, HOME_ENCRYPTED_SHARE -> listOf(TutorialAnchor.NOTE_MORE, TutorialAnchor.HOME_CREATE)
-        HOME_SIDEBAR -> listOf(TutorialAnchor.SIDEBAR_PREFS, TutorialAnchor.SIDEBAR, TutorialAnchor.HOME_MENU_BUTTON)
+        HOME_NOTES -> listOf(TutorialAnchor.HOME_CREATE)
+        HOME_NOTE_MENU -> listOf(TutorialAnchor.NOTE_MORE, TutorialAnchor.HOME_CREATE)
+        HOME_SIDEBAR -> listOf(TutorialAnchor.PREFS_CATEGORY, TutorialAnchor.PREFS_SEARCH, TutorialAnchor.SIDEBAR, TutorialAnchor.SIDEBAR_PREFS)
+        HOME_ENCRYPTED_FOLDER -> listOf(TutorialAnchor.HOME_CREATE)
+        HOME_ENCRYPTED_FOLDER_DIALOG -> listOf(TutorialAnchor.HOME_CREATE)
+        HOME_ENCRYPTED_SHARE -> listOf(TutorialAnchor.NOTE_MORE, TutorialAnchor.HOME_CREATE)
         NOTE_BASICS -> listOf(TutorialAnchor.NOTE_TOOLBAR)
         NOTE_PEN_SETTINGS -> listOf(TutorialAnchor.TOOL_PEN, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_DRAW -> listOf(TutorialAnchor.TOOL_PEN, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_UNDO -> listOf(TutorialAnchor.TOOL_UNDO, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_COLOR -> listOf(TutorialAnchor.TOOL_COLORS, TutorialAnchor.TOOL_PEN, TutorialAnchor.NOTE_TOOLBAR)
-        PRACTICE_HIGHLIGHT -> listOf(TutorialAnchor.TOOL_HIGHLIGHTER, TutorialAnchor.NOTE_TOOLBAR)
-        NOTE_ERASER -> listOf(TutorialAnchor.TOOL_ERASER, TutorialAnchor.NOTE_TOOLBAR)
-        NOTE_SHAPE -> listOf(TutorialAnchor.TOOL_SHAPE, TutorialAnchor.NOTE_TOOLBAR)
+        NOTE_HIGHLIGHTER_SETTINGS, PRACTICE_HIGHLIGHT -> listOf(TutorialAnchor.TOOL_HIGHLIGHTER, TutorialAnchor.NOTE_TOOLBAR)
+        NOTE_ERASER, PRACTICE_ERASE -> listOf(TutorialAnchor.TOOL_ERASER, TutorialAnchor.NOTE_TOOLBAR)
+        NOTE_SHAPE, PRACTICE_SHAPE -> listOf(TutorialAnchor.TOOL_SHAPE, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_ZOOM -> listOf(TutorialAnchor.TOOL_ZOOM, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_SELECT -> listOf(TutorialAnchor.TOOL_SELECT, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_TEXT -> listOf(TutorialAnchor.TOOL_TEXT, TutorialAnchor.NOTE_TOOLBAR)
@@ -288,7 +293,6 @@ internal enum class TutorialStep {
         PREFS_SEARCH -> listOf(TutorialAnchor.PREFS_SEARCH)
         PREFS_CATEGORIES -> listOf(TutorialAnchor.PREFS_CATEGORY)
         PREFS_APPEARANCE -> listOf(TutorialAnchor.PREFS_THEME, TutorialAnchor.PREFS_CATEGORY)
-        PREFS_APP_ICON -> listOf(TutorialAnchor.PREFS_APP_ICON, TutorialAnchor.PREFS_THEME)
         PREFS_TOOLBAR -> listOf(TutorialAnchor.PREFS_TOOLBAR_CONFIGURE, TutorialAnchor.PREFS_TOOLBAR_LOOK)
         PREFS_PEN -> listOf(TutorialAnchor.PREFS_PEN_BUTTONS, TutorialAnchor.PREFS_PEN_SNAP)
         PREFS_TOUCH -> listOf(TutorialAnchor.PREFS_TOUCH_FINGER, TutorialAnchor.PREFS_TOUCH_TAPS)
@@ -313,21 +317,23 @@ internal enum class TutorialStep {
     fun previous(): TutorialStep = entries.getOrElse(ordinal - 1) { this }
 }
 
-/** Maps a real toolbar item to the spotlight anchor wrapping it. */
-internal fun toolbarAnchorFor(item: ToolbarItem): TutorialAnchor? = when (item) {
-    ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
-    ToolbarItem.TAPER, ToolbarItem.UNIFIED_PEN -> TutorialAnchor.TOOL_PEN
+/** Maps one real toolbar item to the spotlit control, avoiding duplicate anchors for siblings. */
+internal fun toolbarAnchorFor(item: ToolbarItem, canvas: Boolean = false): TutorialAnchor? = when (item) {
+    // Pen-family siblings each have their own button; only the ordinary Pen carries the Pen anchor,
+    // so a later Dashed/Taper button cannot overwrite the spotlight.
+    ToolbarItem.PEN -> TutorialAnchor.TOOL_PEN
     ToolbarItem.COLORS -> TutorialAnchor.TOOL_COLORS
     ToolbarItem.HIGHLIGHTER -> TutorialAnchor.TOOL_HIGHLIGHTER
     ToolbarItem.ERASER -> TutorialAnchor.TOOL_ERASER
     ToolbarItem.SELECT -> TutorialAnchor.TOOL_SELECT
     ToolbarItem.SHAPE -> TutorialAnchor.TOOL_SHAPE
-    ToolbarItem.TEXT, ToolbarItem.TEXT_BOX -> TutorialAnchor.TOOL_TEXT
+    ToolbarItem.TEXT -> if (canvas) null else TutorialAnchor.TOOL_TEXT
+    ToolbarItem.TEXT_BOX -> if (canvas) TutorialAnchor.TOOL_TEXT else null
     ToolbarItem.PAN -> TutorialAnchor.TOOL_PAN
     ToolbarItem.IMAGE -> TutorialAnchor.TOOL_INSERT
     ToolbarItem.UNDO -> TutorialAnchor.TOOL_UNDO
     ToolbarItem.REDO -> TutorialAnchor.TOOL_REDO
-    ToolbarItem.ZOOM, ToolbarItem.FIT -> TutorialAnchor.TOOL_ZOOM
+    ToolbarItem.ZOOM -> TutorialAnchor.TOOL_ZOOM
     ToolbarItem.SETTINGS -> TutorialAnchor.TOOL_SETTINGS
     ToolbarItem.CHAT -> TutorialAnchor.TOOL_CHAT
     ToolbarItem.MATH -> TutorialAnchor.TOOL_MATH
@@ -385,6 +391,76 @@ internal fun TutorialToolbarItem(editor: Editor, anchor: TutorialAnchor?, conten
     }
 }
 
+/** Opaque touch sink for the scrim outside a spotlight hole. */
+@Composable
+private fun TutorialTouchBlocker(step: TutorialStep, modifier: Modifier) {
+    Box(
+        modifier.pointerInput(step) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    event.changes.forEach { it.consume() }
+                }
+            }
+        },
+    )
+}
+
+/** Explanatory card embedded at the top of a real modal dialog the walkthrough is showing. */
+@Composable
+internal fun TutorialVaultDialogBanner(editor: Editor) {
+    val palette = LocalPalette.current
+    val accent = palette.accent.toComposeColor()
+    val shape = MaterialTheme.shapes.medium
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.menuBg.toComposeColor())
+            .border(1.dp, accent.copy(alpha = 0.65f), shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(XnotesIcons.magicWand, null, tint = accent, modifier = Modifier.size(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.tutorial_home_encrypted_folder_dialog_title),
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                )
+                Text(
+                    stringResource(R.string.tutorial_step_progress, editor.tutorialStep.ordinal + 1, TutorialStep.entries.size),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.tutorial_home_encrypted_folder_dialog_body),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+    }
+}
+
+/** Back and Next for a tutorial step shown inside a real dialog window. */
+@Composable
+internal fun TutorialVaultDialogActions(editor: Editor) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { editor.tutorialStep = editor.tutorialStep.previous() }) {
+            Text(stringResource(R.string.tutorial_back), fontSize = 13.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        SheetButton(
+            stringResource(R.string.tutorial_next),
+            kind = ButtonKind.CONFIRM,
+        ) { editor.tutorialStep = editor.tutorialStep.next() }
+    }
+}
+
 /** In-composition overload for surfaces that do not carry an Editor parameter directly. */
 @Composable
 internal fun Modifier.tutorialAnchor(anchor: TutorialAnchor): Modifier {
@@ -434,11 +510,13 @@ fun InteractiveTutorialOverlay(editor: Editor) {
     val pageItems = remember(version) { editor.state.document.pages.flatMap { it.items } }
     val inkCount = remember(version) { pageItems.count { it is Stroke || it is ShapeItem } }
     val highlighterCount = remember(version) { pageItems.count { it is Stroke && it.tool == Tool.HIGHLIGHTER } }
+    val shapeCount = remember(version) { pageItems.count { it is ShapeItem } }
     val textCount = remember(version) { pageItems.count { it is TextItem } }
 
     var baseInk by remember(step) { mutableIntStateOf(inkCount) }
     var baseColor by remember(step) { mutableIntStateOf(color) }
     var baseHigh by remember(step) { mutableIntStateOf(highlighterCount) }
+    var baseShapes by remember(step) { mutableIntStateOf(shapeCount) }
     var baseZoom by remember(step) { mutableIntStateOf(zoom) }
     var baseText by remember(step) { mutableIntStateOf(textCount) }
     var baseCanvasUndo by remember(step) { mutableStateOf(canvasCanUndo) }
@@ -448,6 +526,8 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PRACTICE_UNDO -> inkCount < baseInk
         TutorialStep.PRACTICE_COLOR -> color != baseColor && inkCount > baseInk
         TutorialStep.PRACTICE_HIGHLIGHT -> highlighterCount > baseHigh
+        TutorialStep.PRACTICE_ERASE -> inkCount != baseInk
+        TutorialStep.PRACTICE_SHAPE -> shapeCount > baseShapes
         TutorialStep.PRACTICE_ZOOM -> zoom != baseZoom
         TutorialStep.PRACTICE_SELECT -> selection
         TutorialStep.PRACTICE_TEXT -> editingText || textCount > baseText || flowTextPresent
@@ -468,55 +548,82 @@ fun InteractiveTutorialOverlay(editor: Editor) {
     // Drive real app state for each stop: navigation, practice docs, Preferences, Math Studio, chat.
     LaunchedEffect(editor.tutorialOpen, step) {
         if (!editor.tutorialOpen) return@LaunchedEffect
-        editor.tutorialFocusAnchor = if (step == TutorialStep.HOME_NOTE_MENU || step == TutorialStep.HOME_ENCRYPTED_SHARE) null
-            else step.targetAnchors().firstOrNull()
-        editor.tutorialPrefCategory = step.prefCategory()
-        editor.tutorialPrefSub = step.prefSub()
+        editor.tutorialPrefCategory = null
+        editor.tutorialPrefSub = null
         editor.tutorialNoteMenuUri = null
         if (!step.isMath) editor.closeTutorialMathStudio()
         editor.chatOpen = step.isChat
         when {
-            step == TutorialStep.WELCOME || step == TutorialStep.HOME_NOTES ||
-                step == TutorialStep.HOME_SIDEBAR || step == TutorialStep.HOME_ENCRYPTED_FOLDER ||
-                step == TutorialStep.DONE -> {
+            step == TutorialStep.WELCOME || step == TutorialStep.HOME_NOTES || step == TutorialStep.DONE -> {
                 editor.tutorialGoBackstage(BackstageView.HOME)
+                editor.tutorialFocusAnchor = if (step == TutorialStep.HOME_NOTES) TutorialAnchor.HOME_CREATE else null
+            }
+            step == TutorialStep.HOME_SIDEBAR -> {
+                editor.tutorialGoBackstage(BackstageView.PREFERENCES)
+                editor.tutorialFocusAnchor = TutorialAnchor.PREFS_CATEGORY
+            }
+            step.isPrefs -> {
+                editor.tutorialGoBackstage(BackstageView.PREFERENCES)
+                editor.tutorialPrefCategory = step.prefCategory()
+                editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
             }
             step == TutorialStep.HOME_NOTE_MENU || step == TutorialStep.HOME_ENCRYPTED_SHARE -> {
                 editor.tutorialGoBackstage(BackstageView.HOME)
-                val uri = withContext(Dispatchers.IO) { editor.tutorialFindNoteMenuUri() }
+                editor.tutorialFocusAnchor = null
+                val uri = editor.tutorialEnsureNoteForMenu()
                 if (editor.tutorialOpen && editor.tutorialStep == step) editor.tutorialNoteMenuUri = uri
+            }
+            step == TutorialStep.HOME_ENCRYPTED_FOLDER -> {
+                editor.tutorialGoBackstage(BackstageView.HOME)
+                editor.tutorialFocusAnchor = TutorialAnchor.HOME_CREATE
+            }
+            step == TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG -> {
+                editor.tutorialGoBackstage(BackstageView.HOME)
             }
             step == TutorialStep.ABOUT_WIKI -> {
                 editor.tutorialGoBackstage(BackstageView.ABOUT)
-            }
-            step.isPrefs -> {
-                editor.ensureTutorialPracticeNote()
-                editor.dismissContextMenu()
-                editor.tray.preferencesOpen = true
+                editor.tutorialFocusAnchor = TutorialAnchor.ABOUT_WIKI
             }
             step.isChat -> {
                 editor.ensureTutorialPracticeNote()
                 editor.dismissContextMenu()
                 editor.tray.preferencesOpen = false
+                editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
             }
             step.isMath -> {
                 editor.ensureTutorialPracticeNote()
                 editor.dismissContextMenu()
                 editor.tray.preferencesOpen = false
+                editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
                 editor.requestTutorialMathStudio(if (step == TutorialStep.MATH_GRAPH) "GRAPH_2D" else "CALCULATOR")
             }
             step.isCanvas -> {
                 editor.dismissContextMenu()
                 editor.tray.preferencesOpen = false
                 editor.ensureTutorialPracticeCanvas()
+                editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
                 if (step == TutorialStep.CANVAS_BASICS || step == TutorialStep.CANVAS_DRAW ||
                     step == TutorialStep.CANVAS_PEN_SETTINGS
                 ) editor.infinite.armTool(Tool.PEN)
             }
             step.isNote -> {
+                if (step == TutorialStep.NOTE_BASICS) editor.discardTutorialSampleNote()
                 editor.tray.preferencesOpen = false
                 editor.ensureTutorialPracticeNote()
-                if (step == TutorialStep.NOTE_BASICS || step == TutorialStep.NOTE_PEN_SETTINGS) editor.selectTool(Tool.PEN)
+                editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
+                when (step) {
+                    TutorialStep.NOTE_BASICS, TutorialStep.NOTE_PEN_SETTINGS, TutorialStep.PRACTICE_DRAW ->
+                        editor.selectTool(Tool.PEN)
+                    TutorialStep.NOTE_HIGHLIGHTER_SETTINGS, TutorialStep.PRACTICE_HIGHLIGHT ->
+                        editor.selectTool(Tool.HIGHLIGHTER)
+                    TutorialStep.NOTE_ERASER -> {
+                        editor.selectTool(Tool.ERASER)
+                        editor.seedTutorialInk()
+                    }
+                    TutorialStep.PRACTICE_ERASE -> editor.selectTool(Tool.ERASER)
+                    TutorialStep.NOTE_SHAPE, TutorialStep.PRACTICE_SHAPE -> editor.selectTool(Tool.SHAPE)
+                    else -> Unit
+                }
                 if (step == TutorialStep.NOTE_LONG_PRESS) editor.openTutorialLongPressMenu() else editor.dismissContextMenu()
             }
         }
@@ -533,6 +640,9 @@ fun InteractiveTutorialOverlay(editor: Editor) {
     BackHandler {
         if (step != TutorialStep.WELCOME) previous() else editor.finishInteractiveTutorial()
     }
+    // The vault dialog carries its own tutorial callout inside the dialog window; hide the
+    // activity-window card behind it while that step is active.
+    if (step == TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG) return
 
     val candidates = when (step) {
         TutorialStep.HOME_NOTE_MENU ->
@@ -558,6 +668,7 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         }
         TutorialStep.HOME_SIDEBAR -> { titleRes = R.string.tutorial_sidebar_title; bodyRes = R.string.tutorial_sidebar_body }
         TutorialStep.HOME_ENCRYPTED_FOLDER -> { titleRes = R.string.tutorial_home_encrypted_folder_title; bodyRes = R.string.tutorial_home_encrypted_folder_body }
+        TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG -> { titleRes = R.string.tutorial_home_encrypted_folder_dialog_title; bodyRes = R.string.tutorial_home_encrypted_folder_dialog_body }
         TutorialStep.HOME_ENCRYPTED_SHARE -> {
             titleRes = R.string.tutorial_home_encrypted_share_title
             bodyRes = if (editor.tutorialNoteMenuUri != null) R.string.tutorial_home_encrypted_share_body_with_note
@@ -568,9 +679,12 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PRACTICE_DRAW -> { titleRes = R.string.tutorial_step_draw_title; bodyRes = R.string.tutorial_step_draw_body }
         TutorialStep.PRACTICE_UNDO -> { titleRes = R.string.tutorial_step_undo_title; bodyRes = R.string.tutorial_step_undo_body }
         TutorialStep.PRACTICE_COLOR -> { titleRes = R.string.tutorial_step_color_title; bodyRes = R.string.tutorial_step_color_body }
+        TutorialStep.NOTE_HIGHLIGHTER_SETTINGS -> { titleRes = R.string.tutorial_note_highlighter_settings_title; bodyRes = R.string.tutorial_note_highlighter_settings_body }
         TutorialStep.PRACTICE_HIGHLIGHT -> { titleRes = R.string.tutorial_step_highlight_title; bodyRes = R.string.tutorial_step_highlight_body }
         TutorialStep.NOTE_ERASER -> { titleRes = R.string.tutorial_note_eraser_title; bodyRes = R.string.tutorial_note_eraser_body }
+        TutorialStep.PRACTICE_ERASE -> { titleRes = R.string.tutorial_step_erase_title; bodyRes = R.string.tutorial_step_erase_body }
         TutorialStep.NOTE_SHAPE -> { titleRes = R.string.tutorial_note_shape_title; bodyRes = R.string.tutorial_note_shape_body }
+        TutorialStep.PRACTICE_SHAPE -> { titleRes = R.string.tutorial_step_shape_title; bodyRes = R.string.tutorial_step_shape_body }
         TutorialStep.PRACTICE_ZOOM -> { titleRes = R.string.tutorial_step_zoom_title; bodyRes = R.string.tutorial_step_zoom_body }
         TutorialStep.PRACTICE_SELECT -> { titleRes = R.string.tutorial_step_select_title; bodyRes = R.string.tutorial_step_select_body }
         TutorialStep.PRACTICE_TEXT -> { titleRes = R.string.tutorial_step_text_title; bodyRes = R.string.tutorial_step_text_body }
@@ -596,7 +710,6 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PREFS_SEARCH -> { titleRes = R.string.tutorial_prefs_search_title; bodyRes = R.string.tutorial_prefs_search_body }
         TutorialStep.PREFS_CATEGORIES -> { titleRes = R.string.tutorial_prefs_categories_title; bodyRes = R.string.tutorial_prefs_categories_body }
         TutorialStep.PREFS_APPEARANCE -> { titleRes = R.string.tutorial_prefs_appearance_title; bodyRes = R.string.tutorial_prefs_appearance_body }
-        TutorialStep.PREFS_APP_ICON -> { titleRes = R.string.tutorial_prefs_app_icon_title; bodyRes = R.string.tutorial_prefs_app_icon_body }
         TutorialStep.PREFS_TOOLBAR -> { titleRes = R.string.tutorial_prefs_toolbar_title; bodyRes = R.string.tutorial_prefs_toolbar_body }
         TutorialStep.PREFS_PEN -> { titleRes = R.string.tutorial_prefs_pen_title; bodyRes = R.string.tutorial_prefs_pen_body }
         TutorialStep.PREFS_TOUCH -> { titleRes = R.string.tutorial_prefs_touch_title; bodyRes = R.string.tutorial_prefs_touch_body }
@@ -668,19 +781,25 @@ fun InteractiveTutorialOverlay(editor: Editor) {
             }
         }
 
-        // Tour steps are truly modal. Practice steps leave the canvas/toolbar live so the learner
-        // can draw with the highlighted tool, and advance when the real document changes.
+        // Tour steps are modal, except practice steps (and the Home create button step, whose
+        // highlighted control stays tappable) where the real screen stays live.
         if (!isPractice) {
-            Box(
-                Modifier.fillMaxSize().pointerInput(step) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                },
-            )
+            if (step.allowsTargetTap && target != null) {
+                val pad = with(density) { 8.dp.toPx() }
+                val w = with(density) { maxWidth.toPx() }
+                val h = with(density) { maxHeight.toPx() }
+                val l = (target.left - pad).coerceIn(0f, w)
+                val t = (target.top - pad).coerceIn(0f, h)
+                val r = (target.right + pad).coerceIn(0f, w)
+                val b = (target.bottom + pad).coerceIn(0f, h)
+                fun dp(v: Float) = with(density) { v.toDp() }
+                TutorialTouchBlocker(step, Modifier.offset(0.dp, 0.dp).size(dp(l), maxHeight))
+                TutorialTouchBlocker(step, Modifier.offset(dp(r), 0.dp).size(dp((w - r).coerceAtLeast(0f)), maxHeight))
+                TutorialTouchBlocker(step, Modifier.offset(dp(l), 0.dp).size(dp((r - l).coerceAtLeast(0f)), dp(t)))
+                TutorialTouchBlocker(step, Modifier.offset(dp(l), dp(b)).size(dp((r - l).coerceAtLeast(0f)), dp((h - b).coerceAtLeast(0f))))
+            } else {
+                TutorialTouchBlocker(step, Modifier.fillMaxSize())
+            }
         }
 
         Box(

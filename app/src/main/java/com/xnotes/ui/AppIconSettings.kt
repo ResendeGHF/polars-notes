@@ -52,10 +52,8 @@ internal fun AppIconSettingsPage(editor: Editor, onBack: () -> Unit) {
     PrefScroll("app_icons") {
         PrefPageTitle(stringResource(R.string.pref_app_icon), onBack)
         PrefCaption(stringResource(R.string.app_icon_built_in))
-        Box(Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_APP_ICON)) {
-            PanelCard(padding = PaddingValues(12.dp)) {
-                AppIconGrid(AppIcon.entries, selected, onPick = ::choose)
-            }
+        PanelCard(padding = PaddingValues(12.dp)) {
+            AppIconGrid(AppIcon.entries, selected, onPick = ::choose)
         }
     }
 }

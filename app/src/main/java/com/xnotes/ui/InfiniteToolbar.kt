@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,12 +103,26 @@ fun InfiniteToolbar(
     // Which swatch has the colour picker open, as on the paged bar: tapping the armed swatch again
     // opens it, so the five colours are both the ink and the way to change it.
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
+    val tutorialPenConfig = if (owner.tutorialOpen && owner.tutorialStep == TutorialStep.CANVAS_PEN_SETTINGS) Tool.PEN else null
+    var tutorialDrivenPen by remember { mutableStateOf<Tool?>(null) }
+    LaunchedEffect(tutorialPenConfig) {
+        if (tutorialPenConfig != null) {
+            tutorialDrivenPen = tutorialPenConfig
+            penOpen = tutorialPenConfig
+        } else {
+            val driven = tutorialDrivenPen
+            if (driven != null) {
+                if (penOpen == driven) penOpen = null
+                tutorialDrivenPen = null
+            }
+        }
+    }
 
     // Pinned outside the scrolling strip so closing a split pane is always one tap away.
     ToolbarFrame(armed = editor.tool, layout = layout, geometry = geometry, trailing = onClosePane?.let { { ClosePaneButton(it) } }) {
         ToolbarSections(layout) { _, section ->
             ToolbarSectionGrid(section) { entry ->
-                TutorialToolbarItem(owner, toolbarAnchorFor(entry.item)) {
+                TutorialToolbarItem(owner, toolbarAnchorFor(entry.item, canvas = true)) {
                 when (val item = entry.item) {
                     ToolbarItem.UNIFIED_PEN -> UnifiedPenLauncher(
                         host = editor, armedTool = editor.tool, ink = editor.inkColor.toComposeColor(),

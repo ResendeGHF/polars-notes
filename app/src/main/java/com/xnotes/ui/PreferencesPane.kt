@@ -193,7 +193,7 @@ fun PreferencesPane(
     }
     // Follow changes made outside the pane too, such as the code theme a picker brings back.
     LaunchedEffect(editor.prefsVersion) { s.prefs = editor.preferences }
-    val tutorialPrefs = editor.tutorialOpen && onClose != null
+    val tutorialPrefs = editor.tutorialOpen
     val tutorialSearchModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_SEARCH) else Modifier
     val tutorialCategoryModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_CATEGORY) else Modifier
     // The walkthrough drives the real list and pages, so its cards point at actual settings.

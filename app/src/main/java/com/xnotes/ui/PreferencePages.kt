@@ -320,7 +320,6 @@ private fun appearanceGroups(s: PrefsState): List<PrefGroup> {
                 title = stringResource(R.string.pref_app_icon),
                 desc = stringResource(R.string.pref_app_icon_desc),
                 trailing = { AppIconImage(appIcon, 36.dp, null) },
-                anchor = TutorialAnchor.PREFS_APP_ICON,
                 onClick = { s.open(PrefCategory.APPEARANCE, PrefSub.APP_ICONS) },
             ),
         )),

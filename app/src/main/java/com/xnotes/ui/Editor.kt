@@ -6802,10 +6802,13 @@ class Editor(
     internal val tutorialAnchors = androidx.compose.runtime.mutableStateMapOf<TutorialAnchor, androidx.compose.ui.geometry.Rect>()
     private var tutorialOriginalFingerDraws: Boolean? = null
     private var tutorialPracticeLive = false
+    /** A temporary note created in the notes folder so Home always has a tile menu to demonstrate. */
+    private var tutorialSampleNoteUri: String? = null
 
     /** Start the modal guided tour from Home, restoring temporary preferences when it ends. */
     fun startInteractiveTutorial() {
         if (tutorialOpen) return
+        discardTutorialSampleNote()
         tutorialOriginalFingerDraws = settings.prefs.fingerDraws
         if (!settings.prefs.fingerDraws) applyPreferences(settings.prefs.copy(fingerDraws = true))
         tutorialStep = TutorialStep.WELCOME
@@ -6884,6 +6887,72 @@ class Editor(
             ?: children.firstOrNull { !it.isDir && !it.cloud && kindOf(it) == com.xnotes.core.util.DocumentKind.CANVAS }?.documentUri
     }
 
+    /**
+     * Finds a tile whose menu can be shown, creating a temporary note only when the current folder
+     * has no note or canvas. The temporary file is removed when the tour leaves the Home steps or
+     * ends, so a fresh folder never keeps a demo note.
+     */
+    suspend fun tutorialEnsureNoteForMenu(): String? {
+        val root = browseRoot ?: return null
+        val id = browseRootDocId(root)
+        val existing = withContext(Dispatchers.IO) {
+            val children = runCatching { browseChildren(root, id) }.getOrNull().orEmpty()
+            fun kindOf(e: BrowseEntry) = com.xnotes.core.util.DocumentKind.ofName(e.name)
+            children.firstOrNull { !it.isDir && !it.cloud && kindOf(it) == com.xnotes.core.util.DocumentKind.NOTE }?.documentUri
+                ?: children.firstOrNull { !it.isDir && !it.cloud && kindOf(it) == com.xnotes.core.util.DocumentKind.CANVAS }?.documentUri
+        }
+        if (existing != null) return existing
+        val name = appContext.getString(R.string.tutorial_sample_note_name)
+        val uri = withContext(Dispatchers.IO) { createBlankNoteFile(root, id, name) } ?: return null
+        if (!tutorialOpen) {
+            withContext(Dispatchers.IO) { runCatching { deleteDocument(uri) } }
+            return null
+        }
+        tutorialSampleNoteUri = uri
+        relistTree()
+        return uri
+    }
+
+    /** Deletes the temporary Home demo note, if the tour created one. */
+    fun discardTutorialSampleNote() {
+        val uri = tutorialSampleNoteUri ?: return
+        tutorialSampleNoteUri = null
+        autosaveScope.launch {
+            withContext(Dispatchers.IO) { runCatching { deleteDocument(uri) } }
+            relistTree()
+        }
+    }
+
+    /** Places one disposable pen stroke so the erase practice step always has ink to erase. */
+    fun seedTutorialInk() {
+        if (!noteOpen || canvasOpen) return
+        val doc = state.document
+        if (doc.pages.isEmpty()) return
+        val index = state.currentPageIndex().coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        if (page.items.any { it is com.xnotes.core.model.Stroke || it is com.xnotes.core.model.ShapeItem }) return
+        val cover = state.footprint(page)
+        val left = cover.left + (cover.right - cover.left) * 0.24
+        val right = cover.left + (cover.right - cover.left) * 0.76
+        val y = cover.top + (cover.bottom - cover.top) * 0.42
+        val samples = listOf(
+            com.xnotes.core.stroke.Sample(left, y, 0.75, 0.0),
+            com.xnotes.core.stroke.Sample((left + right) / 2.0, y + (cover.bottom - cover.top) * 0.03, 0.9, 0.05),
+            com.xnotes.core.stroke.Sample(right, y, 0.65, 0.1),
+        )
+        val config = controller.configFor(Tool.PEN).copy(
+            rgba = controller.inkColor,
+            baseWidth = 8.0,
+        )
+        val stroke = com.xnotes.core.model.Stroke(Tool.PEN, config, samples)
+        page.items.add(stroke)
+        state.appendToCache(page, stroke)
+        history.push(AddItem(page, stroke))
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+    }
+
     /** End the tutorial, restore temporary preferences, and leave the unsaved practice note. */
     fun finishInteractiveTutorial() {
         if (!tutorialOpen) return
@@ -6896,6 +6965,7 @@ class Editor(
         tutorialPracticeLive = false
         chatOpen = false
         closeTutorialMathStudio()
+        discardTutorialSampleNote()
         tray.preferencesOpen = false
         dismissContextMenu()
         restoreTutorialPrefs()
@@ -16925,6 +16995,7 @@ class Editor(
             tutorialStep = TutorialStep.WELCOME
             tutorialPracticeLive = false
             clearTutorialInteractionState()
+            discardTutorialSampleNote()
             restoreTutorialPrefs()
         }
         cancelOpenInProgress()

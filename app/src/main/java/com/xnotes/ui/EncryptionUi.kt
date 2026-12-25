@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.crypto.PgpKeyStore
 import com.xnotes.crypto.VaultCrypto
@@ -288,6 +289,9 @@ internal fun EncryptedFolderDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tutorial = LocalTutorialEditor.current
+    val tutorialDialog = tutorial != null && tutorial.tutorialOpen && tutorial.tutorialStep == TutorialStep.HOME_ENCRYPTED_FOLDER_DIALOG
+    val editable = !busy && !tutorialDialog
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
@@ -309,8 +313,8 @@ internal fun EncryptedFolderDialog(
         else -> -1
     }
     val mismatch = again.isNotEmpty() && again != password
-    val ready = !busy && name.isNotBlank() && password.length >= 8 && password == again
-    val dismiss = { if (!busy) onDismiss() }
+    val ready = editable && name.isNotBlank() && password.length >= 8 && password == again
+    val dismiss = { if (!busy && !tutorialDialog) onDismiss() }
     fun applyPreset(p: VaultCrypto.Params) {
         memory = p.memoryKiB.toString()
         iterations = p.iterations.toString()
@@ -329,28 +333,36 @@ internal fun EncryptedFolderDialog(
         onDismiss = dismiss,
         width = 360.dp,
         gap = 10.dp,
-        foot = {
-            DialogButtons {
-                DialogButton(stringResource(R.string.cancel), enabled = !busy, onClick = onDismiss)
-                DialogButton(stringResource(R.string.create), kind = ButtonKind.CONFIRM, enabled = ready) { submit() }
+        properties = if (tutorialDialog) {
+            DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+        } else DialogProperties(),
+        foot = if (tutorialDialog) {
+            { TutorialVaultDialogActions(tutorial!!) }
+        } else {
+            {
+                DialogButtons {
+                    DialogButton(stringResource(R.string.cancel), enabled = !busy, onClick = onDismiss)
+                    DialogButton(stringResource(R.string.create), kind = ButtonKind.CONFIRM, enabled = ready) { submit() }
+                }
             }
         },
     ) {
+        if (tutorialDialog && tutorial != null) TutorialVaultDialogBanner(tutorial)
         Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DialogField(
                 name,
                 { name = it.take(120) },
                 label = stringResource(R.string.folder_name),
                 error = error,
-                enabled = !busy,
-                autoFocus = true,
+                enabled = editable,
+                autoFocus = !tutorialDialog,
                 onEscape = dismiss,
             )
             PasswordDialogField(
                 password,
                 { password = it },
                 label = stringResource(R.string.password),
-                enabled = !busy,
+                enabled = editable,
                 onEscape = dismiss,
             )
             PasswordDialogField(
@@ -358,7 +370,7 @@ internal fun EncryptedFolderDialog(
                 { again = it },
                 label = stringResource(R.string.password_again),
                 error = if (mismatch) stringResource(R.string.err_passwords_differ) else null,
-                enabled = !busy,
+                enabled = editable,
                 onDone = { submit() },
                 onEscape = dismiss,
             )
@@ -379,16 +391,16 @@ internal fun EncryptedFolderDialog(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PanelChip(stringResource(R.string.argon2_preset_quick), selected = preset == 0, enabled = !busy) { applyPreset(quick) }
-                    PanelChip(stringResource(R.string.argon2_preset_default), selected = preset == 1, enabled = !busy) { applyPreset(default) }
-                    PanelChip(stringResource(R.string.argon2_preset_strong), selected = preset == 2, enabled = !busy) { applyPreset(strong) }
+                    PanelChip(stringResource(R.string.argon2_preset_quick), selected = preset == 0, enabled = editable) { if (editable) applyPreset(quick) }
+                    PanelChip(stringResource(R.string.argon2_preset_default), selected = preset == 1, enabled = editable) { if (editable) applyPreset(default) }
+                    PanelChip(stringResource(R.string.argon2_preset_strong), selected = preset == 2, enabled = editable) { if (editable) applyPreset(strong) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DialogField(
                         memory,
                         { memory = it.filter(Char::isDigit).take(6) },
                         label = stringResource(R.string.argon2_memory),
-                        enabled = !busy,
+                        enabled = editable,
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
@@ -396,7 +408,7 @@ internal fun EncryptedFolderDialog(
                         iterations,
                         { iterations = it.filter(Char::isDigit).take(2) },
                         label = stringResource(R.string.argon2_iterations),
-                        enabled = !busy,
+                        enabled = editable,
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )
@@ -404,7 +416,7 @@ internal fun EncryptedFolderDialog(
                         lanes,
                         { lanes = it.filter(Char::isDigit).take(1) },
                         label = stringResource(R.string.argon2_lanes),
-                        enabled = !busy,
+                        enabled = editable,
                         keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f),
                     )

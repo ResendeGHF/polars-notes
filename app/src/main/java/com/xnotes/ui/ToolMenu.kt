@@ -94,10 +94,17 @@ internal fun ToolMenu(
 /** The sheet of a tool's menu, for one that holds several [ToolMenuPage]s. */
 @Composable
 internal fun ToolMenuSheet(onDismiss: () -> Unit, focusable: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    // During a guided settings stop the real popup stays visible and usable while outside taps
+    // still reach the tutorial card's Back/Next buttons.
+    val tutorialOpen = LocalTutorialEditor.current?.tutorialOpen == true
     DropdownMenu(
         expanded = true,
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = focusable),
+        properties = PopupProperties(
+            focusable = focusable && !tutorialOpen,
+            dismissOnBackPress = !tutorialOpen,
+            dismissOnClickOutside = !tutorialOpen,
+        ),
         shape = MaterialTheme.shapes.large,
         containerColor = panelColors().sheet,
         inWindow = true,
