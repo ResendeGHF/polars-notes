@@ -56,6 +56,7 @@
     <string name="toolbar_fullscreen">全屏</string>
     <string name="toolbar_colours">颜色</string>
     <string name="toolbar_minimap">小地图</string>
+    <string name="settings">设置</string>
     <string name="edge_left">左侧</string>
     <string name="edge_right">右侧</string>
     <string name="edge_top">顶部</string>
@@ -1466,7 +1467,9 @@
     <string name="selection_bar_main">工具栏</string>
     <string name="selection_bar_more">三点菜单</string>
     <string name="pref_tab_bar_tools">标签栏工具</string>
-    <string name="pref_tab_bar_tools_help">点按工具可在标签栏中显示或隐藏它。长按并拖动可调整顺序。</string>
+    <string name="pref_tab_bar_tools_help">点按工具可在标签栏中显示或隐藏它。长按并拖动可在同一侧调整顺序。</string>
+    <string name="pref_tab_bar_left">标签左侧</string>
+    <string name="pref_tab_bar_right">标签右侧</string>
     <string name="shape_label_add">添加标签</string>
     <string name="shape_label_edit">编辑标签</string>
     <string name="canvas_menu_edit_function">编辑函数</string>

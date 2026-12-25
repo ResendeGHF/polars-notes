@@ -2835,7 +2835,9 @@
     <string name="selection_bar_main">Barra</string>
     <string name="selection_bar_more">Menu de 3 pontos</string>
     <string name="pref_tab_bar_tools">Ferramentas da barra de abas</string>
-    <string name="pref_tab_bar_tools_help">Toque em uma ferramenta para mostrá-la ou ocultá-la na barra de abas. Mantenha pressionado e arraste para reordenar.</string>
+    <string name="pref_tab_bar_tools_help">Toque em uma ferramenta para mostrá-la ou ocultá-la na barra de abas. Mantenha pressionado e arraste para reordenar no mesmo lado.</string>
+    <string name="pref_tab_bar_left">À esquerda das abas</string>
+    <string name="pref_tab_bar_right">À direita das abas</string>
     <string name="shape_label_add">Adicionar rótulo</string>
     <string name="shape_label_edit">Editar rótulo</string>
     <string name="canvas_menu_edit_function">Editar função</string>

@@ -13,6 +13,7 @@ import com.xnotes.core.tray.Run
 import com.xnotes.core.tray.Span
 import com.xnotes.core.tray.Stopwatch
 import com.xnotes.core.tray.TrayItem
+import com.xnotes.core.tray.TraySide
 import com.xnotes.platform.JsonStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,13 +70,18 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             TrayItem.CAST -> cast.stop()
             TrayItem.HIDE_TOOLBAR -> toolbarHidden = false
             TrayItem.PREFERENCES -> preferencesOpen = false
-            TrayItem.CLOCK -> Unit
+            TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CLOCK -> Unit
         }
     }
 
-    /** Puts every item in [order]; the strip shows the ones in the tray in that order. */
+    /** Puts every item in [order], keeping left-of-tabs and right-of-tabs tools on their own side. */
     fun reorder(order: List<TrayItem>) {
-        ordered = order + TrayItem.entries.filter { it !in order }
+        val unique = order.distinct()
+        val left = unique.filter { it.side == TraySide.LEFT } +
+            TrayItem.entries.filter { it.side == TraySide.LEFT && it !in unique }
+        val right = unique.filter { it.side == TraySide.RIGHT } +
+            TrayItem.entries.filter { it.side == TraySide.RIGHT && it !in unique }
+        ordered = left + right
         items = ordered.filter { it in items }
     }
 
@@ -159,7 +165,15 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
         o.optJSONArray("items")?.let { a -> items = (0 until a.length()).mapNotNull { TrayItem.of(a.optString(it)) }.distinct() }
         // Before the order was kept, the tray's own items came first.
         val stored = o.optJSONArray("order")?.let { a -> (0 until a.length()).mapNotNull { TrayItem.of(a.optString(it)) }.distinct() } ?: items
+        val legacyOrder = TrayItem.SETTINGS !in stored
         reorder(stored)
+        // Older saved orders predate the Settings cell and put Cast before Preferences. Move the
+        // rightmost trio to the order the tab bar now expects; once saved with Settings, user edits win.
+        if (legacyOrder) {
+            val tail = listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST)
+            ordered = ordered.filter { it !in tail } + tail
+            items = ordered.filter { it in items }
+        }
         toolbarHidden = o.optBoolean("toolbarHidden", false) && has(TrayItem.HIDE_TOOLBAR)
         cast.wholePage = o.optBoolean("castWholePage", true)
         showBattery = o.optBoolean("battery", true)

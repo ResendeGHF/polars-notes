@@ -50,6 +50,7 @@ import com.xnotes.R
 import com.xnotes.core.tools.SelectionAction
 import com.xnotes.core.tools.SelectionBarLayout
 import com.xnotes.core.tray.TrayItem
+import com.xnotes.core.tray.TraySide
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -113,7 +114,7 @@ internal fun SelectionTabBarsPane(editor: Editor, onBack: () -> Unit) {
     val actionBounds = remember { mutableMapOf<SelectionAction, Rect>() }
     val actionListBounds = remember { mutableMapOf<Int, Rect>() }
     val trayBounds = remember { mutableMapOf<TrayItem, Rect>() }
-    var trayListBounds by remember { mutableStateOf(Rect.Zero) }
+    val traySectionBounds = remember { mutableMapOf<TraySide, Rect>() }
 
     var action by remember { mutableStateOf<SelectionAction?>(null) }
     var actionTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -132,9 +133,12 @@ internal fun SelectionTabBarsPane(editor: Editor, onBack: () -> Unit) {
         )
     }
     fun retargetTray() {
+        val side = trayItem?.side ?: return
+        val entries = tray.ordered.filter { it.side == side }
+        val rect = traySectionBounds[side] ?: Rect.Zero
         trayTarget = chipDropTarget(
-            listOf(tray.ordered), trayFinger, trayBounds,
-            if (trayListBounds == Rect.Zero) emptyMap() else mapOf(0 to trayListBounds),
+            listOf(entries), trayFinger, trayBounds,
+            if (rect == Rect.Zero) emptyMap() else mapOf(0 to rect),
         )?.second
     }
 
@@ -230,55 +234,71 @@ internal fun SelectionTabBarsPane(editor: Editor, onBack: () -> Unit) {
                     lineHeight = 17.sp,
                     modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
                 )
-                FlowRow(
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { trayListBounds = it.boundsInRoot() }
-                        .clip(MaterialTheme.shapes.small)
-                        .border(1.dp, (if (trayItem != null) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.small)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    tray.ordered.forEachIndexed { idx, item ->
-                        if (trayItem != null && trayTarget == idx) InsertionCaret()
-                        ConfigChip(
-                            key = item,
-                            icon = trayIcon(item),
-                            label = trayLabel(item),
-                            visible = tray.has(item),
-                            dragging = trayItem == item,
-                            onTap = {
-                                tray.toggle(item)
-                                tray.persist()
-                            },
-                            onDragStart = { local ->
-                                trayItem = item
-                                trayGrab = local
-                                trayFinger = (trayBounds[item]?.topLeft ?: Offset.Zero) + local
-                                retargetTray()
-                            },
-                            onDrag = { delta -> trayFinger += delta; retargetTray() },
-                            onDrop = {
-                                val target = trayTarget
-                                val moving = trayItem
-                                if (target != null && moving != null) {
-                                    val order = tray.ordered
-                                    val rest = order.toMutableList().apply { remove(moving) }
-                                    val from = order.indexOf(moving)
-                                    val to = (if (target > from) target - 1 else target).coerceIn(0, rest.size)
-                                    rest.add(to, moving)
-                                    tray.reorder(rest)
-                                    tray.persist()
-                                }
-                                trayItem = null
-                                trayTarget = null
-                            },
-                            onCancel = { trayItem = null; trayTarget = null },
-                            onBounds = { trayBounds[item] = it },
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((side, title) in listOf(
+                        TraySide.LEFT to R.string.pref_tab_bar_left,
+                        TraySide.RIGHT to R.string.pref_tab_bar_right,
+                    )) {
+                        val entries = tray.ordered.filter { it.side == side }
+                        val activeSide = trayItem?.side == side
+                        Text(
+                            stringResource(title),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 2.dp),
                         )
+                        FlowRow(
+                            Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { traySectionBounds[side] = it.boundsInRoot() }
+                                .clip(MaterialTheme.shapes.small)
+                                .border(1.dp, (if (activeSide) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.small)
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            entries.forEachIndexed { idx, item ->
+                                if (activeSide && trayTarget == idx) InsertionCaret()
+                                ConfigChip(
+                                    key = item,
+                                    icon = trayIcon(item),
+                                    label = trayLabel(item),
+                                    visible = tray.has(item),
+                                    dragging = trayItem == item,
+                                    onTap = {
+                                        tray.toggle(item)
+                                        tray.persist()
+                                    },
+                                    onDragStart = { local ->
+                                        trayItem = item
+                                        trayGrab = local
+                                        trayFinger = (trayBounds[item]?.topLeft ?: Offset.Zero) + local
+                                        retargetTray()
+                                    },
+                                    onDrag = { delta -> trayFinger += delta; retargetTray() },
+                                    onDrop = {
+                                        val target = trayTarget
+                                        val moving = trayItem
+                                        if (target != null && moving != null) {
+                                            val onSide = tray.ordered.filter { it.side == moving.side }
+                                            val rest = onSide.toMutableList().apply { remove(moving) }
+                                            val from = onSide.indexOf(moving)
+                                            val to = (if (target > from) target - 1 else target).coerceIn(0, rest.size)
+                                            rest.add(to, moving)
+                                            val other = tray.ordered.filter { it.side != moving.side }
+                                            tray.reorder(if (moving.side == TraySide.LEFT) rest + other else other + rest)
+                                            tray.persist()
+                                        }
+                                        trayItem = null
+                                        trayTarget = null
+                                    },
+                                    onCancel = { trayItem = null; trayTarget = null },
+                                    onBounds = { trayBounds[item] = it },
+                                )
+                            }
+                            if (activeSide && trayTarget == entries.size) InsertionCaret()
+                        }
                     }
-                    if (trayItem != null && trayTarget == tray.ordered.size) InsertionCaret()
                 }
             }
             PrefResetPage { resetSelectionTabBars(editor) }

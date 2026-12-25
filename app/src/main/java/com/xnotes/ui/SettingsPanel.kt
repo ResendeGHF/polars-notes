@@ -91,13 +91,20 @@ internal fun panelColors(): PanelColors {
     }
 }
 
-/** The gear, and the panel [content] fills while [open]. */
+/** The gear (or a supplied [trigger], e.g. a tab-bar cell), and the panel [content] fills while [open]. */
 @Composable
-internal fun SettingsButton(open: Boolean, onOpen: (Boolean) -> Unit, pinned: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsButton(
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    pinned: Boolean = false,
+    trigger: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     // Pinned, the panel lets the page be used and only the gear or Back closes it.
     BackHandler(enabled = open && pinned) { onOpen(false) }
     Box {
-        ToolbarIcon(XnotesIcons.settings, stringResource(R.string.settings), active = open) { onOpen(!open) }
+        if (trigger != null) trigger(open) { onOpen(!open) }
+        else ToolbarIcon(XnotesIcons.settings, stringResource(R.string.settings), active = open) { onOpen(!open) }
         DropdownMenu(
             expanded = open,
             onDismissRequest = { if (!pinned) onOpen(false) },

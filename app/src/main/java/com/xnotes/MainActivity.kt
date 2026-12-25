@@ -1889,6 +1889,10 @@ private fun EditorScreen(
         LaunchedEffect(editor.openPanes.isEmpty()) {
             if (editor.openPanes.isEmpty()) editor.tray.preferencesOpen = false
         }
+        fun openBackstageHome() {
+            backstageView = com.xnotes.ui.BackstageView.HOME
+            guardedAll { editor.goHomeAll() }
+        }
         // Preferences and reader overlays are not the note: keep the last cast frame while they cover it.
         SideEffect { editor.tray.cast.covered = editor.tray.preferencesOpen || readerStack.isNotEmpty() }
         Scaffold(
@@ -1907,6 +1911,7 @@ private fun EditorScreen(
                         Modifier.fillMaxWidth().height(42.dp).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        com.xnotes.ui.TrayLeadingCells(editor, onHome = ::openBackstageHome)
                         Box(Modifier.weight(1f)) {
                             com.xnotes.ui.NoteTabBar(
                                 tabs = noteTabs,
@@ -1917,7 +1922,12 @@ private fun EditorScreen(
                                 onClose = ::closeTab,
                             )
                         }
-                        com.xnotes.ui.TrayCells(editor)
+                        com.xnotes.ui.TrayCells(
+                            editor,
+                            fullscreen = editor.fullscreen,
+                            onToggleFullscreen = onToggleFullscreen,
+                            onImportTemplate = { importTemplateLauncher.launch(arrayOf("*/*")) },
+                        )
                     }
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -2017,10 +2027,7 @@ private fun EditorScreen(
                     val actions = PaneActions(
                         fullscreen = editor.fullscreen,
                         onToggleFullscreen = onToggleFullscreen,
-                        onOpenBackstage = {
-                            backstageView = com.xnotes.ui.BackstageView.HOME
-                            guardedAll { editor.goHomeAll() }
-                        },
+                        onOpenBackstage = ::openBackstageHome,
                         onConfigureToolbars = {
                             guardedAll {
                                 backstageView = com.xnotes.ui.BackstageView.TOOLBARS

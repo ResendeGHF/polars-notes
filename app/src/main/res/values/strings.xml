@@ -2937,7 +2937,9 @@
     <string name="selection_bar_main">Bar</string>
     <string name="selection_bar_more">3-dot menu</string>
     <string name="pref_tab_bar_tools">Tab bar tools</string>
-    <string name="pref_tab_bar_tools_help">Tap a tool to show or hide it on the tab bar. Long-press and drag to reorder.</string>
+    <string name="pref_tab_bar_tools_help">Tap a tool to show or hide it on the tab bar. Long-press and drag to reorder it on its side.</string>
+    <string name="pref_tab_bar_left">Left of tabs</string>
+    <string name="pref_tab_bar_right">Right of tabs</string>
     <string name="shape_label_add">Add label</string>
     <string name="shape_label_edit">Edit label</string>
     <string name="canvas_menu_edit_function">Edit function</string>

@@ -68,9 +68,10 @@ internal fun CanvasSettingsButton(
     onToggleFullscreen: () -> Unit,
     tabsVisible: Boolean = owner.tabsVisible,
     onToggleTabs: () -> Unit = owner::toggleTabs,
+    trigger: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
-    SettingsButton(open, { open = it }) {
+    SettingsButton(open, { open = it }, trigger = trigger) {
         var page by remember { mutableStateOf(CanvasPage.HOME) }
         PanelPages(page, { it.depth }) { p ->
             when (p) {

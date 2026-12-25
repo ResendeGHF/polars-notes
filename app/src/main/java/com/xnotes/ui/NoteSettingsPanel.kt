@@ -146,6 +146,7 @@ internal fun NoteSettingsButton(
     onImportTemplate: () -> Unit,
     tabsVisible: Boolean = editor.tabsVisible,
     onToggleTabs: () -> Unit = editor::toggleTabs,
+    trigger: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
     onOpenChange: (Boolean) -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
@@ -160,7 +161,7 @@ internal fun NoteSettingsButton(
         onOpenChange(open)
         onDispose { if (open) onOpenChange(false) }
     }
-    SettingsButton(open, ::show, pinned) {
+    SettingsButton(open, ::show, pinned, trigger) {
         NotePanel(editor, fullscreen, onToggleFullscreen, onImportTemplate, tabsVisible, onToggleTabs, onPage = { pinned = it == NotePage.MARGINS }) { show(false) }
     }
 }

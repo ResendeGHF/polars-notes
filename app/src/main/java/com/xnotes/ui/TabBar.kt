@@ -173,6 +173,7 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
             .background(panel)
             .drawBehind { drawRect(palette.border.toComposeColor(), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) },
     ) {
+    TrayLeadingCells(editor, onHome = { editor.goHomeAll() })
     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
         val width = maxWidth.value
         val drag = bar.drag

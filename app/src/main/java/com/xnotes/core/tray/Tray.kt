@@ -1,14 +1,22 @@
 package com.xnotes.core.tray
 
-/** What the top bar's tray can hold, in the order its + menu lists them. */
-enum class TrayItem(val id: String) {
+/** Which end of the tab strip a toolbar tool shows on. */
+enum class TraySide { LEFT, RIGHT }
+
+/** What the top bar's tray can hold, in the order its + menu lists them by default. */
+enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
+    HOME("home", TraySide.LEFT),
+    SIDEBAR("sidebar", TraySide.LEFT),
     TIMER("timer"),
     POMODORO("pomodoro"),
     STOPWATCH("stopwatch"),
-    CAST("cast"),
     CLOCK("clock"),
     HIDE_TOOLBAR("hide_toolbar"),
-    PREFERENCES("preferences");
+    PREFERENCES("preferences"),
+    SETTINGS("settings"),
+    CAST("cast");
+
+    val leading: Boolean get() = side == TraySide.LEFT
 
     companion object {
         fun of(id: String): TrayItem? = entries.firstOrNull { it.id == id }

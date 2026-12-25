@@ -2,6 +2,7 @@ package com.xnotes.ui
 
 import com.xnotes.cast.Cast
 import com.xnotes.core.tray.TrayItem
+import com.xnotes.core.tray.TraySide
 import com.xnotes.platform.JsonStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +25,14 @@ class TrayOrderTest {
             tray.persist()
 
             val restored = Tray(JsonStore(file), cast)
-            assertEquals(custom + TrayItem.entries.filter { it !in custom }, restored.ordered)
+            assertEquals(
+                listOf(
+                    TrayItem.HOME, TrayItem.SIDEBAR,
+                    TrayItem.CLOCK, TrayItem.TIMER, TrayItem.PREFERENCES,
+                    TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SETTINGS, TrayItem.CAST,
+                ),
+                restored.ordered,
+            )
             assertEquals(listOf(TrayItem.CLOCK, TrayItem.TIMER), restored.items)
             assertTrue(restored.has(TrayItem.CLOCK))
             assertFalse(restored.has(TrayItem.PREFERENCES))
@@ -32,5 +40,33 @@ class TrayOrderTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun legacyTrayOrderMovesHomeAndSideLeftAndPrefsSettingsCastRight() {
+        val dir = Files.createTempDirectory("tray-legacy-order").toFile()
+        try {
+            val file = java.io.File(dir, "tray.json")
+            JsonStore(file).write(
+                org.json.JSONObject()
+                    .put("items", org.json.JSONArray().put("cast").put("preferences"))
+                    .put(
+                        "order",
+                        org.json.JSONArray().put("timer").put("pomodoro").put("stopwatch")
+                            .put("cast").put("clock").put("hide_toolbar").put("preferences"),
+                    ),
+            )
+            val cast = Cast(null) { error("cast not used in this test") }
+            val restored = Tray(JsonStore(file), cast)
+            assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), restored.ordered.take(2))
+            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST), restored.ordered.takeLast(3))
+            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.CAST), restored.items)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun tabBarToolsKeepTheirSideAndDefaultOrder() {
+        assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), TrayItem.entries.filter { it.side == TraySide.LEFT })
+        assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST), TrayItem.entries.filter { it.side == TraySide.RIGHT }.takeLast(3))
     }
 }

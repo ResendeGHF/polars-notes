@@ -63,6 +63,7 @@ import com.xnotes.core.tray.Phase
 import com.xnotes.core.tray.Pomodoro
 import com.xnotes.core.tray.Run
 import com.xnotes.core.tray.TrayItem
+import com.xnotes.core.tray.TraySide
 import com.xnotes.core.tray.TrayTime
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -87,9 +88,39 @@ internal fun toolbarAway(editor: Editor): Boolean {
     return tray.toolbarHidden && tray.has(TrayItem.HIDE_TOOLBAR) && (editor.noteOpen || tray.items.isNotEmpty())
 }
 
+/** Tools pinned to the left end of the tab bar, before the tabs, in their configured order. */
+@Composable
+internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit) {
+    val tray = editor.tray
+    val active = editor.active
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (item in tray.items) {
+            if (item.side != TraySide.LEFT) continue
+            key(item) {
+                when (item) {
+                    TrayItem.HOME -> Cell(stringResource(R.string.toolbar_home), onClick = onHome) {
+                        CellIcon(XnotesIcons.prev)
+                    }
+                    TrayItem.SIDEBAR -> Cell(
+                        stringResource(R.string.side_panel),
+                        lit = active.sidebarVisible,
+                        onClick = { active.toggleSidebar() },
+                    ) { CellIcon(XnotesIcons.sidebar, lit = active.sidebarVisible) }
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
 /** The tray at the right of the top bar: the items ticked in its + menu, in the configured order, then the +. */
 @Composable
-internal fun TrayCells(editor: Editor) {
+internal fun TrayCells(
+    editor: Editor,
+    fullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    onImportTemplate: () -> Unit = {},
+) {
     val tray = editor.tray
     // Each second while something on show counts or blinks, else on the minute for the clock.
     val busy = tray.busy
@@ -104,6 +135,7 @@ internal fun TrayCells(editor: Editor) {
     var adding by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         for (item in tray.items) {
+            if (item.side != TraySide.RIGHT) continue
             key(item) {
                 when (item) {
                     TrayItem.TIMER -> TimerCell(tray, open == item, { open = item }, { open = null })
@@ -123,10 +155,51 @@ internal fun TrayCells(editor: Editor) {
                     TrayItem.PREFERENCES -> Cell(stringResource(R.string.preferences), lit = tray.preferencesOpen, onClick = { tray.preferencesOpen = true }) {
                         CellIcon(XnotesIcons.tune, lit = tray.preferencesOpen)
                     }
+                    TrayItem.SETTINGS -> TraySettingsCell(editor, fullscreen, onToggleFullscreen, onImportTemplate)
+                    TrayItem.HOME, TrayItem.SIDEBAR -> Unit
                 }
             }
         }
         PlusCell(tray, adding, { adding = !adding }, { adding = false })
+    }
+}
+
+/** The note or canvas settings gear, opened from the same cell-style button in the tab bar. */
+@Composable
+private fun TraySettingsCell(
+    editor: Editor,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onImportTemplate: () -> Unit,
+) {
+    val active = editor.active
+    val trigger: @Composable (Boolean, () -> Unit) -> Unit = { open, toggle ->
+        Cell(stringResource(R.string.settings), lit = open, held = open, onClick = toggle) {
+            CellIcon(XnotesIcons.settings, lit = open)
+        }
+    }
+    key(active) {
+        if (active.canvasOpen) {
+            CanvasSettingsButton(
+                editor = active.infinite,
+                owner = active,
+                fullscreen = fullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                tabsVisible = editor.tabsVisible,
+                onToggleTabs = editor::toggleTabs,
+                trigger = trigger,
+            )
+        } else {
+            NoteSettingsButton(
+                editor = active,
+                fullscreen = fullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                onImportTemplate = onImportTemplate,
+                tabsVisible = editor.tabsVisible,
+                onToggleTabs = editor::toggleTabs,
+                trigger = trigger,
+            )
+        }
     }
 }
 
@@ -364,24 +437,30 @@ private fun PlusCell(tray: Tray, open: Boolean, onToggle: () -> Unit, onDismiss:
 @Composable
 internal fun trayLabel(item: TrayItem): String = stringResource(
     when (item) {
+        TrayItem.HOME -> R.string.toolbar_home
+        TrayItem.SIDEBAR -> R.string.side_panel
         TrayItem.TIMER -> R.string.tray_timer
         TrayItem.POMODORO -> R.string.tray_pomodoro
         TrayItem.STOPWATCH -> R.string.tray_stopwatch
-        TrayItem.CAST -> R.string.tray_cast
         TrayItem.CLOCK -> R.string.tray_clock
         TrayItem.HIDE_TOOLBAR -> R.string.tray_hide_toolbar
         TrayItem.PREFERENCES -> R.string.preferences
+        TrayItem.SETTINGS -> R.string.settings
+        TrayItem.CAST -> R.string.tray_cast
     },
 )
 
 internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
+    TrayItem.HOME -> XnotesIcons.prev
+    TrayItem.SIDEBAR -> XnotesIcons.sidebar
     TrayItem.TIMER -> XnotesIcons.hourglass
     TrayItem.POMODORO -> XnotesIcons.pomodoro
     TrayItem.STOPWATCH -> XnotesIcons.stopwatch
-    TrayItem.CAST -> XnotesIcons.cast
     TrayItem.CLOCK -> XnotesIcons.clock
     TrayItem.HIDE_TOOLBAR -> XnotesIcons.toolbarHide
     TrayItem.PREFERENCES -> XnotesIcons.tune
+    TrayItem.SETTINGS -> XnotesIcons.settings
+    TrayItem.CAST -> XnotesIcons.cast
 }
 
 // --- the popovers under the cells ---
