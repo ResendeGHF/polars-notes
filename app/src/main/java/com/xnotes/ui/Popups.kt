@@ -1279,7 +1279,7 @@ private fun selectKindIcon(k: SelectKind): ImageVector = when (k) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.SELECT, onPick: (Tool) -> Unit = {}, onDismiss: () -> Unit) {
+fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION, onPick: (Tool) -> Unit = {}, onDismiss: () -> Unit) {
     val base = remember(tool) { editor.toolConfig(tool) }
     var switchBack by remember(tool) { mutableStateOf(base.switchBackAfterSelect) }
     var whole by remember(tool) { mutableStateOf(base.selectWholeItems) }

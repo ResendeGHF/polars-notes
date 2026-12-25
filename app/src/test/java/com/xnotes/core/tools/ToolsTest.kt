@@ -146,6 +146,8 @@ class ToolsTest {
         assertEquals(0.35, Tool.HIGHLIGHTER.alphaScale, 1e-9)
         assertEquals(1.0, Tool.PEN.alphaScale, 1e-9)
         assertEquals(Tool.PAN, Tool.DEFAULT)
+        assertEquals(Tool.LASSO, Tool.DEFAULT_SELECTION)
+        assertTrue(Tool.DEFAULT_SELECTION in Tool.SELECTIONS)
     }
 
     @Test fun shapeKinds() {

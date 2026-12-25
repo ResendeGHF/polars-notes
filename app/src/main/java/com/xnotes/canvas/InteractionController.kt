@@ -823,6 +823,9 @@ class InteractionController(
     private var longPressFree = false
     private var longPressPrevTool: Tool? = null
 
+    /** True while a long-press grab is borrowing the select tool temporarily. */
+    val grabbing: Boolean get() = longPressPrevTool != null
+
     /** A press zoom lock kept from panning, where it went down: a tap there still ends a PDF text selection. */
     private var lockedPressAt: Pt? = null
 
@@ -941,7 +944,7 @@ class InteractionController(
         }
         // Remember what to re-arm if the eraser/select/screenshot/text later switches back (the tool it replaced).
         if (t == Tool.ERASER) toolBeforeEraser = tool
-        if (t == Tool.SELECT) toolBeforeSelect = tool
+        if (t in Tool.SELECTIONS) toolBeforeSelect = tool
         if (t == Tool.SCREENSHOT) toolBeforeScreenshot = tool
         if (t == Tool.TEXT_BOX) toolBeforeText = tool
         if (tool == Tool.INSERT_SPACE) insertSpace.hoverAt(null)

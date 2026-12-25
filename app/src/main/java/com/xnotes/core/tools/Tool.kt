@@ -51,6 +51,9 @@ enum class Tool(val id: String) {
         /** Armed at startup. */
         val DEFAULT = PAN
 
+        /** Default armed selection mode for the shared Select button and Select shortcuts. */
+        val DEFAULT_SELECTION = LASSO
+
         /** The selection shapes the one toolbar select button switches between. */
         val SELECTIONS = listOf(SELECT, LASSO)
 

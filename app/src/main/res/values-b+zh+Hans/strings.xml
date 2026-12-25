@@ -1230,7 +1230,7 @@
     <string name="tutorial_step_zoom_title">缩放页面</string>
     <string name="tutorial_step_zoom_body">用双指捏合放大或缩小，或使用工具栏中的放大和缩小按钮。</string>
     <string name="tutorial_step_select_title">选择笔迹</string>
-    <string name="tutorial_step_select_body">点击选择工具（或按 V），然后拖出选框圈住一条笔画。手柄可以移动、缩放、复制或删除，下方浮动栏提供快捷操作和 ⋮ 菜单，用于样式、数学、裁剪、分组等。</string>
+    <string name="tutorial_step_select_body">点击选择工具（或按 V），然后围绕一条笔画拖出自由套索。选择工具默认使用套索模式；再次点击已激活的选择按钮可在套索和矩形之间切换或调整选择内容。手柄可以移动、缩放、复制或删除，下方浮动栏提供快捷操作和 ⋮ 菜单，用于样式、数学、裁剪、分组等。</string>
     <string name="tutorial_step_text_title">添加输入文本</string>
     <string name="tutorial_step_text_body">点击文本工具（或按 T），然后点击页面并输入几个词。点击文本框外完成输入。</string>
     <string name="tutorial_note_eraser_title">橡皮擦设置</string>

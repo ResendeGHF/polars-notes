@@ -259,7 +259,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         private set
 
     /** The last selection kind armed, shown on the merged selection toolbar button. */
-    var lastSelection by mutableStateOf(Tool.SELECT)
+    var lastSelection by mutableStateOf(Tool.DEFAULT_SELECTION)
 
     /** The active ink colour, used by any tool without a colour override of its own. */
     var inkColor by mutableStateOf(InkPalette.DEFAULT)
@@ -1301,7 +1301,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         toolConfigTick++
         val marked = interaction.connecting
         tool = next
-        if (next in Tool.SELECTIONS) lastSelection = next
+        if (next in Tool.SELECTIONS && !interaction.grabbing) lastSelection = next
         interaction.tool = next
         if (marked != interaction.connecting) publishOverlay()
     }

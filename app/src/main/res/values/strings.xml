@@ -1187,7 +1187,7 @@
     <string name="tutorial_step_zoom_title">Zoom the page</string>
     <string name="tutorial_step_zoom_body">Pinch with two fingers to zoom in or out, or use the Zoom In and Zoom Out buttons in the toolbar.</string>
     <string name="tutorial_step_select_title">Select your ink</string>
-    <string name="tutorial_step_select_body">Tap the Select tool (or press V), then drag a selection box around a stroke. Selection handles let you move, resize, copy, or delete it, and the floating bar below offers quick actions plus a ⋮ menu for styles, Math, crop, grouping, and more.</string>
+    <string name="tutorial_step_select_body">Tap the Select tool (or press V), then drag a freehand loop around a stroke. Select defaults to Lasso; tap the armed Select button again to switch between Lasso and Rectangle or change what it picks up. Selection handles let you move, resize, copy, or delete it, and the floating bar below offers quick actions plus a ⋮ menu for styles, Math, crop, grouping, and more.</string>
     <string name="tutorial_step_text_title">Add typed text</string>
     <string name="tutorial_step_text_body">Tap the Text tool (or press T), then tap the page and type a few words. Tap outside the box to finish.</string>
     <string name="tutorial_step_done_title">Tour complete</string>

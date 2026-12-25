@@ -1103,7 +1103,7 @@
     <string name="tutorial_step_zoom_title">Dê zoom na página</string>
     <string name="tutorial_step_zoom_body">Use a pinça com dois dedos para aumentar ou diminuir o zoom, ou use os botões Aumentar zoom e Diminuir zoom da barra.</string>
     <string name="tutorial_step_select_title">Selecione sua tinta</string>
-    <string name="tutorial_step_select_body">Toque na ferramenta Selecionar (ou pressione V) e arraste uma caixa de seleção ao redor de um traço. As alças permitem mover, redimensionar, copiar ou excluir, e a barra flutuante abaixo oferece ações rápidas e um menu ⋮ para estilos, matemática, recorte, agrupamento e mais.</string>
+    <string name="tutorial_step_select_body">Toque na ferramenta Selecionar (ou pressione V) e desenhe um laço ao redor de um traço. A ferramenta Selecionar usa Laço por padrão; toque novamente no botão Selecionar ativo para alternar entre Laço e Retângulo ou mudar o que ela seleciona. As alças permitem mover, redimensionar, copiar ou excluir, e a barra flutuante abaixo oferece ações rápidas e um menu ⋮ para estilos, matemática, recorte, agrupamento e mais.</string>
     <string name="tutorial_step_text_title">Adicione texto digitado</string>
     <string name="tutorial_step_text_body">Toque na ferramenta Texto (ou pressione T), toque na página e digite algumas palavras. Toque fora da caixa para concluir.</string>
     <string name="tutorial_step_done_title">Tour concluído</string>

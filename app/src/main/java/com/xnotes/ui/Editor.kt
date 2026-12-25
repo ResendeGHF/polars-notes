@@ -946,7 +946,7 @@ class Editor(
         private set
 
     /** The last selection kind armed, shown on the merged selection toolbar button. */
-    var lastSelection by mutableStateOf(Tool.SELECT)
+    var lastSelection by mutableStateOf(Tool.DEFAULT_SELECTION)
         private set
 
     /** Reader mode: the note can be read, searched and followed through links, but not changed. */
@@ -2004,7 +2004,7 @@ class Editor(
         onSelectionChanged = { selected -> hasSelection = selected; flowSelTick++; refreshTextBar() },
         onToolChanged = { t ->
             tool = t
-            if (t in Tool.SELECTIONS) lastSelection = t
+            if (t in Tool.SELECTIONS && !controller.grabbing) lastSelection = t
             onyxPen?.setInkPreviewActive(t.isStroke || t == Tool.ERASER)
             if (t != Tool.TEXT) {
                 endTableEdit()
@@ -4567,7 +4567,11 @@ class Editor(
         thumbnailVersion++
     }
 
-    private fun penButtonTool(id: String, fallback: Tool): Tool? = if (id == "none") null else Tool.fromId(id) ?: fallback
+    private fun penButtonTool(id: String, fallback: Tool): Tool? = when (id) {
+        "none" -> null
+        "select" -> Tool.DEFAULT_SELECTION
+        else -> Tool.fromId(id) ?: fallback
+    }
 
     private fun applyPagePrefsToState(p: Preferences) {
         palette = buildPalette(p)
@@ -14822,7 +14826,7 @@ class Editor(
             e.keyCode == android.view.KeyEvent.KEYCODE_C -> selectTool(Tool.CALLIGRAPHY)
             e.keyCode == android.view.KeyEvent.KEYCODE_H -> selectTool(Tool.HIGHLIGHTER)
             e.keyCode == android.view.KeyEvent.KEYCODE_E -> selectTool(Tool.ERASER)
-            e.keyCode == android.view.KeyEvent.KEYCODE_V -> selectTool(Tool.SELECT)
+            e.keyCode == android.view.KeyEvent.KEYCODE_V -> selectTool(lastSelection)
             e.keyCode == android.view.KeyEvent.KEYCODE_L -> selectTool(Tool.LASSO)
             e.keyCode == android.view.KeyEvent.KEYCODE_S -> selectTool(Tool.SHAPE)
             e.keyCode == android.view.KeyEvent.KEYCODE_T -> selectTool(Tool.TEXT)
