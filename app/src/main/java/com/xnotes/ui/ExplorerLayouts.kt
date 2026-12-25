@@ -95,12 +95,32 @@ private val GALLERY_GAP = 28.dp
 
 internal fun timelineCard(size: TileSize): Dp = when (size) { TileSize.S -> 110.dp; TileSize.M -> 140.dp; TileSize.L -> 180.dp; TileSize.XL -> 230.dp }
 
+/** Keeps a grid tile at one width while the sidebar opens, so its contents keep their cached layout. */
+@Composable
+private fun GridTileCell(width: Dp, content: @Composable () -> Unit) {
+    if (width == Dp.Unspecified) {
+        content()
+    } else {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(width)) { content() }
+        }
+    }
+}
+
 /**
  * Grid: the chip row, the top folder's pinned notes on a shelf, folders in a row of chips (or mixed in as cards),
  * then file cards under their group headings.
  */
 @Composable
-internal fun GridBody(b: ExplorerBody, state: LazyGridState, columns: Int, chips: @Composable (Dp) -> Unit, top: (LazyGridScope.() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun GridBody(
+    b: ExplorerBody,
+    state: LazyGridState,
+    columns: Int,
+    chips: @Composable (Dp) -> Unit,
+    top: (LazyGridScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    cellWidth: Dp = Dp.Unspecified,
+) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
@@ -115,7 +135,7 @@ internal fun GridBody(b: ExplorerBody, state: LazyGridState, columns: Int, chips
             item(key = "pinned", span = { GridItemSpan(maxLineSpan) }, contentType = "pinned") { PinnedShelf(b, whole = b.view.thumb == ThumbShape.PAGE) }
         }
         if (b.folders.isNotEmpty()) {
-            items(b.folders, key = { it.documentUri }, contentType = { "folder" }) { FolderChipTile(b, it) }
+            items(b.folders, key = { it.documentUri }, contentType = { "folder" }) { GridTileCell(cellWidth) { FolderChipTile(b, it) } }
             item(span = { GridItemSpan(maxLineSpan) }, contentType = "gap") { Spacer(Modifier.height(4.dp)) }
         }
         b.groups.forEach { g ->
@@ -125,7 +145,7 @@ internal fun GridBody(b: ExplorerBody, state: LazyGridState, columns: Int, chips
                 }
             }
             items(g.items, key = { it.documentUri }, contentType = { if (it.isDir) "folderCard" else "file" }) { e ->
-                if (e.isDir) FolderCardTile(b, e) else GridFileTile(b, e)
+                GridTileCell(cellWidth) { if (e.isDir) FolderCardTile(b, e) else GridFileTile(b, e) }
             }
         }
     }

@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -286,7 +285,12 @@ fun Backstage(
     )
     // The backstage is the root of the stack — ordinary base content, not a dialog. The activity
     // window already runs edge-to-edge with the system bars hidden (EditorActivity.applyFullscreen).
-    BackstageContent(editor, compact, view, onSelectView, calls, onExitApp, onImportCodeTheme, onImportFont, onBackup, onCloseTabsForDeletion)
+    // Home keeps solid chrome even when liquid glass is on for notes.
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.xnotes.ui.glass.LocalGlassLook provides com.xnotes.ui.glass.GlassLook(),
+    ) {
+        BackstageContent(editor, compact, view, onSelectView, calls, onExitApp, onImportCodeTheme, onImportFont, onBackup, onCloseTabsForDeletion)
+    }
 }
 
 /** How far a swipe right on Home travels before it opens the sidebar. */
@@ -339,7 +343,6 @@ private fun BackstageContent(
     val palette = LocalPalette.current
     var createMode by remember { mutableStateOf(CreateMode.NONE) }
     var drawerOpen by remember { mutableStateOf(false) }
-    val railed = editor.backstageRail
     val prefs = remember(editor.prefsVersion) { editor.preferences }
     // Close animates only on a true dismiss (scrim, back); a command swaps the pane already composed
     // underneath, so it closes instantly.
@@ -475,15 +478,15 @@ private fun BackstageContent(
             }
         }
     } else {
-        // Expanding pushes the explorer along with the panel; collapsing hands it the room at once and the panel
-        // folds away over it, as the old sidebar did, since resizing the grid on every frame is what a fold costs.
-        // The width is read only in layout, so neither direction recomposes anything.
-        val width = animateDpAsState(if (railed) RAIL_WIDTH else SIDEBAR_WIDTH, tween(SIDEBAR_ANIM_MS), label = "sidebarWidth")
+        // The sidebar width animates while the explorer gets its new room once per toggle, so
+        // folding never reflows the whole file grid on every frame. Rail and width state are read
+        // only in layout/measure, keeping a fold from recomposing the browser.
+        val sidebar = rememberBackstageSidebarState(editor)
         Box(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
             // A navigation surface is always on screen here, so the panes never need their own menu button.
             BackstageMain(
                 Modifier.fillMaxSize().layout { measurable, constraints ->
-                    val inset = width.value.roundToPx().coerceIn(0, constraints.maxWidth)
+                    val inset = (if (sidebar.railed) RAIL_WIDTH else SIDEBAR_WIDTH).roundToPx().coerceIn(0, constraints.maxWidth)
                     val w = constraints.maxWidth - inset
                     val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                     layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
@@ -502,18 +505,53 @@ private fun BackstageContent(
                 modifier = Modifier
                     .fillMaxHeight()
                     .layout { measurable, constraints ->
-                        val w = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val w = sidebar.widthDp.dp.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
                         val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                         layout(w, placeable.height) { placeable.place(0, 0) }
                     }
                     .padding(start = SHEET_MARGIN, top = SHEET_MARGIN, bottom = SHEET_MARGIN)
                     .floatingBar(),
             ) { measurables, constraints ->
-                val shown = measurables[if (railed) 0 else 1].measure(Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight))
+                // Measure both forms with fixed constraints so a fold reuses the hidden one's layout
+                // instead of measuring the full sidebar tree from scratch on first open.
+                val child = Constraints(maxHeight = constraints.maxHeight, minHeight = constraints.maxHeight)
+                val rail = measurables[0].measure(child)
+                val full = measurables[1].measure(child)
+                val shown = if (sidebar.railed) rail else full
                 layout(constraints.maxWidth, constraints.maxHeight) { shown.place(0, 0) }
             }
         }
     }
+}
+
+/** The sidebar fold state, kept in a stable holder so its updates invalidate layout, not composition. */
+private class SidebarRailState(initialRail: Boolean) {
+    var railed by mutableStateOf(initialRail)
+    var widthDp by mutableStateOf((if (initialRail) RAIL_WIDTH else SIDEBAR_WIDTH).value)
+}
+
+@Composable
+private fun rememberBackstageSidebarState(editor: Editor): SidebarRailState {
+    val state = remember(editor) { SidebarRailState(editor.backstageRailInitial) }
+    LaunchedEffect(editor) {
+        var first = true
+        snapshotFlow { editor.backstageRail }.collect { rail ->
+            state.railed = rail
+            val target = (if (rail) RAIL_WIDTH else SIDEBAR_WIDTH).value
+            if (first) {
+                first = false
+                state.widthDp = target
+            } else {
+                val from = state.widthDp
+                if (from != target) {
+                    Animatable(from).animateTo(target, tween(SIDEBAR_ANIM_MS)) {
+                        state.widthDp = value
+                    }
+                }
+            }
+        }
+    }
+    return state
 }
 
 /** A sidebar pick for the explorer: a pinned folder, a colour, Recent, Templates, or neither for the root. */
@@ -2352,7 +2390,13 @@ private fun ExplorerSection(
                         PrimaryButton(XnotesIcons.camera, stringResource(R.string.trace_from_camera), onClick = calls.traceCamera)
                     } })
                 }
-                layout == ExplorerLayout.GRID -> GridBody(body, gridState, gridColumns(screenWidthDp, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
+                layout == ExplorerLayout.GRID -> {
+                    val gridCols = gridColumns(screenWidthDp, view.tileSize)
+                    // Lay tiles at the expanded sidebar's width so opening it never remeasures every tile.
+                    val gridWidth = if (compactScreen) railedWidth else (railedWidth - (SIDEBAR_WIDTH - RAIL_WIDTH)).coerceAtLeast(0.dp)
+                    val tileWidth = ((gridWidth - 12.dp * (gridCols - 1)) / gridCols).coerceAtLeast(0.dp)
+                    GridBody(body, gridState, gridCols, chipRow, gridTop, Modifier.fillMaxSize(), cellWidth = tileWidth)
+                }
                 layout == ExplorerLayout.GALLERY -> GalleryBody(body, galleryState, galleryColumns(railedWidth, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
                 layout == ExplorerLayout.LIST -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     ListBody(

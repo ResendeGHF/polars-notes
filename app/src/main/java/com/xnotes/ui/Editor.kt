@@ -7244,6 +7244,8 @@ class Editor(
     /** On wide screens, whether the home sidebar is collapsed to its icon rail. */
     var backstageRail by mutableStateOf(settings.backstageRail)
         private set
+    /** The saved rail choice without subscribing composition, for the sidebar state holder. */
+    internal val backstageRailInitial: Boolean get() = settings.backstageRail
 
     fun showRail(rail: Boolean) {
         if (settings.backstageRail == rail) return
