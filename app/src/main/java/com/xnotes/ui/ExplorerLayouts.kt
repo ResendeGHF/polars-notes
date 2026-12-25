@@ -77,10 +77,36 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** Columns the grid shows at [size], from the screen's width so folding the sidebar never reflows it. */
+/** The gap between grid tiles, horizontally and vertically. */
+private val GRID_GAP = 12.dp
+
+/** Base columns the grid shows at [size], from the screen's width. */
 internal fun gridColumns(screenWidthDp: Int, size: TileSize): Int {
     val tile = when (size) { TileSize.S -> 180f; TileSize.M -> 240f; TileSize.L -> 320f; TileSize.XL -> 420f }
     return Math.round(screenWidthDp / tile).coerceIn(1, 10)
+}
+
+/** One column of [columns] across [width], leaving [GRID_GAP] between them. */
+internal fun gridCellWidth(width: Dp, columns: Int): Dp =
+    if (columns <= 0) 0.dp else ((width - GRID_GAP * (columns - 1)) / columns).coerceAtLeast(0.dp)
+
+/**
+ * The fixed tile width used in both sidebar states: the width the expanded sidebar gives its base
+ * columns, unless shrinking slightly lets the collapsed sidebar fit one more column, keeping tiles
+ * the same size without leaving wide gaps between them.
+ */
+internal fun gridTileWidth(expandedWidth: Dp, collapsedWidth: Dp, columns: Int): Dp {
+    val expanded = gridCellWidth(expandedWidth, columns)
+    if (collapsedWidth <= expandedWidth) return expanded
+    val more = gridCellWidth(collapsedWidth, (columns + 1).coerceAtMost(10))
+    return minOf(expanded, more)
+}
+
+/** How many tiles of [cellWidth] fit across [width], with [GRID_GAP] between them. */
+internal fun gridFitColumns(width: Dp, cellWidth: Dp): Int {
+    if (cellWidth <= 0.dp) return 1
+    val fit = (((width + GRID_GAP) / (cellWidth + GRID_GAP)) + 0.001f).toInt()
+    return fit.coerceIn(1, 10)
 }
 
 /** Columns the gallery shows at [size]: as many upright pages as stand side by side in [width], the explorer's beside the rail. */
@@ -107,25 +133,21 @@ private fun GridTileCell(width: Dp, content: @Composable () -> Unit) {
     }
 }
 
-/**
- * Grid: the chip row, the top folder's pinned notes on a shelf, folders in a row of chips (or mixed in as cards),
- * then file cards under their group headings.
- */
 @Composable
-internal fun GridBody(
+private fun GridBodyContent(
     b: ExplorerBody,
     state: LazyGridState,
     columns: Int,
+    cellWidth: Dp,
     chips: @Composable (Dp) -> Unit,
     top: (LazyGridScope.() -> Unit)?,
-    modifier: Modifier = Modifier,
-    cellWidth: Dp = Dp.Unspecified,
+    modifier: Modifier,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 88.dp),
     ) {
@@ -148,6 +170,36 @@ internal fun GridBody(
                 GridTileCell(cellWidth) { if (e.isDir) FolderCardTile(b, e) else GridFileTile(b, e) }
             }
         }
+    }
+}
+
+/**
+ * Grid: the chip row, the top folder's pinned notes on a shelf, folders in a row of chips (or mixed in as cards),
+ * then file cards under their group headings.
+ */
+@Composable
+internal fun GridBody(
+    b: ExplorerBody,
+    state: LazyGridState,
+    columns: Int,
+    chips: @Composable (Dp) -> Unit,
+    top: (LazyGridScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    cellWidth: Dp = Dp.Unspecified,
+) {
+    if (cellWidth == Dp.Unspecified) {
+        GridBodyContent(b, state, columns, Dp.Unspecified, chips, top, modifier)
+        return
+    }
+    BoxWithConstraints(modifier) {
+        // Keep the tile width fixed across the sidebar fold, fitting as many tiles per row as the
+        // current pane holds and centring any remaining width outside the grid instead of between tiles.
+        val fitted = gridFitColumns(maxWidth, cellWidth)
+        val contentWidth = (cellWidth * fitted + GRID_GAP * (fitted - 1)).coerceAtMost(maxWidth)
+        GridBodyContent(
+            b, state, fitted, cellWidth, chips, top,
+            Modifier.width(contentWidth).fillMaxHeight().align(Alignment.TopCenter),
+        )
     }
 }
 

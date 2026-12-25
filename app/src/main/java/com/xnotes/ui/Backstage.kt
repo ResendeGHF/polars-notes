@@ -2392,9 +2392,9 @@ private fun ExplorerSection(
                 }
                 layout == ExplorerLayout.GRID -> {
                     val gridCols = gridColumns(screenWidthDp, view.tileSize)
-                    // Lay tiles at the expanded sidebar's width so opening it never remeasures every tile.
-                    val gridWidth = if (compactScreen) railedWidth else (railedWidth - (SIDEBAR_WIDTH - RAIL_WIDTH)).coerceAtLeast(0.dp)
-                    val tileWidth = ((gridWidth - 12.dp * (gridCols - 1)) / gridCols).coerceAtLeast(0.dp)
+                    // Lay tiles at one fixed width so folding the sidebar never remeasures their contents.
+                    val expandedWidth = if (compactScreen) railedWidth else (railedWidth - (SIDEBAR_WIDTH - RAIL_WIDTH)).coerceAtLeast(0.dp)
+                    val tileWidth = gridTileWidth(expandedWidth, railedWidth, gridCols)
                     GridBody(body, gridState, gridCols, chipRow, gridTop, Modifier.fillMaxSize(), cellWidth = tileWidth)
                 }
                 layout == ExplorerLayout.GALLERY -> GalleryBody(body, galleryState, galleryColumns(railedWidth, view.tileSize), chipRow, gridTop, Modifier.fillMaxSize())
