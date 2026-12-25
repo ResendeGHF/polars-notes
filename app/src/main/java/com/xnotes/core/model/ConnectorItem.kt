@@ -88,6 +88,7 @@ class ConnectorItem(
     override val resizable = true
     override var locked = false
     override var group: Int? = null
+    override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
     /** A straight connector's bends between its ends, in order; the other routings ignore them. */

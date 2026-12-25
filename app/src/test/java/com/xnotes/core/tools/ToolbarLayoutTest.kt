@@ -24,7 +24,7 @@ class ToolbarLayoutTest {
             d.sections[2].visibleEntries.map { it.item },
         )
         assertEquals(
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT, ToolbarItem.SCREENSHOT),
             d.sections[3].entries.map { it.item },
         )
         assertEquals(
@@ -520,6 +520,16 @@ class ToolbarLayoutTest {
         assertEquals(canvasItems.indexOf(ToolbarItem.SELECT) + 1, canvasItems.indexOf(ToolbarItem.INSERT_SPACE))
         val restored = ToolbarLayout.fromRaw(listOf(listOf("lasso" to true, "insert_space" to true)), ToolbarLayout.CANVAS_ITEMS, ToolbarLayout.CANVAS_DEFAULT)
         assertTrue(ToolbarItem.INSERT_SPACE in restored.items())
+    }
+
+    @Test fun omitIsNoteOnlyAndJoinsAfterInsertSpace() {
+        assertTrue(ToolbarItem.OMIT in ToolbarLayout.NOTE_ITEMS)
+        assertFalse(ToolbarItem.OMIT in ToolbarLayout.CANVAS_ITEMS)
+        val items = ToolbarLayout.DEFAULT.items()
+        assertEquals(items.indexOf(ToolbarItem.INSERT_SPACE) + 1, items.indexOf(ToolbarItem.OMIT))
+        val old = ToolbarLayout.fromRaw(listOf(listOf("pan" to true, "select" to true, "insert_space" to true, "screenshot" to true)))
+        val back = old.items()
+        assertEquals(back.indexOf(ToolbarItem.INSERT_SPACE) + 1, back.indexOf(ToolbarItem.OMIT))
     }
 
     @Test fun legacyLassoIdMigratesToSelect() {

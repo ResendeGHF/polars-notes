@@ -28,6 +28,7 @@ class TableItem(
     override val kind = KIND
     override val resizable = true
     override var locked = false
+    override var omittedBy: Int = 0
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""
     override var link: String? = null

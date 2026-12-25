@@ -45,6 +45,7 @@ class TextItem(
     override var locked = false
     override var link: String? = null
     override var group: Int? = null
+    override var omittedBy: Int = 0
     override var sync: SyncMark? = null
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""

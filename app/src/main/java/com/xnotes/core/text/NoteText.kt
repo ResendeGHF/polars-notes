@@ -17,6 +17,7 @@ object NoteText {
         if (flow.isNotEmpty()) append(flow)
         for (page in doc.pages) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 val text = itemText(item) ?: continue
                 if (isNotEmpty()) append("\n")
                 append(text)

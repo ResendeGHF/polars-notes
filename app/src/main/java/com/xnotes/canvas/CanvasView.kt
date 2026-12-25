@@ -684,7 +684,7 @@ class CanvasView @JvmOverloads constructor(
                     // and the stale bitmap is reused scaled meanwhile, so gestures stay smooth.
                     // Cut-outs are always applied: tape over ink must stay cut out even mid-gesture.
                     for ((k, item) in page.items.withIndex()) {
-                        if (item is Stroke && item.isHighlighterInk() && !st.isLiftedItem(item) &&
+                        if (item is Stroke && item.omittedBy == 0 && item.isHighlighterInk() && !st.isLiftedItem(item) &&
                             item.bounds().intersects(visLocal)
                         ) {
                             // Blit the pre-rendered opaque ribbon at the ink's alpha and blend,
@@ -828,7 +828,7 @@ class CanvasView @JvmOverloads constructor(
             r.translate(pr.left, pr.top)
             st.applyPageTransform(r, page)
             for (item in page.items) {
-                if (item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item)) continue
+                if (item.omittedBy != 0 || item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item)) continue
                 val hc = st.highlighterForDraw(item, page) ?: continue
                 val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
                 val alpha = item.renderColor.a / 255.0 * faint
@@ -860,7 +860,7 @@ class CanvasView @JvmOverloads constructor(
             r.translate(pr.left, pr.top)
             st.applyPageTransform(r, page)
             for ((k, item) in page.items.withIndex()) {
-                if (item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item)) continue
+                if (item.omittedBy != 0 || item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item)) continue
                 if (drewOver && item in v.anchored) continue // drew with the fills/over
                 val hc = st.highlighterCacheFor(item, page)
                 val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
@@ -888,7 +888,7 @@ class CanvasView @JvmOverloads constructor(
         var out: ArrayList<List<Pt>>? = null
         for (k in index + 1 until items.size) {
             val t = items[k] as? TapeItem ?: continue
-            if (t.peeled || st.isLiftedItem(t) || !t.bounds().intersects(bounds)) continue
+            if (t.omittedBy != 0 || t.peeled || st.isLiftedItem(t) || !t.bounds().intersects(bounds)) continue
             (out ?: ArrayList<List<Pt>>().also { out = it }).addAll(t.shape.body)
         }
         return out
@@ -903,7 +903,7 @@ class CanvasView @JvmOverloads constructor(
         var out: ArrayList<List<Pt>>? = null
         for (item in page.items) {
             val s = item as? com.xnotes.core.model.StickyNoteItem ?: continue
-            if (st.isLiftedItem(s) || !s.bounds().intersects(bounds)) continue
+            if (s.omittedBy != 0 || st.isLiftedItem(s) || !s.bounds().intersects(bounds)) continue
             val b = s.bounds()
             val quad = listOf(b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom))
             (out ?: ArrayList<List<Pt>>().also { out = it }).add(quad)

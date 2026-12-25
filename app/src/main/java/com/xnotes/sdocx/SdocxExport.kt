@@ -104,6 +104,7 @@ object SdocxExport {
         val imageBindByItem = HashMap<ImageItem, Int>()
         for (page in doc.pages) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 if (item !is ImageItem) continue
                 val bytes = try {
                     item.image.file.takeIf { it.exists() }?.readBytes()
@@ -126,6 +127,7 @@ object SdocxExport {
         val audioRefs = ArrayList<AudioRef>()
         for (page in doc.pages) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 if (item !is AudioItem) continue
                 val bytes = try {
                     item.audio.file.takeIf { it.exists() }?.readBytes()
@@ -222,6 +224,7 @@ object SdocxExport {
         }
         for (page in pages) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 when (item) {
                     is Stroke -> collectTool(item.tool)
                     is ShapeItem, is TableItem, is ConnectorItem -> {
@@ -260,6 +263,7 @@ object SdocxExport {
         val stickyBindByItem = HashMap<StickyNoteItem, Int>()
         for (page in pages) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 if (item !is StickyNoteItem) continue
                 if (stickyBindByItem.containsKey(item)) continue
                 try {
@@ -571,6 +575,7 @@ object SdocxExport {
         // Collect objects first: each returns its bytes + identity hash.
         val objects = ArrayList<Pair<ByteArray, ByteArray>>()
         for (item in page.items) {
+            if (item.omittedBy != 0) continue
             when (item) {
                 is Stroke -> buildStrokeObject(item, strokeStampUs(item), penIdByShort, advancedId, width, height)?.let { objects.add(it) }
                 is ImageItem -> {
@@ -672,6 +677,7 @@ object SdocxExport {
         }
         // Shape labels ride along as text boxes of their own.
         for (item in page.items) {
+            if (item.omittedBy != 0) continue
             if (item is ShapeItem) {
                 labelExportOf(item)?.let { buildTextObject(it, now, width, height)?.let { o -> objects.add(o) } }
             }
@@ -692,6 +698,7 @@ object SdocxExport {
         val stickerBlocks: ByteArray = try {
             val parts = ArrayList<ByteArray>()
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 if (item !is StickyNoteItem) continue
                 val bindId = stickyBindByItem[item] ?: continue
                 parts.add(buildStickerAttachBlock(item, bindId))
@@ -717,6 +724,7 @@ object SdocxExport {
             }
             // Recompute cheaply from the source items (same bounds as objects).
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 when (item) {
                     is Stroke -> {
                         for (i in 0 until item.sampleCount) feed(item.xAt(i), item.yAt(i), item.xAt(i), item.yAt(i))

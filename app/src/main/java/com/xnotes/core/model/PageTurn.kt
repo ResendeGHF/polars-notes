@@ -57,14 +57,19 @@ object PageTurn {
             page.markups = page.markups.map { markup(it, page.sourceWidth * toPts, page.sourceHeight * toPts, q) }
             page.pdfTurn = normalize(page.pdfTurn + q)
         }
+        val omitW = page.rooms.filter { it.isOmission && it.sideways }.sumOf { it.delta }
+        val omitH = page.rooms.filter { it.isOmission && !it.sideways }.sumOf { it.delta }
+        val loose = affine(page.width - omitW, page.height - omitH, q)
         page.rooms = Rooms.turned(page.rooms, page.width, page.height, q)
         for (item in page.items) {
+            // Hidden items live in the uncollapsed sheet space, so they turn with the larger sheet.
+            val tItem = if (item.omittedBy != 0) loose else t
             if (item is TextItem || item is AudioItem) {
                 val c = item.bounds().center
-                val to = t.apply(c)
+                val to = tItem.apply(c)
                 item.translate(to.x - c.x, to.y - c.y)
             } else {
-                item.applyTransform(t)
+                item.applyTransform(tItem)
             }
         }
         val resolved = page.resolvedMargins(doc)
@@ -86,7 +91,7 @@ class PageShape private constructor(
     private val markups: List<TextMarkup>,
     private val pdfTurn: Int,
     private val rooms: List<Room>,
-    private val geometry: List<Pair<CanvasItem, GeometrySnapshot>>,
+    private val geometry: List<Triple<CanvasItem, GeometrySnapshot, Int>>,
 ) {
     fun restore(page: Page) {
         page.width = width
@@ -95,12 +100,16 @@ class PageShape private constructor(
         page.markups = markups
         page.pdfTurn = pdfTurn
         page.rooms = rooms
-        for ((item, snap) in geometry) item.restoreGeometry(snap)
+        for ((item, snap, hidden) in geometry) {
+            item.restoreGeometry(snap)
+            item.omittedBy = hidden
+        }
     }
 
     companion object {
         fun of(page: Page) = PageShape(
-            page.width, page.height, page.margins, page.markups, page.pdfTurn, page.rooms, page.items.map { it to it.snapshotGeometry() },
+            page.width, page.height, page.margins, page.markups, page.pdfTurn, page.rooms,
+            page.items.map { Triple(it, it.snapshotGeometry(), it.omittedBy) },
         )
 
         /** [page]'s shape without its items, for an edit that puts its items back itself. */

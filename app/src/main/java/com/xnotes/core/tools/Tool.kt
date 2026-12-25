@@ -26,7 +26,10 @@ enum class Tool(val id: String) {
     TAPE("tape"),
 
     /** A drag down opens room across the page under the pen, a drag up inside room closes it; on a canvas it opens room on any axis. */
-    INSERT_SPACE("insert_space");
+    INSERT_SPACE("insert_space"),
+
+    /** A page-only tool: drag a vertical range to collapse it behind a double-line marker, or tap a marker to restore it. */
+    OMIT("omit");
 
     /** Tools that produce ink via the stroke engine. */
     val isStroke: Boolean get() = this == PEN || this == DASHED || this == CALLIGRAPHY ||
@@ -43,7 +46,7 @@ enum class Tool(val id: String) {
      */
     val fingerPansWhenOff: Boolean get() = isStroke ||
         this == SELECT || this == LASSO || this == SCREENSHOT || this == SHAPE || this == ERASER || this == MARKUP ||
-        this == TABLE || this == TAPE || this == INSERT_SPACE
+        this == TABLE || this == TAPE || this == INSERT_SPACE || this == OMIT
 
     companion object {
         fun fromId(id: String?): Tool? = entries.firstOrNull { it.id == id }
@@ -58,6 +61,6 @@ enum class Tool(val id: String) {
         val SELECTIONS = listOf(SELECT, LASSO)
 
         /** Quick-tool-wheel order (spec 06 §11 / 10 §7). */
-        val wheelOrder = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, SELECT, LASSO, INSERT_SPACE, SCREENSHOT, TAPE, SHAPE, TEXT, MARKUP, PAN)
+        val wheelOrder = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, SELECT, LASSO, INSERT_SPACE, OMIT, SCREENSHOT, TAPE, SHAPE, TEXT, MARKUP, PAN)
     }
 }

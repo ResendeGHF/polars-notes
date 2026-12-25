@@ -27,6 +27,7 @@ The toolbar is fully configurable in **Preferences → Toolbar** and **Configure
 - **Table:** draw editable grids with cell text, add/remove rows and columns, merge cells, copy as CSV/LaTeX/Markdown, and style borders/fills.
 - **Tape:** lays decorative tape strips in straight, freehand, or patterned styles with selectable widths/patterns.
 - **Insert space:** opens or closes room inside a page for adding material between existing strokes.
+- **Omit:** on paged notes, drag a vertical range to collapse it behind a double-line marker and pull the following content up; tapping the marker with the Omit tool restores the hidden range. Omitted strokes/items, PDF background/text bands, and typed flow are kept in the note, persist across saves, and undo/redo as one step.
 - **Markup:** select or annotate text in a PDF-backed note (highlights, underlines, strikethrough, notes).
 - **Magic wand:** temporary disappearing ink.
 - **Ruler:** hold straight/snap line drawing and transfer angles; can be moved, rotated, and resized.

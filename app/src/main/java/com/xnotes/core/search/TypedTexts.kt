@@ -20,6 +20,7 @@ object TypedTexts {
         }
         for ((p, page) in pages.withIndex()) {
             for (item in page.items) {
+                if (item.omittedBy != 0) continue
                 if (item is TextItem && item.text.isNotBlank()) out += TypedText(SearchTarget.Box(item), item.text) { p }
                 val label = (item as? Labelled)?.label
                 if (label != null && label.text.isNotBlank()) out += TypedText(SearchTarget.Label(item), label.text) { p }

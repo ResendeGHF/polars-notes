@@ -10,9 +10,25 @@ import com.xnotes.core.pal.Renderer
  * page's top edge, across its whole width. On a page turned a quarter since, the band stands
  * [sideways]: [size] wide from [at] px right of its left edge, down its whole height. Its paper is
  * [color], or the page's own colour when null.
+ *
+ * An omission (the Omit tool) is the same kind of band with [omitted] > 0: it is a marker of
+ * display thickness [size] hiding [omitted] content px of the page behind it, identified by
+ * [omissionId]. Its hidden items stay in the page list tagged with that id, so they persist,
+ * transform and restore with the page while painting, searching and hit-testing skip them.
  */
-data class Room(val at: Double, val size: Double, val sideways: Boolean = false, val color: Rgba? = null) {
+data class Room(
+    val at: Double,
+    val size: Double,
+    val sideways: Boolean = false,
+    val color: Rgba? = null,
+    val omitted: Double = 0.0,
+    val omissionId: Int = 0,
+) {
     val end: Double get() = at + size
+    /** True when this band collapses hidden content rather than inserting blank room. */
+    val isOmission: Boolean get() = omitted > 0.0
+    /** How much this band changes the page's displayed length along its axis. */
+    val delta: Double get() = size - omitted
 }
 
 /**
@@ -29,12 +45,12 @@ object Rooms {
     /** The rooms on one axis, in order. */
     fun on(rooms: List<Room>, sideways: Boolean): List<Room> = rooms.filter { it.sideways == sideways }
 
-    /** All the room on one axis. */
-    fun total(rooms: List<Room>, sideways: Boolean): Double = rooms.sumOf { if (it.sideways == sideways) it.size else 0.0 }
+    /** All the room on one axis: inserted room plus the net collapse of omissions. */
+    fun total(rooms: List<Room>, sideways: Boolean): Double = rooms.sumOf { if (it.sideways == sideways) it.delta else 0.0 }
 
-    /** The room a position [along] its axis lies in, counting [slop] past either edge, or null. */
+    /** The inserted room a position [along] its axis lies in, counting [slop] past either edge, or null. Omission markers are not closable room. */
     fun at(rooms: List<Room>, along: Double, sideways: Boolean, slop: Double = 0.0): Room? =
-        rooms.firstOrNull { it.sideways == sideways && along >= it.at - slop && along <= it.end + slop }
+        rooms.firstOrNull { !it.isOmission && it.sideways == sideways && along >= it.at - slop && along <= it.end + slop }
 
     /** [rooms] with [size] more room at [at], a new room in [color]: a cut inside a room or on its edge grows that room, and every room after moves on. */
     fun opened(rooms: List<Room>, at: Double, size: Double, sideways: Boolean = false, color: Rgba? = null): List<Room> {
@@ -45,7 +61,8 @@ object Rooms {
             out += when {
                 r.sideways != sideways -> r
                 r === grown -> r.copy(size = r.size + size)
-                r.at > at -> r.copy(at = r.at + size)
+                !r.isOmission && r.at > at -> r.copy(at = r.at + size)
+                r.isOmission && r.at >= at -> r.copy(at = r.at + size)
                 else -> r
             }
         }
@@ -55,6 +72,7 @@ object Rooms {
 
     /** [rooms] with the strip [from] to [to] of [room] closed, clamped to it; a room closed to nothing is gone, and every room after moves back. */
     fun closed(rooms: List<Room>, room: Room, from: Double, to: Double): List<Room> {
+        if (room.isOmission) return rooms
         val a = maxOf(from, room.at)
         val b = minOf(to, room.end)
         val shut = b - a
@@ -75,7 +93,7 @@ object Rooms {
         var shift = 0.0
         for (r in rooms) {
             if (r.sideways != sideways) continue
-            if (along >= r.end) shift += r.size else if (along > r.at) return r.at - shift else break
+            if (along >= r.end) shift += r.delta else if (along > r.at) return r.at - shift else break
         }
         return along - shift
     }
@@ -85,7 +103,15 @@ object Rooms {
         var shift = 0.0
         for (r in rooms) {
             if (r.sideways != sideways) continue
-            if (along > r.at - shift) shift += r.size else break
+            val cut = r.at - shift
+            if (along <= cut) break
+            if (r.isOmission) {
+                val hiddenEnd = cut + r.omitted
+                if (along < hiddenEnd - EPS) return r.at
+                shift += r.delta
+            } else {
+                shift += r.size
+            }
         }
         return along + shift
     }
@@ -101,9 +127,22 @@ object Rooms {
         for (r in rooms) {
             if (r.sideways != sideways) continue
             val cut = r.at - shift
-            if (cut - from > EPS && cut > 0.0) out += Band(maxOf(from, 0.0), minOf(cut, length), shift)
-            from = maxOf(from, cut)
-            shift += r.size
+            if (cut >= length - EPS) {
+                if (length - from > EPS) out += Band(maxOf(from, 0.0), length, shift)
+                return out.filter { it.to - it.from > EPS }
+            }
+            if (r.isOmission) {
+                val end = minOf(cut, length)
+                if (end - from > EPS && end > 0.0) out += Band(maxOf(from, 0.0), end, shift)
+                val hiddenEnd = cut + r.omitted
+                from = maxOf(from, minOf(hiddenEnd, length))
+                shift += r.delta
+                if (from >= length - EPS) return out.filter { it.to - it.from > EPS }
+            } else {
+                if (cut - from > EPS && cut > 0.0) out += Band(maxOf(from, 0.0), minOf(cut, length), shift)
+                from = maxOf(from, cut)
+                shift += r.size
+            }
         }
         if (length - from > EPS) out += Band(maxOf(from, 0.0), length, shift)
         return out.filter { it.to - it.from > EPS }
@@ -118,11 +157,19 @@ object Rooms {
             if (r.sideways != sideways) continue
             val cut = r.at - shift
             if (cut >= to) break
-            if (cut > a) {
-                out += Band(a, cut, shift)
-                a = cut
+            if (r.isOmission) {
+                val hiddenEnd = cut + r.omitted
+                if (cut > a) out += Band(a, minOf(cut, to), shift)
+                if (hiddenEnd > a) a = hiddenEnd
+                shift += r.delta
+                if (a >= to) break
+            } else {
+                if (cut > a) {
+                    out += Band(a, cut, shift)
+                    a = cut
+                }
+                shift += r.size
             }
-            shift += r.size
         }
         if (to > a) out += Band(a, to, shift)
         return out
@@ -224,7 +271,8 @@ object Rooms {
     }
 
     /** [rooms] scaled by [k] with their page. */
-    fun scaled(rooms: List<Room>, k: Double): List<Room> = if (k == 1.0) rooms else rooms.map { it.copy(at = it.at * k, size = it.size * k) }
+    fun scaled(rooms: List<Room>, k: Double): List<Room> =
+        if (k == 1.0) rooms else rooms.map { it.copy(at = it.at * k, size = it.size * k, omitted = it.omitted * k) }
 
     private fun sorted(rooms: List<Room>): List<Room> = rooms.sortedWith(compareBy<Room>({ it.sideways }, { it.at }))
 }
@@ -277,6 +325,25 @@ inline fun Page.paintInBands(r: Renderer, paint: () -> Unit) {
         paint()
         r.restore()
     }
+}
+
+/** One vertical omission as the flow sees it: original flow rows [from] to [to] are hidden, and everything after moves by [delta]. */
+class FlowOmission(val from: Double, val to: Double, val delta: Double)
+
+/** The vertical omissions of this page in flow-text coordinates (flow ignores inserted room, so only omission deltas move it). */
+fun Page.flowOmissions(): List<FlowOmission> {
+    if (rooms.none { it.isOmission && !it.sideways }) return emptyList()
+    val out = ArrayList<FlowOmission>()
+    var shift = 0.0
+    for (r in rooms) {
+        if (r.sideways) continue
+        if (r.isOmission) {
+            val cut = r.at - shift
+            out += FlowOmission(cut, cut + r.omitted, r.delta)
+            shift += r.delta
+        }
+    }
+    return out
 }
 
 /** The page's width without the room inserted into it: what its PDF page and margins measure against. */

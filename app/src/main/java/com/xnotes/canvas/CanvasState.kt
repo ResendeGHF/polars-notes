@@ -1471,10 +1471,10 @@ class CanvasState(
     private fun cacheItems(page: Page): InkItems {
         val n = PageLayers.underText(page.items)
         val isFrontIcon = { it: CanvasItem -> it is com.xnotes.core.model.StickyNoteItem || it is com.xnotes.core.model.MathStudioInstanceItem }
-        val under = if (flowLifted) emptyList() else page.items.subList(0, n).filter { !isLiftedItem(it) && !isFrontIcon(it) }
-        val overNonSticky = page.items.subList(n, page.items.size).filter { !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) }
+        val under = if (flowLifted) emptyList() else page.items.subList(0, n).filter { it.omittedBy == 0 && !isLiftedItem(it) && !isFrontIcon(it) }
+        val overNonSticky = page.items.subList(n, page.items.size).filter { it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) }
         // Sticky notes and Math Studio instances always sit in front of page ink, whatever the document order says.
-        val overSticky = page.items.subList(n, page.items.size).filter { !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) }
+        val overSticky = page.items.subList(n, page.items.size).filter { it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) }
         return InkItems(under, overNonSticky + overSticky)
     }
 
@@ -1664,7 +1664,8 @@ class CanvasState(
      */
     fun hasPageBackground(page: Page): Boolean =
         paintPageBackground != null &&
-            (page.pdfPage != null || effectiveTemplate(page) != PageTemplates.NONE || page.markups.isNotEmpty())
+            (page.pdfPage != null || effectiveTemplate(page) != PageTemplates.NONE || page.markups.isNotEmpty() ||
+                page.rooms.any { it.isOmission })
 
     /**
      * The page's rendered background layer (PDF/template) at the current resolution,
@@ -1847,7 +1848,7 @@ class CanvasState(
             // repaint those notes so they stay in front.
             val bounds = item.paintBounds()
             for (other in page.items) {
-                if (isFrontIcon(other) && !isLiftedItem(other) &&
+                if (other.omittedBy == 0 && isFrontIcon(other) && !isLiftedItem(other) &&
                     !other.isHighlighterInk() && other.paintBounds().intersects(bounds)
                 ) {
                     paintItem(other, r)
@@ -1895,15 +1896,15 @@ class CanvasState(
         val f = fade
         val isFrontIcon = { it: CanvasItem -> it is com.xnotes.core.model.StickyNoteItem || it is com.xnotes.core.model.MathStudioInstanceItem }
         if (!flowLifted) {
-            InkFade.paint(page.items.subList(0, n), rr, f, { !isLiftedItem(it) && !isFrontIcon(it) && it.paintBounds().intersects(region) }) { it.paint(rr) }
+            InkFade.paint(page.items.subList(0, n), rr, f, { it.omittedBy == 0 && !isLiftedItem(it) && !isFrontIcon(it) && it.paintBounds().intersects(region) }) { it.paint(rr) }
             paintFlow?.invoke(page, rr, region)
         }
         InkFade.paint(page.items.subList(n, page.items.size), rr, f, {
-            !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) && it.paintBounds().intersects(region)
+            it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) && it.paintBounds().intersects(region)
         }) { it.paint(rr) }
         // Sticky notes and Math Studio instances always sit in front of page ink, whatever the document order says.
         InkFade.paint(page.items.subList(n, page.items.size), rr, f, {
-            !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) && it.paintBounds().intersects(region)
+            it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) && it.paintBounds().intersects(region)
         }) { it.paint(rr) }
         // Exported linked pages carry their link's color as a frame.
         if (page.linkBorder != null) com.xnotes.core.links.LinkBorder.paint(page, rr)
@@ -1916,7 +1917,7 @@ class CanvasState(
     fun paintUnderText(page: Page, r: Renderer, region: Rect) {
         if (!flowLifted) return
         val n = PageLayers.underText(page.items)
-        InkFade.paint(page.items.subList(0, n), r, fade, { !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(r) }
+        InkFade.paint(page.items.subList(0, n), r, fade, { it.omittedBy == 0 && !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(r) }
     }
 
     /** True when [item] is one of the fills under [page]'s typed text. */
@@ -2509,7 +2510,7 @@ class CanvasState(
             val bounds = item.paintBounds()
             for (other in page.items) {
                 val isFrontOther = other is com.xnotes.core.model.StickyNoteItem || other is com.xnotes.core.model.MathStudioInstanceItem
-                if (isFrontOther && !isLiftedItem(other) &&
+                if (other.omittedBy == 0 && isFrontOther && !isLiftedItem(other) &&
                     !other.isHighlighterInk() && other.paintBounds().intersects(bounds)
                 ) {
                     paintItem(other, r)

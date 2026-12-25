@@ -260,6 +260,7 @@ Preferences → Export & import → Backup writes a portable ZIP containing **ev
 - Image cropping, hyperlinks, sticky notes, and selection/page clipping.
 - Mixed portrait/landscape pages in one note; page borders, margins, and custom/named page sizes.
 - **Insert space** on pages and infinite canvases, including splitting rooms and pushing content downward/outward. Fork changes match Sponka behaviour: room colour swatches, “Split items in half”, upward-drag opening, dashed room edges, and full-stroke/room/margin colour painting.
+- **Omit** on paged notes: drag a vertical range to collapse it behind a double-line marker and pull following content up; hidden strokes, items, PDF background/text bands, and typed flow stay saved and can be restored by tapping the marker with the Omit tool. The range is saved with the note and undoes/redoes as one step.
 - Tables with row/column controls, table-cell editing, and content selection.
 - Markdown typing, code blocks with tree-sitter highlighting for bundled languages (C, C++, CSS, HTML, Java, JavaScript, Kotlin, Python, Bash, Go, Rust, PHP, Lua, TOML, YAML, JSON, XML, ASM, Diff, Dockerfile, TypeScript), and Helix-compatible theme import.
 - LaTeX/math text in notes with a dedicated math keyboard, typed-math parsing, and a formula editor.
@@ -310,6 +311,7 @@ These are features or behaviours introduced by the Android downstream fork, beyo
 
 These are Polars-original implementations built for this fork rather than stock xnotes:
 
+- **Omit:** on paged notes, drag a vertical range to hide it behind a double-line marker and collapse the page upward below it; hidden items, PDF content, and flow text remain in the saved note and are restored by tapping the marker with the Omit tool.
 - **Math Studio:** a full-screen, theme-aware mathematics workspace opened from the Math Studio toolbar item. Each note remembers its own workspace snapshot across close/reopen and export, and selected formulas, text/flow expressions, or recognised handwriting can be sent directly to Symbolic calculus, the Solver, a 2D/3D plot, or the Data lab. Graphs, animation frames, and LaTeX results insert back onto the current page or canvas.
   - **Calculator:** complex arithmetic, named variables, `ans`, DEG/RAD modes, chained evaluation after `=`, and bounded evaluation history (up to 60 entries).
   - **Solver:** LaTeX or plain expression entry through the maths keyboard with Auto/Symbolic/Numeric methods for evaluation, simplification, derivatives, indefinite and definite integrals, limits, Taylor expansion, equation solving, ODEs, and Monte Carlo estimation.

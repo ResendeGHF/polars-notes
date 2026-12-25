@@ -40,6 +40,7 @@ class ImageItem(
     var uid: String = ""
     override var link: String? = null
     override var group: Int? = null
+    override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
     override fun paint(r: Renderer) = r.drawImage(image, rect, orientation, angle, flip, part)

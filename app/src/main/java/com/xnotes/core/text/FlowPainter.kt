@@ -2,6 +2,7 @@ package com.xnotes.core.text
 
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.FlowOmission
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.pal.Mark
 import com.xnotes.core.pal.Renderer
@@ -33,6 +34,67 @@ object FlowPainter {
         math: Boolean = true,
         chrome: Boolean = false,
         marks: Boolean = true,
+        omissions: List<FlowOmission> = emptyList(),
+    ) {
+        paintFlowBands(r, region, omissions) { band, _ ->
+            paintPageBand(r, frame, pageIndex, band, breaks, math, chrome, marks, strict = omissions.isNotEmpty())
+        }
+    }
+
+    /** Run [paint] once per visible source band of [omissions], each clipped to its shifted display band. */
+    private inline fun paintFlowBands(
+        r: Renderer,
+        region: Rect,
+        omissions: List<FlowOmission>,
+        paint: (Rect, Double) -> Unit,
+    ) {
+        if (omissions.isEmpty()) {
+            paint(region, 0.0)
+            return
+        }
+        val total = omissions.sumOf { it.delta }
+        val top = region.top + maxOf(0.0, total)
+        val bottom = region.bottom - minOf(0.0, total)
+        var at = top
+        var shift = 0.0
+        for (o in omissions) {
+            if (o.to <= at) {
+                shift += o.delta
+                continue
+            }
+            if (o.from >= bottom) break
+            if (o.from > at) paintBand(r, Rect(region.left, at, region.w, minOf(o.from, bottom) - at), shift, paint)
+            at = maxOf(at, o.to)
+            shift += o.delta
+            if (at >= bottom) break
+        }
+        if (at < bottom) paintBand(r, Rect(region.left, at, region.w, bottom - at), shift, paint)
+    }
+
+    private inline fun paintBand(
+        r: Renderer,
+        band: Rect,
+        shift: Double,
+        paint: (Rect, Double) -> Unit,
+    ) {
+        if (band.h <= 0.0) return
+        r.save()
+        r.clipRect(Rect(-1e9, band.top + shift, 2e9, band.h))
+        r.translate(0.0, shift)
+        paint(band, shift)
+        r.restore()
+    }
+
+    private fun paintPageBand(
+        r: Renderer,
+        frame: FlowFrame,
+        pageIndex: Int,
+        region: Rect,
+        breaks: Map<Int, IntArray>,
+        math: Boolean,
+        chrome: Boolean,
+        marks: Boolean,
+        strict: Boolean,
     ) {
         val page = frame.pages.getOrNull(pageIndex) ?: return
         if (chrome) {
@@ -41,7 +103,7 @@ object FlowPainter {
         val tag = r.writesText && marks
         if (tag) r.beginMark(Mark.Decoration)
         for (table in page.tables) {
-            if (table.bottom < region.top || table.top > region.bottom) continue
+            if (if (strict) table.bottom <= region.top || table.top >= region.bottom else table.bottom < region.top || table.top > region.bottom) continue
             paintTableFills(r, table)
             paintTableRules(r, table)
         }
@@ -49,22 +111,32 @@ object FlowPainter {
         paintQuoteBars(r, frame, page)
         if (tag) r.endMark()
         for (t in page.callouts) {
-            if (t.bottom < region.top || t.top > region.bottom) continue
+            if (if (strict) t.bottom <= region.top || t.top >= region.bottom else t.bottom < region.top || t.top > region.bottom) continue
             paintCalloutTitle(r, frame, t)
         }
         for (line in page.lines) {
-            if (line.bottom < region.top || line.top > region.bottom) continue
+            if (if (strict) line.bottom <= region.top || line.top >= region.bottom else line.bottom < region.top || line.top > region.bottom) continue
             paintLine(r, frame, line, breaks[line.paraIndex], math, marks)
         }
     }
 
     /** Only one page's formulas, for the screen, which paints them over the page every frame. */
-    fun paintMath(r: Renderer, frame: FlowFrame, pageIndex: Int, region: Rect) {
+    fun paintMath(
+        r: Renderer,
+        frame: FlowFrame,
+        pageIndex: Int,
+        region: Rect,
+        omissions: List<FlowOmission> = emptyList(),
+    ) {
         val page = frame.pages.getOrNull(pageIndex) ?: return
-        for (line in page.lines) {
-            if (line.mathStarts.isEmpty() || line.bottom < region.top || line.top > region.bottom) continue
-            for (seg in line.segs) {
-                if (seg.math) drawFormula(r, line, seg, inkOf(seg.style, frame))
+        paintFlowBands(r, region, omissions) { band, _ ->
+            val strict = omissions.isNotEmpty()
+            for (line in page.lines) {
+                if (line.mathStarts.isEmpty()) continue
+                if (if (strict) line.bottom <= band.top || line.top >= band.bottom else line.bottom < band.top || line.top > band.bottom) continue
+                for (seg in line.segs) {
+                    if (seg.math) drawFormula(r, line, seg, inkOf(seg.style, frame))
+                }
             }
         }
     }

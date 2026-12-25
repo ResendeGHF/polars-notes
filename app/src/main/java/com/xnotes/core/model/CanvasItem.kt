@@ -47,6 +47,13 @@ interface CanvasItem {
         get() = null
         set(_) {}
 
+    /**
+     * The omission marker id hiding this item behind a collapsed page range, or 0 when visible.
+     * Hidden items stay in the page list so saves, undo, resize and page turns preserve them, while
+     * rendering, hit-testing, search and export skip them until the omission is restored.
+     */
+    var omittedBy: Int
+
     /** Whether exports draw it: PDFs, page images and captures. Recordings and tape never print. */
     val exported: Boolean get() = true
 
@@ -105,4 +112,5 @@ interface Resizable {
 }
 
 /** [this] as an export draws it: without the items that never print (see [CanvasItem.exported]). */
-fun List<CanvasItem>.forExport(): List<CanvasItem> = if (all { it.exported }) this else filter { it.exported }
+fun List<CanvasItem>.forExport(): List<CanvasItem> =
+    if (all { it.exported && it.omittedBy == 0 }) this else filter { it.exported && it.omittedBy == 0 }

@@ -1837,6 +1837,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             override val kind = "wet"
             override val resizable = false
             override var locked = false
+            override var omittedBy = 0
             override var link: String? = null
             override fun paint(r: com.xnotes.core.pal.Renderer) = Unit
             override fun bounds() = Rect(0.0, 0.0, 0.0, 0.0)

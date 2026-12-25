@@ -42,6 +42,7 @@ class NoteLinkItem(
     override val resizable = true
     override val mirrorable = false
     override var locked = false
+    override var omittedBy: Int = 0
     override var group: Int? = null
 
     var pages: List<Int> = pages.filter { it >= 0 }.distinct().sorted()

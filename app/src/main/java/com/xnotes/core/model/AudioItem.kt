@@ -28,6 +28,7 @@ class AudioItem(
     override val mirrorable = false
     override val exported = false
     override var locked = false
+    override var omittedBy: Int = 0
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""
     override var group: Int? = null

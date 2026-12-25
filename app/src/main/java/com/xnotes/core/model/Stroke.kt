@@ -65,6 +65,7 @@ class Stroke(
     override var locked = false
     override var link: String? = null
     override var group: Int? = null
+    override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
     /**

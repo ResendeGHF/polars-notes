@@ -48,6 +48,7 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
     it.link = link
     it.sync = sync
     it.group = group
+    it.omittedBy = omittedBy
 }
 
 /**

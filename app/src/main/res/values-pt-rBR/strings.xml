@@ -15,6 +15,7 @@
     <string name="tool_wand">Tinta que desaparece</string>
     <string name="tool_tape">Fita</string>
     <string name="tool_insert_space">Inserir espaço</string>
+    <string name="tool_omit">Omitir</string>
     <string name="tool_shape">Forma</string>
     <string name="tool_ruler">Régua</string>
     <string name="tool_text">Texto</string>

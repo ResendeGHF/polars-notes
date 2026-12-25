@@ -212,6 +212,7 @@ object LinkExport {
         val rewrittenSet = rewritten.values.flatten().toSet()
         for (page in finalPages) {
             for (link in page.items.filterIsInstance<NoteLinkItem>()) {
+                if (link.omittedBy != 0) continue
                 if (link in rewrittenSet) continue
                 if (!link.isSelf) continue
                 link.pages = link.pages.map { p -> if (p in 0 until n) newIndexOf[p] else p }

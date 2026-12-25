@@ -36,6 +36,7 @@ class MathStudioInstanceItem(
     override var locked = false
     override var link: String? = null
     override var group: Int? = null
+    override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
     fun iconRect(): Rect = Rect(rect.x, rect.y, ICON_SIZE, ICON_SIZE)

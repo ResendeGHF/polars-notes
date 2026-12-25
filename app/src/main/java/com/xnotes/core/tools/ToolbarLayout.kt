@@ -73,7 +73,10 @@ enum class ToolbarItem(val id: String) {
     MATH("math"),
 
     /** Opens and closes room on a note page, or on the canvas. Kept late, so a stored bar missing older items too still gets it right after the lasso. */
-    INSERT_SPACE("insert_space");
+    INSERT_SPACE("insert_space"),
+
+    /** Collapses or restores a vertical range of a note page behind a double-line marker. */
+    OMIT("omit");
 
     companion object {
         /** "lasso" was the old separate lasso button; stored layouts migrate it to the merged select button. */
@@ -390,6 +393,7 @@ data class ToolbarLayout(
             ToolbarItem.CHAT to ToolbarItem.SEARCH,
             ToolbarItem.TAPE to ToolbarItem.WAND,
             ToolbarItem.INSERT_SPACE to ToolbarItem.SELECT,
+            ToolbarItem.OMIT to ToolbarItem.INSERT_SPACE,
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
             ToolbarItem.READER to ToolbarItem.PAN,
             ToolbarItem.PENCILCASE to ToolbarItem.PAN,
@@ -429,7 +433,7 @@ data class ToolbarLayout(
                 ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
-            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.SCREENSHOT),
+            listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT, ToolbarItem.SCREENSHOT),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
             listOf(ToolbarItem.COLORS),

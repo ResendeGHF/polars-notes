@@ -1,0 +1,151 @@
+package com.xnotes.core.room
+
+import com.xnotes.core.geometry.Affine
+import com.xnotes.core.history.Command
+import com.xnotes.core.history.ReshapePages
+import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.GlueFollow
+import com.xnotes.core.model.Page
+import com.xnotes.core.model.PageShape
+import com.xnotes.core.model.Room
+import com.xnotes.core.model.Rooms
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/**
+ * The Omit tool's page edit: collapse a vertical range of the page behind a thin double-line
+ * marker, moving what lies below it up while tagging everything in the range as hidden. The hidden
+ * items stay in the page list (with [CanvasItem.omittedBy] set to the marker's id), so saves, undo,
+ * page turns and scaling keep them; painting, hit-testing and export skip them. Restoring removes
+ * the marker, moves what followed it back down and reveals the hidden items again. The range is the
+ * inverse of [RoomCut]'s inserted room, and hides the same band of a PDF background through the
+ * room/source mapping.
+ */
+object OmitCut {
+
+    /** Past an edge by less than this, in content px, is not past it. */
+    private const val EPS = 0.05
+
+    /** The omission marker under [p] on [page], within [reach] of its band, or null. */
+    fun omissionAt(page: Page, p: com.xnotes.core.geometry.Pt, reach: Double = 0.0): Room? =
+        page.rooms.lastOrNull { r ->
+            r.isOmission && if (r.sideways) {
+                p.x >= r.at - reach && p.x <= r.end + reach
+            } else {
+                p.y >= r.at - reach && p.y <= r.end + reach
+            }
+        }
+
+    /**
+     * Omit the vertical range [from] to [to] on [page], collapsing it into a marker [marker] px
+     * tall. Returns the one-step edit, already applied, or null when there is no usable range or it
+     * would cut across existing room (which Insert space and Omit do not mix across the same band).
+     */
+    fun omit(page: Page, from: Double, to: Double, marker: Double): Command? {
+        val a = minOf(from, to).coerceIn(0.0, page.height)
+        val b = maxOf(from, to).coerceIn(0.0, page.height)
+        val hidden = b - a
+        if (!(marker > Rooms.EPS) || hidden <= marker + EPS) return null
+        // Keep the mapping unambiguous: no existing room may cross the band being collapsed.
+        if (page.rooms.any { r ->
+                r.sideways || (r.end > a + EPS && r.at < b - EPS)
+            }
+        ) return null
+        val delta = marker - hidden
+        val before = PageShape.of(page)
+
+        val visible = page.items.filter { it.omittedBy == 0 }
+        val visibleSet = Collections.newSetFromMap(IdentityHashMap<CanvasItem, Boolean>()).also { it.addAll(visible) }
+        val hiddenId = (page.rooms.maxOfOrNull { it.omissionId } ?: 0) + 1
+        val movers = ArrayList<CanvasItem>()
+        val hiddenItems = ArrayList<CanvasItem>()
+        for (item in visible) {
+            val (lo, hi) = RoomCut.reach(item, false)
+            when {
+                hi <= a + EPS -> Unit
+                lo >= b - EPS -> movers += item
+                lo >= a - EPS && hi <= b + EPS -> hiddenItems += item
+                else -> {
+                    val mid = (lo + hi) / 2.0
+                    when {
+                        mid in a..b -> hiddenItems += item
+                        mid > b -> movers += item
+                    }
+                }
+            }
+        }
+
+        val glue = GlueFollow.of(movers, visible, { it in visibleSet }, rigid = false)
+        for (item in hiddenItems) item.omittedBy = hiddenId
+        for (item in movers) item.translate(0.0, delta)
+        glue.follow(Affine.translateBy(0.0, delta))
+
+        // Existing omissions below the cut follow the collapsed content and keep their hidden items aligned.
+        val shiftedHidden = HashMap<Int, Double>()
+        val nextRooms = ArrayList<Room>(page.rooms.size + 1)
+        for (r in page.rooms) {
+            if (r.at >= b - EPS) {
+                nextRooms += r.copy(at = r.at + delta)
+                if (r.isOmission) shiftedHidden[r.omissionId] = delta
+            } else {
+                nextRooms += r
+            }
+        }
+        nextRooms += Room(at = a, size = marker, sideways = false, omitted = hidden, omissionId = hiddenId)
+        nextRooms.sortWith(compareBy<Room>({ it.sideways }, { it.at }))
+        if (shiftedHidden.isNotEmpty()) {
+            for (item in page.items) {
+                val dy = shiftedHidden[item.omittedBy] ?: continue
+                item.translate(0.0, dy)
+            }
+        }
+        page.rooms = nextRooms
+        page.height += delta
+        return ReshapePages(listOf(page), listOf(before), listOf(PageShape.of(page)))
+    }
+
+    /** Restore the omitted range behind [room] on [page], moving following content back down. */
+    fun restore(page: Page, room: Room): Command? {
+        val target = page.rooms.firstOrNull { it.isOmission && it.omissionId == room.omissionId } ?: return null
+        val delta = target.omitted - target.size
+        if (delta <= Rooms.EPS) return null
+        val before = PageShape.of(page)
+        val axis = target.sideways
+        val start = target.end - EPS
+        val dx = if (axis) delta else 0.0
+        val dy = if (axis) 0.0 else delta
+
+        val visible = page.items.filter { it.omittedBy == 0 }
+        val visibleSet = Collections.newSetFromMap(IdentityHashMap<CanvasItem, Boolean>()).also { it.addAll(visible) }
+        val movers = visible.filter { item ->
+            val (lo, hi) = RoomCut.reach(item, axis)
+            (lo + hi) / 2.0 >= start
+        }
+        val glue = GlueFollow.of(movers, visible, { it in visibleSet }, rigid = false)
+        for (item in movers) item.translate(dx, dy)
+        glue.follow(Affine.translateBy(dx, dy))
+
+        val nextRooms = ArrayList<Room>(page.rooms.size)
+        val shiftedHidden = HashMap<Int, Double>()
+        for (r in page.rooms) {
+            if (r.isOmission && r.omissionId == target.omissionId) continue
+            if (r.sideways == axis && r.at >= start) {
+                nextRooms += r.copy(at = r.at + delta)
+                if (r.isOmission) shiftedHidden[r.omissionId] = if (axis) dx else dy
+            } else {
+                nextRooms += r
+            }
+        }
+        for (item in page.items) {
+            if (item.omittedBy == target.omissionId) {
+                item.omittedBy = 0
+            } else {
+                val shift = shiftedHidden[item.omittedBy] ?: continue
+                if (axis) item.translate(shift, 0.0) else item.translate(0.0, shift)
+            }
+        }
+        page.rooms = nextRooms
+        if (axis) page.width += delta else page.height += delta
+        return ReshapePages(listOf(page), listOf(before), listOf(PageShape.of(page)))
+    }
+}

@@ -30,6 +30,7 @@ import com.xnotes.core.model.resolvedInvertImages
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.displayMarkup
 import com.xnotes.core.model.insets
+import com.xnotes.core.model.flowOmissions
 import com.xnotes.core.model.sourceHeight
 import com.xnotes.core.model.sourceWidth
 import com.xnotes.core.pal.FillRule
@@ -122,7 +123,7 @@ object PdfExporter {
         /** Paint [page]'s share of the flow, page-local, where it meets [region]; [tagged] splits runs at links. */
         fun paint(page: Page, r: Renderer, region: Rect, tagged: Boolean = false) {
             val i = indexOf(page) ?: return
-            FlowPainter.paintPage(r, frame, i, region, if (tagged) breaks else emptyMap())
+            FlowPainter.paintPage(r, frame, i, region, if (tagged) breaks else emptyMap(), omissions = page.flowOmissions())
         }
 
         /** [page]'s flow extent, or null when there is no flow on it. */

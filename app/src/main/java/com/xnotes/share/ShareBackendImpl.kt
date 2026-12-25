@@ -243,6 +243,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         val i = page.insets(doc)
         val cover = com.xnotes.core.geometry.Rect(-i.left, -i.top, i.left + page.width + i.right, i.top + page.height + i.bottom)
         com.xnotes.platform.TemplateLibrary.paint(r, doc, page, cover, cover)
+        com.xnotes.core.model.OmissionPaint.paint(r, doc, page)
     }
 
     private fun dropCachedPdf(uri: String) {

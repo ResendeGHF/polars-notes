@@ -61,11 +61,13 @@ object RoomCut {
     /** Open [size] of room down [page] at [at] (page space, from its top), new room in [color], as one done edit; null when nothing opens. */
     fun open(page: Page, at: Double, size: Double, color: Rgba? = null, wholeStrokes: Boolean = false): Command? {
         if (size <= Rooms.EPS) return null
+        if (page.rooms.any { it.isOmission && !it.sideways && at > it.at + EPS && at < it.end - EPS }) return null
         return apply(page, false, at, at, size, Rooms.opened(page.rooms, at, size, color = color), wholeStrokes)
     }
 
     /** Close the strip [from] to [to] of [room] on [page], clamped to it, as one done edit; null when nothing closes. */
     fun close(page: Page, room: Room, from: Double, to: Double): Command? {
+        if (room.isOmission) return null
         val a = maxOf(minOf(from, to), room.at)
         val b = minOf(maxOf(from, to), room.end)
         if (b - a <= Rooms.EPS) return null
@@ -93,7 +95,12 @@ object RoomCut {
         val toMove = ArrayList<CanvasItem>()
         val toCut = ArrayList<CanvasItem>()
         for (unit in units(page.items)) {
-            val (lo, hi) = extent(unit, false)
+            val shown = unit.filter { it.omittedBy == 0 }
+            if (shown.isEmpty()) {
+                for (item in unit) route[item] = 0 // omitted items travel with their own hidden marker
+                continue
+            }
+            val (lo, hi) = extent(shown, false)
             val r = when {
                 hi <= h + EPS -> 0 // stays
                 lo >= h - EPS -> 1 // moves whole
@@ -103,15 +110,26 @@ object RoomCut {
                 else -> if ((lo + hi) / 2.0 <= h) 0 else 1
             }
             for (item in unit) route[item] = r
-            if (r == 1) toMove += unit
+            if (r == 1) toMove += unit.filter { it.omittedBy == 0 }
             if (r == 2) toCut += unit[0]
         }
-        // Rooms crossing [h] split; ones fully below move, still in order.
+        // Rooms crossing [h] split; ones fully below move, still in order. Omission markers travel
+        // whole with the page that holds their band, taking their hidden items along.
         val keptRooms = ArrayList<Room>()
         val movedRooms = ArrayList<Room>()
+        val movedHiddenIds = HashSet<Int>()
         for (r in page.rooms) {
             if (r.sideways) {
                 keptRooms += r
+                continue
+            }
+            if (r.isOmission) {
+                if (r.at >= h - EPS) {
+                    movedRooms += r.copy(at = r.at - h)
+                    movedHiddenIds += r.omissionId
+                } else {
+                    keptRooms += r
+                }
                 continue
             }
             when {
@@ -136,6 +154,15 @@ object RoomCut {
         val changedBefore = ArrayList<GeometrySnapshot>()
         val glue = GlueFollow.of(toMove + toCut, beforeItems, { it in page.items }, rigid = false)
         for (item in beforeItems) {
+            if (item.omittedBy != 0) {
+                if (item.omittedBy in movedHiddenIds) {
+                    item.translate(0.0, -h)
+                    moved += item
+                } else {
+                    after += item
+                }
+                continue
+            }
             when (route[item]) {
                 0 -> after += item
                 2 -> {
@@ -193,7 +220,10 @@ object RoomCut {
      *  counts only where it shows, like the cull does, so a clipped-away far side never forces a page. */
     private fun contentHeight(page: Page): Double {
         var hi = 0.0
-        for (item in page.items) hi = maxOf(hi, extent(listOf(item), false).second)
+        for (item in page.items) {
+            if (item.omittedBy != 0) continue
+            hi = maxOf(hi, extent(listOf(item), false).second)
+        }
         for (room in page.rooms) hi = maxOf(hi, room.end)
         return hi
     }
@@ -306,7 +336,12 @@ object RoomCut {
     fun fates(page: Page, sideways: Boolean, a: Double, b: Double, wholeStrokes: Boolean = false): Map<CanvasItem, Fate> {
         val out = IdentityHashMap<CanvasItem, Fate>(page.items.size * 2)
         for (unit in units(page.items)) {
-            val (lo, hi) = extent(unit, sideways)
+            val shown = unit.filter { it.omittedBy == 0 }
+            if (shown.isEmpty()) {
+                for (item in unit) out[item] = Fate.STAYS
+                continue
+            }
+            val (lo, hi) = extent(shown, sideways)
             val fate = when {
                 hi <= a + EPS -> Fate.STAYS
                 lo >= b - EPS -> Fate.MOVES
@@ -315,7 +350,7 @@ object RoomCut {
                 unit.size == 1 && cuttable(unit[0], sideways) -> Fate.CUT
                 else -> Fate.STAYS
             }
-            for (item in unit) out[item] = fate
+            for (item in unit) out[item] = if (item.omittedBy != 0) Fate.STAYS else fate
         }
         return out
     }
@@ -323,10 +358,11 @@ object RoomCut {
     /** The items that stay put though the cut runs across them: what [fates] keeps that lies past [a]. */
     fun anchored(page: Page, sideways: Boolean, a: Double, b: Double, wholeStrokes: Boolean = false): List<CanvasItem> {
         val fates = fates(page, sideways, a, b, wholeStrokes)
-        return page.items.filter { fates[it] == Fate.STAYS && extent(listOf(it), sideways).second > a + EPS }
+        return page.items.filter { it.omittedBy == 0 && fates[it] == Fate.STAYS && extent(listOf(it), sideways).second > a + EPS }
     }
 
     private fun apply(page: Page, sideways: Boolean, a: Double, b: Double, shift: Double, rooms: List<Room>, wholeStrokes: Boolean = false): Command {
+        val oldRooms = page.rooms
         val fates = fates(page, sideways, a, b, wholeStrokes)
         val before = page.items.toList()
         val dx = if (sideways) shift else 0.0
@@ -364,6 +400,24 @@ object RoomCut {
         page.items.addAll(after)
         for (item in moving) item.translate(dx, dy)
         glue.follow(Affine.translateBy(dx, dy))
+        // Omitted content behind a marker that Insert space moved travels with that marker.
+        val oldHidden = oldRooms.filter { it.isOmission }.associateBy { it.omissionId }
+        val hiddenShift = HashMap<Int, Pair<Double, Double>>()
+        for (next in rooms) {
+            if (!next.isOmission) continue
+            val was = oldHidden[next.omissionId] ?: continue
+            val ddx = if (next.sideways) next.at - was.at else 0.0
+            val ddy = if (next.sideways) 0.0 else next.at - was.at
+            if (ddx != 0.0 || ddy != 0.0) hiddenShift[next.omissionId] = ddx to ddy
+        }
+        if (hiddenShift.isNotEmpty()) {
+            for (item in page.items) {
+                val (hx, hy) = hiddenShift[item.omittedBy] ?: continue
+                changed += item
+                changedBefore += item.snapshotGeometry()
+                item.translate(hx, hy)
+            }
+        }
         val placed = glue.items.toSet()
         changed += glue.items
         changedBefore += glue.startSnapshots

@@ -3,6 +3,7 @@ package com.xnotes.core.text
 import com.xnotes.core.FakeRenderer
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.FlowOmission
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.pal.Mark
 import com.xnotes.core.pal.Renderer
@@ -43,6 +44,27 @@ class FlowPainterTest {
         val (cdX, cdY) = runAt(ops, "cd")
         assertEquals(21.6, cdX, 1e-9)
         assertEquals(12.0, cdY, 1e-9)
+    }
+
+    @Test
+    fun omissionHidesItsSourceBandAndMovesTheRestUp() {
+        val flow = TextFlow().apply {
+            paragraphs.add(Paragraph(mutableListOf(Run("one"))))
+            paragraphs.add(Paragraph(mutableListOf(Run("two"))))
+            paragraphs.add(Paragraph(mutableListOf(Run("three"))))
+        }
+        val frame = frameOf(flow)
+        val lines = frame.pages[0].lines
+        assertEquals(3, lines.size)
+        val hidden = lines[1]
+        val omission = FlowOmission(hidden.top, hidden.bottom, 2.0 - (hidden.bottom - hidden.top))
+        val r = FakeRenderer()
+        FlowPainter.paintPage(r, frame, 0, Rect(0.0, 0.0, 200.0, 100.0), omissions = listOf(omission))
+        assertTrue(r.ops.any { it.startsWith("drawTextRun:one@") })
+        assertFalse(r.ops.any { it.startsWith("drawTextRun:two@") })
+        assertTrue(r.ops.any { it.startsWith("drawTextRun:three@") })
+        assertTrue(r.ops.contains("translate"))
+        assertTrue(r.clips.any { it.h < hidden.bottom - hidden.top + 1e-6 })
     }
 
     @Test

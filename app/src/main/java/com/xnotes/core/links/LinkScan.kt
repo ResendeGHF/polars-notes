@@ -24,7 +24,7 @@ object NoteLinkScan {
         val out = ArrayList<ParsedLink>()
         for ((pageIndex, page) in doc.pages.withIndex()) {
             for (item in page.items) {
-                if (item !is NoteLinkItem) continue
+                if (item.omittedBy != 0 || item !is NoteLinkItem) continue
                 if (item.pages.isEmpty()) continue
                 out.add(
                     ParsedLink(

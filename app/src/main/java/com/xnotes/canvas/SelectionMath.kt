@@ -56,14 +56,14 @@ object SelectionMath {
      */
     fun bandMembers(items: List<CanvasItem>, band: Rect, whole: Boolean = false, kinds: Set<SelectKind> = SelectKind.ALL): List<CanvasItem> {
         val ring = Ring(corners(band))
-        return items.filter { !it.locked && SelectKind.of(it) in kinds && ring.takes(it, whole) }
+        return items.filter { it.omittedBy == 0 && !it.locked && SelectKind.of(it) in kinds && ring.takes(it, whole) }
     }
 
     /** Lasso selection over a flat item list: the band's rule, with the loop as the ring. */
     fun lassoMembers(items: List<CanvasItem>, polygon: List<Pt>, whole: Boolean = false, kinds: Set<SelectKind> = SelectKind.ALL): List<CanvasItem> {
         if (polygon.size < 3) return emptyList()
         val ring = Ring(polygon)
-        return items.filter { !it.locked && SelectKind.of(it) in kinds && ring.takes(it, whole) }
+        return items.filter { it.omittedBy == 0 && !it.locked && SelectKind.of(it) in kinds && ring.takes(it, whole) }
     }
 
     /**
@@ -102,7 +102,7 @@ object SelectionMath {
             if (!pr.outset(OFF_PAGE_SLACK).intersects(reach)) continue
             val local = Ring(ring.map { toPage(i, it) })
             for (item in pages[i].items) {
-                if (!item.locked && SelectKind.of(item) in kinds && local.takes(item, whole)) out.add(Selected(i, item))
+                if (item.omittedBy == 0 && !item.locked && SelectKind.of(item) in kinds && local.takes(item, whole)) out.add(Selected(i, item))
             }
         }
         return out
@@ -118,8 +118,8 @@ object SelectionMath {
      * among handwriting still starts a band.
      */
     fun pick(items: List<CanvasItem>, p: Pt, reach: Double, eligible: (CanvasItem) -> Boolean = { true }): CanvasItem? =
-        items.lastOrNull { eligible(it) && it.contains(p) }
-            ?: items.lastOrNull { eligible(it) && ((it is ShapeItem && it.touches(p, reach)) || (it is ConnectorItem && it.touches(p, reach))) }
+        items.lastOrNull { it.omittedBy == 0 && eligible(it) && it.contains(p) }
+            ?: items.lastOrNull { it.omittedBy == 0 && eligible(it) && ((it is ShapeItem && it.touches(p, reach)) || (it is ConnectorItem && it.touches(p, reach))) }
 
     /** How far past its page edge an item may reach and still be reachable by a band that misses
      *  the page rect. Covers neon bloom and ink drawn over the margin. */

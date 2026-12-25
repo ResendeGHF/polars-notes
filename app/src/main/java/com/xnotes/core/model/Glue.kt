@@ -18,14 +18,17 @@ import kotlin.math.sin
 object Glue {
 
     /** The points a connector may glue to on [item], with their outward normals; none for ink. */
-    fun points(item: CanvasItem): List<ConnectionPoint> = when (item) {
-        is ShapeItem -> if (item.shape == ShapeKind.GLYPHS || item.isFill) emptyList() else item.connectionPoints()
-        is TextItem -> box(item.bounds(), 0.0)
-        is ImageItem -> box(item.rect, item.angle)
-        is NoteLinkItem -> box(item.rect, 0.0)
-        is StickyNoteItem -> box(item.bounds(), 0.0)
-        is ConnectorItem -> item.connectionPoints()
-        else -> emptyList()
+    fun points(item: CanvasItem): List<ConnectionPoint> {
+        if (item.omittedBy != 0) return emptyList()
+        return when (item) {
+            is ShapeItem -> if (item.shape == ShapeKind.GLYPHS || item.isFill) emptyList() else item.connectionPoints()
+            is TextItem -> box(item.bounds(), 0.0)
+            is ImageItem -> box(item.rect, item.angle)
+            is NoteLinkItem -> box(item.rect, 0.0)
+            is StickyNoteItem -> box(item.bounds(), 0.0)
+            is ConnectorItem -> item.connectionPoints()
+            else -> emptyList()
+        }
     }
 
     /** Connection point [index] of [item], or null when it has no such point (any more). */

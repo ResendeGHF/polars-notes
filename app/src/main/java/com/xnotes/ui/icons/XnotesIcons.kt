@@ -174,6 +174,12 @@ object XnotesIcons {
     // The screenshot tool: plain scissors (Feather "scissors"), the same glyph as Cut.
     // Insert space: the page opening across a bar, one arrow up from it and one down.
     val insertSpace = icon("M4 12h16", "M12 9V3", "M8.5 6.5 12 3l3.5 3.5", "M12 15v6", "M8.5 17.5 12 21l3.5-3.5")
+    // Omit: two bars around a folded-away range, arrows closing in toward them.
+    val omit = icon(
+        "M4 9h16", "M4 15h16",
+        "M12 3v4", "M9.5 4.5 12 7l2.5-2.5",
+        "M12 21v-4", "M9.5 19.5 12 17l2.5 2.5",
+    )
     val scissors = icon(circle(6.0, 6.0, 3.0), circle(6.0, 18.0, 3.0), "M20 4 8.12 15.88", "M14.47 14.48 20 20", "M8.12 8.12 12 12")
 
     val table = icon(rect(3.0, 4.0, 18.0, 16.0), "M3 12 H21", "M9 4 V20", "M15 4 V20")

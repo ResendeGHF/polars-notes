@@ -49,6 +49,7 @@ val Tool.labelRes: Int
         Tool.MARKUP -> R.string.tool_markup
         Tool.TAPE -> R.string.tool_tape
         Tool.INSERT_SPACE -> R.string.tool_insert_space
+        Tool.OMIT -> R.string.tool_omit
     }
 
 @get:StringRes
@@ -102,6 +103,7 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.WAND -> R.string.tool_wand
         ToolbarItem.TAPE -> R.string.tool_tape
         ToolbarItem.INSERT_SPACE -> R.string.tool_insert_space
+        ToolbarItem.OMIT -> R.string.tool_omit
         ToolbarItem.SEARCH -> R.string.search
         ToolbarItem.CHAT -> R.string.toolbar_chat
         ToolbarItem.SHAPE -> R.string.tool_shape

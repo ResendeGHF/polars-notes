@@ -112,6 +112,7 @@ internal class InsertSpaceGesture(
             if (page.rooms.isEmpty()) continue
             val cover = state.footprint(page)
             for (room in page.rooms) {
+                if (room.isOmission) continue
                 val band = if (room.sideways) Rect(room.at, cover.top, room.size, cover.h) else Rect(cover.left, room.at, cover.w, room.size)
                 val c = intersect(state.fromPageSpaceRect(i, band), pr) ?: continue
                 val a = state.contentToViewport(c.topLeft)
@@ -174,9 +175,12 @@ internal class InsertSpaceGesture(
     fun press(content: Pt): Boolean {
         hideRemotePreview()
         val pi = state.pageIndexAtContent(content) ?: return false
+        val local = state.toPageSpace(pi, content)
+        val page = state.document.pages.getOrNull(pi) ?: return false
+        if (com.xnotes.core.room.OmitCut.omissionAt(page, local) != null) return false
         hover = null
         pageIndex = pi
-        press = state.toPageSpace(pi, content)
+        press = local
         pen = press
         kind = Kind.WAITING
         return true
@@ -506,6 +510,7 @@ internal class InsertSpaceGesture(
                 }
             }
             for (room in rooms) {
+                if (room.isOmission) continue
                 val band = if (room.sideways) Rect(room.at, cover.top, room.size, cover.h) else Rect(cover.left, room.at, cover.w, room.size)
                 if (intersect(state.fromPageSpaceRect(i, band), pr) == null) continue
                 val a = state.fromPageSpaceRect(i, if (room.sideways) Rect(room.at, cover.top, 0.0, cover.h) else Rect(cover.left, room.at, cover.w, 0.0))
@@ -572,7 +577,7 @@ internal class InsertSpaceGesture(
         val v = penViewport ?: return
         val page = state.document.pages.getOrNull(pageIndex) ?: return
         val height = if (k == Kind.OPEN_UP) upRoom().second else liveRooms(page).firstOrNull { room ->
-            when (k) {
+            !room.isOmission && when (k) {
                 Kind.OPEN -> !room.sideways && press.y >= room.at - 1e-6 && press.y <= room.end + 1e-6
                 else -> this.room?.let { it.sideways == room.sideways && kotlin.math.abs(it.at - room.at) < 1e-6 } == true
             }

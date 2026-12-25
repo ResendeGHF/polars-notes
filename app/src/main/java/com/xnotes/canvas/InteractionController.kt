@@ -88,6 +88,7 @@ import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.core.room.OmitCut
 import com.xnotes.gl.JetpackWetPad
 import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.stroke.RecognizedShape
@@ -139,7 +140,7 @@ enum class PointerMode {
     IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
     TEXT_DRAG, RULER_MOVE, RULER_TRANSFORM, RULER_ROTATE, PDF_TEXT, VERTEX, POLYGON, CONNECT, JOINT, SLIDE,
     TABLE_LINE, TABLE_GRIP, TABLE_PICK, TABLE_DRAW, CROP, TAPE, ROOM,
-    ROOM_BUTTON,
+    ROOM_BUTTON, OMIT,
 }
 
 /** Column/row counts and line width for the next table drawn with the table tool. */
@@ -981,7 +982,7 @@ class InteractionController(
         for (page in state.document.pages) {
             var dirty: Rect? = null
             for (item in page.items) {
-                if (item !is TapeItem || item.peeled == peeled) continue
+                if (item.omittedBy != 0 || item !is TapeItem || item.peeled == peeled) continue
                 item.peeled = peeled
                 dirty = dirty?.union(item.paintBounds()) ?: item.paintBounds()
             }
@@ -1373,13 +1374,14 @@ class InteractionController(
             effectiveTool == Tool.MARKUP -> beginMarkup(content)
             effectiveTool == Tool.TAPE -> beginTape(content)
             effectiveTool == Tool.INSERT_SPACE -> beginInsertSpace(content)
+            effectiveTool == Tool.OMIT -> beginOmit(content)
             else -> Unit
         }
         // The flow caret owns its own long press (word selection), mid text-drag it is suppressed so
         // a hold-then-drag still sizes a box, and a markup drag held still is just a slow drag; room
         // held still under the pen is just room opened slowly.
         if (mode != PointerMode.FLOW_TEXT && mode != PointerMode.TEXT_DRAG && mode != PointerMode.PDF_TEXT &&
-            mode != PointerMode.POLYGON && mode != PointerMode.ROOM
+            mode != PointerMode.POLYGON && mode != PointerMode.ROOM && mode != PointerMode.OMIT
         ) {
             armLongPress(Pt(vx, vy), content, isFinger, free)
         }
@@ -1402,6 +1404,67 @@ class InteractionController(
     /** The room button pressed, until the press lifts on it (closing its room) or wanders off. */
     private var roomButton: InsertSpaceGesture.RoomButton? = null
     private var roomButtonAt = Pt.ZERO
+
+    // OMIT: drag a vertical range to collapse it behind a double line, or tap a marker to restore it.
+    private var omitPage = -1
+    private var omitStart = Pt.ZERO
+    private var omitPen = Pt.ZERO
+    private var omitMarker = 0.0
+
+    private fun omitMarkerPx(): Double = OMIT_MARKER_MM * state.document.dpi / 25.4
+
+    private fun beginOmit(content: Pt) {
+        val pi = state.pageIndexAtContent(content) ?: return
+        clearSelection()
+        omitPage = pi
+        omitStart = state.toPageSpace(pi, content)
+        omitPen = omitStart
+        omitMarker = omitMarkerPx()
+        mode = PointerMode.OMIT
+        requestRender()
+    }
+
+    private fun extendOmit(content: Pt) {
+        if (mode != PointerMode.OMIT) return
+        val pi = omitPage
+        if (pi < 0 || state.pageIndexAtContent(content) != pi) return
+        val page = state.document.pages.getOrNull(pi) ?: return
+        val local = state.toPageSpace(pi, content)
+        omitPen = Pt(omitStart.x, local.y.coerceIn(0.0, page.height))
+        requestRender()
+    }
+
+    private fun endOmit() {
+        val pi = omitPage
+        val page = state.document.pages.getOrNull(pi)
+        val press = omitStart
+        val pen = omitPen
+        val reach = OMIT_TAP_REACH_DP * state.devicePxPerDp / state.zoom
+        mode = PointerMode.IDLE
+        omitPage = -1
+        if (page == null) {
+            requestRender()
+            return
+        }
+        val tap = kotlin.math.abs(pen.y - press.y) <= reach
+        val command = if (tap) {
+            OmitCut.omissionAt(page, press, reach + omitMarker)?.let { OmitCut.restore(page, it) }
+        } else {
+            OmitCut.omit(page, press.y, pen.y, omitMarker)
+        }
+        if (command != null) {
+            history.push(command)
+            state.document.dirty = true
+            state.invalidatePage(page)
+            state.invalidateBackground(page)
+            state.invalidatePageGeometry()
+            state.relayout()
+            state.clampScroll()
+            onHaptic()
+            onContentChanged()
+        }
+        requestRender()
+    }
 
     /** A press on a room's button lifted at viewport [up]: on the button still, it closes that room. */
     private fun endRoomButton(up: Pt) {
@@ -1442,6 +1505,11 @@ class InteractionController(
         if (mode == PointerMode.ROOM) {
             if (drawingIsStylus) return
             insertSpace.abort()
+            mode = PointerMode.IDLE
+        }
+        if (mode == PointerMode.OMIT) {
+            if (drawingIsStylus) return
+            omitPage = -1
             mode = PointerMode.IDLE
         }
         // A pinch begun on a room's button is a pinch, and the room stays.
@@ -1490,6 +1558,7 @@ class InteractionController(
             PointerMode.SHAPE -> extendShape(content)
             PointerMode.TAPE -> extendTape(content)
             PointerMode.ROOM -> insertSpace.drag(content, Pt(vx, vy))
+            PointerMode.OMIT -> extendOmit(content)
             PointerMode.ROOM_BUTTON -> if (Pt(vx, vy).distanceTo(roomButtonAt) > TAP_SLOP) { roomButton = null; mode = PointerMode.IDLE }
             PointerMode.CONNECT -> extendConnector(content)
             PointerMode.JOINT -> extendJoint(content)
@@ -1580,6 +1649,7 @@ class InteractionController(
             PointerMode.SHAPE -> endShape()
             PointerMode.TAPE -> endTape()
             PointerMode.ROOM -> endInsertSpace()
+            PointerMode.OMIT -> endOmit()
             PointerMode.ROOM_BUTTON -> endRoomButton(Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
             PointerMode.CONNECT -> endConnector()
             PointerMode.JOINT -> endJoint(e.eventTime)
@@ -2567,7 +2637,7 @@ class InteractionController(
         val radius = stroke.config.baseWidth / 2.0 + Scribble.TOUCH_DP / dpPerUnit
         val reach = Rect.bounding(path).outset(radius)
         val candidates = ArrayList<Any>()
-        page.items.filterTo(candidates) { EraseRule.erasable(it) && it.paintBounds().intersects(reach) }
+        page.items.filterTo(candidates) { it.omittedBy == 0 && EraseRule.erasable(it) && it.paintBounds().intersects(reach) }
         if (eraser.eraseMarkups) candidates.addAll(page.markups)
         val ptPerPx = 72.0 / state.document.dpi
         // A scribble is ink, so it takes only lines, never a fill.
@@ -2683,7 +2753,7 @@ class InteractionController(
      *  delete). Returns the repaint region, or null if nothing changed. */
     private fun eraseStrokesFromPage(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
         var dirty = unfillOnPage(page, cx, cy, radius)
-        val toRemove = page.items.filter { EraseRule.takes(it, cx, cy, radius) }
+        val toRemove = page.items.filter { it.omittedBy == 0 && EraseRule.takes(it, cx, cy, radius) }
         if (toRemove.isEmpty()) return dirty
         for (item in toRemove) {
             page.items.remove(item)
@@ -2702,7 +2772,7 @@ class InteractionController(
         var i = 0
         while (i < page.items.size) {
             val item = page.items[i]
-            val frags: List<CanvasItem>? = if (!EraseRule.erasable(item)) {
+            val frags: List<CanvasItem>? = if (item.omittedBy != 0 || !EraseRule.erasable(item)) {
                 null
             } else if (EraseRule.whole(item)) {
                 // A fill or a tape is never cut: whatever the eraser touches of it, it takes whole.
@@ -2740,7 +2810,7 @@ class InteractionController(
     private fun unfillOnPage(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
         var dirty: Rect? = null
         for (item in page.items) {
-            if (!EraseRule.takesFill(item, cx, cy, radius)) continue
+            if (item.omittedBy != 0 || !EraseRule.takesFill(item, cx, cy, radius)) continue
             val shape = item as ShapeItem
             eraseUnfilled += RefillShapes.Entry(shape, shape.fillRgba, null)
             shape.fillRgba = null
@@ -2992,8 +3062,8 @@ class InteractionController(
         val local = state.toPageSpace(pageIndex, content)
         val slop = TAP_SLOP / state.zoom
         val items = state.document.pages[pageIndex].items
-        val hit = items.lastOrNull { !it.locked && it.contains(local) }
-            ?: items.lastOrNull { !it.locked && it.intersectsCircle(local.x, local.y, slop) }
+        val hit = items.lastOrNull { it.omittedBy == 0 && !it.locked && it.contains(local) }
+            ?: items.lastOrNull { it.omittedBy == 0 && !it.locked && it.intersectsCircle(local.x, local.y, slop) }
             ?: return false
         setSelection(listOf(Selected(pageIndex, hit)))
         refreshSelectionMenu()
@@ -3019,7 +3089,7 @@ class InteractionController(
             if (stickyToggleAt(pageIndex, local)) return
             // The expanded paper's color dot cycles the paper.
             if (stickyColorTapAt(pageIndex, local)) return
-            val hit = state.document.pages[pageIndex].items.lastOrNull { !it.locked && it.contains(local) }
+            val hit = state.document.pages[pageIndex].items.lastOrNull { it.omittedBy == 0 && !it.locked && it.contains(local) }
             if (hit != null) {
                 if (selection.none { it.item === hit }) setSelection(listOf(Selected(pageIndex, hit)))
                 beginMove(content)
@@ -4112,7 +4182,7 @@ class InteractionController(
     /** The topmost tape on page [pi] at page point [local], within a fingertip of its edge, or null. */
     private fun tapeAt(pi: Int, local: Pt): TapeItem? {
         val reach = TAPE_TAP_REACH * state.devicePxPerDp / state.zoom
-        return state.document.pages.getOrNull(pi)?.items?.lastOrNull { it is TapeItem && it.under(local, reach) } as? TapeItem
+        return state.document.pages.getOrNull(pi)?.items?.lastOrNull { it.omittedBy == 0 && it is TapeItem && it.under(local, reach) } as? TapeItem
     }
 
     /** Whether the tape at [local] on page [pi] lies over every shape a shape-tool tap there would pick. */
@@ -4121,7 +4191,7 @@ class InteractionController(
         val tape = tapeAt(pi, local) ?: return false
         val reach = OUTLINE_GRAB / state.zoom
         val above = items.subList(items.indexOf(tape) + 1, items.size)
-        return above.none { !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach))) }
+        return above.none { it.omittedBy == 0 && !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach))) }
     }
 
     /** Peel back the tape at page point [local] on page [pi], or cover it again; false when there is none. Never an edit. */
@@ -4138,7 +4208,7 @@ class InteractionController(
     /** The topmost sticky on page [pi] containing page point [local], or null. */
     private fun stickyAt(pi: Int, local: Pt): StickyNoteItem? =
         state.document.pages.getOrNull(pi)?.items?.lastOrNull {
-            it is StickyNoteItem && !it.locked && it.contains(local)
+            it.omittedBy == 0 && it is StickyNoteItem && !it.locked && it.contains(local)
         } as? StickyNoteItem
 
     /**
@@ -4215,7 +4285,7 @@ class InteractionController(
 
     private fun mathInstanceAt(pi: Int, local: Pt): com.xnotes.core.model.MathStudioInstanceItem? =
         state.document.pages.getOrNull(pi)?.items?.lastOrNull {
-            it is com.xnotes.core.model.MathStudioInstanceItem && !it.locked && it.contains(local)
+            it.omittedBy == 0 && it is com.xnotes.core.model.MathStudioInstanceItem && !it.locked && it.contains(local)
         } as? com.xnotes.core.model.MathStudioInstanceItem
 
     private fun mathInstanceTapAt(pi: Int, local: Pt): Boolean {
@@ -4339,7 +4409,7 @@ class InteractionController(
     private fun eraseStickyInk(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
         var dirty: Rect? = null
         for (item in page.items) {
-            if (item !is StickyNoteItem || item.collapsed || item.ink.isEmpty()) continue
+            if (item.omittedBy != 0 || item !is StickyNoteItem || item.collapsed || item.ink.isEmpty()) continue
             // Circle in note-local coordinates.
             val lx = cx - item.rect.x
             val ly = cy - item.rect.y
@@ -4357,7 +4427,7 @@ class InteractionController(
     private fun selectShapeAt(pi: Int, local: Pt) {
         val reach = OUTLINE_GRAB / state.zoom
         val hit = state.document.pages.getOrNull(pi)?.items?.lastOrNull {
-            !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach)))
+            it.omittedBy == 0 && !it.locked && ((it is ShapeItem && it.touches(local, reach)) || (it is ConnectorItem && it.touches(local, reach)))
         } ?: return
         setSelection(listOf(Selected(pi, hit)))
         refreshSelectionMenu()
@@ -4457,7 +4527,7 @@ class InteractionController(
             if (!state.pageRects[pi].intersects(view)) continue
             val page = state.document.pages.getOrNull(pi) ?: continue
             for (item in page.items) {
-                if (item === drawing) continue
+                if (item.omittedBy != 0 || item === drawing) continue
                 for (cp in Glue.points(item)) {
                     val c = state.fromPageSpace(pi, cp.at)
                     r.strokePolyline(listOf(Pt(c.x - arm, c.y - arm), Pt(c.x + arm, c.y + arm)), pen)
@@ -4614,7 +4684,7 @@ class InteractionController(
             return
         }
         val page = state.document.pages[pi]
-        val existing = page.items.lastOrNull { it is TextItem && it.contains(local) } as? TextItem
+        val existing = page.items.lastOrNull { it.omittedBy == 0 && it is TextItem && it.contains(local) } as? TextItem
         if (existing != null) {
             // A formula is edited as LaTeX from its selection menu, so a tap selects it instead.
             if (existing.math) {
@@ -5379,7 +5449,7 @@ class InteractionController(
         val pageIndex = state.pageIndexAtContent(content)
         val hit = if (pageIndex != null) {
             val local = state.toPageSpace(pageIndex, content)
-            state.document.pages[pageIndex].items.lastOrNull { it.contains(local) }
+            state.document.pages[pageIndex].items.lastOrNull { it.omittedBy == 0 && it.contains(local) }
         } else {
             null
         }
@@ -6047,7 +6117,7 @@ class InteractionController(
     fun selectAll() {
         val all = ArrayList<Selected>()
         state.document.pages.forEachIndexed { i, page ->
-            page.items.forEach { if (!it.locked) all.add(Selected(i, it)) }
+            page.items.forEach { if (it.omittedBy == 0 && !it.locked) all.add(Selected(i, it)) }
         }
         setSelection(all)
     }
@@ -6907,6 +6977,7 @@ class InteractionController(
         slideBefore = null
         if (mode == PointerMode.POLYGON) showPolygonDraft(null)
         if (mode == PointerMode.ROOM) insertSpace.abort()
+        if (mode == PointerMode.OMIT) omitPage = -1
         roomButton = null
         if (mode == PointerMode.MOVE) { moveOffset = Pt.ZERO; snapGuides = emptyList() }
         if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.VERTEX || mode == PointerMode.JOINT) {
@@ -6942,6 +7013,24 @@ class InteractionController(
         if (toolType == MotionEvent.TOOL_TYPE_STYLUS) e.getPressure(pointerIndex).toDouble().coerceIn(0.0, 1.0) else 1.0
 
     // --- overlay ---
+
+    /** The live Omit range: a tinted band with its two cut lines, in content space. */
+    private fun drawOmitOverlay(r: Renderer) {
+        if (mode != PointerMode.OMIT) return
+        val page = state.document.pages.getOrNull(omitPage) ?: return
+        val a = minOf(omitStart.y, omitPen.y).coerceIn(0.0, page.height)
+        val b = maxOf(omitStart.y, omitPen.y).coerceIn(0.0, page.height)
+        if (b - a <= 0.0) return
+        val accent = state.palette.accent
+        val f = state.footprint(page)
+        val band = state.fromPageSpaceRect(omitPage, Rect(f.left, a, f.w, b - a))
+        r.fillRect(band, accent.scaleAlpha(0.12))
+        val pen = Pen(accent, 1.6, cosmetic = true)
+        for (y in listOf(a, b)) {
+            val line = state.fromPageSpaceRect(omitPage, Rect(f.left, y, f.w, 0.0))
+            r.strokePolyline(listOf(line.topLeft, Pt(line.right, line.bottom)), pen)
+        }
+    }
 
     fun drawOverlay(r: Renderer) {
         val origin = state.origin()
@@ -7095,6 +7184,7 @@ class InteractionController(
 
             // Room on the pages, the cut a hovering pen would make, while Insert space is armed.
             if (tool == Tool.INSERT_SPACE || insertSpace.active) insertSpace.drawOverlay(r, state.visibleContentRect())
+            if (tool == Tool.OMIT || mode == PointerMode.OMIT) drawOmitOverlay(r)
 
             // The far side's live runs, over content and chrome but in content space
             // (the page offset + transform only make sense under origin + zoom).
@@ -7460,6 +7550,12 @@ class InteractionController(
 
         /** How far outside a tape's edge a tap still peels it, in dp. */
         const val TAPE_TAP_REACH = 4.0
+
+        /** Height of an Omit marker's collapsed band, in millimetres. */
+        const val OMIT_MARKER_MM = 2.0
+
+        /** How close to an omission marker a tap with the Omit tool restores it, in dp. */
+        const val OMIT_TAP_REACH_DP = 10.0
 
         /** A freehand band takes a point of the hand's path each time it moves this far on screen, in px. */
         const val TAPE_STEP = 3.0

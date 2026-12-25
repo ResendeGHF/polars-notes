@@ -27,6 +27,7 @@ A barra é totalmente configurável em **Configurações → Barra de ferramenta
 - **Tabela:** grades editáveis com texto de célula, adicionar/remover linhas e colunas, mesclar células, copiar como CSV/LaTeX/Markdown e estilizar bordas/preenchimentos.
 - **Fita:** faixas decorativas em estilos reto, livre ou estampado, com larguras/padrões selecionáveis.
 - **Inserir espaço:** abre ou fecha espaço dentro de uma página para adicionar material entre traços existentes.
+- **Omitir:** em notas paginadas, arraste um intervalo vertical para recolhê-lo atrás de uma linha dupla e puxar o conteúdo seguinte para cima; toque no marcador com a ferramenta Omitir para restaurar o trecho oculto. Traços/itens omitidos, faixas de fundo/texto do PDF e texto digitado em fluxo são mantidos na nota, persistem ao salvar e desfazem/refazem num único passo.
 - **Marcação:** seleciona ou anota texto em nota com PDF (marca-texto, sublinhado, tachado, notas).
 - **Varinha mágica:** tinta temporária que desaparece.
 - **Régua:** auxilia linhas retas/encaixe e transporte de ângulos; pode ser movida, girada e redimensionada.

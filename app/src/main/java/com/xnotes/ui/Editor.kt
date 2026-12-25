@@ -93,6 +93,7 @@ import com.xnotes.core.model.snapshot
 import com.xnotes.core.model.insets
 import com.xnotes.core.model.sourceHeight
 import com.xnotes.core.model.sourceWidth
+import com.xnotes.core.model.flowOmissions
 import com.xnotes.core.model.paintPaperStrips
 import com.xnotes.core.model.paperStrips
 import com.xnotes.core.model.resolvedPageColor
@@ -2948,10 +2949,10 @@ class Editor(
         controller.onItemLinkTap = onItemLinkTap@{ pageIndex, pageLocal ->
             val page = state.document.pages.getOrNull(pageIndex) ?: return@onItemLinkTap false
             // A note link wins over everything under the same point: follow it.
-            page.items.lastOrNull { it is com.xnotes.core.model.NoteLinkItem && it.contains(pageLocal) }
+            page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.NoteLinkItem && it.contains(pageLocal) }
                 ?.let { (it as com.xnotes.core.model.NoteLinkItem).also { link -> followNoteLink(link) }; return@onItemLinkTap true }
             // A canvas item with a hyperlink wins over everything under the same point (it sits on top).
-            page.items.lastOrNull { it.link != null && it.contains(pageLocal) }
+            page.items.lastOrNull { it.omittedBy == 0 && it.link != null && it.contains(pageLocal) }
                 ?.link?.let { openUrl(it); return@onItemLinkTap true }
             // A hyperlink in the flow text body (under any items, over a PDF's own links).
             val pf = publishedFlow ?: return@onItemLinkTap false
@@ -3106,7 +3107,7 @@ class Editor(
 
     private fun tapMathAnim(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull { it is com.xnotes.core.model.ImageItem && it.contains(local) } as? com.xnotes.core.model.ImageItem
+        val item = page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem && it.contains(local) } as? com.xnotes.core.model.ImageItem
             ?: return false
         if (!com.xnotes.platform.MathAnimPng.hasSpec(item.image.file.path)) return false
         val pxPerUnit = state.devicePxPerDp * state.zoom
@@ -3120,14 +3121,14 @@ class Editor(
 
     private fun tapAudio(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull { it is com.xnotes.core.model.AudioItem && it.contains(local) } as? com.xnotes.core.model.AudioItem
+        val item = page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.AudioItem && it.contains(local) } as? com.xnotes.core.model.AudioItem
         if (item != null) {
             AudioPlayback.tap(this, item, local)
             return true
         }
         val s = AudioPlayback.session?.takeIf { it.owner === this } ?: return false
         val reach = INK_TAP_DP * state.devicePxPerDp / state.zoom
-        val ink = page.items.lastOrNull { it.sync?.rid == s.item.rid && (it.contains(local) || it.intersectsCircle(local.x, local.y, reach)) }
+        val ink = page.items.lastOrNull { it.omittedBy == 0 && it.sync?.rid == s.item.rid && (it.contains(local) || it.intersectsCircle(local.x, local.y, reach)) }
             ?: return false
         AudioPlayback.playFromMoment(ink.sync!!.ms)
         return true
@@ -3614,6 +3615,7 @@ class Editor(
         // A template covers a blank note page whole; on an imported PDF page it rules the
         // margins only, so the page itself is never drawn over.
         TemplateLibrary.paint(r, state.document, page, state.footprint(page), region, minLine)
+        com.xnotes.core.model.OmissionPaint.paint(r, state.document, page)
         if (pi == null) MarkupPainter.paint(r, markups, state.document.dpi / 72.0)
     }
 
@@ -3636,12 +3638,14 @@ class Editor(
         state.paintFlow = { page, renderer, region ->
             val pf = publishedFlow
             val idx = pf?.indexOf?.get(page)
-            if (pf != null && idx != null) FlowPainter.paintPage(renderer, pf.frame, idx, region, math = false, chrome = true)
+            if (pf != null && idx != null) {
+                FlowPainter.paintPage(renderer, pf.frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+            }
         }
         state.paintMath = { page, renderer, region ->
             val pf = publishedFlow
             val idx = pf?.indexOf?.get(page)
-            if (pf != null && idx != null) FlowPainter.paintMath(renderer, pf.frame, idx, region)
+            if (pf != null && idx != null) FlowPainter.paintMath(renderer, pf.frame, idx, region, omissions = page.flowOmissions())
         }
         state.prefetchMath = prefetch@{ page, scale ->
             val frame = publishedFlow?.frame ?: return@prefetch
@@ -5441,6 +5445,7 @@ class Editor(
         val paper = page.resolvedPageColor(doc, state.pageColorOverride) ?: state.palette.paper
         paintPaperStrips(r, page.paperStrips(doc, paper))
         TemplateLibrary.paint(r, doc, page, cover, cover)
+        com.xnotes.core.model.OmissionPaint.paint(r, doc, page)
     }
 
     /** Paint [page]'s margin and room colours over its paper, inverted with the page's content. */
@@ -5709,7 +5714,7 @@ class Editor(
         com.xnotes.platform.PdfSource.withPriority(com.xnotes.platform.PdfPriority.THUMBNAIL) {
             paintBackground(page, r, scale, cover, lineFloor / scale)
         }
-        val items = itemsSnapshot(page).let { if (forExport) it.forExport() else it }
+        val items = itemsSnapshot(page).filter { it.omittedBy == 0 }.let { if (forExport) it.forExport() else it }
         val under = PageLayers.underText(items)
         for (i in 0 until under) items[i].paint(r)
         state.paintFlow?.invoke(page, r, cover)
@@ -6382,13 +6387,14 @@ class Editor(
             }
         }
         if (page.pdfPage == null) MarkupPainter.paint(r, page.markups, doc.dpi / 72.0)
+        com.xnotes.core.model.OmissionPaint.paint(r, doc, page)
         // A closed note's flow is laid out locally (the published snapshot serves the open note only),
         // and only as far as this page, so a tile never sets the formulas further on.
-        PageLayers.paint(itemsSnapshot(page), {
+        PageLayers.paint(itemsSnapshot(page).filter { it.omittedBy == 0 }, {
             if (!doc.flow.isEmpty) {
                 val frame = themedFlowLayout(doc.flow)
                     .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
-                FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height))
+                FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height), omissions = page.flowOmissions())
             }
         }) { it.paint(r) }
         if (page.linkBorder != null) com.xnotes.core.links.LinkBorder.paint(page, r)
@@ -14515,6 +14521,10 @@ class Editor(
         if (pages.isEmpty()) return
         val before = pages.map { PageShape.of(it) }
         for (page in pages) {
+            while (page.rooms.any { it.isOmission }) {
+                val room = page.rooms.first { it.isOmission }
+                com.xnotes.core.room.OmitCut.restore(page, room)
+            }
             page.width = w
             page.height = h
             page.rooms = emptyList()

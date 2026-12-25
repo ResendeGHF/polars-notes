@@ -383,7 +383,7 @@ class DocumentCodec(
         j.endObject()
     }
 
-    /** The room Insert space opened on a page, written only when there is some. */
+    /** The room Insert space opened on a page and Omit's hidden bands, written only when there is some. */
     private fun writeRooms(j: JsonWrite, rooms: List<Room>) {
         if (rooms.isEmpty()) return
         j.name("rooms").beginArray()
@@ -392,6 +392,8 @@ class DocumentCodec(
             j.name("at").value(r.at)
             j.name("size").value(r.size)
             if (r.sideways) j.name("sideways").value(true)
+            if (r.omitted > 0.0) j.name("omitted").value(r.omitted)
+            if (r.omissionId != 0) j.name("omission_id").value(r.omissionId)
             j.endObject()
         }
         j.endArray()
@@ -463,6 +465,7 @@ class DocumentCodec(
         if (s.locked) j.name("locked").value(true)
         s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
+        if (s.omittedBy != 0) j.name("omitted_by").value(s.omittedBy)
         j.endObject()
     }
 
@@ -485,6 +488,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
 
@@ -500,6 +504,7 @@ class DocumentCodec(
         if (a.audio.peaks.isNotEmpty()) j.name("peaks").value(java.util.Base64.getEncoder().encodeToString(a.audio.peaks))
         if (a.locked) j.name("locked").value(true)
         a.group?.let { j.name("group").value(it) }
+        if (a.omittedBy != 0) j.name("omitted_by").value(a.omittedBy)
         j.endObject()
     }
 
@@ -534,6 +539,7 @@ class DocumentCodec(
         if (t.locked) j.name("locked").value(true)
         t.link?.let { j.name("link").value(it) }
         t.group?.let { j.name("group").value(it) }
+        if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         j.endObject()
     }
 
@@ -619,6 +625,7 @@ class DocumentCodec(
         if (s.locked) j.name("locked").value(true)
         s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
+        if (s.omittedBy != 0) j.name("omitted_by").value(s.omittedBy)
         j.endObject()
     }
 
@@ -635,6 +642,7 @@ class DocumentCodec(
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.link?.let { j.name("link").value(it) }
         t.group?.let { j.name("group").value(it) }
+        if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         if (t.hasCells()) {
             j.name("cells").beginArray()
             for (r in 0 until t.rows) {
@@ -667,6 +675,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
 
@@ -689,6 +698,7 @@ class DocumentCodec(
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
         item.sync?.let { writeSync(j, it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
 
@@ -705,6 +715,7 @@ class DocumentCodec(
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
         item.sync?.let { writeSync(j, it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
 
@@ -767,6 +778,7 @@ class DocumentCodec(
         if (t.pattern != TapePattern.SOLID) j.name("pattern").value(t.pattern.id)
         if (t.locked) j.name("locked").value(true)
         t.group?.let { j.name("group").value(it) }
+        if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         j.endObject()
     }
 
@@ -788,6 +800,7 @@ class DocumentCodec(
         j.endArray()
         if (c.headStart != Head.NONE) j.name("head_start").value(c.headStart.id)
         if (c.headEnd != Head.NONE) j.name("head_end").value(c.headEnd.id)
+        if (c.omittedBy != 0) j.name("omitted_by").value(c.omittedBy)
         if (c.neon) {
             j.name("neon").value(true)
             j.name("neon_strength").value(c.neonStrength)
@@ -1116,6 +1129,7 @@ class DocumentCodec(
         val group: Int? = null,
         val part: Rect? = null,
         val uid: String? = null,
+        val omittedBy: Int = 0,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1129,6 +1143,7 @@ class DocumentCodec(
         val locked: Boolean,
         val group: Int? = null,
         val uid: String? = null,
+        val omittedBy: Int = 0,
     ) : Pending(index, asset)
 
     /**
@@ -1379,6 +1394,7 @@ class DocumentCodec(
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
         var mathInstanceJson: String? = null
+        var omittedBy = 0
         var cuts: List<CutEdge> = emptyList()
         var part: Rect? = null
     }
@@ -1491,6 +1507,7 @@ class DocumentCodec(
                 "math_name" -> s.mathInstanceName = stringOr(p, "")
                 "cuts" -> s.cuts = parseCuts(p)
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
+                "omitted_by" -> s.omittedBy = intOr(p, 0)
                 else -> p.skipValue()
             }
         }
@@ -1506,6 +1523,7 @@ class DocumentCodec(
                         PendingImage(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
                             s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, s.link, sync, s.group, s.part, s.uid,
+                            s.omittedBy,
                         ),
                     )
                 }
@@ -1513,7 +1531,7 @@ class DocumentCodec(
             AudioItem.KIND -> {
                 val asset = s.asset
                 if (!asset.isNullOrEmpty()) {
-                    pending.add(PendingAudio(items.size + pending.size, asset, s.rect, s.rid, s.name, s.durationMs, s.peaks ?: ByteArray(0), s.locked, s.group, s.uid))
+                    pending.add(PendingAudio(items.size + pending.size, asset, s.rect, s.rid, s.name, s.durationMs, s.peaks ?: ByteArray(0), s.locked, s.group, s.uid, s.omittedBy))
                 }
             }
             TextItem.KIND -> items.add(
@@ -1564,6 +1582,7 @@ class DocumentCodec(
         if (s.link != null && items.size > before) items[before].link = s.link
         if (s.group != null && items.size > before) items[before].group = s.group
         if (sync != null && items.size > before) items[before].sync = sync
+        if (items.size > before) items[before].omittedBy = s.omittedBy
     }
 
     /**
@@ -2131,6 +2150,7 @@ class DocumentCodec(
                 it.sync = spec.sync
                 it.group = spec.group
                 it.uid = spec.uid ?: legacyUid("image", it, spec.index)
+                it.omittedBy = spec.omittedBy
             }
     }
 
@@ -2143,6 +2163,7 @@ class DocumentCodec(
                 it.locked = spec.locked
                 it.group = spec.group
                 it.uid = spec.uid ?: legacyUid("audio", it, spec.index)
+                it.omittedBy = spec.omittedBy
             }
     }
 
@@ -2244,17 +2265,25 @@ class DocumentCodec(
             var at: Double? = null
             var size: Double? = null
             var sideways = false
+            var omitted = 0.0
+            var omissionId = 0
             p.beginObject()
             while (p.hasNext()) {
                 when (p.nextName()) {
                     "at" -> at = doubleOrNull(p)
                     "size" -> size = doubleOrNull(p)
                     "sideways" -> sideways = boolOr(p, false)
+                    "omitted" -> omitted = doubleOr(p, 0.0)
+                    "omission_id" -> omissionId = intOr(p, 0)
                     else -> p.skipValue()
                 }
             }
             p.endObject()
-            if (at != null && size != null && at.isFinite() && size.isFinite() && size > 0.0) out += Room(at, size, sideways)
+            if (at != null && size != null && at.isFinite() && size.isFinite() && size > 0.0) {
+                val hide = omitted.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                if (hide > 0.0 && (omissionId <= 0 || hide <= size)) continue
+                out += Room(at, size, sideways, omitted = hide, omissionId = if (hide > 0.0) omissionId else 0)
+            }
         }
         p.endArray()
         return out
@@ -2269,9 +2298,10 @@ class DocumentCodec(
             var end = Double.NEGATIVE_INFINITY
             val room = if (sideways) width else height
             for (r in rooms.filter { it.sideways == sideways }.sortedBy { it.at }) {
-                if (r.at <= end || total + r.size >= room) continue
+                if (r.at <= end || r.at < 0.0) continue
+                if (!r.isOmission && total + r.size >= room) continue
                 out += r
-                total += r.size
+                total += r.delta
                 end = r.end
             }
         }
