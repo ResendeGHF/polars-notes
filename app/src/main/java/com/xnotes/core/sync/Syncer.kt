@@ -65,6 +65,7 @@ class Syncer(
 
     /** Drive's files and folders by id, as last listed and as this device's own steps changed them since. */
     private val remote = LinkedHashMap<String, RemoteItem>()
+    private val remoteMd5Cache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var listed = false
 
     /** Drive as this device last knew it, or null before it was read. */
@@ -74,6 +75,7 @@ class Syncer(
     fun forget() = synchronized(remote) {
         remote.clear()
         listed = false
+        remoteMd5Cache.clear()
     }
 
     /** Reads Drive again when [full], when it was never read, or when it says something changed. */
@@ -85,6 +87,7 @@ class Syncer(
             for (d in items) remote[d.id] = d
             listed = true
         }
+        remoteMd5Cache.clear()
     }
 
     // --- passes ---
@@ -96,7 +99,7 @@ class Syncer(
     fun look(holds: Holds, options: Options): Outcome {
         val scan = scan(options)
         val stand = synchronized(remote) { if (listed) null else store.all().filter { it.id.isNotEmpty() }.map { RemoteItem(it.id, it.path, false, it.md5, it.revision) } }
-        val plan = plan(scan, holds, options, null, stand ?: items())
+        val plan = plan(scan, holds, options, null, stand ?: items(), readRemote = false)
         return Outcome(plan, scan, stand ?: items(), false)
     }
 
@@ -119,7 +122,7 @@ class Syncer(
                 if (run.touched) scan = folder.scan()
             }
         }
-        val plan = plan(scan, holds, options, null)
+        val plan = plan(scan, holds, options, null, readRemote = direction != Direction.FETCH)
         if (direction == Direction.FETCH) return Outcome(plan, scan, items(), acted)
         val steps = chosen(plan.steps, direction)
         if (steps.isEmpty()) return Outcome(plan, scan, items(), acted)
@@ -127,17 +130,41 @@ class Syncer(
         val run = Run(holds, scan, stopped, direction.pushes)
         run.all(steps, strict = false)
         if (run.touched) scan = folder.scan()
-        return Outcome(plan(scan, holds, options, null), scan, items(), true)
+        return Outcome(plan(scan, holds, options, null, readRemote = direction != Direction.FETCH), scan, items(), true)
     }
 
-    private fun plan(scan: Folder.Scan, holds: Holds, options: Options, only: Set<String>?, remote: List<RemoteItem> = items()): Plan {
+    private fun plan(
+        scan: Folder.Scan,
+        holds: Holds,
+        options: Options,
+        only: Set<String>?,
+        remote: List<RemoteItem> = items(),
+        readRemote: Boolean = true,
+    ): Plan {
         val text = if (only != null) "" else folder.readText(SyncPaths.IGNORE_PATH).orEmpty()
         return Planner.plan(
             PlanInputs(
                 store.all(), scan.items, remote, SyncIgnore(text), folder::md5, holds.held, holds.uploadDue,
                 { p -> scan.unread.any { SyncPaths.within(p, it) } }, options.joining, options.fetchAll, only,
+                remoteMd5 = if (readRemote) ::remoteHash else { _ -> null },
             ),
         )
+    }
+
+    /** Downloads a remote file to hash it when its service lists no content hash; null when it is gone. */
+    private fun remoteHash(d: RemoteItem): String? {
+        if (d.md5.isNotEmpty()) return d.md5
+        val key = "${d.id}#${d.revision}"
+        remoteMd5Cache[key]?.let { return it }
+        val tmp = temp("cmp")
+        return try {
+            FileOutputStream(tmp).use { out -> cloud.download(d.id, d.revision.ifEmpty { null }, out) {} }
+            md5(tmp).also { remoteMd5Cache[key] = it }
+        } catch (e: CloudException) {
+            if (e.kind == CloudException.Kind.GONE) null else throw e
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** The steps [direction] takes; a move or fetch it leaves out keeps out what was planned on top of it. */
@@ -190,8 +217,10 @@ class Syncer(
                     d == null || run.download(path, d, null)
                 }
                 Answer.DELETE -> {
-                    cloud.delete(r.id)
+                    val head = cloud.get(r.id, path)
+                    if (head != null) cloud.delete(head.id) else cloud.delete(r.id)
                     forgetRemote(r.id)
+                    head?.let { forgetRemote(it.id) }
                     store.remove(path)
                     true
                 }
@@ -215,7 +244,7 @@ class Syncer(
     fun theirs(path: String, to: File): Boolean {
         val r = store[path] ?: return false
         val head = cloud.get(r.id, path) ?: return false
-        FileOutputStream(to).use { cloud.download(r.id, theirsAt(r, head), it) {} }
+        FileOutputStream(to).use { cloud.download(head.id, theirsAt(r, head), it) {} }
         return true
     }
 
@@ -338,9 +367,10 @@ class Syncer(
 
         private fun link(s: Step.Link): Boolean {
             val old = store[s.path]
+            val md5 = s.remote.md5.ifEmpty { s.local?.let { folder.md5(it.path) }.orEmpty() }
             store.put(
                 SyncRecord(
-                    s.path, s.remote.id, revision = s.remote.revision, md5 = s.remote.md5, size = s.local?.size ?: -1L, modified = s.local?.modified ?: -1L,
+                    s.path, s.remote.id, revision = s.remote.revision, md5 = md5, size = s.local?.size ?: -1L, modified = s.local?.modified ?: -1L,
                     drops = old?.takeIf { it.id == s.remote.id }?.drops.orEmpty(), base = if (helper(s.path)) folder.readText(s.path) else null,
                 ),
             )
@@ -463,9 +493,10 @@ class Syncer(
                 val stamp = folder.stamp(s.path)
                 // With the merge holding more than Drive's copy, the record's stamp never matches, so the next push sends it.
                 val level = merged == theirs
+                val md5 = s.remote.md5.ifEmpty { md5(temp) }
                 store.put(
                     SyncRecord(
-                        s.path, s.remote.id, revision = s.remote.revision, md5 = s.remote.md5, size = if (level) stamp?.size ?: -1L else -1L,
+                        s.path, s.remote.id, revision = s.remote.revision, md5 = md5, size = if (level) stamp?.size ?: -1L else -1L,
                         modified = if (level) stamp?.modified ?: -1L else -1L, base = theirs,
                     ),
                 )
@@ -510,10 +541,12 @@ class Syncer(
 
         private fun moveThere(s: Step.MoveThere): Boolean {
             cloud.move(s.remote.id, s.from, s.path)
-            putRemote(s.remote.copy(path = s.path))
+            val now = runCatching { cloud.get(s.remote.id, s.path) }.getOrNull() ?: s.remote.copy(path = s.path)
+            forgetRemote(s.remote.id)
+            putRemote(now)
             store[s.from]?.let { r ->
                 store.remove(s.from)
-                store.put(r.copy(path = s.path))
+                store.put(r.copy(path = s.path, id = now.id, revision = now.revision))
             }
             events.logged(LogKind.MOVED_THERE, s.path, s.from)
             return true
@@ -534,7 +567,7 @@ class Syncer(
                 val level = now.size == r.size && now.modified == r.modified
                 store.put(
                     r.copy(
-                        path = path, id = d.id, size = if (level) after?.size ?: -1L else r.size,
+                        path = path, id = d.id, revision = d.revision, size = if (level) after?.size ?: -1L else r.size,
                         modified = if (level) after?.modified ?: -1L else r.modified,
                     ),
                 )
@@ -554,9 +587,11 @@ class Syncer(
         private fun renameThere(s: Step.RenameThere): Boolean {
             if (s.follow && holds.held(s.from)) return false
             cloud.move(s.remote.id, s.from, s.path)
-            putRemote(s.remote.copy(path = s.path))
+            val now = runCatching { cloud.get(s.remote.id, s.path) }.getOrNull() ?: s.remote.copy(path = s.path)
+            forgetRemote(s.remote.id)
+            putRemote(now)
             events.logged(LogKind.MOVED_THERE, s.path, s.from)
-            return !s.follow || moveHere(s.path, s.from, s.remote)
+            return !s.follow || moveHere(s.path, s.from, now)
         }
 
         private fun ask(s: Step.Ask): Boolean {
@@ -586,7 +621,7 @@ class Syncer(
             val theirRevision = head?.let { theirsAt(r, it) }
             val theirs = temp("theirs")
             try {
-                if (head != null) FileOutputStream(theirs).use { cloud.download(r.id, theirRevision, it) {} }
+                if (head != null) FileOutputStream(theirs).use { cloud.download(head.id, theirRevision, it) {} }
                 val cleared = r.copy(question = null, theirRevision = "", theirDevice = "")
                 /** Ours stays at the path and on Drive. */
                 fun keepMine(): Boolean {
@@ -612,7 +647,8 @@ class Syncer(
                         if (!folder.create(path, theirs)) return false
                         val stamp = folder.stamp(path)
                         if (theirRevision == null) {
-                            store.put(SyncRecord(path, head.id, revision = head.revision, md5 = head.md5, size = stamp?.size ?: -1L, modified = stamp?.modified ?: -1L, base = base(path, theirs)))
+                            val md5 = head.md5.ifEmpty { md5(theirs) }
+                            store.put(SyncRecord(path, head.id, revision = head.revision, md5 = md5, size = stamp?.size ?: -1L, modified = stamp?.modified ?: -1L, base = base(path, theirs)))
                             return true
                         }
                         // Drive's head is this device's own upload: theirs goes back up over it, and both old revisions go.

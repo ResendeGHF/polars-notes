@@ -41,6 +41,22 @@ interface Cloud {
 
     /** Deletes the folder [id] at [path] when nothing is left in it; true when it went or was gone. */
     fun removeFolder(path: String, id: String): Boolean
+
+    /** Resolves the provider's app folder, creating it as needed; true when the known folder changed so records must restart. */
+    fun ensureAppFolder(check: Boolean): Boolean = false
+
+    /** Account storage in bytes, or null when the provider does not expose it. */
+    class Quota(val used: Long, val limit: Long)
+    fun quota(): Quota? = null
+
+    /** A cover thumbnail link for the cloud-only file [id], when the service keeps one. */
+    fun thumbnailLink(id: String): String? = null
+
+    /** Fetches the image at [link]. */
+    fun thumbnail(link: String): ByteArray? = null
+
+    /** Forgets cached remote listings, as after signing out. */
+    fun forget() {}
 }
 
 /** A cloud's refusal. [kind] decides whether the pass goes on to the next note. */

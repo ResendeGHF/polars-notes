@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.xnotes.R
 import com.xnotes.core.sync.ActivityLog
 import com.xnotes.core.sync.Answer
+import com.xnotes.core.sync.Cloud
 import com.xnotes.core.sync.CloudException
 import com.xnotes.core.sync.Direction
 import com.xnotes.core.sync.Folder
@@ -47,6 +48,8 @@ import com.xnotes.core.sync.UnreadableFolder
 import com.xnotes.core.sync.WaitReason
 import com.xnotes.core.sync.Waiting
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.sync.CloudServices
+import com.xnotes.sync.SecureBlob
 import com.xnotes.platform.PdfExports
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +114,8 @@ object SyncEngine {
     /** What the Sync page, the sidebar and the explorer show; replaced whole on every change. */
     data class State(
         val connected: Boolean = false,
+        /** The selected sync destination id, e.g. gdrive, nextcloud, filen, dropbox, webdav. */
+        val serviceId: String = SyncProvider.GDRIVE.id,
         val email: String = "",
         val status: Status = Status.OFF,
         val trouble: Trouble? = null,
@@ -169,11 +174,23 @@ object SyncEngine {
     private lateinit var store: SyncStore
     private var auth: GoogleAuth? = null
     @Volatile private var api = DriveApi(::token)
-    private lateinit var cloud: DriveCloud
+    @Volatile private var cloud: Cloud? = null
+
+    /** The provider currently selected for sync. Switching keeps every service's credentials and records on disk. */
+    @Volatile private var provider: SyncProvider = SyncProvider.GDRIVE
 
     /** A test's stand-in for Google is in use, reached over the cable rather than a network. */
     @Volatile private var standing = false
     @Volatile private var ready = false
+
+    /** A provider switch is queued or running: the current pass stops between notes and a worker runs the switch. */
+    @Volatile private var switching = false
+    /** A sign-out is queued or running on the worker: the current pass stops and does not touch the store afterwards. */
+    @Volatile private var disconnecting = false
+    /** A third-party sign-in result is being applied on the worker. */
+    @Volatile private var reauth = false
+    @Volatile private var targetProvider: SyncProvider? = null
+    private val switchLock = Any()
 
     /** The app around sync; set by the editor once it is up. */
     @Volatile var host: SyncHost? = null
@@ -283,8 +300,8 @@ object SyncEngine {
         synchronized(this) {
             if (ready) return
             app = context.applicationContext
-            store = SyncStore(File(app.noBackupFilesDir, "sync"))
-            store.load()
+            // Drive keeps its historical noBackupFilesDir/sync directory so existing devices upgrade in place.
+            store = SyncStore(File(app.noBackupFilesDir, "sync")).also { it.load() }
             val stand = standIn()
             standing = stand != null
             if (stand != null) {
@@ -299,28 +316,115 @@ object SyncEngine {
         // An xnotes PDF is skipped while its pages are being drawn: it goes once the export is in.
         PdfExports.listen { uri, _, _, _ -> exported(uri) }
         log.restore(store.loadLog())
-        val a = store.account
-        flow.value = State(
-            connected = a != null, email = a?.email.orEmpty(), status = if (a != null) Status.IDLE else Status.OFF,
-            lastChecked = store.lastChecked, lastPass = store.lastPass, driveUsed = store.driveUsed, driveLimit = store.driveLimit, log = log.all(),
-        ).let(::withRecords)
+        flow.value = stateFromStore()
     }
 
-    /** The device's own settings: what downloads by itself, how often to check, and Wi-Fi only. */
-    fun configure(fetchAll: Boolean, interval: Int, wifiOnly: Boolean) {
-        this.fetchAll = fetchAll
+    /** The device's own settings: what downloads by itself, how often to check, which cloud service to use, and Wi-Fi only. */
+    fun configure(fetchAll: Boolean, interval: Int, wifiOnly: Boolean, serviceId: String? = null) {
+        if (!ready) return
         val changed = interval != this.interval || wifiOnly != this.wifiOnly
+        this.fetchAll = fetchAll
         this.interval = interval
         this.wifiOnly = wifiOnly
-        if (!changed || !ready || !connected) return
+        val requested = serviceId?.let(SyncProvider::fromId)
+        if (requested != null) {
+            // Switching is serialized behind the current pass on the worker: stop it cleanly, then swap stores.
+            val start = synchronized(switchLock) {
+                val shouldSwitch = requested != provider || switching
+                if (shouldSwitch) {
+                    targetProvider = requested
+                    if (!switching) { switching = true; true } else false
+                } else false
+            }
+            if (start) {
+                submit(worker) { runProviderSwitches() }
+                return
+            }
+            if (switching) return
+        }
+        if (!changed || !connected) return
         schedule()
         if (foreground) check()
     }
 
-    val connected: Boolean get() = ready && store.account != null
+    /** Runs queued provider switches on the worker, in order, then starts scheduling and syncing the selected one. */
+    private fun runProviderSwitches() {
+        try {
+            while (true) {
+                val next = synchronized(switchLock) {
+                    val t = targetProvider
+                    targetProvider = null
+                    if (t == null) switching = false
+                    t
+                } ?: break
+                if (next != provider) switchProvider(next)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "provider switch failed", e)
+            synchronized(switchLock) { targetProvider = null; switching = false }
+        }
+        if (!ready) return
+        schedule()
+        if (!disconnecting && connected && foreground) check()
+    }
 
-    /** Whether this build can sign in at all: it carries a Drive client, or a test points it at a stand-in. */
-    val configured: Boolean get() = ready && auth != null
+    val connected: Boolean get() = ready && when (provider) {
+        SyncProvider.GDRIVE -> store.account != null
+        else -> !provider.account(app).isNullOrEmpty()
+    }
+
+    /** The selected service, for the UI's indicator and dashboard labels. */
+    val activeProvider: SyncProvider get() = provider
+
+    /** Whether this build can sign in at all: Drive needs a client in the build or a test stand-in; other services are always available. */
+    val configured: Boolean get() = ready && if (provider.isDrive) auth != null else true
+
+    private fun serviceAccount(p: SyncProvider): String? = when (p) {
+        SyncProvider.GDRIVE -> store.account?.email
+        else -> p.account(app)
+    }
+
+    private fun stateFromStore(): State {
+        val p = provider
+        val acct = serviceAccount(p)
+        val on = p.isDrive && store.account != null || !p.isDrive && !acct.isNullOrEmpty()
+        return State(
+            connected = on, serviceId = p.id, email = acct.orEmpty(), status = if (on) Status.IDLE else Status.OFF,
+            lastChecked = store.lastChecked, lastPass = store.lastPass, driveUsed = store.driveUsed, driveLimit = store.driveLimit, log = log.all(),
+        ).let(::withRecords)
+    }
+
+    /** Changes the selected service without touching another service's credentials or records. */
+    @Synchronized
+    private fun switchProvider(next: SyncProvider) {
+        if (!ready || next == provider) return
+        pending?.cancel()
+        pending = null
+        periodic?.cancel(false)
+        periodic = null
+        later?.cancel(false)
+        later = null
+        store.save()
+        cloud?.forget()
+        syncer?.forget()
+        local = null
+        syncer = null
+        remote = null
+        scanned = emptyMap()
+        lastSent.clear()
+        rolled = emptyMap()
+        ignoredFolders = emptySet()
+        syncedFolders = emptySet()
+        quotaRead = 0L
+        provider = next
+        store = SyncStore(if (next.isDrive) File(app.noBackupFilesDir, "sync") else File(app.noBackupFilesDir, "sync-${next.id}")).also { it.load() }
+        cloud = if (next.isDrive) DriveCloud(api, store) else next.buildCloud(app, store)
+        log.restore(store.loadLog())
+        logDirty = false
+        flow.value = stateFromStore()
+        host?.changed()
+        schedule()
+    }
 
     /**
      * A stand-in for Google that a debuggable build may be pointed at for testing, through a file
@@ -340,8 +444,9 @@ object SyncEngine {
         val root = host?.root ?: return null
         local?.takeIf { it.tree.root == root }?.let { return it }
         val tree = runCatching { LocalTree(app, root) }.getOrNull() ?: return null
+        val c = cloud ?: return null
         val f = SafFolder(tree) { host }
-        syncer = Syncer(cloud, f, store, workDir(), deviceName(), events, HelperFiles::merge)
+        syncer = Syncer(c, f, store, workDir(), deviceName(), events, HelperFiles::merge)
         local = f
         return f
     }
@@ -352,9 +457,9 @@ object SyncEngine {
 
     // --- signing in and out ---
 
-    /** Starts sign-in: [open] shows Google's page in the browser. Sync starts once the browser comes back. */
+    /** Starts Google Drive sign-in: [open] shows Google's page in the browser. Sync starts once the browser comes back. */
     fun connect(open: (String) -> Unit) {
-        if (!ready) return
+        if (!ready || !provider.isDrive) return
         val auth = auth ?: run { edit { it.copy(trouble = Trouble.NO_CLIENT) }; return }
         pending?.cancel()
         submit(demand) {
@@ -380,7 +485,8 @@ object SyncEngine {
                     store.driveLimit = about.limit
                     quotaRead = SystemClock.elapsedRealtime()
                 }
-                edit { it.copy(connected = true, email = about?.email.orEmpty(), status = Status.IDLE, trouble = null, driveUsed = store.driveUsed, driveLimit = store.driveLimit) }
+                store.save()
+                edit { it.copy(connected = true, serviceId = provider.id, email = about?.email.orEmpty(), status = Status.IDLE, trouble = null, driveUsed = store.driveUsed, driveLimit = store.driveLimit) }
                 schedule()
                 check(full = true)
             } catch (e: GoogleAuth.Refused) {
@@ -419,32 +525,99 @@ object SyncEngine {
         pending?.cancel()
     }
 
-    /** Signs out of Drive. Notes already here stay as they are; Drive is left alone. */
+    /** Signs out of the selected service. Notes already here stay as they are; remote files are left alone. */
     fun disconnect() {
         if (!ready) return
         pending?.cancel()
-        submit(demand) {
-            store.account?.refresh?.let { r -> auth?.revoke(r) }
-            access = null
-            store.clearAll()
-            File(app.noBackupFilesDir, "sync/covers").deleteRecursively()
-            File(app.cacheDir, "sync-compare").deleteRecursively()
-            cloud.forget()
-            syncer?.forget()
-            remote = null
-            scanned = emptyMap()
-            lastSent.clear()
-            log.clear()
-            logDirty = false
-            rolled = emptyMap()
-            ignoredFolders = emptySet()
-            syncedFolders = emptySet()
-            quotaRead = 0L
-            periodic?.cancel(false)
-            periodic = null
-            flow.value = State()
-            host?.changed()
+        val start = synchronized(switchLock) {
+            if (disconnecting) false else { disconnecting = true; true }
         }
+        if (!start) return
+        submit(worker) {
+            try {
+                val p = provider
+                if (p.isDrive) store.account?.refresh?.let { r -> auth?.revoke(r) } else p.signOut(app)
+                access = null
+                store.clearAll()
+                File(app.noBackupFilesDir, "sync/covers").deleteRecursively()
+                File(app.cacheDir, "sync-compare").deleteRecursively()
+                cloud?.forget()
+                syncer?.forget()
+                cloud = if (p.isDrive) DriveCloud(api, store) else null
+                local = null
+                syncer = null
+                remote = null
+                scanned = emptyMap()
+                lastSent.clear()
+                log.clear()
+                logDirty = false
+                rolled = emptyMap()
+                ignoredFolders = emptySet()
+                syncedFolders = emptySet()
+                quotaRead = 0L
+                periodic?.cancel(false)
+                periodic = null
+                flow.value = State(serviceId = p.id)
+                host?.changed()
+            } finally {
+                disconnecting = false
+            }
+        }
+    }
+
+    /** Called after a third-party service finishes its own sign-in form: reloads its storage and starts syncing. */
+    fun serviceSignedIn() {
+        if (!ready) return
+        val p = provider
+        if (p.isDrive) return
+        if (p.account(app).orEmpty().isEmpty()) return
+        val start = synchronized(switchLock) {
+            if (reauth) false else { reauth = true; true }
+        }
+        if (!start) return
+        submit(worker) {
+            var signed = false
+            try {
+                if (provider != p) return@submit
+                val acct = p.account(app).orEmpty()
+                if (acct.isEmpty()) return@submit
+                val built = p.buildCloud(app, store)
+                if (built == null) {
+                    edit { it.copy(connected = false, status = Status.IDLE, trouble = Trouble.FAILED, serviceId = p.id) }
+                    return@submit
+                }
+                cloud = built
+                val previous = store.account?.email
+                if (previous != null && previous != acct) {
+                    store.clearRecords()
+                    store.save()
+                }
+                // A marker in the per-service store records which account the current records belong to.
+                store.setAccount(SyncStore.Account("", acct, ""))
+                store.save()
+                syncer?.forget()
+                local = null
+                syncer = null
+                remote = null
+                scanned = emptyMap()
+                lastSent.clear()
+                quotaRead = 0L
+                edit { it.copy(connected = true, serviceId = p.id, email = acct, status = Status.IDLE, trouble = null) }
+                signed = true
+            } finally {
+                reauth = false
+            }
+            if (signed) {
+                schedule()
+                check(full = true)
+            }
+        }
+    }
+
+    /** Refresh the account display after a credential/account change without starting a pass. */
+    fun refreshAccount() {
+        if (!ready) return
+        edit { it.copy(connected = connected, serviceId = provider.id, email = serviceAccount(provider).orEmpty()) }
     }
 
     private fun token(): String {
@@ -652,7 +825,7 @@ object SyncEngine {
         return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
-    private fun stopped(): Boolean = wifiOnly && metered()
+    private fun stopped(): Boolean = switching || disconnecting || reauth || (wifiOnly && metered())
 
     /** One pass in [direction]; [look] reads the folder alone, for the marks and what waits, and moves nothing. */
     private fun pass(full: Boolean, direction: Direction, look: Boolean = false) {
@@ -660,13 +833,15 @@ object SyncEngine {
             passOnce(full, direction, look)
         } finally {
             summary = null
-            schedule()
+            if (!switching && !disconnecting && !reauth) schedule()
         }
     }
 
     private fun passOnce(full: Boolean, direction: Direction, lookOnly: Boolean) {
+        if (switching || disconnecting || reauth) return
         val host = host ?: return
-        if (store.account == null) return
+        val activeCloud = cloud ?: return
+        if (!connected) return
         val root = host.root
         if (root == null) {
             edit { it.copy(trouble = Trouble.NO_FOLDER, status = Status.IDLE) }
@@ -698,13 +873,13 @@ object SyncEngine {
         summary = PassSummary(System.currentTimeMillis(), 0L)
         edit { it.copy(status = Status.CHECKING) }
         try {
-            // The app folder on Drive is not the one the records were made against: they say nothing about it.
-            if (cloud.ensureAppFolder(full)) {
+            // The app folder in the cloud is not the one the records were made against: they say nothing about it.
+            if (activeCloud.ensureAppFolder(full)) {
                 store.clearRecords()
                 syncer.forget()
             }
             syncer.refresh(full)
-            readQuota(full)
+            readQuota(full, activeCloud)
             val out = syncer.pass(direction, holds(local.tree), options(), ::stopped)
             if (direction == Direction.SYNC) store.joined = true
             if (direction != Direction.FETCH && deletes.get() == deletesBefore) store.deletedHere = false
@@ -830,15 +1005,15 @@ object SyncEngine {
         return WaitReason.NEXT_CHECK
     }
 
-    /** Drive's storage, read now and then. */
-    private fun readQuota(full: Boolean) {
+    /** The cloud account's storage, read now and then. */
+    private fun readQuota(full: Boolean, activeCloud: Cloud) {
         val now = SystemClock.elapsedRealtime()
         if (!full && quotaRead != 0L && now - quotaRead < QUOTA_EVERY_MS) return
-        val about = runCatching { api.about() }.getOrNull() ?: return
+        val q = runCatching { activeCloud.quota() }.getOrNull() ?: return
         quotaRead = now
-        store.driveUsed = about.usage
-        store.driveLimit = about.limit
-        edit { it.copy(driveUsed = about.usage, driveLimit = about.limit) }
+        store.driveUsed = q.used
+        store.driveLimit = q.limit
+        edit { it.copy(driveUsed = q.used, driveLimit = q.limit) }
     }
 
     private fun holds(tree: LocalTree) = Holds(
@@ -942,7 +1117,7 @@ object SyncEngine {
         submit(demand) {
             val file = runCatching {
                 val dir = File(app.cacheDir, "sync-compare").apply { deleteRecursively(); mkdirs() }
-                val out = File(dir, SyncPaths.fromDevice(SyncPaths.name(path), r.theirDevice.ifEmpty { "Drive" }, emptySet()))
+                val out = File(dir, SyncPaths.fromDevice(SyncPaths.name(path), r.theirDevice.ifEmpty { app.getString(provider.labelRes) }, emptySet()))
                 if (runner()?.theirs(path, out) == true) out else null
             }.getOrNull()
             main.post { done(file) }
@@ -1092,8 +1267,9 @@ object SyncEngine {
         val dir = File(app.noBackupFilesDir, "sync/covers").apply { mkdirs() }
         val file = File(dir, "${d.id}-${d.revision.ifEmpty { d.modified.toString() }}.img")
         if (file.exists()) return runCatching { file.readBytes() }.getOrNull()
-        val link = cloud.thumbnailLink(d.id) ?: return null
-        val bytes = cloud.thumbnail(link) ?: return null
+        val c = cloud ?: return null
+        val link = c.thumbnailLink(d.id) ?: return null
+        val bytes = c.thumbnail(link) ?: return null
         dir.listFiles()?.filter { it.name.startsWith("${d.id}-") }?.forEach { it.delete() }
         runCatching { file.writeBytes(bytes) }
         return bytes

@@ -4914,7 +4914,7 @@ class Editor(
             editor.prefsVersion++
             editor.view.requestRender()
         }
-        com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly)
+        com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         settingsRepo.save(settings)
         tabsOrNull?.let { tabs ->
             tabs.budgetChanged()
@@ -4926,7 +4926,7 @@ class Editor(
     fun applyHomePreferences(p: Preferences) {
         settings = settings.copy(prefs = p)
         applyGeometryPrefs(p)
-        com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly)
+        com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
         toolbarWorkspaces = settings.effectiveToolbarWorkspaces()
@@ -17486,7 +17486,7 @@ class Editor(
         if (pane == Pane.PRIMARY) {
             com.xnotes.platform.sync.SyncEngine.init(appContext)
             com.xnotes.platform.sync.SyncEngine.host = syncHost
-            settings.prefs.let { p -> com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly) }
+            settings.prefs.let { p -> com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService) }
         }
     }
 

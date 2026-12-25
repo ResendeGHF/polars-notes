@@ -43,10 +43,12 @@ class PlannerTest {
         joining: Boolean = false,
         fetchAll: Boolean = false,
         only: Set<String>? = null,
+        remoteMd5: ((RemoteItem) -> String?)? = null,
     ): Plan = Planner.plan(
         PlanInputs(
             records, local, remote, SyncIgnore(ignore), disk::md5, { it in held }, { it in due },
             { p -> unread != null && SyncPaths.within(p, unread) }, joining, fetchAll, only,
+            remoteMd5 = remoteMd5 ?: { it.md5.ifEmpty { null } },
         ),
     )
 
@@ -63,6 +65,18 @@ class PlannerTest {
         val p = plan(remote = listOf(d))
         assertTrue(p.steps.isEmpty())
         assertEquals(listOf(d), p.cloudOnly)
+    }
+
+    @Test fun remoteWithoutHashComparesContentThroughTheResolver() {
+        val d = RemoteItem("id:a", "a.xnote", false, "", "rev-a", 10, 0L, 0L)
+        val l = here("a.xnote")
+        val asked = ArrayList<String>()
+        val p = plan(
+            local = listOf(l), remote = listOf(d), disk = Disk(mapOf("a.xnote" to "A")),
+            remoteMd5 = { asked += it.id; "A" },
+        )
+        assertEquals(Step.Link("a.xnote", d, l), p.only<Step.Link>())
+        assertTrue(asked.isNotEmpty())
     }
 
     @Test fun addedHereGoesUp() {

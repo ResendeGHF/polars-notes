@@ -24,6 +24,8 @@ class PlanInputs(
     val fetchAll: Boolean = false,
     /** When set, only these paths (by key) are planned: the ignore file before the rest, or one note. */
     val only: Set<String>? = null,
+    /** The MD5 of a remote file whose service listed no hash, read (usually by downloading) when asked for; null when it cannot be read. */
+    val remoteMd5: (RemoteItem) -> String? = { it.md5.ifEmpty { null } },
 )
 
 /**
@@ -65,6 +67,7 @@ object Planner {
         /** Where each local file is on disk until the moves run, by the key it is planned at. */
         private val readAt = HashMap<String, String>()
         private val hashes = HashMap<String, String?>()
+        private val remoteHashes = HashMap<String, String?>()
 
         /** Paths left as they are this pass: a rename waiting on an open note. */
         private val frozen = HashSet<String>()
@@ -138,7 +141,8 @@ object Planner {
                 val first = remote[k] ?: continue
                 val kind = SyncPaths.kind(d.path, false)
                 if (!SyncPaths.synced(kind) || ignore(d.path)) continue
-                if (d.md5.isNotEmpty() && d.md5 == first.md5) {
+                val firstMd5 = remoteMd5(first)
+                if (firstMd5 != null && firstMd5 == remoteMd5(d)) {
                     steps += Step.DeleteThere(d.path, d)
                     continue
                 }
@@ -200,14 +204,25 @@ object Planner {
 
         /** A note gone from a path on Drive and its bytes at a new path there: the local file moves with it. */
         private fun renamedThere() {
-            val appeared = remote.values.filter { key(it.path) !in records && key(it.path) !in local && it.md5.isNotEmpty() && movable(it.path) }
+            val gone = records.values.filter { r ->
+                val k = key(r.path)
+                k !in remote && k !in frozen && r.question == null && r.md5.isNotEmpty() && movable(r.path)
+            }
+            if (gone.isEmpty()) return
+            // Only files that could match a missing record by size are hashed: services without hashes read them on demand.
+            val appeared = remote.values.filter { d ->
+                val k = key(d.path)
+                k !in records && k !in local && movable(d.path) && gone.any { r -> r.size < 0L || d.size < 0L || r.size == d.size }
+            }
             if (appeared.isEmpty()) return
             val claimed = HashSet<String>()
-            for (r in records.values.sortedBy { key(it.path) }.toList()) {
+            for (r in gone.sortedBy { key(it.path) }.toList()) {
                 val k = key(r.path)
-                if (k in remote || k in frozen || r.question != null || r.md5.isEmpty() || !movable(r.path)) continue
                 val l = local[k] ?: continue
-                val d = appeared.filter { it.md5 == r.md5 && key(it.path) !in claimed && key(it.path) !in frozen && !i.unread(it.path) }
+                val d = appeared.filter {
+                    (r.size < 0L || it.size < 0L || it.size == r.size) && remoteMd5(it) == r.md5 &&
+                        key(it.path) !in claimed && key(it.path) !in frozen && !i.unread(it.path)
+                }
                     .sortedWith(closest(r.path))
                     .firstOrNull() ?: continue
                 claimed += key(d.path)
@@ -296,7 +311,8 @@ object Planner {
             if (l != null) {
                 if (i.held(p)) return
                 val md5 = md5(p) ?: return
-                if (md5 != d.md5) {
+                val remote = remoteMd5(d) ?: return
+                if (md5 != remote) {
                     steps += Step.Rename(numbered(p), p)
                     steps += Step.Download(p, d)
                 }
@@ -325,8 +341,9 @@ object Planner {
                 return
             }
             val md5 = md5(p) ?: return
+            val remote = remoteMd5(d) ?: return
             when {
-                md5 == d.md5 -> steps += Step.Link(p, d, l)
+                md5 == remote -> steps += Step.Link(p, d, l)
                 i.joining -> ask(p, Question.CONFLICT, null, d)
                 else -> {
                     val to = numbered(p)
@@ -358,7 +375,7 @@ object Planner {
                 !here && !there -> relink(p, r, l, d)
                 !there -> if (!held || due) steps += Step.Upload(p, d) else waits += Wait(p, up = true)
                 !here -> if (!held) steps += Step.Download(p, d) else waits += Wait(p, up = false)
-                !held && md5(p) == d.md5 -> steps += Step.Link(p, d, l)
+                !held && sameContent(p, d) -> steps += Step.Link(p, d, l)
                 else -> ask(p, Question.CONFLICT, r, d)
             }
         }
@@ -380,7 +397,8 @@ object Planner {
                     d == null -> steps += Step.Upload(p, null)
                     else -> {
                         val md5 = md5(p) ?: return
-                        steps += if (md5 == d.md5) Step.Link(p, d, l) else clash(l, d, null)
+                        val remote = remoteMd5(d)
+                        steps += if (remote != null && md5 == remote) Step.Link(p, d, l) else clash(l, d, null)
                     }
                 }
                 return
@@ -400,7 +418,7 @@ object Planner {
                         !here && !there -> relink(p, r, l, d)
                         !there -> steps += Step.Upload(p, d)
                         !here -> steps += Step.Download(p, d)
-                        md5(p) == d.md5 -> steps += Step.Link(p, d, l)
+                        sameContent(p, d) -> steps += Step.Link(p, d, l)
                         else -> steps += clash(l, d, r.base)
                     }
                 }
@@ -525,6 +543,19 @@ object Planner {
             val k = key(at)
             if (k in hashes) return hashes[k]
             return i.localMd5(at).also { hashes[k] = it }
+        }
+
+        /** The MD5 of the remote file [d], resolved on demand for services that list no content hash. */
+        private fun remoteMd5(d: RemoteItem): String? {
+            if (d.md5.isNotEmpty()) return d.md5
+            val k = "${d.id}#${d.revision}"
+            if (k in remoteHashes) return remoteHashes[k]
+            return i.remoteMd5(d).also { remoteHashes[k] = it }
+        }
+
+        private fun sameContent(path: String, d: RemoteItem): Boolean {
+            val local = md5(path) ?: return false
+            return local == remoteMd5(d)
         }
 
         /** Whether the local stamp moved since [r]: what an open note, never read, is judged by. */

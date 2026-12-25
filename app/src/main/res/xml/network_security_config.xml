@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext is permitted because user-supplied addresses (a self-hosted LLM or
+     Nextcloud/WebDAV server on the home network) cannot be listed ahead of time. Fixed services
+     always use https, and Nextcloud/WebDAV default to https-only until the user confirms a warning. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -44,11 +44,13 @@ Polars is a fork of the Android handwriting and PDF-annotation application **xno
   - [Encrypted folders (vault)](#encrypted-folders-vault)
   - [OpenPGP export/import](#openpgp-exportimport)
   - [Google Drive authentication and sync security](#google-drive-authentication-and-sync-security)
+  - [Other cloud sync authentication and security](#other-cloud-sync-authentication-and-security)
   - [LAN / desktop companion transport](#lan--desktop-companion-transport)
   - [Integrity and update boundaries](#integrity-and-update-boundaries)
   - [Privacy-relevant permissions](#privacy-relevant-permissions)
 - [File synchronization](#file-synchronization)
   - [1. Google Drive sync (optional)](#1-google-drive-sync-optional)
+  - [1.1 Other cloud providers: Nextcloud, Filen, Dropbox, and WebDAV (optional)](#11-other-cloud-providers-nextcloud-filen-dropbox-and-webdav-optional)
   - [2. Linux desktop companion (mutual-TLS live sync)](#2-linux-desktop-companion-mutual-tls-live-sync)
   - [3. Manual exchange](#3-manual-exchange)
 - [Repository layout](#repository-layout)
@@ -191,6 +193,8 @@ drive.client.secret=GOCSPX-YOUR_CLIENT_SECRET
 
 Without this file (or with empty values), builds still compile and work locally, but Google Drive sync is disabled and Connect reports that the build has no Drive client set up. Never commit the populated file.
 
+Nextcloud, Filen, and WebDAV need no build-time credentials: you sign in with your own account or server in the app. Dropbox uses its public OAuth PKCE app key and needs no per-build secret; the user signs in through the browser.
+
 ### Release signing and reproducibility
 
 Release signing is optional and is read from an untracked `keystore.properties` at the repository root:
@@ -234,7 +238,7 @@ Per-folder state lives beside the notes in a hidden `.xnote/` directory inside t
 | `.xnote/metadata.json` | Per-note abstract and keyword metadata |
 | `.xnote/templates/` | Imported/bundled template library |
 | `.xnote/note-templates/` | Notes and canvases saved as reusable templates |
-| `.xnote/syncignore` | Gitignore-style list for Drive sync exclusions |
+| `.xnote/syncignore` | Gitignore-style list for cloud sync exclusions (all providers) |
 | `.xnote/trash/` | Local Trash; never synced |
 
 `metadata.json` has the form `{"version":1,"notes":{"<file name>":{"abstract":"...","keywords":[...]}}}`. Abstracts are capped at 4,000 characters; keywords are capped at 32 entries of 64 characters each. The abstract and keyword chips appear in Preview and in the Info card, are editable through the shared metadata editor, and are matched by explorer search. Explorer search is backed by the app-private `note_keywords.db` inverted index (normalized terms, Unicode trigram map, and posting lists updated incrementally from each folder listing), so keyword/name queries stay fast without walking the folder tree; the database is a rebuildable cache excluded from Android backup.
@@ -419,7 +423,11 @@ Polars has no first-party backend and no Polars-operated telemetry. Its security
 |---|---|---|
 | App update check/download | `api.github.com` Releases API and the release asset's HTTPS URL | Public repository release metadata and APK bytes only |
 | Handwritten-math model | Pinned `huggingface.co` revision | Three model/tokenizer files, size-checked and SHA-256-verified |
-| Google Drive sync | Google OAuth 2.0 and Drive API v3 | Optional; `drive.file` scope only |
+| Google Drive sync | Google OAuth 2.0 and Drive API v3 over HTTPS | Optional; `drive.file` scope only |
+| Nextcloud sync | Nextcloud WebDAV/OCS over HTTPS (optional user-approved HTTP) | Optional; app password stored in AndroidKeyStore-encrypted SecureBlob |
+| WebDAV sync | User-supplied WebDAV folder URL over HTTPS (optional user-approved HTTP) | Optional; password stored in AndroidKeyStore-encrypted SecureBlob |
+| Filen sync | Filen HTTP API over HTTPS | Optional; email/password/2FA sign-in, client-side encrypted uploads |
+| Dropbox sync | Dropbox API v2 over HTTPS; OAuth PKCE | Optional; refresh token stored in AndroidKeyStore-encrypted SecureBlob |
 | Handwriting OCR | ML Kit on-device models | Downloaded on first use; strokes are recognized locally |
 | LLM/VLM features | User-selected Gemini, OpenAI-compatible, Anthropic, or custom endpoint | Only when the user invokes an LLM feature; sends the relevant prompt, note text, and rendered page/PDF attachments |
 | LAN/companion sync | Direct TLS connection to a paired Linux companion | Opt-in; no cloud relay |
@@ -435,9 +443,10 @@ Polars has no first-party backend and no Polars-operated telemetry. Its security
 - `llm_rag.db`, `note_links.db`, `note_keywords.db` — local plaintext retrieval/link/keyword search indexes (the link graph and keyword index are rebuildable caches: the graph self-heals from note files on open/Graph refresh, and keyword search rebuilds from per-folder metadata sidecars when needed)
 - `addons/` and ML Kit-managed models — downloadable model files
 - `latex_ai.xml`, `note_tabs_workspace.xml`, and the app-owned Internal storage notes folder (`getExternalFilesDir(null)/Notes`)
-- `cacheDir/` (including update APKs) and `noBackupFilesDir/sync/` (Drive tokens, records, logs, covers) — excluded by Android's backup rules/no-backup storage
+- `cacheDir/` (including update APKs) and `noBackupFilesDir/sync/` plus `noBackupFilesDir/sync-<provider>/` (sync tokens/credentials metadata, records, logs, covers) — excluded by Android's backup rules/no-backup storage
+- `shared_prefs/nextcloud_secure.xml`, `webdav_secure.xml`, `dropbox_secure.xml`, and `filen_secure.xml` — service credentials encrypted with AndroidKeyStore AES-256-GCM (SecureBlob) and excluded from the backup allowlist
 
-Drive sync account tokens, sync records, and logs live under `noBackupFilesDir`; companion state lives under `filesDir/share` and related prefs, excluded from backup. LLM keys are stored in plain app-private SharedPreferences (`latex_ai.xml`, protected by Android's app sandbox), excluded from both Android backup/transfer and settings backups. Restoring a backup therefore requires re-entering keys, re-pairing companions, and re-downloading models.
+Drive sync account tokens, sync records, and logs live under `noBackupFilesDir/sync/`; the other cloud providers keep their encrypted credentials in AndroidKeyStore-backed `SecureBlob` preferences and their sync records/logs under `noBackupFilesDir/sync-<provider>/`, all excluded from backup. Companion state lives under `filesDir/share` and related prefs, excluded from backup. LLM keys are stored in plain app-private SharedPreferences (`latex_ai.xml`, protected by Android's app sandbox), excluded from both Android backup/transfer and settings backups. Restoring a backup therefore requires re-entering keys, re-pairing companions, and re-downloading models.
 
 ### Encrypted folders (vault)
 
@@ -448,7 +457,7 @@ Drive sync account tokens, sync records, and logs live under `noBackupFilesDir`;
 - **Key hierarchy:** password-derived key-encryption key wraps a random 256-bit data key in the vault header. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it. Format-2 folder-name keys are derived per directory with HMAC-SHA256 from the data key and a stable 128-bit directory id; child directory ids are random and travel in encrypted folder names.
 - **File envelope:** magic `XNE1`, nonce, ciphertext, GCM tag; header magic `XNV1` (format byte 1 or 2). A file without the envelope magic is passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is returned.
 - **Format 2 obfuscation (new encrypted folders):** file names and folder names are encrypted, not just their bytes. This is Polars' own format (inspired by Cryptomator's published design, not byte-compatible with Cryptomator vaults). Logical names are sealed with deterministic AES-256-GCM-SIV (RFC 8452, Bouncy Castle) under a per-directory key, with output encoded as lower-case base32 (directory ids as lower-case hex) so case-insensitive SAF providers and sync services preserve it byte for byte. Physical files are `xf.<nonce>.<ciphertext>` and folders are `xd.<dirId>.<nonce>.<ciphertext>`; folder `dirId` is authenticated as AAD, so children keep their encrypted names when a folder is renamed or moved. A plain `.xnotes-vault` marker stays at the vault root so the folder can be recognised. Root folder name, tree shape, entry counts, sizes, timestamps, and deterministic equality of an unchanged name remain visible metadata; logical names and plaintext contents do not. The app presents a decrypted virtual view inside the vault: create, rename, move, copy, delete, templates, colour/metadata sidecars, imports and exports all map logical names to encrypted physical entries through the same key; copies across a vault boundary transcode in memory.
-- **Synchronisation compatibility:** the `.xnotes-vault` marker and every opaque `xf.*`/`xd.*` entry inside a format-2 vault are ordinary files and folders on disk. Google Drive sync (including its change feed, vault-sidecar blobs and three-way conflict copies) mirrors them as opaque entries without reading or changing their names or bytes; conflict suffixes are carried in an extra token that keeps the encrypted base name valid and is decoded back to the visible `(Device)`/numbered suffix. External folder-sync tools such as Syncthing, Dropbox, a NAS client, or the Drive app therefore copy only ciphertext with obscured names. Sync mirrors the marker and opaque ciphertext entries even while the vault is locked (no key is needed to copy ciphertext); the app's virtual view cannot list, open, create into or write through a locked vault, and deletions inside an encrypted vault remove the encrypted entry without writing plaintext names to Trash metadata. Legacy format-1 vaults (header byte 1) remain readable and syncable with their original plaintext names and encrypted contents; create a new encrypted folder to obtain name obfuscation.
+- **Synchronisation compatibility:** the `.xnotes-vault` marker and every opaque `xf.*`/`xd.*` entry inside a format-2 vault are ordinary files and folders on disk. Cloud sync (Google Drive, Nextcloud, Filen, Dropbox, and WebDAV, including their vault-sidecar blobs and three-way conflict copies) mirrors them as opaque entries without reading or changing their names or bytes; conflict suffixes are carried in an extra token that keeps the encrypted base name valid and is decoded back to the visible `(Device)`/numbered suffix. External folder-sync tools such as Syncthing, Dropbox, a NAS client, or the Drive app therefore copy only ciphertext with obscured names. Sync mirrors the marker and opaque ciphertext entries even while the vault is locked (no key is needed to copy ciphertext); the app's virtual view cannot list, open, create into or write through a locked vault, and deletions inside an encrypted vault remove the encrypted entry without writing plaintext names to Trash metadata. Legacy format-1 vaults (header byte 1) remain readable and syncable with their original plaintext names and encrypted contents; create a new encrypted folder to obtain name obfuscation.
 - **Plaintext handling:** unlocked notes use a private `filesDir/vaultwork/` area that is overwritten with zeros and deleted on lock/close via `secureDelete`/`secureDeleteTree`. Vault notes are excluded from link indexing, recent lists, pins, trash metadata, and on-disk view state; removed entries are purged from indexes. Vault folders cannot be nested.
 
 ### OpenPGP export/import
@@ -466,6 +475,18 @@ Drive sync account tokens, sync records, and logs live under `noBackupFilesDir`;
 - **Consent-screen branding is server-side:** Google's confirmation page shows the OAuth app name configured in Google Cloud Console (Google Auth Platform → Branding → App name), not a string from the APK. Keep that app name and any public logo set to `Polars`; supply any separate Polars OAuth client through the untracked `drive-credentials.properties` (`drive.client.id` / `drive.client.secret`), never in committed source.
 - **Tokens:** access and refresh tokens live in private no-backup storage. Disconnect revokes the refresh token and clears local sync records; Drive content is not deleted by disconnect. No Google SDK is embedded; requests use the platform HTTPS stack.
 - **No application-level end-to-end encryption for ordinary Drive files:** note files outside an encrypted folder are uploaded as-is. Inside a format-2 vault the file and folder names are obscured and every note, sidecar and asset is AES-GCM ciphertext on disk before upload, together with the vault marker; legacy format-1 vault files are AES-GCM ciphertext but keep their old plaintext names. Other files rely on Google Drive account/transport security. Use a format-2 vault or PGP export for client-side confidentiality.
+
+### Other cloud sync authentication and security
+
+Polars can sync the explorer folder with **Nextcloud**, **Filen**, **Dropbox**, or any **WebDAV** server instead of Google Drive. The provider is chosen in **Sync** or **Preferences → Cloud service**; each provider is signed in separately, and switching keeps the other providers' credentials and records on disk until explicitly disconnected. All providers use the same shared planner, `.xnote/syncignore` rules, explorer indicators, conflict prompts, queue/retry display, and Sync dashboard; Polars operates no relay.
+
+- **Nextcloud:** signs in with the server URL, user name, and an app password (created under Nextcloud → Settings → Security → Devices & sessions). The client calls Nextcloud WebDAV with HTTP Basic auth over HTTPS, reads the account user id through OCS, and stores the app password encrypted in `SecureBlob` (AES-256-GCM via an AndroidKeyStore key). **Accept https only** is on by default; plain `http://` requires explicit confirmation and a warning, because HTTP exposes the app password and notes to the network.
+- **WebDAV:** uses a user-supplied full folder URL as the sync root, with user name and password. It reuses the same WebDAV client, HTTPS-only default, explicit HTTP warning, and AndroidKeyStore-encrypted `SecureBlob` storage. The WebDAV server operator controls the storage and its policies.
+- **Filen:** signs in with email, password, and optional two-factor code. Login derives credentials locally (PBKDF2-SHA512 for legacy auth v2; Argon2id for auth v3 using Bouncy Castle) and stores the API key, master keys, and session in AndroidKeyStore-encrypted `SecureBlob`. File names, metadata, and chunks are encrypted locally with Filen's current AES-256-GCM scheme before upload; the Filen server sees encrypted payloads and account metadata, not plaintext notes outside any Polars encrypted folder.
+- **Dropbox:** uses OAuth 2.0 PKCE (S256) in the browser with Dropbox's public app key; the user pastes the short-lived code back, which is exchanged for a refresh token and account email kept in AndroidKeyStore-encrypted `SecureBlob`. No Dropbox SDK is embedded; API calls go directly to Dropbox over HTTPS.
+- **No application-level end-to-end encryption for ordinary files on Nextcloud, WebDAV, or Dropbox:** notes outside a format-2 encrypted folder are uploaded as-is and rely on the provider's account/transport security. Filen supplies its own client-side encryption, but Polars encrypted folders (format 2) remain the cross-provider way to keep both names and contents opaque. All providers transfer vault markers and `xf.*`/`xd.*` ciphertext entries unchanged.
+- **Credentials and sync state:** credentials live in private `SecureBlob` SharedPreferences (or Drive's no-backup token store), are excluded from Android backup/device transfer and settings backups, and are never logged. Sync records/logs live under `noBackupFilesDir/sync/` (Drive) or `noBackupFilesDir/sync-<provider>/` (others); disconnecting clears local credentials and records for that provider only and leaves remote files unchanged.
+- **Provider differences:** Google Drive provides incremental change tokens, cover thumbnails, and revision history; the other providers relist folders, compare bytes/content hashes, and identify versions by Nextcloud ETag, Dropbox `rev`, or Filen UUID. They do not upload cover thumbnails or keep remote revision history, so conflict prompts use the current remote copy; encrypted and ordinary files still follow the same three-way planner, conflict prompts, and trash/ignore policies.
 
 ### LAN / desktop companion transport
 
@@ -488,17 +509,17 @@ Drive sync account tokens, sync records, and logs live under `noBackupFilesDir`;
 
 ### Privacy-relevant permissions
 
-The manifest requests `INTERNET`; microphone access only while recording; foreground-service permissions for recording, PDF export, Drive sync, and the LAN companion; network/multicast state and a wake lock for local-network service; notifications; and `REQUEST_INSTALL_PACKAGES` for installing downloaded updates. Bundled OCR/ML and PDF engines run locally; cloud LLM calls occur only for features the user explicitly invokes.
+The manifest requests `INTERNET`; microphone access only while recording; foreground-service permissions for recording, PDF export, cloud sync, and the LAN companion; network/multicast state and a wake lock for local-network service; notifications; and `REQUEST_INSTALL_PACKAGES` for installing downloaded updates. Bundled OCR/ML and PDF engines run locally; cloud LLM calls occur only for features the user explicitly invokes.
 
 ---
 
 ## File synchronization
 
-Polars has two independent synchronization paths plus manual file exchange.
+Polars has two independent synchronization paths plus manual file exchange: cloud folder sync (Google Drive, Nextcloud, Filen, Dropbox, or WebDAV) and LAN companion sync.
 
 ### 1. Google Drive sync (optional)
 
-- Stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Polars has no sync relay; for this feature Google Drive is the only destination.
+- Stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Polars has no sync relay; Google Drive is the only destination for Drive sync traffic. Other providers are selected separately in section 1.1.
 - Mirrors the explorer's current folder under a `Polars` folder in the user's Google Drive (legacy `xnotes` folders are renamed to `Polars` in place).
 - Uses a Git-style three-way planner (`Syncer`/`Planner`) against per-path records of the last agreed state (`SyncStore`), with a content hash/size/mtime view of each side.
 - Notes upload when closed, periodically while edited, or when Sync is requested; cloud-only notes appear dimmed and download on open or automatically per device preference. A format-2 vault found on Drive downloads its marker and opaque ciphertext tree as a whole so another device can unlock and browse it.
@@ -506,6 +527,19 @@ Polars has two independent synchronization paths plus manual file exchange.
 - Sync intervals: 1, 3, 5, 15, 30 minutes, or manual-only; optional Wi-Fi-only mode; push-only/pull-only actions; activity log and queue/retry display.
 - `.xnote/syncignore` uses Gitignore-style lines (`/` anchors, `*`, `**`, `?`, character classes, `!` negation, trailing `/` for folders); **Don't sync** writes/removes lines for selected notes or folders. Ignored items remain local-only. Templates and Trash are handled according to sync path rules; sidecar helper files (`colors.json`, `color-names.json`, `pins.json`, `metadata.json`) merge entry by entry, and note-template/template files resolve by newer copy. Inside a format-2 encrypted folder, the vault marker and all `xf.*`/`xd.*` ciphertext entries sync as opaque files/folders; conflicts are resolved using opaque copies whose suffix tokens decode to the visible device/number suffix, and sync deletions remove encrypted vault entries directly instead of writing their names to plaintext Trash metadata.
 - Sync state is kept in no-backup storage; changing the granted folder or finding an unreadable/empty tree pauses rather than deleting remote data. Syncthing is detected and warned against using on the same folder.
+
+### 1.1 Other cloud providers: Nextcloud, Filen, Dropbox, and WebDAV (optional)
+
+Choose the preferred provider from the Sync screen service chooser, or under **Preferences → Cloud service**. Each provider signs in separately and keeps its own credentials and sync records; the Sync page shows the same dashboard (Changes, Needs you, Synced, Cloud-only, Not synced, Recent, Settings), push/pull/sync/fetch controls, interval/Wi-Fi/download settings, ignore-file policies, explorer indicators, conflict prompts, and log for every provider.
+
+| Provider | Setup | Remote sync folder | Credentials and transport |
+|---|---|---|---|
+| Nextcloud | Server URL, user name, app password | `Polars` under the account root | WebDAV/OCS over HTTPS (HTTP only after explicit warning); app password in AndroidKeyStore-encrypted SecureBlob |
+| Filen | Email, password, optional 2FA | `Polars` under the account base folder | Filen API over HTTPS; end-to-end AES-256-GCM file encryption; session in SecureBlob |
+| Dropbox | Open Dropbox OAuth page, paste code | `Polars` at the account root | Dropbox API v2 over HTTPS with OAuth PKCE; refresh token in SecureBlob |
+| WebDAV | Full folder URL, user name, password | The supplied folder URL is the sync root | WebDAV over HTTPS (HTTP only after explicit warning); password in SecureBlob |
+
+All four share the Drive implementation's three-way planner, `.xnote/syncignore` Don't sync rules, conflict/delete prompts, download-on-open/automatic behavior, manual/interval checks, Wi-Fi-only mode, queue/retry dashboard, and format-2 vault opaque-ciphertext handling. Providers without Drive change feeds relist on a pass and use ETag/Dropbox `rev`/Filen UUID plus content hashes/byte comparison instead of Drive's change token; they currently upload no cover thumbnails and keep no remote revision history, so conflict comparison uses the live remote copy. Per-provider records and logs live under `noBackupFilesDir/sync-<provider>/` (Drive keeps its existing `noBackupFilesDir/sync/`). Disconnecting a provider clears only that provider's local credentials and records; remote files remain until deleted in that service.
 
 ### 2. Linux desktop companion (mutual-TLS live sync)
 
@@ -562,7 +596,8 @@ Device tests target the shared split toolbar UI. Run with a connected Android de
 ## Known limits
 
 - Native builds target `arm64-v8a` only.
-- Google Drive sync is file-level, not CRDT/line-level merge; binary notes and concurrent edits are reconciled by version/conflict prompts rather than automatic content merging. Sidecar metadata/colour/pin files have entry-level merge. Encrypted format-2 vault entries sync as opaque ciphertext blobs with obscured names; conflict copies use suffix-safe opaque names and deletions inside a vault may delete the encrypted local entry without plaintext Trash metadata. Legacy format-1 vaults remain readable but keep their original plaintext file and folder names.
+- Cloud sync (Google Drive, Nextcloud, Filen, Dropbox, and WebDAV) is file-level, not CRDT/line-level merge; binary notes and concurrent edits are reconciled by version/conflict prompts rather than automatic content merging. Sidecar metadata/colour/pin files have entry-level merge. Encrypted format-2 vault entries sync as opaque ciphertext blobs with obscured names; conflict copies use suffix-safe opaque names and deletions inside a vault may delete the encrypted local entry without plaintext Trash metadata. Legacy format-1 vaults remain readable but keep their original plaintext file and folder names.
+- Google Drive keeps change feeds, covers, and revision history; Nextcloud, Filen, Dropbox, and WebDAV use folder relisting and service-native versions, upload no cover thumbnails, and resolve conflicts against the current remote copy. Plain HTTP for self-hosted Nextcloud/WebDAV is allowed only after explicit confirmation and exposes traffic to the network.
 - The HTTP snapshot server (`ShareService`) is not currently wired to a user-facing switch; the active LAN sync path is the Companion client. Canvas HTTP-PDF export limits described in `docs/share-sync.md` apply to that dormant API.
 - Handwritten-math recognition requires a one-time optional model download; without it, basic structural recognition is used.
 - LLM features require user-supplied provider credentials/endpoint and send only the requested prompts/attachments to that provider.

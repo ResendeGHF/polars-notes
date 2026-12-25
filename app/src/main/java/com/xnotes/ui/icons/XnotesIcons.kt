@@ -418,6 +418,8 @@ object XnotesIcons {
     // The Sync page's set: where a note lives, which way it moves, and what sync did.
     val synced = icon(roundRect(2.5, 8.0, 8.5, 12.5, 1.6), "M5.5 17.8h2.5", "M13.2 15.5h5.3a3.3 3.3 0 0 0 .5-6.55 4.6 4.6 0 0 0-8.6-.9")
     val cloud = icon("M7.5 18.5h10a4 4 0 0 0 .6-7.95 6 6 0 0 0-11.5 1.5A3.25 3.25 0 0 0 7.5 18.5z")
+    /** Lucide "globe", for a service with no logo of its own such as WebDAV. */
+    val globe = icon("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0", "M12 2a14.5 14.5 0 0 0 0 20a14.5 14.5 0 0 0 0-20", "M2 12h20")
     val push = icon("M12 15.5V4.5", "M7.5 9L12 4.5L16.5 9", "M4.5 15v3.25c0 .97.78 1.75 1.75 1.75h11.5c.97 0 1.75-.78 1.75-1.75V15")
     val pull = icon("M12 4.5v11", "M7.5 11L12 15.5L16.5 11", "M4.5 15v3.25c0 .97.78 1.75 1.75 1.75h11.5c.97 0 1.75-.78 1.75-1.75V15")
     val conflict = icon(circle(6.5, 5.5, 2.0), circle(17.5, 5.5, 2.0), circle(12.0, 18.5, 2.0), "M6.5 7.5v1.5a3 3 0 0 0 3 3h5a3 3 0 0 0 3-3V7.5", "M12 12v4.5")

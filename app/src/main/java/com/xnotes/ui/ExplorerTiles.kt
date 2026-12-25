@@ -510,7 +510,7 @@ internal fun EntryMenuFor(
     if (e.cloud) {
         androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
             MenuItem(stringResource(R.string.sync_download), XnotesIcons.fromDrive, onClick = { onDismiss(); onAction(); m.download(e) })
-            MenuItem(stringResource(R.string.sync_delete_from_drive), XnotesIcons.trash, danger = true, onClick = { onDismiss(); onAction(); m.deleteFromDrive(e) })
+            MenuItem(stringResource(R.string.sync_delete_from_cloud), XnotesIcons.trash, danger = true, onClick = { onDismiss(); onAction(); m.deleteFromDrive(e) })
         }
         return
     }

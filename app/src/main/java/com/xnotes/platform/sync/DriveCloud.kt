@@ -28,7 +28,7 @@ internal class DriveCloud(private val api: DriveApi, private val store: SyncStor
      * when it is not the one the records were made against, as after the user deleted it on Drive.
      * An existing legacy "xnotes" folder is kept (and renamed to "Polars") so upgrades do not fork sync.
      */
-    fun ensureAppFolder(check: Boolean): Boolean = drive {
+    override fun ensureAppFolder(check: Boolean): Boolean = drive {
         val known = store.appFolder
         if (known != null) {
             if (!check && store.appFolderBranded) return@drive false
@@ -134,12 +134,14 @@ internal class DriveCloud(private val api: DriveApi, private val store: SyncStor
     }
 
     /** The link to the cover Drive keeps for the file [id], as last listed. */
-    fun thumbnailLink(id: String): String? = drive[id]?.thumbnail
+    override fun thumbnailLink(id: String): String? = drive[id]?.thumbnail
 
-    fun thumbnail(link: String): ByteArray? = api.thumbnail(link)
+    override fun thumbnail(link: String): ByteArray? = api.thumbnail(link)
+
+    override fun quota(): Cloud.Quota? = runCatching { api.about() }.getOrNull()?.let { Cloud.Quota(it.usage, it.limit) }
 
     /** Forgets what Drive held, as after signing out. */
-    fun forget() {
+    override fun forget() {
         drive = emptyMap()
         folders.clear()
     }

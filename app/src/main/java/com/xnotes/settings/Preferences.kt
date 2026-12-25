@@ -185,6 +185,8 @@ data class Preferences(
     val sidebarFiles: Boolean = true,
     val sidebarAbout: Boolean = true,
     val sidebarSync: Boolean = true,
+    /** Which cloud service sync uses: gdrive (default), nextcloud, filen, dropbox or webdav. */
+    val syncService: String = "gdrive",
     /** When notes another device put on Drive come down: "open" (when tapped) or "auto" (as soon as they are seen). */
     val syncDownloads: String = "open",
     /** Minutes between sync checks while xnotes is on screen; 0 checks only when asked. */
@@ -354,6 +356,7 @@ data class Preferences(
         .put("sidebar_files", sidebarFiles)
         .put("sidebar_about", sidebarAbout)
         .put("sidebar_sync", sidebarSync)
+        .put("sync_service", syncService)
         .put("sync_downloads", syncDownloads)
         .put("sync_interval", syncInterval)
         .put("sync_wifi_only", syncWifiOnly)
@@ -583,6 +586,9 @@ data class Preferences(
                 sidebarFiles = o.optBoolean("sidebar_files", true),
                 sidebarAbout = o.optBoolean("sidebar_about", true),
                 sidebarSync = o.optBoolean("sidebar_sync", true),
+                syncService = o.optString("sync_service", "gdrive").let { id ->
+                    if (id == "gdrive" || id == "nextcloud" || id == "filen" || id == "dropbox" || id == "webdav") id else "gdrive"
+                },
                 syncDownloads = o.optString("sync_downloads", "open").takeIf { it == "open" || it == "auto" } ?: "open",
                 syncInterval = o.optInt("sync_interval", 3).takeIf { it in SYNC_INTERVALS } ?: 3,
                 syncWifiOnly = o.optBoolean("sync_wifi_only", false),

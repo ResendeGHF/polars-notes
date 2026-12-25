@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import com.xnotes.platform.sync.SyncEngine
+import com.xnotes.platform.sync.SyncProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -217,7 +218,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
             ),
         )
         PrefCategory.SYNC -> s.updateHome(
-            p.copy(syncDownloads = d.syncDownloads, syncInterval = d.syncInterval, syncWifiOnly = d.syncWifiOnly),
+            p.copy(syncService = d.syncService, syncDownloads = d.syncDownloads, syncInterval = d.syncInterval, syncWifiOnly = d.syncWifiOnly),
         )
         PrefCategory.OCR -> s.update(
             p.copy(
@@ -1097,11 +1098,17 @@ private fun syncGroups(s: PrefsState): List<PrefGroup> {
     )
     val intervals = Preferences.SYNC_INTERVALS.map { it to intervalLabel(it) }
     val state = stateView(sync)
+    val provider = SyncProvider.fromId(sync.serviceId)
+    val serviceName = stringResource(provider.labelRes)
+    val providerOptions = SyncProvider.entries.map { it.id to stringResource(it.labelRes) }
     return listOf(
         PrefGroup(
             buildList {
-                add(PrefItem(stringResource(R.string.sync_account), stringResource(R.string.sync_drive), anchor = TutorialAnchor.PREFS_SYNC_ACCOUNT) { AccountRow(sync) })
-                if (sync.connected) {
+                add(choiceItem(stringResource(R.string.sync_service_label), providerOptions, p.syncService, info = stringResource(R.string.sync_choose_service)) {
+                    s.updateHome(p.copy(syncService = it))
+                })
+                add(PrefItem(stringResource(R.string.sync_account), stringResource(provider.labelRes), anchor = TutorialAnchor.PREFS_SYNC_ACCOUNT) { AccountRow(s.editor, sync) })
+                if (sync.connected && provider.isDrive) {
                     add(
                         controlItem(stringResource(R.string.pref_drive_folder), stringResource(R.string.pref_drive_folder_desc)) {
                             Text(stringResource(R.string.pref_drive_folder_value), color = dim, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(end = 6.dp))
@@ -1129,7 +1136,7 @@ private fun syncGroups(s: PrefsState): List<PrefGroup> {
                 navItem(
                     stringResource(R.string.pref_sync_page),
                     // Signed out, the Sync page's state would read Up to date over nothing.
-                    if (sync.connected) state.text else stringResource(R.string.sync_lead),
+                    if (sync.connected) state.text else stringResource(R.string.sync_lead_service, serviceName),
                     icon = (if (sync.connected) state.icon else null) ?: XnotesIcons.sync,
                 ) { s.onOpenSync() },
             ),
@@ -1138,13 +1145,16 @@ private fun syncGroups(s: PrefsState): List<PrefGroup> {
     )
 }
 
-/** The Google account sync uses, with a way out; signed out, a way in, as the Sync page offers. */
+/** The selected service account, with a way out; signed out, a way in, as the Sync page offers. */
 @Composable
-private fun AccountRow(sync: SyncEngine.State) {
+private fun AccountRow(editor: Editor, sync: SyncEngine.State) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val accent = palette.accent.toComposeColor()
+    val provider = SyncProvider.fromId(sync.serviceId)
+    val serviceName = stringResource(provider.labelRes)
     var confirm by remember { mutableStateOf(false) }
+    var signIn by remember { mutableStateOf(false) }
     PrefRow {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
@@ -1157,7 +1167,7 @@ private fun AccountRow(sync: SyncEngine.State) {
         Spacer(Modifier.width(14.dp))
         if (sync.connected) {
             val email = sync.email.ifEmpty { null }
-            PrefLabel(email ?: stringResource(R.string.sync_drive), if (email != null) stringResource(R.string.sync_drive) else null, modifier = Modifier.weight(1f))
+            PrefLabel(email ?: serviceName, if (email != null) serviceName else null, modifier = Modifier.weight(1f))
             PrefTextButton(stringResource(R.string.sync_disconnect)) { confirm = true }
         } else {
             val trouble = sync.trouble?.takeIf { it == SyncEngine.Trouble.NOT_GRANTED || it == SyncEngine.Trouble.FAILED }
@@ -1165,22 +1175,24 @@ private fun AccountRow(sync: SyncEngine.State) {
                 !SyncEngine.configured -> stringResource(R.string.sync_no_client)
                 sync.status == SyncEngine.Status.SIGNING_IN -> stringResource(R.string.sync_signing_in)
                 trouble != null -> troubleText(trouble)
+                !provider.isDrive -> stringResource(R.string.sync_connect_service, serviceName)
                 else -> stringResource(R.string.sync_connect_hint)
             }
-            PrefLabel(stringResource(R.string.sync_drive), desc, modifier = Modifier.weight(1f))
+            PrefLabel(serviceName, desc, modifier = Modifier.weight(1f))
             when {
                 sync.status == SyncEngine.Status.SIGNING_IN -> PrefTextButton(stringResource(R.string.cancel)) { SyncEngine.cancelSignIn() }
                 SyncEngine.configured -> PrefTextButton(stringResource(R.string.pref_connect)) {
-                    SyncEngine.connect { url -> if (!openSignIn(context, url)) SyncEngine.cancelSignIn() }
+                    if (provider.isDrive) SyncEngine.connect { url -> if (!openSignIn(context, url)) SyncEngine.cancelSignIn() }
+                    else signIn = true
                 }
             }
         }
     }
     if (confirm) {
         SheetDialog(
-            title = stringResource(R.string.sync_disconnect_title),
+            title = stringResource(R.string.sync_disconnect_title_service, serviceName),
             onDismiss = { confirm = false },
-            text = stringResource(R.string.sync_disconnect_body),
+            text = stringResource(R.string.sync_disconnect_body_service, serviceName),
             foot = {
                 ConfirmButtons(stringResource(R.string.sync_disconnect), { confirm = false }, ButtonKind.DESTROY) {
                     confirm = false
@@ -1189,4 +1201,5 @@ private fun AccountRow(sync: SyncEngine.State) {
             },
         )
     }
+    if (signIn) SyncSignInDialog(editor, sync) { signIn = false }
 }

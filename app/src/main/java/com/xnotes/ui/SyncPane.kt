@@ -88,6 +88,7 @@ import com.xnotes.core.sync.WaitReason
 import com.xnotes.core.sync.Waiting
 import com.xnotes.core.util.DocumentKind
 import com.xnotes.platform.sync.SyncEngine
+import com.xnotes.platform.sync.SyncProvider
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -145,12 +146,16 @@ internal fun SyncPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () ->
     var view by remember { mutableStateOf<SyncView?>(null) }
     var confirmDisconnect by remember { mutableStateOf(false) }
     var confirmIgnoreAll by remember { mutableStateOf(false) }
+    var reSignIn by remember { mutableStateOf(false) }
     val ignoreAll = { on: Boolean ->
         SyncEngine.ignore("", folder = true, on = on) { ok -> if (!ok) editor.say(editor.string(R.string.sync_action_failed)) }
     }
     var deleting by remember { mutableStateOf<String?>(null) }
+    val provider = SyncProvider.fromId(s.serviceId)
+    val serviceName = stringResource(provider.labelRes)
     val connect = {
-        SyncEngine.connect { url -> if (!openSignIn(context, url)) SyncEngine.cancelSignIn() }
+        if (provider.isDrive) SyncEngine.connect { url -> if (!openSignIn(context, url)) SyncEngine.cancelSignIn() }
+        else reSignIn = true
     }
     LaunchedEffect(s.connected) { if (!s.connected) view = null }
     LaunchedEffect(s.questions.isEmpty()) { if (s.questions.isEmpty() && view == SyncView.NEEDS_YOU) view = SyncView.CHANGES }
@@ -165,15 +170,15 @@ internal fun SyncPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () ->
                 }
             }
             Text(stringResource(R.string.sync), color = palette.text.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1)
-            AboutSync()
+            AboutSync(provider)
             Spacer(Modifier.weight(1f))
             if (s.connected) {
                 FilledButton(XnotesIcons.sync, stringResource(R.string.sync), enabled = !busy(s)) { SyncEngine.run(Direction.SYNC) }
-                SyncOverflow(s.allIgnored, onIgnoreAll = { if (s.allIgnored) ignoreAll(false) else confirmIgnoreAll = true }, onDisconnect = { confirmDisconnect = true })
+                SyncOverflow(provider, s.allIgnored, onIgnoreAll = { if (s.allIgnored) ignoreAll(false) else confirmIgnoreAll = true }, onDisconnect = { confirmDisconnect = true })
             }
         }
         if (!s.connected) {
-            NotConnected(s, connect, Modifier.weight(1f).fillMaxWidth())
+            NotConnected(editor, prefs, s, Modifier.weight(1f).fillMaxWidth())
         } else {
             // Worked out again when a list changes, not on every step of a transfer.
             val rows = remember(s.queue, s.waiting, s.behind, s.transfers.keys) { queueRows(s) }
@@ -201,9 +206,9 @@ internal fun SyncPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () ->
 
     if (confirmDisconnect) {
         SheetDialog(
-            title = stringResource(R.string.sync_disconnect_title),
+            title = stringResource(R.string.sync_disconnect_title_service, serviceName),
             onDismiss = { confirmDisconnect = false },
-            text = stringResource(R.string.sync_disconnect_body),
+            text = stringResource(R.string.sync_disconnect_body_service, serviceName),
             foot = {
                 ConfirmButtons(stringResource(R.string.sync_disconnect), { confirmDisconnect = false }, ButtonKind.DESTROY) {
                     confirmDisconnect = false
@@ -216,9 +221,9 @@ internal fun SyncPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () ->
         SheetDialog(
             title = stringResource(R.string.sync_dont_sync_all_title),
             onDismiss = { confirmIgnoreAll = false },
-            text = stringResource(R.string.sync_dont_sync_all_body),
+            text = stringResource(R.string.sync_dont_sync_all_body_service, serviceName),
             foot = {
-                ConfirmButtons(stringResource(R.string.sync_dont_sync), { confirmIgnoreAll = false }, ButtonKind.DESTROY) {
+                ConfirmButtons(stringResource(R.string.sync_dont_sync_all), { confirmIgnoreAll = false }, ButtonKind.DESTROY) {
                     confirmIgnoreAll = false
                     ignoreAll(true)
                 }
@@ -226,12 +231,14 @@ internal fun SyncPane(editor: Editor, sidebarOpen: Boolean, onShowSidebar: () ->
         )
     }
     deleting?.let { DeleteFromDriveDialog(editor, it) { deleting = null } }
+    if (reSignIn) SyncSignInDialog(editor, s) { reSignIn = false }
 }
 
 /** The (i) beside the title: what sync does, for whoever wants to read it. */
 @Composable
-private fun AboutSync() {
+private fun AboutSync(provider: SyncProvider) {
     val palette = LocalPalette.current
+    val serviceName = stringResource(provider.labelRes)
     var open by remember { mutableStateOf(false) }
     Box {
         Tooltip(stringResource(R.string.sync_about)) {
@@ -241,12 +248,19 @@ private fun AboutSync() {
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.width(380.dp)) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.sync_intro), color = palette.text.toComposeColor(), fontSize = 14.sp, lineHeight = 20.sp)
-                for (point in listOf(R.string.sync_point_upload, R.string.sync_point_cloud, R.string.sync_point_conflict, R.string.sync_point_scope, R.string.sync_connect_hint)) {
+                Text(stringResource(R.string.sync_intro_service, serviceName), color = palette.text.toComposeColor(), fontSize = 14.sp, lineHeight = 20.sp)
+                val points = listOf(
+                    stringResource(R.string.sync_point_upload),
+                    stringResource(R.string.sync_point_cloud_service, serviceName),
+                    stringResource(R.string.sync_point_conflict),
+                    if (provider.isDrive) stringResource(R.string.sync_point_scope) else stringResource(R.string.sync_point_scope_service, serviceName),
+                    stringResource(R.string.sync_connect_hint),
+                )
+                for (point in points) {
                     Row(verticalAlignment = Alignment.Top) {
                         Icon(XnotesIcons.dot, null, tint = palette.accent.toComposeColor(), modifier = Modifier.padding(top = 3.dp).size(14.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(stringResource(point), color = palette.textDim.toComposeColor(), fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(point, color = palette.textDim.toComposeColor(), fontSize = 13.sp, lineHeight = 18.sp)
                     }
                 }
             }
@@ -256,8 +270,9 @@ private fun AboutSync() {
 
 /** The header's ⋮: a look at Drive, reading all of it again, the whole folder's Don't sync, and disconnecting. */
 @Composable
-private fun SyncOverflow(allIgnored: Boolean, onIgnoreAll: () -> Unit, onDisconnect: () -> Unit) {
+private fun SyncOverflow(provider: SyncProvider, allIgnored: Boolean, onIgnoreAll: () -> Unit, onDisconnect: () -> Unit) {
     val palette = LocalPalette.current
+    val serviceName = stringResource(provider.labelRes)
     var open by remember { mutableStateOf(false) }
     Box {
         Tooltip(stringResource(R.string.more)) {
@@ -267,7 +282,7 @@ private fun SyncOverflow(allIgnored: Boolean, onIgnoreAll: () -> Unit, onDisconn
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             MenuItem(stringResource(R.string.sync_fetch), XnotesIcons.fetch, onClick = { open = false; SyncEngine.run(Direction.FETCH) })
-            MenuItem(stringResource(R.string.sync_read_all), XnotesIcons.cloud, onClick = { open = false; SyncEngine.check(full = true) })
+            MenuItem(stringResource(R.string.sync_read_all_service, serviceName), XnotesIcons.cloud, onClick = { open = false; SyncEngine.check(full = true) })
             MenuDivider()
             if (allIgnored) MenuItem(stringResource(R.string.sync_sync_all), XnotesIcons.sync, onClick = { open = false; onIgnoreAll() })
             else MenuItem(stringResource(R.string.sync_dont_sync_all), XnotesIcons.thisDevice, danger = true, onClick = { open = false; onIgnoreAll() })
@@ -276,35 +291,25 @@ private fun SyncOverflow(allIgnored: Boolean, onIgnoreAll: () -> Unit, onDisconn
     }
 }
 
-/** Before sync is connected: the circular arrows, one line, and the button. */
+/** Before sync is connected: choose a service and sign in to it. */
 @Composable
-private fun NotConnected(s: SyncEngine.State, onConnect: () -> Unit, modifier: Modifier) {
+private fun NotConnected(editor: Editor, prefs: Preferences, s: SyncEngine.State, modifier: Modifier) {
     val palette = LocalPalette.current
+    val provider = SyncProvider.fromId(s.serviceId)
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 420.dp).padding(24.dp).padding(bottom = 48.dp),
+            Modifier.widthIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Icon(XnotesIcons.sync, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(40.dp))
-            Text(stringResource(R.string.sync_lead), color = palette.text.toComposeColor(), fontSize = 17.sp, textAlign = TextAlign.Center)
-            if (s.status == SyncEngine.Status.SIGNING_IN) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.accent.toComposeColor())
-                    Spacer(Modifier.width(10.dp))
-                    Text(stringResource(R.string.sync_signing_in), color = palette.text.toComposeColor(), fontSize = 14.sp)
-                    Spacer(Modifier.width(4.dp))
-                    TextAction(stringResource(R.string.cancel)) { SyncEngine.cancelSignIn() }
-                }
-            } else {
-                FilledButton(XnotesIcons.sync, stringResource(R.string.sync_connect_drive), enabled = SyncEngine.configured, onClick = onConnect)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SyncServiceLogo(provider, 34.dp)
+                Text(stringResource(R.string.sync_choose_service), color = palette.text.toComposeColor(), fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
-            if (!SyncEngine.configured) {
-                Text(stringResource(R.string.sync_no_client), color = palette.textDim.toComposeColor(), fontSize = 13.sp, textAlign = TextAlign.Center)
-            }
-            s.trouble?.takeIf { it == SyncEngine.Trouble.NOT_GRANTED || it == SyncEngine.Trouble.FAILED }?.let {
-                Text(troubleText(it), color = palette.danger.toComposeColor(), fontSize = 13.5.sp, textAlign = TextAlign.Center)
-            }
+            SyncServiceChooser(provider, onSelect = { next ->
+                editor.applyHomePreferences(prefs.copy(syncService = next.id))
+            })
+            SyncSignInPanel(editor, s, Modifier.fillMaxWidth())
         }
     }
 }
@@ -319,6 +324,7 @@ private fun QueueRows.count(s: SyncEngine.State): Int = s.transfers.size + pushN
 /** The left of the page: the state, a row for each thing the page shows, and Drive's space at its foot. */
 @Composable
 private fun Rail(s: SyncEngine.State, prefs: Preferences, rows: QueueRows, shown: SyncView?, live: Boolean, modifier: Modifier, onOpen: (SyncView) -> Unit) {
+    val serviceName = stringResource(SyncProvider.fromId(s.serviceId).labelRes)
     BoxWithConstraints(modifier.clip(MaterialTheme.shapes.medium).background(panelColors().card)) {
         // At least the rail's height, so the space sits at its foot until the rows need to scroll.
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -330,7 +336,7 @@ private fun Rail(s: SyncEngine.State, prefs: Preferences, rows: QueueRows, shown
             }
             RailDivider()
             RailRow(XnotesIcons.synced, stringResource(R.string.sync_count_synced), shown == SyncView.SYNCED, s.synced.size) { onOpen(SyncView.SYNCED) }
-            RailRow(XnotesIcons.cloud, stringResource(R.string.sync_count_drive), shown == SyncView.DRIVE_ONLY, s.driveOnly.size) { onOpen(SyncView.DRIVE_ONLY) }
+            RailRow(XnotesIcons.cloud, stringResource(R.string.sync_count_cloud_service, serviceName), shown == SyncView.DRIVE_ONLY, s.driveOnly.size) { onOpen(SyncView.DRIVE_ONLY) }
             RailRow(XnotesIcons.thisDevice, stringResource(R.string.sync_count_ignored), shown == SyncView.IGNORED, s.ignored.size) { onOpen(SyncView.IGNORED) }
             RailDivider()
             RailRow(XnotesIcons.history, stringResource(R.string.sync_recent), shown == SyncView.RECENT) { onOpen(SyncView.RECENT) }
@@ -615,7 +621,8 @@ private fun SyncPage(
                 }
                 list != null -> {
                     val paths = remember(list, s.synced, s.driveOnly, s.ignored) { listedPaths(s, list) }
-                    PageHead(listTitle(list), listSub(list), table, onBack)
+                    val serviceName = stringResource(SyncProvider.fromId(s.serviceId).labelRes)
+                    PageHead(listTitle(list, serviceName), listSub(list, serviceName), table, onBack)
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
                         if (paths.isEmpty()) item(key = "empty") { EmptyRow(stringResource(R.string.sync_list_empty)) }
                         items(paths, key = { "l:${SyncPaths.key(it)}" }) { path ->
@@ -826,10 +833,14 @@ private fun PathChip(path: String) {
 /** Settings: the account, when new notes come down, how often sync checks, and on which networks. */
 @Composable
 private fun ColumnScope.SettingsPage(editor: Editor, s: SyncEngine.State, prefs: Preferences, table: Boolean, onBack: (() -> Unit)?) {
-    PageHead(stringResource(R.string.sync_settings), stringResource(R.string.sync_settings_sub), table, onBack)
+    val provider = SyncProvider.fromId(s.serviceId)
+    val serviceName = stringResource(provider.labelRes)
+    PageHead(stringResource(R.string.sync_settings), stringResource(R.string.sync_settings_sub_service, serviceName), table, onBack)
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Text(stringResource(R.string.sync_service_label), color = LocalPalette.current.textDim.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        SyncServiceChooser(provider, onSelect = { next -> editor.applyHomePreferences(prefs.copy(syncService = next.id)) }, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         Figure(stringResource(R.string.sync_account)) {
-            Text(s.email.ifEmpty { stringResource(R.string.sync_drive) }, color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(s.email.ifEmpty { serviceName }, color = LocalPalette.current.text.toComposeColor(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val auto = prefs.syncDownloads == "auto"
         Picker(stringResource(R.string.sync_download_label), stringResource(if (auto) R.string.sync_download_auto else R.string.sync_download_open)) { close ->
@@ -1053,22 +1064,18 @@ private fun logText(e: LogEntry): String {
 }
 
 @Composable
-private fun listTitle(listing: SyncList): String = stringResource(
-    when (listing) {
-        SyncList.SYNCED -> R.string.sync_count_synced
-        SyncList.DRIVE_ONLY -> R.string.sync_count_drive
-        SyncList.IGNORED -> R.string.sync_count_ignored
-    },
-)
+private fun listTitle(listing: SyncList, serviceName: String): String = when (listing) {
+    SyncList.SYNCED -> stringResource(R.string.sync_count_synced)
+    SyncList.DRIVE_ONLY -> stringResource(R.string.sync_count_cloud_service, serviceName)
+    SyncList.IGNORED -> stringResource(R.string.sync_count_ignored)
+}
 
 @Composable
-private fun listSub(listing: SyncList): String = stringResource(
-    when (listing) {
-        SyncList.SYNCED -> R.string.sync_synced_sub
-        SyncList.DRIVE_ONLY -> R.string.sync_drive_sub
-        SyncList.IGNORED -> R.string.sync_ignored_sub
-    },
-)
+private fun listSub(listing: SyncList, serviceName: String): String = when (listing) {
+    SyncList.SYNCED -> stringResource(R.string.sync_synced_sub_service, serviceName)
+    SyncList.DRIVE_ONLY -> stringResource(R.string.sync_cloud_sub_service, serviceName)
+    SyncList.IGNORED -> stringResource(R.string.sync_ignored_sub)
+}
 
 /** A note or folder a count lists, with what can be done to it. */
 @Composable
@@ -1094,18 +1101,19 @@ private fun ListRow(editor: Editor, listing: SyncList, path: String, own: Boolea
 }
 
 @Composable
-internal fun troubleText(t: SyncEngine.Trouble): String = stringResource(
-    when (t) {
-        SyncEngine.Trouble.SIGNED_OUT -> R.string.sync_trouble_signed_out
-        SyncEngine.Trouble.FULL -> R.string.sync_trouble_full
-        SyncEngine.Trouble.NOT_GRANTED -> R.string.sync_trouble_not_granted
-        SyncEngine.Trouble.OTHER_FOLDER -> R.string.sync_trouble_other_folder
-        SyncEngine.Trouble.NO_FOLDER -> R.string.sync_trouble_no_folder
-        SyncEngine.Trouble.NO_CLIENT -> R.string.sync_no_client
-        SyncEngine.Trouble.FAILED -> R.string.sync_trouble_failed
-        SyncEngine.Trouble.UNREADABLE -> R.string.sync_trouble_unreadable
-    },
-)
+internal fun troubleText(t: SyncEngine.Trouble): String {
+    val serviceName = stringResource(SyncProvider.fromId(SyncEngine.state.collectAsState().value.serviceId).labelRes)
+    return when (t) {
+        SyncEngine.Trouble.SIGNED_OUT -> stringResource(R.string.sync_trouble_signed_out_service, serviceName)
+        SyncEngine.Trouble.FULL -> stringResource(R.string.sync_trouble_full_service, serviceName)
+        SyncEngine.Trouble.NOT_GRANTED -> stringResource(R.string.sync_trouble_not_granted_service, serviceName)
+        SyncEngine.Trouble.OTHER_FOLDER -> stringResource(R.string.sync_trouble_other_folder)
+        SyncEngine.Trouble.NO_FOLDER -> stringResource(R.string.sync_trouble_no_folder)
+        SyncEngine.Trouble.NO_CLIENT -> stringResource(R.string.sync_no_client)
+        SyncEngine.Trouble.FAILED -> stringResource(R.string.sync_trouble_failed)
+        SyncEngine.Trouble.UNREADABLE -> stringResource(R.string.sync_trouble_unreadable)
+    }
+}
 
 /** A problem that stops sync, in red, with what fixes it. */
 @Composable
@@ -1187,8 +1195,9 @@ internal fun SyncQuestionSheet(editor: Editor, path: String, onDismiss: () -> Un
         return
     }
     val name = shownName(r.path)
+    val serviceName = stringResource(SyncProvider.fromId(s.serviceId).labelRes)
     val text = when (r.question) {
-        Question.CONFLICT -> stringResource(if (r.revision.isEmpty()) R.string.sync_q_first_body else R.string.sync_q_conflict_body, name)
+        Question.CONFLICT -> if (r.revision.isEmpty()) stringResource(R.string.sync_q_first_body_service, name, serviceName) else stringResource(R.string.sync_q_conflict_body, name)
         Question.DELETED_THERE -> stringResource(R.string.sync_q_deleted_there_body, name)
         Question.EDITED_THERE -> stringResource(R.string.sync_q_edited_there_body, name)
         null -> ""
@@ -1231,12 +1240,13 @@ internal fun SyncQuestionSheet(editor: Editor, path: String, onDismiss: () -> Un
 /** Asks before a note that is only on Drive is deleted from it, on every device; a copy goes to this device's Trash. */
 @Composable
 internal fun DeleteFromDriveDialog(editor: Editor, path: String, onDone: () -> Unit) {
+    val serviceName = stringResource(SyncProvider.fromId(SyncEngine.state.collectAsState().value.serviceId).labelRes)
     SheetDialog(
-        title = stringResource(R.string.sync_delete_from_drive),
+        title = stringResource(R.string.sync_delete_from_service, serviceName),
         onDismiss = onDone,
-        text = stringResource(R.string.sync_delete_from_drive_body, shownName(path)),
+        text = stringResource(R.string.sync_delete_from_service_body, shownName(path), serviceName),
         foot = {
-            ConfirmButtons(stringResource(R.string.sync_delete_from_drive), onDone, ButtonKind.DESTROY) {
+            ConfirmButtons(stringResource(R.string.sync_delete_from_service, serviceName), onDone, ButtonKind.DESTROY) {
                 onDone()
                 SyncEngine.deleteCloudOnly(path) { ok -> if (!ok) editor.say(editor.string(R.string.sync_action_failed)) }
             }
@@ -1332,9 +1342,9 @@ internal fun syncMarkTint(mark: Mark): Color {
 internal fun syncMarkIcon(mark: Mark): Pair<ImageVector, String>? = when (mark) {
     Mark.NONE -> null
     Mark.SYNCED -> null
-    Mark.CLOUD -> XnotesIcons.fromDrive to stringResource(R.string.sync_mark_cloud)
+    Mark.CLOUD -> XnotesIcons.fromDrive to stringResource(R.string.sync_mark_cloud_service, stringResource(SyncProvider.fromId(SyncEngine.state.collectAsState().value.serviceId).labelRes))
     Mark.WAITING -> XnotesIcons.arrowUp to stringResource(R.string.sync_mark_waiting)
-    Mark.BEHIND -> XnotesIcons.arrowDown to stringResource(R.string.sync_mark_behind)
+    Mark.BEHIND -> XnotesIcons.arrowDown to stringResource(R.string.sync_mark_behind_service, stringResource(SyncProvider.fromId(SyncEngine.state.collectAsState().value.serviceId).labelRes))
     Mark.SENDING -> XnotesIcons.arrowUp to stringResource(R.string.sync_mark_sending)
     Mark.FETCHING -> XnotesIcons.arrowDown to stringResource(R.string.sync_mark_fetching)
     Mark.IGNORED -> XnotesIcons.thisDevice to stringResource(R.string.sync_mark_ignored)

@@ -1,7 +1,7 @@
 # Security Policy
 
 - **Applies to:** Polars for Android (`com.notes`), version 1.0.03 and later releases until replaced
-- **Last updated:** 24 December 2026
+- **Last updated:** 25 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` only
 - **Related policy:** [PRIVACY.md](PRIVACY.md) describes optional services, third-party components, and data handling in detail
 
@@ -18,6 +18,7 @@ Polars is a local-first Android note-taking, handwriting, PDF, mathematics, and 
   - [3.4 Encrypted folders (vault)](#34-encrypted-folders-vault)
   - [3.5 OpenPGP transfer](#35-openpgp-transfer)
   - [3.6 Optional network services and third-party telemetry](#36-optional-network-services-and-third-party-telemetry)
+  - [3.7 Cloud sync providers and credentials](#37-cloud-sync-providers-and-credentials)
 - [4. Security practices and engineering rules](#4-security-practices-and-engineering-rules)
   - [4.1 Cryptography and secret handling](#41-cryptography-and-secret-handling)
   - [4.2 Input handling and app boundaries](#42-input-handling-and-app-boundaries)
@@ -53,14 +54,14 @@ The project is maintained on a best-effort basis. There is no bug bounty or guar
 
 ### 3.1 Local-first data model
 
-Polars has no first-party backend, no accounts, no cloud sync service, no analytics/telemetry service, and no Polars-operated relay. Its trust boundaries are:
+Polars has no first-party backend, no accounts, no Polars-operated cloud sync service, no analytics/telemetry service, and no Polars-operated relay. Its trust boundaries are:
 
 | Boundary | What lives there | Security responsibility |
 | --- | --- | --- |
-| User-chosen SAF folder | `.pnote`, `.pcanva`, PDFs, media, and `.xnote/` sidecars | Chosen by the user; Android/SAF provider controls storage. Polars reads/writes only granted trees. Optional Drive/companion sync or third-party folder-sync tools act on this folder only when the user enables them |
+| User-chosen SAF folder | `.pnote`, `.pcanva`, PDFs, media, and `.xnote/` sidecars | Chosen by the user; Android/SAF provider controls storage. Polars reads/writes only granted trees. Optional cloud sync (Google Drive, Nextcloud, Filen, Dropbox, or WebDAV), companion sync, or third-party folder-sync tools act on this folder only when the user enables them |
 | App-owned internal notes | `getExternalFilesDir(null)/Notes`, exposed to the in-app explorer through `AppStorageDocumentsProvider` | App-specific external storage, removed on uninstall; not backup-allowlisted; still accessible to the user/root via the filesystem |
 | App-private storage | Settings, caches, working files, keys, databases, sync bookkeeping | Android app sandbox and file-based encryption; sensitive categories excluded from Android backup/device transfer by allowlist |
-| Optional network peers | GitHub, Google Drive/OAuth, chosen LLM provider, Hugging Face, ML Kit model services, paired desktop companion | User enables/invokes each feature. TLS and, where applicable, OAuth PKCE or certificate pinning protect transport. Third-party peers control their own logs/data |
+| Optional network peers | GitHub, Google Drive/OAuth, Nextcloud/WebDAV servers, Filen, Dropbox, chosen LLM provider, Hugging Face, ML Kit model services, paired desktop companion | User enables/invokes each feature. TLS and, where applicable, OAuth PKCE, app-password/Basic auth, or certificate pinning protect transport; plain HTTP is HTTPS-only-off with explicit confirmation and warning. Third-party peers control their own logs/data |
 
 There is no implicit Polars cloud copy of app data. The Polars project receives no app data. Some bundled third-party SDKs have independent network/telemetry behavior described in section 3.6 and [PRIVACY.md](PRIVACY.md); that behavior is not Polars-operated telemetry.
 
@@ -70,7 +71,7 @@ There is no implicit Polars cloud copy of app data. The Polars project receives 
 - **Permissions:** the app manifest requests only the permissions listed in [PRIVACY.md](PRIVACY.md): Internet, microphone/recording foreground services, sync/connected-device foreground services, notifications, network/multicast/wake-lock for LAN features, and `REQUEST_INSTALL_PACKAGES` for user-approved updates. It does not request camera, location, contacts, calendar, SMS, call logs, or media-library permissions. The proprietary Onyx SDK adds its own manifest permissions; see section 3.6.
 - **WebViews:** reader and LLM-chat Markdown WebViews disable JavaScript, file access, content access, and network loads; they render local HTML only via `loadDataWithBaseURL(null, ...)`. External links are handed off instead of loaded in-app. The reader WebView blocks non-`about:blank#` navigation; chat Markdown blocks all navigation. `ReaderPrint` uses the same script/file/network-disabled WebView settings.
 - **File sharing and import:** sharing goes through `FileProvider` temporary grants or Android's share/open-with flow. Imports use the system picker or explicit share intents, with bounded reads and temporary files. Settings-backup ZIP import validates entry paths so imported assets stay under the allowlisted `fonts/`, `templates/`, `stamps/`, and `theme/` directories. XML parsers used for SVG/XFDF disable external DTD/doctype loading where configured. PDF and native document inputs are parsed locally and invalid/truncated files must fail without overwriting good notes.
-- **Network transport:** normal providers and official services use HTTPS through the platform network stack. The OAuth loopback listener binds only `127.0.0.1` and uses PKCE S256 with `state`, closing after the response. Custom LLM endpoints are user-supplied; a user may intentionally enter a plain `http://` URL for a local server, which is unencrypted and the user's responsibility. The LAN companion uses mutual TLS only; no plaintext listener exists.
+- **Network transport:** normal providers and official services use HTTPS through the platform network stack. The OAuth loopback listener binds only `127.0.0.1` and uses PKCE S256 with `state`, closing after the response; Dropbox uses OAuth PKCE in the browser with a pasted code. Nextcloud and WebDAV use **Accept https only** by default and reject `http://` unless the user explicitly confirms the warning; `network_security_config.xml` enables cleartext so user-supplied endpoints such as a self-hosted Nextcloud/WebDAV server or local LLM can work, where traffic is unencrypted and the user's responsibility, while fixed services always use HTTPS. The LAN companion uses mutual TLS only; no plaintext listener exists.
 - **No app-level screen protection:** Polars does not set `FLAG_SECURE`. Android screenshots, screen recording, recent-app previews, clipboard, and explicit share intents can expose content you display or copy. Use device screen lock and avoid showing sensitive notes on shared screens.
 
 ### 3.3 Secret storage and Android backup
@@ -87,6 +88,8 @@ Everything else is excluded by omission, including:
 | --- | --- | --- |
 | LLM API keys | `shared_prefs/latex_ai.xml` | Excluded; also excluded from app settings-backup ZIPs |
 | Drive OAuth refresh token, account, sync records/logs | `noBackupFilesDir/sync/` | Excluded by Android no-backup storage |
+| Nextcloud, WebDAV, Dropbox, and Filen credentials/sessions | `shared_prefs/nextcloud_secure.xml`, `webdav_secure.xml`, `dropbox_secure.xml`, `filen_secure.xml` (SecureBlob AES-256-GCM with AndroidKeyStore key) | Excluded by backup allowlist; not in settings backups |
+| Nextcloud/WebDAV/Dropbox/Filen sync records and logs | `noBackupFilesDir/sync-nextcloud/`, `sync-webdav/`, `sync-dropbox/`, `sync-filen/` | Excluded by Android no-backup storage |
 | PGP public/secret keyrings | `filesDir/pgp/` | Excluded |
 | Encrypted-folder plaintext working dir | `filesDir/vaultwork/` | Excluded; overwritten with zeros and deleted on lock/close |
 | Companion TLS private key/token, pins, grants DB, pairing | `filesDir/share/`, companion/note-tabs prefs | Excluded |
@@ -98,7 +101,7 @@ Everything else is excluded by omission, including:
 
 Restoring or transferring a device therefore does not carry secrets, pairings, models, open tabs, indexes, or cached working data; users re-enter keys, re-pair devices, and re-download models. If users do not want settings/assets backed up at all, they can disable Android backup/device transfer in system settings. Any change adding files, preferences, or databases to backup must first pass a privacy/security review and update both rule files and [PRIVACY.md](PRIVACY.md).
 
-Secrets stored in app-private storage rely on Android's app sandbox and file-based encryption; with the exception of encrypted vault contents and passphrase-wrapped PGP/TLS material, files such as `latex_ai.xml` and `noBackupFilesDir/sync/account.json` are not separately encrypted by Polars. A rooted, compromised, or unlocked device can read them. Do not store production API keys on shared or untrusted devices.
+Secrets stored in app-private storage rely on Android's app sandbox and file-based encryption. Third-party sync credentials are additionally sealed with AndroidKeyStore AES-256-GCM (`SecureBlob`); Google Drive's refresh token and sync-record files under `noBackupFilesDir/sync/` and files such as `latex_ai.xml` are not separately encrypted by Polars (only app sandbox/no-backup storage). A rooted, compromised, or unlocked device can read them. Do not store production API keys on shared or untrusted devices.
 
 ### 3.4 Encrypted folders (vault)
 
@@ -108,7 +111,7 @@ Secrets stored in app-private storage rely on Android's app sandbox and file-bas
 - **Key hierarchy:** the password-derived key-encryption key wraps a random 256-bit data key with AES-256-GCM. The header stores magic `XNV1`, version byte, KDF cost, salt, nonce, and wrapped key. Header AAD is version-bound (`xnotes-vault-header-v1` / `xnotes-vault-header-v2`), so a modified header cannot downgrade a format-2 vault to plaintext-name handling. Only the data key is kept in `VaultSession` process memory while unlocked; locking zeroes it.
 - **File contents:** AES-256-GCM with a random 96-bit nonce per file and 128-bit authentication tag under AAD `xnotes-vault-file-v1`. Envelope magic is `XNE1`. Legacy files without envelope magic are passed through for import compatibility and sealed on next save. Authentication failures reject the file before plaintext is released.
 - **Format-2 names:** logical file/folder names are encrypted deterministically with AES-256-GCM-SIV (RFC 8452, Bouncy Castle) under a per-directory key derived by HMAC-SHA256 from the data key and a stable 128-bit directory id. File names are `xf.<base32 nonce>.<base32 ciphertext>`; folders are `xd.<hex dirId>.<base32 nonce>.<base32 ciphertext>`. Directory id is authenticated as AAD so child names remain bound when folders are renamed/moved; conflict suffixes are carried in extra `.s<base32 suffix>` tokens and decoded back to visible `(Device)`/numbered suffixes without breaking the encrypted base name. Output is lower-case base32/hex for case-insensitive SAF and sync providers.
-- **Opaque synchronization:** the `.xnotes-vault` root marker and all `xf.*`/`xd.*` entries are ordinary opaque files/folders. Google Drive sync, companion sync, and external folder-sync tools copy them as ciphertext without needing or receiving the data key, even while locked. A locked format-2 vault cannot be listed or edited through the app's virtual view; deletions remove encrypted entries directly instead of writing plaintext names to Trash metadata.
+- **Opaque synchronization:** the `.xnotes-vault` root marker and all `xf.*`/`xd.*` entries are ordinary opaque files/folders. Cloud sync (Google Drive, Nextcloud, Filen, Dropbox, and WebDAV), companion sync, and external folder-sync tools copy them as ciphertext without needing or receiving the data key, even while locked. A locked format-2 vault cannot be listed or edited through the app's virtual view; deletions remove encrypted entries directly instead of writing plaintext names to Trash metadata.
 - **Plaintext handling:** unlocked notes use private `filesDir/vaultwork/` working files. Locking/close overwrites them with zeros and deletes them (`secureDelete`/`secureDeleteTree`). Vault notes are excluded from link indexes, RAG indexes, recent lists, pins, Trash metadata, and on-disk view state. Format-2 vaults cannot be nested.
 - **Metadata leakage:** format-2 hides logical names and contents, not everything. The vault folder name, `.xnotes-vault` marker, tree shape, entry counts, sizes, timestamps, and deterministic equality of an unchanged name remain visible to storage/sync observers. Format-1 vaults expose original plaintext file/folder names. Neither format protects against traffic analysis by a sync provider beyond these visible patterns.
 - **No recovery:** Polars does not store vault passwords or recovery keys. Losing the password loses the vault data permanently. There is no password-strength meter beyond the UI minimum of 8 characters; users are responsible for choosing strong, unique passphrases.
@@ -126,12 +129,16 @@ Zeroization in a managed runtime and on flash storage is best-effort. Immutable 
 
 ### 3.6 Optional network services and third-party telemetry
 
-All optional services are documented with their data flows in [PRIVACY.md](PRIVACY.md). **Google Drive sync:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive/Google APIs are the sole destination for that sync traffic; Polars operates no relay or intermediary server. Other optional network features in this table are separate user-invoked flows.
+All optional services are documented with their data flows in [PRIVACY.md](PRIVACY.md). **Google Drive sync:** This app stores notes directly in your personal Google Drive using the `drive.file` scope and does not transmit your data to any third-party servers. Google Drive/Google APIs are the sole destination for Google Drive sync traffic; Polars operates no relay or intermediary server. **Other cloud sync:** Nextcloud, Filen, Dropbox, and WebDAV talk directly from the device to the selected service; see section 3.7. Other optional network features in this table are separate user-invoked flows.
 
 | Service / component | Authentication and transport | Data crossing the boundary |
 | --- | --- | --- |
 | GitHub Releases update check/download | HTTPS to `api.github.com` and release asset URL; no credentials | IP/User-Agent and public release metadata; no notes/keys |
 | Google Drive sync | OAuth 2.0 Authorization Code in system browser, PKCE S256, 24-byte `state`, one-time `127.0.0.1` loopback listener, scope `drive.file`; HTTPS Drive API v3 | OAuth code/tokens, account info, device name, notes/sidecars/thumbs or opaque vault ciphertext; no Polars relay |
+| Nextcloud sync | WebDAV/OCS with app password (HTTP Basic) over HTTPS; HTTP only after explicit confirmation | Server URL, user name/app password, user id, notes/sidecars/vault ciphertext, ETag/version metadata; direct to user-chosen server |
+| WebDAV sync | WebDAV with user name/password (HTTP Basic) over HTTPS; HTTP only after explicit confirmation | Sync folder URL, credentials, notes/sidecars/vault ciphertext and metadata; direct to user-chosen server |
+| Filen sync | Filen HTTP API over HTTPS; login credentials/2FA, Argon2id/PBKDF2 auth derivation; AES-256-GCM client-side E2E encryption | Email/2FA, API key/master keys, encrypted file names/metadata/content, device/account metadata; direct to Filen |
+| Dropbox sync | OAuth 2.0 PKCE S256 in browser with public app key and pasted code; Dropbox API v2 over HTTPS | Auth code/refresh token, account email, note/sidecar/vault files and metadata; direct to Dropbox |
 | LLM/VLM features | User's API key or custom endpoint; HTTPS normally; user-supplied `http://` stays unencrypted | Prompt, note text/metadata, page images/PDFs, chat history, summary, API key to chosen provider |
 | Handwritten-maths model | HTTPS GET to pinned Hugging Face revision; exact sizes + SHA-256 verification | IP/request metadata and model file requests; no notes |
 | ML Kit handwriting OCR | Google SDK/model management over HTTPS; strokes recognized on-device | Model requests and SDK diagnostics/telemetry to Google; not strokes from Polars code |
@@ -148,6 +155,17 @@ All optional services are documented with their data flows in [PRIVACY.md](PRIVA
 - **Onyx BOOX SDK** is closed source, adds manifest permissions (`ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `BLUETOOTH`, `DUMP`, `SYSTEM_ALERT_WINDOW`, external storage, boot), and cannot be fully audited. Polars calls only its pen-input helper on BOOX hardware, but the libraries remain in every APK containing them.
 
 These components are disclosed in [PRIVACY.md](PRIVACY.md). Removing or disabling their telemetry/unauditable code requires source/build changes before the project can claim a telemetry-free APK.
+
+### 3.7 Cloud sync providers and credentials
+
+The selected provider is persisted as a preference in `config/` (settings backup carries the choice, never credentials). Each provider has its own store and credentials; switching or disconnecting one does not delete another's files. All providers use the shared three-way `Syncer`/`Planner`, ignore rules, dashboard, explorer indicators, and format-2 opaque vault handling.
+
+- **Nextcloud:** HTTPS WebDAV/OCS requests with an app password (HTTP Basic) created by the user. The app password, server URL, and user id are stored only in `SecureBlob` (`shared_prefs/nextcloud_secure.xml`), encrypted with AES-256-GCM under a non-exportable AndroidKeyStore key. `Accept https only` defaults on; plain HTTP requires explicit confirmation and is exposed to the network.
+- **WebDAV:** user-supplied folder URL, user name, and password; same HTTPS-only default, explicit HTTP warning, and `SecureBlob` storage (`webdav_secure.xml`).
+- **Dropbox:** OAuth 2.0 Authorization Code + PKCE S256 in the browser using the public PKCE app key; the pasted code is exchanged for a refresh token and account email stored in `SecureBlob` (`dropbox_secure.xml`). No Dropbox SDK is bundled; HTTP calls go through the platform HTTPS stack.
+- **Filen:** email/password/optional 2FA login over HTTPS; credentials are stretched locally (PBKDF2-SHA512 for auth v2, Argon2id for auth v3 with Bouncy Castle). Filen file names, metadata, and chunks are encrypted locally with AES-256-GCM (Filen's v2 scheme) before upload; session API key and master keys live in `SecureBlob` (`filen_secure.xml`). Wrong/missing keys fail closed rather than writing plaintext metadata.
+- **Sync records/logs:** per-provider records, state and logs are in Android no-backup storage (`noBackupFilesDir/sync/` for Drive and `sync-<provider>/` for others); cached compare files are in `cacheDir/`. Disconnect clears the selected provider's local credentials and records only; remote files stay until deleted in that service.
+- **Transport and provider differences:** Nextcloud, Filen, Dropbox, and WebDAV APIs are HTTPS by default; `network_security_config.xml` permits cleartext only for explicitly user-entered endpoints (self-hosted Nextcloud/WebDAV or local LLM) after the UI warning. Unlike Google Drive, these providers have no Drive change feed, cover thumbnails, or revision history; versions use ETag/`rev`/UUID and conflict comparison downloads the current remote copy. Ordinary Nextcloud/WebDAV/Dropbox files are not additionally end-to-end encrypted by Polars (Filen provides its own client-side encryption); use format-2 vaults or PGP for stronger confidentiality.
 
 ## 4. Security practices and engineering rules
 
@@ -255,7 +273,8 @@ Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and t
 - **App sandbox reliance:** app-private settings, databases, backups, and `latex_ai.xml` are protected by Android's sandbox/file-based encryption, not an additional Polars password manager. Root, debug builds (`run-as`), backup extraction on compromised devices, or a compromised OS can expose them. LLM keys and OAuth refresh tokens should be treated as sensitive device credentials.
 - **Legacy vault format 1:** readable for compatibility, but filenames/folder names are plaintext. New encrypted folders use format 2. Format 1 vaults should be migrated by creating a new format-2 vault if name privacy is required.
 - **Format-2 leakage:** root vault name, tree shape, entry counts, sizes, timestamps, and unchanged-name equality remain visible to sync/storage providers; files/folders are deterministic names. There is no deniable encryption or hiding of the existence of a vault.
-- **Sync encryption boundary:** Google Drive sync does not add end-to-end encryption to ordinary files. Format-2 vault ciphertext and opaque names are synced as-is; legacy/vault and PGP usage should follow the guidance in [PRIVACY.md](PRIVACY.md). External folder-sync tools are outside Polars' control.
+- **Sync encryption boundary:** Cloud sync (Google Drive, Nextcloud, WebDAV, Dropbox, and ordinary Filen files outside a vault) does not add Polars end-to-end encryption to ordinary files; Filen applies its own client-side encryption. Format-2 vault ciphertext and opaque names are synced as-is; legacy/vault and PGP usage should follow the guidance in [PRIVACY.md](PRIVACY.md). External folder-sync tools are outside Polars' control.
+- **Cloud provider differences and plain HTTP:** Google Drive retains change feeds, cover thumbnails and revision history; Nextcloud, Filen, Dropbox, and WebDAV relist folders and rely on ETag/`rev`/UUID versions without cover thumbnails or remote revision history, so conflict comparison downloads the current remote copy. Self-hosted Nextcloud/WebDAV can opt into plain HTTP only after explicit warning; that traffic (including credentials) is unencrypted and visible on the network.
 - **Third-party SDKs:** ONNX Runtime telemetry is not disabled; ML Kit may send diagnostics/model traffic to Google; Onyx SDK is proprietary/unauditable and adds permissions. `allowBackup` remains enabled with an allowlist, so settings/imported assets can still go to the OS backup provider. A hardened build that removes or disables these third-party components is a future/optional variant, not the current release.
 - **Update enforcement:** Polars' own update checker validates package name, advertised `versionCode`, and size, but relies on Android's package installer for signature enforcement; it does not independently pin GitHub's TLS or the APK signer. Users needing stronger supply-chain assurance should verify the published certificate fingerprint and build from source.
 - **Screen/clipboard exposure:** no `FLAG_SECURE`, clipboard isolation, or secure-screen mode. Treat screenshots, recent-app previews, notifications, and copy/paste as user-controlled disclosures.
@@ -266,7 +285,7 @@ Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and t
 
 Before opening a security-relevant pull request:
 
-- [ ] No secrets, credentials, keystores, populated `drive-credentials.properties`, personal notes, or private logs are included.
+- [ ] No secrets, credentials, keystores, populated `drive-credentials.properties`, personal notes, or private logs are included. Cloud-sync credentials stay in AndroidKeyStore-backed `SecureBlob` or no-backup storage, never settings backups or logs.
 - [ ] New permissions/exports/services/WebViews/network calls are justified, minimal, and documented in [PRIVACY.md](PRIVACY.md) and this file as needed.
 - [ ] New storage/backup locations are classified and excluded from backup unless explicitly allowlisted with review; both backup XML files and privacy documentation are updated together.
 - [ ] Vault/name crypto changes preserve format-2 opacity, AAD/version binding, bounds checks, legacy format-1 readability, and add/update `VaultCryptoTest`/`SyncPathsTest` (and other affected tests).
