@@ -69,7 +69,11 @@ fun WikiPane(
     val context = LocalContext.current
     val palette = LocalPalette.current
     val config = LocalConfiguration.current
-    val locale = if (config.locales[0].language.equals("pt", ignoreCase = true)) "pt-BR" else "en"
+    val locale = when {
+        config.locales[0].language.equals("pt", ignoreCase = true) -> "pt-BR"
+        config.locales[0].language.equals("zh", ignoreCase = true) -> "zh-Hans"
+        else -> "en"
+    }
     var stack by remember { mutableStateOf(listOf(WIKI_INDEX)) }
     val page = stack.last()
     BackHandler {

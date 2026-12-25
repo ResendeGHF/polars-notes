@@ -14,7 +14,7 @@ Welcome to the in-app documentation. Every page here is plain Markdown, linked t
 | --- | --- |
 | [Notes, drawing, and pages](notes-and-drawing.md) | Notes vs. canvases, the complete toolbar, pens, erasing, shapes, selection, text, tables, tape, pages, PDFs, zoom, tabs, and keyboard shortcuts. |
 | [Home, files, imports, and exports](home-and-files.md) | Home and the sidebar, explorer layouts, folders, colours, pins, search, Trash, templates, stickers, audio, imports, exports, and Scan pages. |
-| [Math Studio](math-studio.md) | Every tab and command: Calculator, Solver, Graph 2D, Graph 3D, Fields, Calculus, Data lab, Symbolic, Units, Reference, the maths keyboard, animations, and Math Studio instances. |
+| [Math Studio and Calculator](math-studio.md) | Complete guide with expression syntax, calculator examples, Solver, 2D/3D plots, Fields, Calculus, Data lab, Symbolic, Units, Reference, maths keyboard, animations, and troubleshooting. |
 | [Study, OCR, handwriting, and AI](study-ai.md) | Handwriting recognition, handwriting to maths, AI profiles, chatbot, LLM to Abstract, handwritten-to-LaTeX/Markdown, Trace scan into strokes, Text to handwriting, AI Tune, and token-saving options. |
 | [Sync, security, backups, and updates](sync-security.md) | Google Drive sync, desktop companion, encrypted folders, OpenPGP notes, privacy, settings backups, automatic updates, help, and resets. |
 | [Preferences reference](preferences.md) | Every Preferences category explained: Appearance, Toolbar, Pen and stylus, Touch and keys, Notes, New notes, Text, Home and files, Sync, OCR, Security, Device. |
