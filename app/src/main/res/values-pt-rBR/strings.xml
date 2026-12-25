@@ -180,6 +180,8 @@
     <string name="caption_switch_back">Voltar à anterior</string>
     <string name="caption_erase_markups">Apagar marcações de texto em PDF</string>
     <string name="caption_scribble_erase">Rabiscar para apagar</string>
+    <string name="caption_dynamic_erase">Aumentar com a velocidade</string>
+    <string name="caption_erasable_kinds">O que apagar</string>
     <string name="caption_circle_lasso">Círculo para selecionar</string>
     <string name="expand_range">Expandir intervalo</string>
     <string name="title_insert_space">Inserir espaço</string>
@@ -1342,7 +1344,7 @@
     <string name="tutorial_step_highlight_title">Desenhe um destaque</string>
     <string name="tutorial_step_highlight_body">O Marcador está armado e o menu de ajustes está fechado. Arraste pela página de prática em branco para desenhar um destaque translúcido. Se quiser ajustar antes, toque mais uma vez no botão Marcador destacado para reabrir o menu, ajuste e feche-o para desenhar. O tour avança automaticamente quando um traço de marcador é criado.</string>
     <string name="tutorial_note_eraser_title">Ajustes da borracha</string>
-    <string name="tutorial_note_eraser_body">A ferramenta Borracha está selecionada e seu menu real de ajustes está aberto. Escolha o modo Traço para remover traços inteiros ou Área para remover partes tocadas; Tamanho define o raio; Escala mantém o raio na tela ao dar zoom; Voltar à ferramenta retorna à caneta anterior após apagar; Apagar com rabisco permite que a caneta apague tinta sem trocar de ferramenta. Há um traço de exemplo pronto na página; toque em Próximo para apagá-lo.</string>
+    <string name="tutorial_note_eraser_body">A ferramenta Borracha está selecionada e seu menu real de ajustes está aberto. Escolha o modo Traço para remover itens inteiros, Área para cortar as partes tocadas ou Laço para remover o que um laço fechado envolve; O que apagar filtra os tipos de item; Aumentar com a velocidade amplia a borracha em movimentos rápidos; Tamanho define o raio; Escala mantém o raio na tela ao dar zoom; Voltar à ferramenta retorna à caneta anterior após apagar; Apagar com rabisco permite que a caneta apague tinta sem trocar de ferramenta. Há um traço de exemplo pronto na página; toque em Próximo para apagá-lo.</string>
     <string name="tutorial_step_erase_title">Apague a tinta</string>
     <string name="tutorial_step_erase_body">A Borracha está armada e o menu de ajustes está fechado. Arraste sobre o traço destacado na página de prática para apagá-lo; toque de novo no botão Borracha destacado se precisar do menu. O tour avança quando a tinta é removida.</string>
     <string name="tutorial_note_shape_title">Ajustes de forma</string>

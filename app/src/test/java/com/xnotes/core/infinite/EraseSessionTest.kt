@@ -14,9 +14,11 @@ import com.xnotes.core.model.TextStyle
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
+import com.xnotes.core.tools.SelectKind
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolDefaults
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -45,6 +47,21 @@ class EraseSessionTest {
     private val sky = Rgba(90, 160, 240, 255)
 
     // --- fills: a touch takes them whole ---
+
+
+    @Test fun aLassoEraseTakesItemsWholeAsOneUndo() {
+        val a = line(100.0)
+        val b = line(200.0)
+        val doc = docOf(a, b)
+        val session = EraseSession(doc)
+        session.eraseWhole(listOf(a))
+        assertSame(b, doc.items.single())
+        val undo = session.buildCommand()!!
+        undo.undo()
+        assertEquals(2, doc.itemCount)
+        undo.redo()
+        assertSame(b, doc.items.single())
+    }
 
     @Test fun anEraserOverInkOnAFillTakesBoth() {
         for (area in listOf(false, true)) {
@@ -130,6 +147,37 @@ class EraseSessionTest {
         assertNull(session.erase(5.0, 5.0, 20.0, area = false))
         assertNull(session.erase(5.0, 5.0, 20.0, area = true))
         assertEquals(listOf<CanvasItem>(img), doc.items)
+    }
+
+
+    /** The eraser filter narrows what a drag takes, in both modes. */
+    @Test fun theFilterNarrowsBothModes() {
+        for (area in listOf(false, true)) {
+            val ink = line(100.0)
+            val doc = docOf(ink)
+            val session = EraseSession(doc)
+            assertNull(
+                "area=$area: ink was taken while its kind was off",
+                session.erase(50.0, 0.0, 8.0, area, setOf(SelectKind.SHAPES)),
+            )
+            assertEquals(1, doc.itemCount)
+
+            assertNotNull(session.erase(50.0, 0.0, 8.0, area, setOf(SelectKind.INK)))
+            assertFalse(doc.items.any { it === ink })
+        }
+    }
+
+    /** Images are off by default, and go whole in either mode once their kind is on. */
+    @Test fun anImageGoesOnlyWhenItsKindIsOn() {
+        for (area in listOf(false, true)) {
+            val img = image(0.0, 0.0)
+            val doc = docOf(img)
+            val session = EraseSession(doc)
+            assertNull(session.erase(5.0, 5.0, 20.0, area, SelectKind.ERASER_DEFAULT))
+            assertEquals(listOf<CanvasItem>(img), doc.items)
+            assertNotNull(session.erase(5.0, 5.0, 20.0, area, setOf(SelectKind.IMAGES)))
+            assertEquals(0, doc.itemCount)
+        }
     }
 
     @Test fun aDragThatRemovesSeveralStrokesIsOneEdit() {

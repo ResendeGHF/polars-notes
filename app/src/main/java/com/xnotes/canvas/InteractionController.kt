@@ -108,7 +108,9 @@ import com.xnotes.core.stroke.StrokeFingerprint
 import com.xnotes.core.stroke.StrokeEngine
 import com.xnotes.core.stroke.StrokeSimplify
 import com.xnotes.core.tools.EraseMode
+import com.xnotes.core.tools.EraserSpeed
 import com.xnotes.core.tools.InkPalette
+import com.xnotes.core.tools.SelectKind
 import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.MarkupMode
@@ -131,6 +133,7 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
+import com.xnotes.core.model.displayPoint
 import com.xnotes.core.model.sourcePoint
 
 /** The pointer state machine modes (spec 06 §1). */
@@ -645,6 +648,7 @@ class InteractionController(
     // SELECTION
     private val selection = mutableListOf<Selected>()
     private val lassoPoints = mutableListOf<Pt>()
+    private var lassoErasing = false
     private var bandRect: Rect? = null
     private var moveOrigin = Pt.ZERO
     private var moveOffset = Pt.ZERO
@@ -1737,7 +1741,7 @@ class InteractionController(
     private fun chromeColor(): Rgba {
         val at = when {
             mode == PointerMode.BAND -> bandRect?.center
-            mode == PointerMode.LASSO_DRAW -> lassoPoints.firstOrNull()
+            mode == PointerMode.LASSO_DRAW || lassoErasing -> lassoPoints.firstOrNull()
             selection.isNotEmpty() -> selectionChromeBox()?.center
             else -> screenshotRect?.center
         } ?: state.visibleContentRect().center
@@ -2677,7 +2681,7 @@ class InteractionController(
         val radius = stroke.config.baseWidth / 2.0 + Scribble.TOUCH_DP / dpPerUnit
         val reach = Rect.bounding(path).outset(radius)
         val candidates = ArrayList<Any>()
-        page.items.filterTo(candidates) { it.omittedBy == 0 && EraseRule.erasable(it) && it.paintBounds().intersects(reach) }
+        page.items.filterTo(candidates) { it.omittedBy == 0 && EraseRule.erasable(it, eraser.erasableKinds) && it.paintBounds().intersects(reach) }
         if (eraser.eraseMarkups) candidates.addAll(page.markups)
         val ptPerPx = 72.0 / state.document.dpi
         // A scribble is ink, so it takes only lines, never a fill.
@@ -2721,8 +2725,11 @@ class InteractionController(
     // radius as you zoom in (both the hit-test and the cursor circle derive from this).
     private fun eraserRadius(): Double {
         val cfg = configFor(Tool.ERASER)
-        return if (cfg.scale) cfg.baseWidth else cfg.baseWidth / state.zoom
+        val grow = if (cfg.dynamicErase) eraserSpeed.factor else 1.0
+        return grow * if (cfg.scale) cfg.baseWidth else cfg.baseWidth / state.zoom
     }
+
+    private val eraserSpeed = EraserSpeed()
 
     private fun areaErase(): Boolean = configFor(Tool.ERASER).eraseMode == EraseMode.AREA
 
@@ -2733,15 +2740,21 @@ class InteractionController(
         eraseUnfilled.clear()
         eraseStickySnapshots.clear()
         mode = PointerMode.ERASE
+        lassoErasing = configFor(Tool.ERASER).eraseMode == EraseMode.LASSO
+        if (lassoErasing) lassoPoints.clear()
+        eraserSpeed.reset()
         eraseAt(vx, vy)
     }
 
     private fun eraseAt(vx: Double, vy: Double) {
-        eraserCursor = Pt(vx, vy)
         val content = state.viewportToContent(Pt(vx, vy))
+        if (lassoErasing) return extendLasso(content)
+        eraserCursor = Pt(vx, vy)
+        eraserSpeed.move(Pt(vx, vy) / state.devicePxPerDp, System.nanoTime())
         val radius = eraserRadius()
         val eraserBox = Rect(content.x - radius, content.y - radius, radius * 2, radius * 2)
         val area = areaErase()
+        val kinds = configFor(Tool.ERASER).erasableKinds
         var changed = false
         val drawable = state.drawablePageRange()
         for (pi in state.document.pages.indices) {
@@ -2753,14 +2766,14 @@ class InteractionController(
             val cx = local.x
             val cy = local.y
             // Note-local ink of expanded stickies erases before page ink does.
-            val stickyDirty = eraseStickyInk(page, cx, cy, radius)
+            val stickyDirty = eraseStickyInk(page, cx, cy, radius, kinds)
             if (stickyDirty != null) {
                 val rect = stickyDirty.outset(REPAIR_PAD)
                 if (!state.repairRegion(page, rect)) state.invalidatePage(page)
                 changed = true
             }
-            val dirty = if (area) eraseAreaFromPage(page, cx, cy, radius)
-            else eraseStrokesFromPage(page, cx, cy, radius)
+            val dirty = if (area) eraseAreaFromPage(page, cx, cy, radius, kinds)
+            else eraseStrokesFromPage(page, cx, cy, radius, kinds)
             if (dirty != null) {
                 // Repaint only the erased area in place; fall back to a full
                 // rebuild only when the page has no live cache yet.
@@ -2788,12 +2801,11 @@ class InteractionController(
         return true
     }
 
-    /** STROKE mode: remove every stroke/shape the eraser circle touches, and every fill it touches at
-     *  all. Images and text boxes are deliberately-placed and protected (delete those via select +
-     *  delete). Returns the repaint region, or null if nothing changed. */
-    private fun eraseStrokesFromPage(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
-        var dirty = unfillOnPage(page, cx, cy, radius)
-        val toRemove = page.items.filter { it.omittedBy == 0 && EraseRule.takes(it, cx, cy, radius) }
+    /** STROKE mode: remove every item of [kinds] the eraser circle touches, and every fill it
+     *  touches at all. Returns the repaint region, or null if nothing changed. */
+    private fun eraseStrokesFromPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
+        var dirty = unfillOnPage(page, cx, cy, radius, kinds)
+        val toRemove = page.items.filter { it.omittedBy == 0 && EraseRule.takes(it, cx, cy, radius, kinds) }
         if (toRemove.isEmpty()) return dirty
         for (item in toRemove) {
             page.items.remove(item)
@@ -2805,18 +2817,18 @@ class InteractionController(
     }
 
     /** AREA mode: replace each touched stroke or shape with the fragments that survive the eraser
-     *  circle, spliced in at the original's z-position. Text and images are left untouched. Returns
+     *  circle, spliced in at the original's z-position. Anything else of [kinds] goes whole. Returns
      *  the repaint region, or null if nothing changed. */
-    private fun eraseAreaFromPage(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
-        var dirty = unfillOnPage(page, cx, cy, radius)
+    private fun eraseAreaFromPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
+        var dirty = unfillOnPage(page, cx, cy, radius, kinds)
         var i = 0
         while (i < page.items.size) {
             val item = page.items[i]
-            val frags: List<CanvasItem>? = if (item.omittedBy != 0 || !EraseRule.erasable(item)) {
+            val frags: List<CanvasItem>? = if (item.omittedBy != 0 || !EraseRule.erasable(item, kinds)) {
                 null
             } else if (EraseRule.whole(item)) {
-                // A fill or a tape is never cut: whatever the eraser touches of it, it takes whole.
-                if (EraseRule.takes(item, cx, cy, radius)) emptyList() else null
+                // Only lines are cut: whatever the eraser touches of anything else, it takes whole.
+                if (EraseRule.takes(item, cx, cy, radius, kinds)) emptyList() else null
             } else {
                 when (item) {
                     is Stroke -> item.erasedBy(cx, cy, radius)
@@ -2847,10 +2859,10 @@ class InteractionController(
     }
 
     /** Take the fill alone off the filled shapes the eraser touches inside but not on their outline; the repaint region, or null. */
-    private fun unfillOnPage(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
+    private fun unfillOnPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty: Rect? = null
         for (item in page.items) {
-            if (item.omittedBy != 0 || !EraseRule.takesFill(item, cx, cy, radius)) continue
+            if (item.omittedBy != 0 || !EraseRule.takesFill(item, cx, cy, radius, kinds)) continue
             val shape = item as ShapeItem
             eraseUnfilled += RefillShapes.Entry(shape, shape.fillRgba, null)
             shape.fillRgba = null
@@ -2862,6 +2874,8 @@ class InteractionController(
 
     /** Commits the erase as one undo step; true when it took anything. */
     private fun endErase(): Boolean {
+        eraserSpeed.reset()
+        if (lassoErasing) return endLassoErase()
         val cmds = ArrayList<Command>()
         // A fill came off before any cut or removal of its shape, so it goes back after them.
         if (eraseUnfilled.isNotEmpty()) cmds += RefillShapes(eraseUnfilled.toList())
@@ -2903,6 +2917,55 @@ class InteractionController(
         mode = PointerMode.IDLE
         requestRender()
         return cmds.isNotEmpty()
+    }
+
+    // --- LASSO ERASE ---
+
+    private fun endLassoErase(): Boolean {
+        lassoErasing = false
+        mode = PointerMode.IDLE
+        var took = false
+        if (lassoPoints.size >= 3) {
+            val drawable = state.drawablePageRange()
+            val kinds = configFor(Tool.ERASER).erasableKinds
+            val members = SelectionMath.lassoMembers(state.document.pages, state.pageRects, lassoPoints, configFor(Tool.LASSO).selectWholeItems, kinds) { i, p ->
+                state.toPageSpace(i, p)
+            }.filter { it.pageIndex in drawable && EraseRule.erasable(it.item, kinds) }
+            val markups = lassoEraseMarkups(drawable)
+            took = members.isNotEmpty() || markups.isNotEmpty()
+            if (members.isNotEmpty()) {
+                setSelection(members)
+                deleteSelection(markups)
+            } else if (markups.isNotEmpty()) {
+                history.push(markups.singleOrNull() ?: CompositeCommand(markups))
+                state.document.dirty = true
+                onContentChanged()
+            }
+        }
+        lassoPoints.clear()
+        eraserCursor = null
+        requestRender()
+        return took
+    }
+
+    /** Takes off the text markups with a corner inside the lasso, when the eraser is set to. */
+    private fun lassoEraseMarkups(drawable: IntRange): List<RemoveMarkup> {
+        if (!configFor(Tool.ERASER).eraseMarkups) return emptyList()
+        val pxPerPt = state.document.dpi / 72.0
+        val removed = ArrayList<RemoveMarkup>()
+        for (pi in drawable) {
+            val page = state.document.pages.getOrNull(pi) ?: continue
+            if (page.markups.isEmpty()) continue
+            val ring = lassoPoints.map { state.toPageSpace(pi, it) }
+            val hit = page.markups.filter { m ->
+                m.quads.any { q -> MarkupPainter.corners(q).any { c -> Geometry.pointInPolygon(ring, page.displayPoint(Pt(c.x * pxPerPt, c.y * pxPerPt))) } }
+            }
+            if (hit.isEmpty()) continue
+            for (m in hit) removed += RemoveMarkup(page, m).also { it.redo() }
+            onMarkupsErased?.invoke(pi, hit.map { it.id })
+            state.rebakeBackground(page, emptyList())
+        }
+        return removed
     }
 
     /**
@@ -4446,14 +4509,14 @@ class InteractionController(
     }
 
     /** Erase the note-local ink of expanded stickies the eraser circle touches; the repaint region, or null. */
-    private fun eraseStickyInk(page: Page, cx: Double, cy: Double, radius: Double): Rect? {
+    private fun eraseStickyInk(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty: Rect? = null
         for (item in page.items) {
             if (item.omittedBy != 0 || item !is StickyNoteItem || item.collapsed || item.ink.isEmpty()) continue
             // Circle in note-local coordinates.
             val lx = cx - item.rect.x
             val ly = cy - item.rect.y
-            val hit = item.ink.filter { it.intersectsCircle(lx, ly, radius) }
+            val hit = item.ink.filter { SelectKind.of(it) in kinds && it.intersectsCircle(lx, ly, radius) }
             if (hit.isEmpty()) continue
             if (!eraseStickySnapshots.containsKey(item)) eraseStickySnapshots[item] = item.ink.map { Stroke(it) }
             for (h in hit) item.ink.remove(h)
@@ -6146,12 +6209,12 @@ class InteractionController(
 
     // --- public edit operations (toolbar / context menu) ---
 
-    fun deleteSelection() {
+    fun deleteSelection(alongWith: List<Command> = emptyList()) {
         if (selection.isEmpty()) return
         val syncBefore = snapshotStrokes(selectionStrokes())
         val removals = selection.map { state.document.pages[it.pageIndex] to it.item }
         for ((page, item) in removals) page.items.remove(item)
-        history.push(EraseItems(removals))
+        history.push(if (alongWith.isEmpty()) EraseItems(removals) else CompositeCommand(listOf(EraseItems(removals)) + alongWith))
         state.document.dirty = true
         // clearSelection repairs the vacated regions in place; the removed items were lifted
         // (already out of the ink cache) so they simply stop being drawn. The background/PDF
@@ -7198,7 +7261,7 @@ class InteractionController(
             when {
                 mode == PointerMode.BAND -> bandRect?.let { r.strokeRect(it, accent) }
                 mode == PointerMode.TEXT_DRAG -> textDragRect?.let { r.strokeRect(it, accent) }
-                mode == PointerMode.LASSO_DRAW && lassoPoints.size >= 2 ->
+                (mode == PointerMode.LASSO_DRAW || lassoErasing) && lassoPoints.size >= 2 ->
                     r.strokePolyline(lassoPoints, chromePen(1.3))
                 selection.isNotEmpty() && mode != PointerMode.CROP ->
                     selectionChromeBox()?.let { obb ->

@@ -308,6 +308,35 @@ class SettingsTest {
         assertEquals(64.0, back.baseWidth, 0.0)
     }
 
+    @Test fun eraserLassoDynamicSpeedAndErasableKindsRoundTrip() {
+        fun k(id: String) = com.xnotes.core.tools.SelectKind.fromId(id)!!
+        val cfg = Settings().configFor(Tool.ERASER).copy(
+            eraseMode = com.xnotes.core.tools.EraseMode.LASSO,
+            dynamicErase = true,
+            erasableKinds = setOf(k("ink"), k("shapes")),
+        )
+        val json = Settings(tools = mapOf(Tool.ERASER to cfg)).toJson()
+        val saved = Settings.fromJson(json).configFor(Tool.ERASER)
+        assertEquals(com.xnotes.core.tools.EraseMode.LASSO, saved.eraseMode)
+        assertTrue(saved.dynamicErase)
+        assertEquals(setOf(k("ink"), k("shapes")), saved.erasableKinds)
+        assertEquals("lasso", com.xnotes.core.tools.EraseMode.LASSO.id)
+
+        // Sponka's inverted off-list also reads back, and an empty filter falls back to defaults.
+        val old = json.getJSONObject("tools").getJSONObject(Tool.ERASER.id)
+        old.remove("erasable_kinds")
+        old.put("erasable_kinds_off", org.json.JSONArray(listOf("images", "tables")))
+        assertEquals(
+            com.xnotes.core.tools.SelectKind.ALL - setOf(k("images"), k("tables")),
+            Settings.fromJson(json).configFor(Tool.ERASER).erasableKinds,
+        )
+        old.put("erasable_kinds", org.json.JSONArray())
+        assertEquals(
+            com.xnotes.core.tools.SelectKind.ERASER_DEFAULT,
+            Settings.fromJson(json).configFor(Tool.ERASER).erasableKinds,
+        )
+    }
+
     @Test fun scribbleToEraseIsOffUnlessSwitchedOn() {
         assertFalse(Settings().configFor(Tool.ERASER).scribbleErase)
         val on = Settings().configFor(Tool.ERASER).copy(scribbleErase = true)

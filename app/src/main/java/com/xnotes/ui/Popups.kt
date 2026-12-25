@@ -1234,7 +1234,7 @@ private fun ZoomLimitRow(label: String, enabled: Boolean, value: Int, onToggle: 
     }
 }
 
-/** Eraser configuration popup: a STROKE/AREA mode picker, a SIZE slider and the eraser behaviours. */
+/** Eraser configuration popup: STROKE/AREA/LASSO mode, size, what it may take, and its behaviours. */
 @Composable
 fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     val base = remember { editor.toolConfig(Tool.ERASER) }
@@ -1244,6 +1244,8 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     var scale by remember { mutableStateOf(base.scale) }
     var markups by remember { mutableStateOf(base.eraseMarkups) }
     var scribble by remember { mutableStateOf(base.scribbleErase) }
+    var dynamic by remember { mutableStateOf(base.dynamicErase) }
+    var kinds by remember { mutableStateOf(base.erasableKinds) }
 
     fun emit() = editor.updateToolConfig(
         Tool.ERASER,
@@ -1254,15 +1256,17 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
             scale = scale,
             eraseMarkups = markups,
             scribbleErase = scribble,
+            dynamicErase = dynamic,
+            erasableKinds = kinds,
         ),
     )
 
     ToolMenu(stringResource(R.string.title_eraser), onDismiss) {
         MenuCard(buildList<MenuGroup> {
             add {
-                val modes = listOf(EraseMode.STROKE, EraseMode.AREA)
+                val modes = listOf(EraseMode.STROKE, EraseMode.AREA, EraseMode.LASSO)
                 MenuSegmented(
-                    listOf(stringResource(R.string.eraser_stroke), stringResource(R.string.eraser_area)),
+                    listOf(stringResource(R.string.eraser_stroke), stringResource(R.string.eraser_area), stringResource(R.string.tool_lasso)),
                     modes.indexOf(mode).coerceAtLeast(0),
                 ) { mode = modes[it]; emit() }
                 val r = ToolConversions.widthRange(Tool.ERASER)
@@ -1276,9 +1280,14 @@ fun EraserConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
                 ) { size = it; emit() }
             }
         })
+        PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 12.dp)) {
+            PanelCaption(stringResource(R.string.caption_erasable_kinds))
+            KindChips(kinds) { kinds = it; emit() }
+        }
         MenuCard(buildList<MenuGroup> {
             // SCALE off: the eraser holds a constant on-screen size whatever zoom you are at.
             add { MenuSwitch(stringResource(R.string.caption_scale), scale) { scale = it; emit() } }
+            add { MenuSwitch(stringResource(R.string.caption_dynamic_erase), dynamic) { dynamic = it; emit() } }
             // Re-arm the previous pen/highlighter once an erase lifts, so a quick fix doesn't strand
             // you in the eraser.
             add { MenuSwitch(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() } }

@@ -570,6 +570,8 @@ data class Settings(
             .put("switch_back_after_erase", c.switchBackAfterErase)
             .put("erase_markups", c.eraseMarkups)
             .put("scribble_erase", c.scribbleErase)
+            .put("dynamic_erase", c.dynamicErase)
+            .put("erasable_kinds", JSONArray(c.erasableKinds.map { it.id }))
             .put("preserve_page_size", c.preservePageSize)
             .put("insert_whole_strokes", c.insertWholeStrokes)
             .put("switch_back_after_select", c.switchBackAfterSelect)
@@ -618,6 +620,8 @@ data class Settings(
                 switchBackAfterErase = o.optBoolean("switch_back_after_erase", d.switchBackAfterErase),
                 eraseMarkups = o.optBoolean("erase_markups", d.eraseMarkups),
                 scribbleErase = o.optBoolean("scribble_erase", d.scribbleErase),
+                dynamicErase = o.optBoolean("dynamic_erase", d.dynamicErase),
+                erasableKinds = eraserKinds(o) ?: d.erasableKinds,
                 preservePageSize = o.optBoolean("preserve_page_size", d.preservePageSize),
                 insertWholeStrokes = o.optBoolean("insert_whole_strokes", d.insertWholeStrokes),
                 switchBackAfterSelect = o.optBoolean("switch_back_after_select", d.switchBackAfterSelect),
@@ -649,6 +653,14 @@ data class Settings(
                     ?: d.colorOverride,
             )
         }
+
+        private fun kindSet(o: JSONObject, key: String): Set<SelectKind>? =
+            o.optJSONArray(key)?.let { a -> (0 until a.length()).mapNotNull { SelectKind.fromId(a.optString(it)) }.toSet() }
+
+        /** What the eraser may take: the current key, or Sponka's inverted `erasable_kinds_off` list. */
+        private fun eraserKinds(o: JSONObject): Set<SelectKind>? =
+            (kindSet(o, "erasable_kinds") ?: kindSet(o, "erasable_kinds_off")?.let { SelectKind.ALL - it })
+                ?.takeIf { it.isNotEmpty() }
 
         private fun shapeConfigJson(c: ShapeConfig) = JSONObject()
             .put("preset", c.preset)

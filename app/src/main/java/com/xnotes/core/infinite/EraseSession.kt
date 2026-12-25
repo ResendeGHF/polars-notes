@@ -10,6 +10,7 @@ import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.EraseRule
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.tools.SelectKind
 import java.util.IdentityHashMap
 
 /**
@@ -50,13 +51,18 @@ class EraseSession(private val doc: InfiniteDocument) {
      * Pass the eraser over ([cx], [cy]) with [radius], in content space. Returns the region that
      * changed, or null when nothing was under it.
      *
-     * Images and text are left alone in both modes, matching the paged canvas: they are placed
-     * deliberately and are deleted through a selection instead. So is anything locked, which is
-     * what a lock is for. A fill it touches at all goes whole, in both modes; a filled shape it
-     * touches inside but not on its outline loses just its fill (see [EraseRule]).
+     * Only the [kinds] the eraser tool is set to take are touched, and nothing locked. A fill, tape,
+     * text box, image, table, audio, sticky note or Math Studio instance it touches at all goes
+     * whole, in either mode; a filled shape it touches inside but not on its outline loses just its
+     * fill (see [EraseRule]).
      */
-    fun erase(cx: Double, cy: Double, radius: Double, area: Boolean): Rect? =
-        erasePoints(listOf(Pt(cx, cy)), radius, area)
+    fun erase(
+        cx: Double,
+        cy: Double,
+        radius: Double,
+        area: Boolean,
+        kinds: Set<SelectKind> = SelectKind.ERASER_DEFAULT,
+    ): Rect? = erasePoints(listOf(Pt(cx, cy)), radius, area, kinds)
 
     /**
      * Pass the eraser over a chain of content-space points sharing one [radius], as one input
@@ -65,7 +71,12 @@ class EraseSession(private val doc: InfiniteDocument) {
      * per-point boxes covers every point's own box, and fragments created mid-chain ride a live
      * list so later points re-cut them just as a fresh per-point query would find them.
      */
-    fun erasePoints(pts: List<Pt>, radius: Double, area: Boolean): Rect? {
+    fun erasePoints(
+        pts: List<Pt>,
+        radius: Double,
+        area: Boolean,
+        kinds: Set<SelectKind> = SelectKind.ERASER_DEFAULT,
+    ): Rect? {
         if (pts.isEmpty()) return null
         var minX = Double.POSITIVE_INFINITY
         var minY = Double.POSITIVE_INFINITY
@@ -93,9 +104,9 @@ class EraseSession(private val doc: InfiniteDocument) {
             val snap = live.toList()
             for (item in snap) {
                 if (gone.containsKey(item)) continue
-                if (!EraseRule.erasable(item)) continue
+                if (!EraseRule.erasable(item, kinds)) continue
                 if (!item.paintBounds().intersects(box)) continue
-                if (EraseRule.takesFill(item, p.x, p.y, radius)) {
+                if (EraseRule.takesFill(item, p.x, p.y, radius, kinds)) {
                     val shape = item as ShapeItem
                     unfilled.add(RefillShapes.Entry(shape, shape.fillRgba, null))
                     shape.fillRgba = null
@@ -113,7 +124,7 @@ class EraseSession(private val doc: InfiniteDocument) {
                         else -> continue
                     }
                 } else {
-                    if (!EraseRule.takes(item, p.x, p.y, radius)) continue
+                    if (!EraseRule.takes(item, p.x, p.y, radius, kinds)) continue
                     emptyList()
                 }
                 for (f in fragments) {
@@ -138,6 +149,19 @@ class EraseSession(private val doc: InfiniteDocument) {
         }
         if (replaced) doc.notifyOrderChanged()
         return dirty
+    }
+
+    /** Take [items] off whole, as a lasso erase does once the loop closes. */
+    fun eraseWhole(items: List<CanvasItem>) {
+        var removed = false
+        for (item in items) {
+            if (item.locked) continue
+            val at = doc.replaceItem(item, emptyList(), notifyOrder = false)
+            if (at < 0) continue
+            removed = true
+            record(item, at, emptyList())
+        }
+        if (removed) doc.notifyOrderChanged()
     }
 
     /**

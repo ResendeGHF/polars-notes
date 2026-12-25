@@ -31,6 +31,9 @@ enum class SelectKind(val id: String) {
     companion object {
         val ALL: Set<SelectKind> = entries.toSet()
 
+        /** What a fresh eraser takes: everything but the pieces that are costly to lose by a slip. */
+        val ERASER_DEFAULT: Set<SelectKind> = ALL - setOf(IMAGES, TABLES, AUDIO, STICKY, MATH)
+
         fun fromId(id: String?): SelectKind? = entries.firstOrNull { it.id == id }
 
         fun of(item: com.xnotes.core.model.CanvasItem): SelectKind = when (item) {
@@ -49,7 +52,8 @@ enum class SelectKind(val id: String) {
 
 enum class EraseMode(val id: String) {
     STROKE("stroke"),
-    AREA("area");
+    AREA("area"),
+    LASSO("lasso");
 
     companion object {
         fun fromId(id: String?): EraseMode = entries.firstOrNull { it.id == id } ?: STROKE
@@ -98,7 +102,7 @@ data class ToolConfig(
     val dashLength: Double = 10.0,
     /** Dashed pen: gap between dashes, in content px. Only used by [Tool.DASHED]. */
     val dashGap: Double = 8.0,
-    /** Eraser behaviour: whole-stroke (STROKE) or partial (AREA). Only used by [Tool.ERASER]. */
+    /** Eraser behaviour: whole-stroke (STROKE), partial (AREA), or a loop that takes what it encloses (LASSO). Only used by [Tool.ERASER]. */
     val eraseMode: EraseMode = EraseMode.STROKE,
     /** Eraser: re-arm the pen/highlighter used before the eraser once an erase lifts. Only [Tool.ERASER]. */
     val switchBackAfterErase: Boolean = false,
@@ -145,6 +149,10 @@ data class ToolConfig(
     val eraseMarkups: Boolean = true,
     /** Eraser: a pen scribbled over ink erases what it touches. Only used by [Tool.ERASER]. */
     val scribbleErase: Boolean = false,
+    /** Eraser: grows with how fast it moves, back to its size when slowed. Only used by [Tool.ERASER]. */
+    val dynamicErase: Boolean = false,
+    /** Eraser: the kinds of item it may take off the page. Only used by [Tool.ERASER]. */
+    val erasableKinds: Set<SelectKind> = SelectKind.ERASER_DEFAULT,
     /** Insert space: keep adding room on fresh pages instead of growing one page past its
      *  template size, so the note keeps printable pages. Only used by [Tool.INSERT_SPACE]. */
     val preservePageSize: Boolean = false,

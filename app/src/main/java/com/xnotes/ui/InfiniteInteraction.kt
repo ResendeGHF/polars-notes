@@ -48,6 +48,7 @@ import com.xnotes.core.stroke.SteadyTrace
 import com.xnotes.core.stroke.StrokeSimplify
 import com.xnotes.core.tape.TapeGeometry
 import com.xnotes.core.tools.EraseMode
+import com.xnotes.core.tools.EraserSpeed
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.tools.Tool
@@ -279,6 +280,7 @@ class InfiniteInteraction(
     var bandRect: Rect? = null
         private set
     val lassoPoints = ArrayList<Pt>()
+    private var lassoErasing = false
     private var bandAnchor = Pt.ZERO
 
     // The live transform drag.
@@ -1192,7 +1194,7 @@ class InfiniteInteraction(
         // Images, text and anything locked are spared, as the eraser spares them; a scribble is ink, so it takes only lines.
         // Order-independent: Scribble.taken collects every candidate the path touches, and the
         // commit captures each taken item's own z slot.
-        val candidates = itemsInUnsorted(Rect.bounding(path).outset(radius)).filter { EraseRule.erasable(it) }
+        val candidates = itemsInUnsorted(Rect.bounding(path).outset(radius)).filter { EraseRule.erasable(it, eraser.erasableKinds) }
         val taken = Scribble.taken(passes, radius, candidates) { c, x, y, r -> EraseRule.touchesLine(c, x, y, r) }
         if (taken.isEmpty()) return false
         onWetStroke(null)
@@ -1465,12 +1467,17 @@ class InfiniteInteraction(
         onSelectionChanged()
     }
 
-    private fun extendLasso(vx: Double, vy: Double) {
+    private fun appendLassoPoint(vx: Double, vy: Double): Boolean {
         val at = viewport.viewportToContent(Pt(vx, vy))
         val last = lassoPoints.lastOrNull()
         // Decimate by on-screen spacing, so a slow drag does not pile up thousands of vertices.
-        if (last == null || last.distanceTo(at) * viewport.zoom >= LASSO_MIN_STEP_PX) lassoPoints.add(at)
-        onSelectionChanged()
+        if (last != null && last.distanceTo(at) * viewport.zoom < LASSO_MIN_STEP_PX) return false
+        lassoPoints.add(at)
+        return true
+    }
+
+    private fun extendLasso(vx: Double, vy: Double) {
+        if (appendLassoPoint(vx, vy)) onSelectionChanged()
         requestRender()
     }
 
@@ -2352,14 +2359,23 @@ class InfiniteInteraction(
     /** Eraser radius in content pixels: the tool's width, or a constant on-screen size when off. */
     fun eraserRadius(): Double {
         val cfg = configFor(Tool.ERASER)
-        return if (cfg.scale) cfg.baseWidth else cfg.baseWidth / viewport.zoom
+        val grow = if (cfg.dynamicErase) eraserSpeed.factor else 1.0
+        return grow * if (cfg.scale) cfg.baseWidth else cfg.baseWidth / viewport.zoom
     }
+
+    private val eraserSpeed = EraserSpeed()
 
     private fun areaErase(): Boolean = configFor(Tool.ERASER).eraseMode == EraseMode.AREA
 
     private fun beginErase(vx: Double, vy: Double) {
         eraseSession = onEraseBegin() ?: return
         mode = CanvasPointerMode.ERASE
+        lassoErasing = configFor(Tool.ERASER).eraseMode == EraseMode.LASSO
+        if (lassoErasing) {
+            clearSelection()
+            lassoPoints.clear()
+        }
+        eraserSpeed.reset()
         eraseAt(vx, vy)
     }
 
@@ -2379,31 +2395,59 @@ class InfiniteInteraction(
             )
         }
         pts.add(calLive(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
+        if (lassoErasing) {
+            var added = false
+            for (p in pts) if (appendLassoPoint(p.x, p.y)) added = true
+            if (added) onSelectionChanged()
+            requestRender()
+            return
+        }
         erasePointsAt(pts)
     }
 
     private fun erasePointsAt(viewportPts: List<Pt>) {
         val session = eraseSession ?: return
         if (viewportPts.isEmpty()) return
-        val radius = eraserRadius()
         val last = viewportPts.last()
+        eraserSpeed.move(Pt(last.x, last.y) / devicePxPerDp().coerceAtLeast(1e-9), System.nanoTime())
+        val radius = eraserRadius()
         onEraserCursor(Pt(last.x, last.y), radius * viewport.zoom)
         val contents = viewportPts.map { viewport.viewportToContent(it) }
-        session.erasePoints(contents, radius, areaErase())
+        session.erasePoints(contents, radius, areaErase(), configFor(Tool.ERASER).erasableKinds)
         requestRender()
     }
 
     private fun eraseAt(vx: Double, vy: Double) {
         val session = eraseSession ?: return
-        onEraserCursor(Pt(vx, vy), eraserRadius() * viewport.zoom)
+        if (lassoErasing) {
+            if (appendLassoPoint(vx, vy)) onSelectionChanged()
+            requestRender()
+            return
+        }
+        eraserSpeed.move(Pt(vx, vy) / devicePxPerDp().coerceAtLeast(1e-9), System.nanoTime())
+        val radius = eraserRadius()
+        onEraserCursor(Pt(vx, vy), radius * viewport.zoom)
         val content = viewport.viewportToContent(Pt(vx, vy))
-        session.erase(content.x, content.y, eraserRadius(), areaErase())
+        session.erase(content.x, content.y, radius, areaErase(), configFor(Tool.ERASER).erasableKinds)
         requestRender()
     }
 
     private fun endErase() {
+        eraserSpeed.reset()
         val session = eraseSession ?: return
         eraseSession = null
+        if (lassoErasing) {
+            if (lassoPoints.size >= 3) {
+                val loop = lassoPoints.toList()
+                val kinds = configFor(Tool.ERASER).erasableKinds
+                val items = SelectionMath.lassoMembers(itemsIn(Rect.bounding(loop)), loop, configFor(Tool.LASSO).selectWholeItems, kinds)
+                    .filter { EraseRule.erasable(it, kinds) }
+                session.eraseWhole(items)
+            }
+            lassoErasing = false
+            lassoPoints.clear()
+            onSelectionChanged()
+        }
         onEraserCursor(null, 0.0)
         onEraseEnd(session)
         requestRender()

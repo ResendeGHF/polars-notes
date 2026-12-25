@@ -252,6 +252,7 @@ Preferences → Export & import → Backup writes a portable ZIP containing **ev
 ### Ink, tools, and editing
 
 - Pressure-sensitive pen and highlighter input; stylus pressure, tilt where reported, and low-latency front-buffered rendering. Pen settings add adjustable ink opacity, **Circle to select** (a closed pen loop selects what it surrounds), and **Expand range** reaching 100 for pens while keeping the curved ink-width stops. Highlighter settings add round or square tips, **Keep in background** so highlights sit under later ink, and an **Expand range** toggle between 4–40 and 4–120.
+- **Eraser:** **Stroke** removes whole items, **Area** cuts touched ink and shapes, and **Lasso** removes what a drawn loop encloses. **What to erase** selects the item kinds it may take; **Grow with speed** enlarges it during fast sweeps; plus scale lock, switch-back, PDF text-markup erasing, and scribble-to-erase. Erasing keeps incremental region repair and batched chain queries on both canvases.
 - Editable vector strokes for every tool; ink is never permanently flattened.
 - Neon glow, disappearing ink, tape overlays with tap-to-reveal, straight-line and freehand tools, calligraphy and speed/taper options.
 - Shape snapping on held strokes, including circles/squares/upright triangles, waves, parabolas, cubics, exponentials, logarithms, smooth curves, and function graphs.
