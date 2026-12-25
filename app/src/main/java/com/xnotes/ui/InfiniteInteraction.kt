@@ -39,6 +39,7 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.Scribble
 import com.xnotes.core.stroke.HighlighterShape
+import com.xnotes.core.stroke.ShapeInk
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.stroke.Stabilizer
 import com.xnotes.core.stroke.SteadyReadout
@@ -86,6 +87,8 @@ class InfiniteInteraction(
     private val onWetStroke: (Stroke?) -> Unit = {},
     /** Pen up on a finished stroke: add it to the document and push the undo command. */
     private val onCommitStroke: (Stroke) -> Unit = {},
+    /** A snapped shape inside an expanded sticky: file its traced ink into the note as one edit. */
+    private val onCommitStickyStrokes: (List<Stroke>, StickyNoteItem) -> Unit = { strokes, target -> strokes.forEach(onCommitStroke) },
     /** Pen up on a scribble over ink: take what it touched off, the scribble with it. */
     private val onScribbleErase: (Stroke, List<CanvasItem>) -> Unit = { _, _ -> },
     /** Begin an eraser drag; the host owns the document and the undo stack. */
@@ -2283,6 +2286,21 @@ class InfiniteInteraction(
             color, width, shapeConfig().fillFor(rec.kind, color), stroke.config.neon, stroke.config.neonStrength,
             dashed, stroke.config.dashLength, stroke.config.dashGap,
         )
+        val sticky = stickyLiveTarget
+        if (sticky != null) {
+            // Shapes drawn inside an expanded sticky belong to its note-local ink, never the canvas.
+            val strokes = if (shape is Stroke) listOf(shape) else ShapeInk.trace(shape as ShapeItem, stroke)
+            if (strokes.isEmpty()) return
+            liveStroke = null
+            stickyLiveTarget = null
+            onWetStroke(null)
+            dwellEligible = false
+            cancelDwell()
+            onCommitStickyStrokes(strokes, sticky)
+            mode = CanvasPointerMode.IDLE
+            requestRender()
+            return
+        }
         // The stroke was never committed, so dropping it makes the wet ink vanish the moment it
         // snaps; the eventual pen up then commits nothing.
         liveStroke = null

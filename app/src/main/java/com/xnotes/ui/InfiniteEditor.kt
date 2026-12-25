@@ -77,6 +77,7 @@ import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.stroke.ShapeInk
 import com.xnotes.core.vector.VectorMesher
 import com.xnotes.gl.CanvasScene
 import com.xnotes.gl.InfiniteCanvasView
@@ -181,6 +182,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         configFor = { configFor(it) },
         onWetStroke = { publishWetStroke(it) },
         onCommitStroke = { commitStroke(it) },
+        onCommitStickyStrokes = { strokes, target -> commitStickyStrokes(strokes, target) },
         onScribbleErase = { stroke, taken -> commitScribbleErase(stroke, taken) },
         onEraseBegin = { EraseSession(document) },
         onEraseEnd = { commitErase(it) },
@@ -3546,22 +3548,20 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     /** Commit a finished stroke into an expanded sticky's note-local ink. */
-    private fun commitStickyStroke(stroke: Stroke, target: com.xnotes.core.model.StickyNoteItem) {
+    private fun commitStickyStroke(stroke: Stroke, target: com.xnotes.core.model.StickyNoteItem) =
+        commitStickyStrokes(listOf(stroke), target)
+
+    /** Commit finished stroke(s) into an expanded sticky's note-local ink as one undo step. */
+    private fun commitStickyStrokes(strokes: List<Stroke>, target: com.xnotes.core.model.StickyNoteItem) {
+        if (strokes.isEmpty()) return
         forgetWetStroke()
         val front = frontInk
         frontInk = false
-        stroke.finished = true
         // Content samples become note-local, clamped to the paper so no run can live
         // on the canvas outside the note.
-        val local = stroke.samples.map {
-            val cx = it.x.coerceIn(target.rect.left, target.rect.right)
-            val cy = it.y.coerceIn(target.rect.top, target.rect.bottom)
-            com.xnotes.core.stroke.Sample(cx - target.rect.x, cy - target.rect.y, it.pressure, it.t)
-        }
-        val committed = Stroke(stroke.tool, stroke.config, local, stroke.speedScale, stroke.straight, stroke.smoothScale)
-        committed.finished = true
+        val committed = ShapeInk.noteLocal(strokes, target)
         val before = target.ink.map { Stroke(it) }
-        target.ink.add(committed)
+        target.ink.addAll(committed)
         val after = target.ink.map { Stroke(it) }
         val cmd = com.xnotes.core.history.EditStickyInk(target, before, after)
         if (!front) {

@@ -94,6 +94,7 @@ import com.xnotes.core.stroke.RecognizedShape
 import com.xnotes.core.stroke.Scribble
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.HighlighterShape
+import com.xnotes.core.stroke.ShapeInk
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.stroke.Stabilizer
 import com.xnotes.core.stroke.SteadyReadout
@@ -1931,6 +1932,28 @@ class InteractionController(
         stroke.setTip(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), (timeMs - strokeStartTimeMs).toDouble()))
     }
 
+    /** Test seam: start a draw at page-local [local], without a MotionEvent. */
+    @VisibleForTesting
+    internal fun beginDrawForTest(pageIndex: Int, local: Pt, pressure: Double, tool: Tool, timeMs: Long): Boolean {
+        val content = state.fromPageSpace(pageIndex, local)
+        beginDraw(content, pressure, tool, timeMs, state.contentToViewport(content))
+        return mode == PointerMode.DRAW
+    }
+
+    /** Test seam: feed one drawn sample at page-local [local], without a MotionEvent. */
+    @VisibleForTesting
+    internal fun addDrawPointForTest(pageIndex: Int, local: Pt, pressure: Double, timeMs: Long, force: Boolean = false) {
+        val vp = state.contentToViewport(state.fromPageSpace(pageIndex, local))
+        addStrokePoint(vp.x, vp.y, pressure, timeMs, force)
+    }
+
+    /** Test seam: fire hold-to-snap for the live stroke without waiting on the looper timer. */
+    @VisibleForTesting
+    internal fun snapLiveStrokeForTest() {
+        dwellEligible = true
+        onDwellElapsed()
+    }
+
     /**
      * Hand the stroke under the pen from one page to the next, so a line drawn across a page
      * boundary keeps going instead of disappearing under the paper.
@@ -2023,19 +2046,18 @@ class InteractionController(
     }
 
     /** Commit a finished stroke into an expanded sticky's note-local ink. */
-    private fun fileStickyStroke(stroke: Stroke, target: StickyNoteItem, pageIndex: Int, before: List<Stroke>) {
-        simplifyForCommit(stroke)
+    private fun fileStickyStroke(stroke: Stroke, target: StickyNoteItem, pageIndex: Int, before: List<Stroke>) =
+        fileStickyStrokes(listOf(stroke), target, pageIndex, before)
+
+    /** Commit one or more finished strokes into an expanded sticky's note-local ink as one edit. */
+    private fun fileStickyStrokes(strokes: List<Stroke>, target: StickyNoteItem, pageIndex: Int, before: List<Stroke>) {
+        if (strokes.isEmpty()) return
+        for (stroke in strokes) simplifyForCommit(stroke)
         // Page-local samples become note-local, clamped to the paper so no run can live
         // on the page outside the note.
-        val local = stroke.samples.map {
-            val cx = it.x.coerceIn(target.rect.left, target.rect.right)
-            val cy = it.y.coerceIn(target.rect.top, target.rect.bottom)
-            Sample(cx - target.rect.x, cy - target.rect.y, it.pressure, it.t)
-        }
-        val committed = Stroke(stroke.tool, stroke.config, local, stroke.speedScale, stroke.straight, stroke.smoothScale)
-        committed.finished = true
+        val committed = ShapeInk.noteLocal(strokes, target)
         val page = state.document.pages.getOrNull(pageIndex)
-        target.ink.add(committed)
+        target.ink.addAll(committed)
         val after = target.ink.map { Stroke(it) }
         history.push(EditStickyInk(target, before, after))
         state.document.dirty = true
@@ -2452,7 +2474,12 @@ class InteractionController(
     /** Replace the (uncommitted) live stroke with a recognized [ShapeItem], as one undoable add. */
     private fun commitRecognizedShape(stroke: Stroke, pageIndex: Int, rec: RecognizedShape) {
         val page = state.document.pages.getOrNull(pageIndex) ?: return
-        if (stroke.tool == Tool.HIGHLIGHTER) return commitSnapped(stroke, pageIndex, HighlighterShape.trace(stroke, rec) ?: return)
+        val sticky = if (stickyDrawTarget != null && pageIndex == stickyDrawPage) stickyDrawTarget else null
+        if (stroke.tool == Tool.HIGHLIGHTER) {
+            val traced = HighlighterShape.trace(stroke, rec) ?: return
+            if (sticky != null) return commitStickySnapped(listOf(traced), sticky, pageIndex)
+            return commitSnapped(stroke, pageIndex, traced)
+        }
         val strokeWidth = snappedShapeWidth(stroke)
         val color = stroke.config.rgba // the as-drawn ink colour (not renderColor's alpha-scaled one)
         val dashed = stroke.tool == Tool.DASHED // a dashed pen snaps to a dashed shape
@@ -2461,6 +2488,7 @@ class InteractionController(
             color, strokeWidth, shapeConfig.fillFor(rec.kind, color), stroke.config.neon, stroke.config.neonStrength,
             dashed, stroke.config.dashLength, stroke.config.dashGap,
         )
+        if (sticky != null) return commitStickySnapped(ShapeInk.trace(shape, stroke), sticky, pageIndex)
         if (rec.kind == ShapeKind.LINE) {
             // Keep the recognized line live until lift, using the shape tool's endpoint drag.
             // Its ink style and starting point come from the stroke, not the selected shape preset.
@@ -2480,6 +2508,25 @@ class InteractionController(
             return
         }
         commitSnapped(stroke, pageIndex, shape)
+    }
+
+    /** File a snapped shape's traced ink into the sticky note the stroke started in. */
+    private fun commitStickySnapped(strokes: List<Stroke>, target: StickyNoteItem, pageIndex: Int) {
+        if (strokes.isEmpty()) return
+        fileStickyStrokes(strokes, target, pageIndex, stickyDrawBefore ?: target.ink.map { Stroke(it) })
+        // The stroke was never added to the page, so dropping it makes the live preview vanish
+        // the instant it snaps; the eventual pen-up then commits nothing.
+        liveStroke = null
+        strokePageIndex = null
+        strokeDismissedSelection = false
+        dwellEligible = false
+        cancelDwell()
+        stickyDrawPage = -1
+        stickyDrawTarget = null
+        stickyDrawBefore = null
+        frontInk?.wet(null, null)
+        onHaptic()
+        requestRender()
     }
 
     /** Swap the live [stroke] for [item], as one undoable add, and select it. */
