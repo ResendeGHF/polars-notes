@@ -30,6 +30,8 @@
     <string name="box_border">边框</string>
     <string name="box_thickness">粗细</string>
     <string name="box_corners">圆角</string>
+    <string name="decrease">减小</string>
+    <string name="increase">增大</string>
     <string name="box_style">文本框样式</string>
     <string name="corners_sharp">直角</string>
     <string name="corners_rounded">圆角</string>

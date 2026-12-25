@@ -1361,6 +1361,30 @@ class HostEngine(
         ).also {
             it.uid = uid
             it.link = t.optString("link").ifEmpty { null }
+            fun color(key: String) = t.optString(key).ifEmpty { null }?.let { c -> com.xnotes.canvas.RemoteLiveStrokes.parseColor(c) }
+            it.box = com.xnotes.core.model.BoxStyle(
+                color("box_fill"), color("box_border"),
+                t.optDouble("box_border_width", 0.0).coerceIn(0.0, com.xnotes.core.model.BoxStyle.MAX_BORDER),
+                t.optDouble("box_corner", 0.0).coerceIn(0.0, com.xnotes.core.model.BoxStyle.MAX_CORNER),
+            )
+            it.lines = com.xnotes.core.model.TableLines(
+                t.optBoolean("dashed", false), t.optDouble("dash_length", 10.0), t.optDouble("dash_gap", 8.0),
+                t.optBoolean("neon", false), t.optDouble("neon_strength", 0.6),
+            )
+            t.optJSONArray("cell_styles")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val c = arr.optJSONObject(i) ?: continue
+                    val row = c.optInt("row", -1)
+                    val col = c.optInt("col", -1)
+                    if (row < 0 || col < 0) continue
+                    val style = com.xnotes.core.model.CellStyle(
+                        c.optString("fill").ifEmpty { null }?.let { v -> com.xnotes.canvas.RemoteLiveStrokes.parseColor(v) },
+                        c.optString("border").ifEmpty { null }?.let { v -> com.xnotes.canvas.RemoteLiveStrokes.parseColor(v) },
+                        c.optDouble("border_width", 0.0).coerceIn(0.0, com.xnotes.core.model.BoxStyle.MAX_BORDER),
+                    )
+                    it.setCellStyle(row, col, style)
+                }
+            }
         }
     }
 

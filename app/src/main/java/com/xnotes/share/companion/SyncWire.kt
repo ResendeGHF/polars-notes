@@ -283,6 +283,30 @@ object SyncWire {
             }
             o.put("cells", cells)
         }
+        t.box.fill?.let { o.put("box_fill", hexAlpha(it)) }
+        t.box.border?.let { o.put("box_border", hexAlpha(it)) }
+        if (t.box.borderWidth != 0.0) o.put("box_border_width", t.box.borderWidth)
+        if (t.box.corner != 0.0) o.put("box_corner", t.box.corner)
+        if (t.lines.dashed) {
+            o.put("dashed", true)
+            o.put("dash_length", t.lines.dashLength)
+            o.put("dash_gap", t.lines.dashGap)
+        }
+        if (t.lines.neon) {
+            o.put("neon", true)
+            o.put("neon_strength", t.lines.neonStrength)
+        }
+        if (t.cellStyles.isNotEmpty()) {
+            val styles = org.json.JSONArray()
+            for ((at, style) in t.cellStyles) {
+                val c = JSONObject().put("row", at.first).put("col", at.second)
+                style.fill?.let { c.put("fill", hexAlpha(it)) }
+                style.border?.let { c.put("border", hexAlpha(it)) }
+                if (style.borderWidth != 0.0) c.put("border_width", style.borderWidth)
+                styles.put(c)
+            }
+            o.put("cell_styles", styles)
+        }
         return o
     }
 

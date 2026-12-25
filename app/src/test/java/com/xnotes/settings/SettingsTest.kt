@@ -195,18 +195,26 @@ class SettingsTest {
     }
 
     @Test fun aSavedPencilcaseTableKeepsItsSizeWidthAndColour() {
-        fun table(cols: Int, width: Double) = com.xnotes.core.tools.PencilcaseItem.of(
+        fun table(cols: Int, width: Double, own: Rgba?) = com.xnotes.core.tools.PencilcaseItem.of(
             Tool.TABLE,
             com.xnotes.core.tools.ToolDefaults.configFor(Tool.TABLE),
             com.xnotes.core.tools.ShapeConfig(),
             Rgba(10, 20, 30, 255),
-            com.xnotes.canvas.TableToolDefaults(cols = cols, rows = 5, width = width),
+            com.xnotes.canvas.TableToolDefaults(
+                cols = cols, rows = 5, color = own,
+                look = com.xnotes.core.model.TableLook(
+                    width,
+                    com.xnotes.core.model.BoxStyle(Rgba(1, 2, 3, 64), Rgba(4, 5, 6, 255), 2.5, 8.0),
+                    com.xnotes.core.model.TableLines(dashed = true, dashLength = 12.0, neon = true, neonStrength = 0.3),
+                ),
+            ),
         )
-        val saved = table(2, 4.0)
-        assertEquals(Rgba(10, 20, 30, 255), saved.color)
-        assertNotEquals(saved, table(3, 4.0))
-        assertNotEquals(saved, table(2, 6.0))
-        assertEquals(listOf(saved), Settings.fromJson(Settings(pencilcase = listOf(saved)).toJson()).pencilcase)
+        val red = table(2, 4.0, Rgba(200, 0, 0, 255))
+        assertEquals(Rgba(200, 0, 0, 255), red.color)
+        assertEquals(Rgba(10, 20, 30, 255), table(2, 4.0, null).color)
+        assertNotEquals(red, table(3, 4.0, Rgba(200, 0, 0, 255)))
+        assertNotEquals(red, table(2, 6.0, Rgba(200, 0, 0, 255)))
+        assertEquals(listOf(red), Settings.fromJson(Settings(pencilcase = listOf(red)).toJson()).pencilcase)
     }
 
     @Test fun pencilcaseDropsToolsItCannotHold() {

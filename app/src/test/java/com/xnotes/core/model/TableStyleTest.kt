@@ -1,0 +1,110 @@
+package com.xnotes.core.model
+
+import com.xnotes.core.FakeRenderer
+import com.xnotes.core.FakeTextMeasurer
+import com.xnotes.core.geometry.Rect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TableStyleTest {
+    private fun table() = TableItem.create(Rect(0.0, 0.0, 300.0, 300.0), 3, 3, Rgba(0, 0, 0, 255)).also {
+        it.setCell(0, 0, "A1")
+        it.setCell(1, 2, "3.14")
+    }
+
+    @Test fun styledCellsFollowInsertedAndRemovedLinesWhileTextStays() {
+        val t = table()
+        val red = CellStyle(fill = Rgba(255, 0, 0, 255))
+        val ringed = CellStyle(border = Rgba(0, 0, 255, 255), borderWidth = 2.5)
+        t.setCellStyle(0, 0, red)
+        t.setCellStyle(2, 1, ringed)
+        assertEquals(mapOf((0 to 0) to red, (2 to 1) to ringed), t.cellStyles)
+        t.insertColumn(0)
+        t.removeRows(1..1)
+        assertEquals(mapOf((0 to 1) to red, (1 to 2) to ringed), t.cellStyles)
+        t.removeColumns(1..1)
+        assertEquals(mapOf((1 to 1) to ringed), t.cellStyles)
+        assertEquals(3, t.cols)
+        assertEquals(2, t.rows)
+    }
+
+    @Test fun textCellsSurviveStructuralEditsAndSnapshots() {
+        val t = table()
+        val before = t.snapshotGeometry()
+        t.box = BoxStyle(Rgba(1, 2, 3, 80), Rgba(4, 5, 6, 255), 2.0, 8.0)
+        t.lines = TableLines(dashed = true, dashLength = 12.0, neon = true, neonStrength = 0.4)
+        t.setCellStyle(1, 1, CellStyle(fill = Rgba(9, 8, 7, 255)))
+        t.insertColumn(1)
+        assertEquals("A1", t.cell(0, 0))
+        assertEquals("3.14", t.cell(2, 2))
+        t.restoreGeometry(before)
+        assertEquals(3, t.cols)
+        assertEquals("A1", t.cell(0, 0))
+        assertEquals("3.14", t.cell(1, 2))
+        assertEquals(BoxStyle.NONE, t.box)
+        assertTrue(t.cellStyles.isEmpty())
+        assertEquals(TableLines(), t.lines)
+    }
+
+    @Test fun textCellsKeepTheirRowAndColumnWhenALineIsInserted() {
+        val t = table()
+        t.insertColumn(0)
+        t.insertRow(0)
+        assertEquals("A1", t.cell(1, 1))
+        assertEquals("3.14", t.cell(2, 3))
+        t.removeColumns(0..0)
+        t.removeRows(0..0)
+        assertEquals("A1", t.cell(0, 0))
+        assertEquals("3.14", t.cell(1, 2))
+    }
+
+    @Test fun frameFillBordersAndCellFillsPaintThenText() {
+        val t = table()
+        t.box = BoxStyle(fill = Rgba(250, 240, 150, 255), border = Rgba(20, 30, 40, 255), borderWidth = 3.0, corner = 6.0)
+        t.setCellStyle(0, 0, CellStyle(fill = Rgba(255, 0, 0, 255)))
+        val r = FakeRenderer()
+        t.paint(r)
+        assertTrue(r.ops.contains("fillPolygon"))
+        assertTrue(r.ops.contains("fillRect"))
+        assertTrue(r.ops.contains("strokePath"))
+        val fills = r.ops.count { it == "fillRect" }
+        assertEquals(1, fills)
+        assertTrue(r.ops.contains("drawText"))
+        assertTrue(t.paintBounds().w >= 300.0)
+    }
+
+    @Test fun neonGlowWidensPaintBounds() {
+        val t = table()
+        val plain = t.paintBounds()
+        t.lines = TableLines(neon = true, neonStrength = 0.8)
+        assertTrue(t.paintBounds().w > plain.w)
+    }
+
+    @Test fun tableLookRoundTripsThroughItem() {
+        val t = table()
+        val look = TableLook(4.0, BoxStyle(fill = Rgba(1, 2, 3, 64), corner = 8.0), TableLines(dashed = true, neon = true))
+        look.applyTo(t)
+        assertEquals(look, TableLook.of(t))
+    }
+
+    @Test fun deepCopyKeepsFrameLinesAndCellStyles() {
+        val t = table()
+        t.box = BoxStyle(fill = Rgba(1, 2, 3, 255), border = Rgba(4, 5, 6, 255), borderWidth = 2.0, corner = 5.0)
+        t.lines = TableLines(dashed = true, neon = true)
+        t.setCellStyle(0, 0, CellStyle(fill = Rgba(9, 9, 9, 255)))
+        val c = t.deepCopy(FakeTextMeasurer()) as TableItem
+        assertEquals(t.box, c.box)
+        assertEquals(t.lines, c.lines)
+        assertEquals(t.cellStyles, c.cellStyles)
+        assertEquals(t.cellGrid(), c.cellGrid())
+    }
+
+    @Test fun bareTablePaintsNoFrameFill() {
+        val r = FakeRenderer()
+        table().paint(r)
+        assertFalse(r.ops.contains("fillRect"))
+        assertFalse(r.ops.contains("fillPolygon"))
+    }
+}

@@ -35,7 +35,11 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
             it.labelAt = labelAt
         }
     is TableItem ->
-        TableItem(rect, colFractions.toList(), rowFractions.toList(), strokeRgba, strokeWidth, cellGrid())
+        TableItem(rect, colFractions.toList(), rowFractions.toList(), strokeRgba, strokeWidth, cellGrid()).also {
+            it.box = box
+            it.lines = lines
+            it.cellStyles.putAll(cellStyles)
+        }
     is StickyNoteItem ->
         StickyNoteItem(Rect(rect.x, rect.y, rect.w, rect.h), color, collapsed, text, ink.mapTo(mutableListOf()) { Stroke(it) }, measurer)
     is MathStudioInstanceItem ->

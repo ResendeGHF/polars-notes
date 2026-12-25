@@ -21,6 +21,7 @@ import com.xnotes.core.model.ShapeLabel
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TapePattern
 import com.xnotes.core.model.TableItem
+import com.xnotes.core.model.TableLook
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.TextStyle
@@ -278,6 +279,21 @@ class RestyleBox(
     }
 
     override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(listOf(item), locate)
+}
+
+/** Restyle one or more tables' width, frame and line effects as one undo step. */
+class RestyleTables(private val entries: List<Entry>) : Command {
+    class Entry(val table: TableItem, val before: TableLook, val after: TableLook)
+
+    override fun redo() {
+        for (e in entries) e.after.applyTo(e.table)
+    }
+
+    override fun undo() {
+        for (e in entries) e.before.applyTo(e.table)
+    }
+
+    override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(entries.map { it.table }, locate)
 }
 
 /** Type, retype, restyle or clear a label: labels are immutable, so the two sides are kept whole. */

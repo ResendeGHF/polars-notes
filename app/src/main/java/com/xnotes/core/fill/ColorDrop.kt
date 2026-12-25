@@ -12,6 +12,7 @@ import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.shapes.ShapeKind
@@ -172,7 +173,7 @@ object ColorDrop {
     private fun isLine(item: CanvasItem) = when (item) {
         is Stroke -> item.tool != Tool.HIGHLIGHTER && !item.isEmpty
         is ShapeItem -> !item.isFill
-        is ConnectorItem, is TextItem -> true
+        is ConnectorItem, is TextItem, is TableItem -> true
         // A peeled tape shows what is under it, so the drop goes through it.
         is TapeItem -> !item.peeled
         else -> false
@@ -183,6 +184,7 @@ object ColorDrop {
         is ShapeItem -> if (item.shape == ShapeKind.GLYPHS) item.contains(at) else item.onOutline(at, reach)
         is ConnectorItem -> item.touches(at, reach)
         is TextItem, is TapeItem -> item.contains(at)
+        is TableItem -> item.intersectsCircle(at.x, at.y, reach)
         else -> false
     }
 

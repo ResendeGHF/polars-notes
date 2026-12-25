@@ -4083,11 +4083,18 @@ class Editor(
 
     // --- table tool ---
 
-    /** Column/row counts and line width for the next table drawn with the table tool (set in the
-     *  tool's config popup). The table is then dragged onto the page like a shape. Not persisted. */
+    /** Column/row counts, look and line colour for the next table drawn with the table tool. */
     var tableToolCols by mutableStateOf(3)
     var tableToolRows by mutableStateOf(3)
-    var tableToolWidth by mutableStateOf(2.0)
+    var tableToolLook by mutableStateOf(com.xnotes.core.tools.PencilcaseItem.DEFAULT_TABLE.look)
+
+    /** The next table's line colour; null follows the toolbar's ink colour. */
+    var tableToolColor by mutableStateOf<Rgba?>(null)
+
+    /** Line width kept as a direct alias of [tableToolLook]. */
+    var tableToolWidth: Double
+        get() = tableToolLook.width
+        set(value) { tableToolLook = tableToolLook.copy(width = value) }
 
     /**
      * Attach the audio file at [uri] as a pill where the view is, on the canvas when one is open.
@@ -4646,7 +4653,7 @@ class Editor(
         controller.shapeConfig = settings.shapeConfig
         boxDefaults = settings.textBox ?: factoryBox
         controller.boxDefaults = boxDefaults
-        controller.tableToolDefaults = { com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolWidth) }
+        controller.tableToolDefaults = { com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolLook, tableToolColor) }
         for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, settings.configFor(t))
         controller.inkColor = toolbarColors[activeColorIndex]
         selectTool(settings.lastTool)
@@ -14065,7 +14072,7 @@ class Editor(
     fun pencilcaseSnapshot(): com.xnotes.core.tools.PencilcaseItem? = tool.takeIf { it in com.xnotes.core.tools.PencilcaseItem.TOOLS }
         ?.let { com.xnotes.core.tools.PencilcaseItem.of(
             it, controller.configFor(it), shapeConfig, controller.inkColor,
-            com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolWidth),
+            com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolLook, tableToolColor),
         ) }
 
     /** Arm [item]'s tool with its saved setup and ink; the ink goes through its swatch when one matches. */
@@ -14075,10 +14082,11 @@ class Editor(
         if (item.tool == Tool.TABLE) {
             tableToolCols = item.table.cols
             tableToolRows = item.table.rows
-            tableToolWidth = item.table.width
+            tableToolLook = item.table.look
+            tableToolColor = item.color
+            return
         }
-        if (item.tool == Tool.SHAPE) updateShapeConfig(item.shape)
-        else if (item.tool != Tool.TABLE) controller.setToolConfig(item.tool, item.config)
+        if (item.tool == Tool.SHAPE) updateShapeConfig(item.shape) else controller.setToolConfig(item.tool, item.config)
         if (item.tool == Tool.ERASER) return
         val swatch = toolbarColors.take(toolbarColorCount).indexOf(item.color)
         if (swatch >= 0) pickColor(swatch) else controller.inkColor = item.color
@@ -14973,6 +14981,18 @@ class Editor(
     override fun selectionStyles() = controller.selectionStyles()
 
     override fun selectionFills() = controller.selectionFills()
+
+    override fun selectionTableLook() = controller.selectionTableLook()
+
+    override fun selectionOnlyTables() = controller.selectionOnlyTables()
+
+    override fun restyleSelectionTables(preview: Boolean, change: (com.xnotes.core.model.TableLook) -> com.xnotes.core.model.TableLook) =
+        controller.restyleSelectionTables(preview, change)
+
+    override fun selectionTableCells() = controller.selectionTableCells()
+
+    override fun restyleSelectionCells(preview: Boolean, change: (com.xnotes.core.model.CellStyle) -> com.xnotes.core.model.CellStyle) =
+        controller.restyleSelectionCells(preview, change)
 
     override fun selectionTapePattern() = controller.selectionTapePattern()
 

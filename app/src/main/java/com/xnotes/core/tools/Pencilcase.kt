@@ -9,7 +9,7 @@ data class PencilcaseItem(
     val config: ToolConfig = ToolDefaults.configFor(tool),
     val shape: ShapeConfig = ShapeConfig(),
     val color: Rgba = InkPalette.DEFAULT,
-    /** The table tool's size; its line colour is [color]. */
+    /** The table tool's size and look; its line colour is [color]. */
     val table: TableToolDefaults = DEFAULT_TABLE,
     /** What the user called it, shown on hover instead of the tool's name. */
     val name: String? = null,
@@ -23,16 +23,24 @@ data class PencilcaseItem(
         /** Tools that can go in the pencilcase. */
         val TOOLS: Set<Tool> = (PENS + listOf(Tool.ERASER, Tool.TAPE, Tool.SHAPE, Tool.TABLE, Tool.MARKUP)).toSet()
 
-        /** The fork's table tool has no persisted style beyond size; its colour is the saved ink. */
-        val DEFAULT_TABLE = TableToolDefaults(cols = 3, rows = 3, width = 2.0)
+        /** Keeps only what [tool] uses and settings store, so the same tool saved twice compares equal.
+         *  A table's colour is fixed to what it draws in now, its own or the ink it follows. */
+        val DEFAULT_TABLE = TableToolDefaults(
+            cols = 3, rows = 3,
+            look = com.xnotes.core.model.TableLook(2.0, com.xnotes.core.model.BoxStyle.NONE, com.xnotes.core.model.TableLines()),
+        )
 
         /** Keeps only what [tool] uses and settings store, so the same tool saved twice compares equal. */
         fun of(tool: Tool, config: ToolConfig, shape: ShapeConfig, color: Rgba, table: TableToolDefaults = DEFAULT_TABLE) = PencilcaseItem(
             tool,
             config = if (tool == Tool.SHAPE || tool == Tool.TABLE) ToolDefaults.configFor(tool) else config.copy(rgba = InkPalette.DEFAULT),
             shape = if (tool == Tool.SHAPE) shape else ShapeConfig(),
-            color = if (tool == Tool.ERASER) InkPalette.DEFAULT else color,
-            table = if (tool == Tool.TABLE) table else DEFAULT_TABLE,
+            color = when (tool) {
+                Tool.ERASER -> InkPalette.DEFAULT
+                Tool.TABLE -> table.color ?: color
+                else -> color
+            },
+            table = if (tool == Tool.TABLE) table.copy(color = null) else DEFAULT_TABLE,
         )
     }
 }

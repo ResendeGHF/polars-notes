@@ -204,6 +204,21 @@ interface SelectionMenuHost : SwatchHost {
     /** Send the selected table's cells to the Data lab as a new dataset. */
     fun sendSelectedTableToData() {}
 
+    /** The first selected table's width, frame and line effects, for the restyle popup to open on. */
+    fun selectionTableLook(): com.xnotes.core.model.TableLook? = null
+
+    /** True when every selected item is a table, so the restyle popup shows only the table cards. */
+    fun selectionOnlyTables(): Boolean = false
+
+    /** Restyle every selected table; a [preview] skips history, the next settled call records one step. */
+    fun restyleSelectionTables(preview: Boolean = false, change: (com.xnotes.core.model.TableLook) -> com.xnotes.core.model.TableLook) {}
+
+    /** The first picked cell's own fill and border when rows or columns are picked, else null. */
+    fun selectionTableCells(): com.xnotes.core.model.CellStyle? = null
+
+    /** Restyle the picked table cells; a [preview] skips history, the next settled call records one step. */
+    fun restyleSelectionCells(preview: Boolean = false, change: (com.xnotes.core.model.CellStyle) -> com.xnotes.core.model.CellStyle) {}
+
     /** True when a table plus handwriting on its page are selected (backs cell readout). */
     val canConvertTableHandwriting: Boolean get() = false
 
@@ -880,9 +895,35 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     val fillsOnly = first == null
     if (fillsOnly && fills.isEmpty() && textBox == null) return
     var boxStyle by remember { mutableStateOf(textBox?.box) }
+    var tableLook by remember { mutableStateOf(host.selectionTableLook()) }
+    val onlyTables = remember { host.selectionOnlyTables() }
+    val cells = remember { host.selectionTableCells() }
     val close = {
         boxStyle?.let { host.setSelectedBoxStyle(it, preview = false) }
+        tableLook?.let { host.restyleSelectionTables(preview = false) { it } }
         onDismiss()
+    }
+    if (cells != null) {
+        CellStylePopup(host, cells, color, onDismiss)
+        return
+    }
+    // Tables alone get their own cards, the colour among them.
+    if (onlyTables && tableLook != null) {
+        val initial = tableLook!!
+        ToolMenu(stringResource(R.string.title_change_style), close, focusable = false) {
+            val tableColour: MenuGroup = {
+                MenuRow(stringResource(R.string.caption_colour)) {
+                    ColorPickerDot(color, custom = true, onPick = { color = it; host.restyleSelection(it, null) }, dismissOnPick = false) { d, p ->
+                        ColorPickerPopup(color, host.hostRecentColors, d, p)
+                    }
+                }
+            }
+            initial.groups(color, host.hostRecentColors, tableColour, emptyList()) { next, preview ->
+                tableLook = next
+                host.restyleSelectionTables(preview) { next }
+            }.forEach { MenuCard(it) }
+        }
+        return
     }
 
     DropdownMenu(expanded = true, onDismissRequest = close, properties = PopupProperties(focusable = false)) {
@@ -1000,6 +1041,12 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
             ) { w ->
                 width = w
                 host.restyleSelection(null, w.toDouble(), preview = true)            }
+            tableLook?.let { t ->
+                t.groups(color, host.hostRecentColors, null, emptyList()) { next, preview ->
+                    tableLook = next
+                    host.restyleSelectionTables(preview) { next }
+                }.forEach { MenuCard(it) }
+            }
             Text(
                 stringResource(R.string.change_style_hint),
                 color = palette.textDim.toComposeColor(),

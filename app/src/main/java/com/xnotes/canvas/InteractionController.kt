@@ -70,6 +70,9 @@ import com.xnotes.core.model.RectHandle
 import com.xnotes.core.model.Resizable
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.TableItem
+import com.xnotes.core.model.TableLook
+import com.xnotes.core.model.CellStyle
+import com.xnotes.core.history.RestyleTables
 import com.xnotes.core.model.ShapeHandle
 import com.xnotes.core.model.GeometrySnapshot
 import com.xnotes.core.model.Glue
@@ -153,8 +156,8 @@ enum class PointerMode {
     ROOM_BUTTON, OMIT, SHOT_RESIZE, SHOT_MOVE,
 }
 
-/** Column/row counts and line width for the next table drawn with the table tool. */
-data class TableToolDefaults(val cols: Int, val rows: Int, val width: Double)
+/** Column/row counts, look and line colour for the next table drawn with the table tool. */
+data class TableToolDefaults(val cols: Int, val rows: Int, val look: TableLook, val color: Rgba? = null)
 
 /**
  * Geometry of the live text editor field: [x]/[y] place its top-left in viewport pixels, while
@@ -746,7 +749,7 @@ class InteractionController(
     private var shapePageIndex: Int? = null
 
     // TABLE (drawn like a shape). The defaults come from the editor's table-tool settings, read live.
-    var tableToolDefaults: () -> TableToolDefaults = { TableToolDefaults(3, 3, 2.0) }
+    var tableToolDefaults: () -> TableToolDefaults = { TableToolDefaults(3, 3, TableLook(2.0, BoxStyle.NONE, com.xnotes.core.model.TableLines())) }
     private var pendingTable: TableItem? = null
     private var tableDrawPageIndex: Int? = null
     private var tableDrawStart = Pt.ZERO
@@ -3885,6 +3888,14 @@ class InteractionController(
             beginTableDrag(t, PointerMode.TABLE_GRIP)
             return true
         }
+        val tickCol = if (c.topBar.contains(local)) t.columnLineNear(Pt(local.x, t.rect.top), tol / 2) else -1
+        val tickRow = if (c.leftBar.contains(local)) t.rowLineNear(Pt(t.rect.left, local.y), tol / 2) else -1
+        if (tickCol >= 0 || tickRow >= 0) {
+            tableLineIsColumn = tickCol >= 0
+            tableLineIndex = if (tableLineIsColumn) tickCol else tickRow
+            beginTableDrag(t, PointerMode.TABLE_LINE)
+            return true
+        }
         if (c.topBar.contains(local) || c.leftBar.contains(local)) {
             tableLineIsColumn = c.topBar.contains(local)
             tablePickPrior = if (tableLineIsColumn) tableColPick else tableRowPick
@@ -4103,6 +4114,14 @@ class InteractionController(
         val tickPen = Pen(sel, 1.3, cosmetic = true)
         for (i in 0..t.cols) r.strokePolyline(listOf(at(Pt(t.colX(i), c.barY - tick)), at(Pt(t.colX(i), c.barY + tick))), tickPen)
         for (j in 0..t.rows) r.strokePolyline(listOf(at(Pt(c.barX - tick, t.rowY(j))), at(Pt(c.barX + tick, t.rowY(j)))), tickPen)
+        // Interior ticks drag their line, so they get a knob like the grips, only smaller.
+        for (i in 1 until t.cols) r.fillCircle(at(Pt(t.colX(i), c.barY)), grip * 0.85, sel)
+        for (j in 1 until t.rows) r.fillCircle(at(Pt(c.barX, t.rowY(j))), grip * 0.85, sel)
+        if (mode == PointerMode.TABLE_LINE && tableLineItem === t) {
+            val guide = Pen(sel, 2.0, cosmetic = true)
+            if (tableLineIsColumn) r.strokePolyline(listOf(at(Pt(t.colX(tableLineIndex), c.barY)), at(Pt(t.colX(tableLineIndex), t.rect.bottom))), guide)
+            else r.strokePolyline(listOf(at(Pt(c.barX, t.rowY(tableLineIndex))), at(Pt(t.rect.right, t.rowY(tableLineIndex)))), guide)
+        }
         r.strokePolyline(listOf(at(c.colStart), at(c.colEnd)), Pen(sel, 4.0, cosmetic = true))
         r.strokePolyline(listOf(at(c.rowStart), at(c.rowEnd)), Pen(sel, 4.0, cosmetic = true))
         for (p in listOf(c.colStart, c.colEnd, c.rowStart, c.rowEnd)) r.fillCircle(at(p), grip, sel)
@@ -4796,7 +4815,7 @@ class InteractionController(
         clearSelection()
         val d = tableToolDefaults()
         tableDrawStart = state.toPageSpace(pageIndex, content)
-        pendingTable = TableItem.create(Rect(tableDrawStart.x, tableDrawStart.y, 0.0, 0.0), d.cols, d.rows, inkColor, d.width)
+        pendingTable = TableItem.create(Rect(tableDrawStart.x, tableDrawStart.y, 0.0, 0.0), d.cols, d.rows, d.color ?: inkColor, d.look.width).also { d.look.applyTo(it) }
         tableDrawPageIndex = pageIndex
         mode = PointerMode.TABLE_DRAW
         requestRender()
@@ -5694,6 +5713,8 @@ class InteractionController(
         if (items.singleOrNull()?.item !== selection.singleOrNull()?.item) {
             tableColPick = null
             tableRowPick = null
+            cellsBefore = null
+            tableLookBaseline = null
         }
         selection.clear()
         selection.addAll(items)
@@ -6157,6 +6178,8 @@ class InteractionController(
         onSelectionMenu(null)
         tableColPick = null
         tableRowPick = null
+        cellsBefore = null
+        tableLookBaseline = null
         selObb = null
         if (selection.isEmpty()) return
         val regions = dirtyRegions(selection) // where the now-unlifted items sit (before clearing)
@@ -6383,6 +6406,67 @@ class InteractionController(
 
     /** The fills of the selected shapes that have one. */
     fun selectionFills(): List<Rgba> = selection.mapNotNull { (it.item as? ShapeItem)?.fillRgba }
+
+    /** Tables held from the first restyle preview, so a slider drag undoes in one step. */
+    private var tableLookBaseline: Map<TableItem, TableLook>? = null
+
+    /** The first selected table's width, frame and line effects, or null when no table is selected. */
+    fun selectionTableLook(): TableLook? =
+        selection.firstNotNullOfOrNull { (it.item as? TableItem)?.takeUnless { t -> t.locked }?.let(TableLook::of) }
+
+    /** True when the selection is one or more tables and nothing else. */
+    fun selectionOnlyTables(): Boolean = selection.isNotEmpty() && selection.all { it.item is TableItem }
+
+    /**
+     * Restyle every selected table's width, frame and line effects. A [preview] call skips history;
+     * the next call without it records everything since as one undo step.
+     */
+    fun restyleSelectionTables(preview: Boolean, change: (TableLook) -> TableLook) {
+        val tables = selection.mapNotNull { it.item as? TableItem }.filterNot { it.locked }
+        if (tables.isEmpty()) return
+        val baseline = tableLookBaseline ?: tables.associateWith { TableLook.of(it) }
+        tableLookBaseline = if (preview) baseline else null
+        for (t in baseline.keys) {
+            val now = TableLook.of(t)
+            val next = change(now)
+            if (next != now) next.applyTo(t)
+        }
+        if (!preview) {
+            val entries = baseline.mapNotNull { (t, before) ->
+                TableLook.of(t)?.takeIf { it != before }?.let { RestyleTables.Entry(t, before, it) }
+            }
+            if (entries.isNotEmpty()) history.push(RestyleTables(entries))
+        }
+        state.document.dirty = true
+        onContentChanged()
+        requestRender()
+    }
+
+    /** Snapshot of the picked table cells as their restyle began, so a drag undoes in one step. */
+    private var cellsBefore: GeometrySnapshot? = null
+
+    /** The first picked cell's own style when the lone selected table has columns or rows picked, else null. */
+    fun selectionTableCells(): CellStyle? {
+        val t = singleSelectedTable() ?: return null
+        if (tableColPick == null && tableRowPick == null) return null
+        return t.cellStyles[rowPick(t).first to colPick(t).first] ?: CellStyle()
+    }
+
+    /** Apply [change] to each picked cell; a [preview] skips history and the next settled call records one step. */
+    fun restyleSelectionCells(preview: Boolean, change: (CellStyle) -> CellStyle) {
+        val t = singleSelectedTable() ?: return
+        val before = cellsBefore ?: t.snapshotGeometry()
+        for (r in rowPick(t)) for (c in colPick(t)) {
+            val old = t.cellStyles[r to c] ?: CellStyle()
+            t.setCellStyle(r, c, change(old))
+        }
+        cellsBefore = if (preview) before else null
+        val after = t.snapshotGeometry()
+        if (!preview && after != before) history.push(TransformItems(listOf(t), listOf(before), listOf(after)))
+        state.document.dirty = true
+        onContentChanged()
+        requestRender()
+    }
 
     /** The first selected tape's pattern, or null when no tape is selected. */
     fun selectionTapePattern(): TapePattern? = selection.firstNotNullOfOrNull { (it.item as? TapeItem)?.pattern }

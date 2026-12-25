@@ -647,11 +647,37 @@ class DocumentCodec(
         j.name("stroke_rgba")
         writeRgba(j, t.strokeRgba)
         j.name("stroke_width").value(t.strokeWidth)
+        t.box.fill?.let { j.name("box_fill"); writeRgba(j, it) }
+        t.box.border?.let { j.name("box_border"); writeRgba(j, it) }
+        if (t.box.borderWidth != 0.0) j.name("box_border_width").value(t.box.borderWidth)
+        if (t.box.corner != 0.0) j.name("box_corner").value(t.box.corner)
+        if (t.lines.neon) {
+            j.name("neon").value(true)
+            j.name("neon_strength").value(t.lines.neonStrength)
+        }
+        if (t.lines.dashed) {
+            j.name("dashed").value(true)
+            j.name("dash_length").value(t.lines.dashLength)
+            j.name("dash_gap").value(t.lines.dashGap)
+        }
         if (t.locked) j.name("locked").value(true)
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.link?.let { j.name("link").value(it) }
         t.group?.let { j.name("group").value(it) }
         if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
+        if (t.cellStyles.isNotEmpty()) {
+            j.name("cell_styles").beginArray()
+            t.cellStyles.forEach { (at, c) ->
+                j.beginObject()
+                j.name("row").value(at.first)
+                j.name("col").value(at.second)
+                c.fill?.let { j.name("fill"); writeRgba(j, it) }
+                c.border?.let { j.name("border"); writeRgba(j, it) }
+                if (c.borderWidth != 0.0) j.name("border_width").value(c.borderWidth)
+                j.endObject()
+            }
+            j.endArray()
+        }
         if (t.hasCells()) {
             j.name("cells").beginArray()
             for (r in 0 until t.rows) {
@@ -1399,6 +1425,7 @@ class DocumentCodec(
         var tableCols: List<Double>? = null
         var tableRows: List<Double>? = null
         var tableCells: List<List<String>>? = null
+        var tableCellStyles: Map<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? = null
         var targetUri = ""
         var targetName = ""
         var displayName = ""
@@ -1513,7 +1540,11 @@ class DocumentCodec(
                 "function_ymax" -> s.functionYMax = doubleOr(p, 0.0)
                 "cols" -> s.tableCols = doubleListOrNull(p)
                 "rows" -> s.tableRows = doubleListOrNull(p)
-                "cells" -> s.tableCells = stringGridOrNull(p)
+                "cells" -> parseTableCells(p).let { (grid, styles) ->
+                    if (grid != null) s.tableCells = grid
+                    if (styles != null) s.tableCellStyles = styles
+                }
+                "cell_styles" -> s.tableCellStyles = cellStylesOrNull(p)
                 "target_uri" -> s.targetUri = stringOr(p, "")
                 "target_name" -> s.targetName = stringOr(p, "")
                 "display_name" -> s.displayName = stringOr(p, "")
@@ -1893,7 +1924,11 @@ class DocumentCodec(
         val rect = s.rect ?: return null
         val cols = s.tableCols?.takeIf { it.isNotEmpty() } ?: return null
         val rows = s.tableRows?.takeIf { it.isNotEmpty() } ?: return null
-        return TableItem(rect, cols, rows, s.strokeRgba ?: Rgba(0, 0, 0, 255), s.strokeWidth, s.tableCells.orEmpty())
+        return TableItem(rect, cols, rows, s.strokeRgba ?: Rgba(0, 0, 0, 255), s.strokeWidth, s.tableCells.orEmpty()).also {
+            it.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
+            it.lines = com.xnotes.core.model.TableLines(s.dashed, s.dashLength, s.dashGap, s.neon, s.neonStrength)
+            s.tableCellStyles?.let { styles -> it.cellStyles.putAll(styles) }
+        }
     }
 
     private fun buildNoteLink(s: ItemScratch): NoteLinkItem? {
@@ -2424,26 +2459,68 @@ class DocumentCodec(
         return if (out.count { !it.x.isNaN() } >= 2) out else null
     }
 
-    private fun stringGridOrNull(p: JsonPull): List<List<String>>? {
+    /** Parse either the fork's text grid (array of arrays of strings) or Sponka's per-cell style list. */
+    private fun parseTableCells(p: JsonPull): Pair<List<List<String>>?, Map<Pair<Int, Int>, com.xnotes.core.model.CellStyle>?> {
+        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) {
+            p.skipValue()
+            return null to null
+        }
+        var grid: ArrayList<List<String>>? = null
+        var styles: HashMap<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? = null
+        p.beginArray()
+        while (p.hasNext()) {
+            when (p.peek()) {
+                JsonPull.Token.BEGIN_ARRAY -> {
+                    val row = ArrayList<String>()
+                    p.beginArray()
+                    while (p.hasNext()) row.add(stringOr(p, ""))
+                    p.endArray()
+                    (grid ?: ArrayList<List<String>>().also { grid = it }).add(row)
+                }
+                JsonPull.Token.BEGIN_OBJECT -> {
+                    val style = parseCellStyleObject(p) ?: continue
+                    styles = (styles ?: HashMap()).also { it[style.first] = style.second }
+                }
+                else -> p.skipValue()
+            }
+        }
+        p.endArray()
+        return grid?.ifEmpty { null } to styles?.ifEmpty { null }
+    }
+
+    private fun cellStylesOrNull(p: JsonPull): Map<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? {
         if (p.peek() != JsonPull.Token.BEGIN_ARRAY) {
             p.skipValue()
             return null
         }
-        val out = ArrayList<List<String>>()
+        val out = HashMap<Pair<Int, Int>, com.xnotes.core.model.CellStyle>()
         p.beginArray()
         while (p.hasNext()) {
-            if (p.peek() != JsonPull.Token.BEGIN_ARRAY) {
-                p.skipValue()
-                continue
-            }
-            val row = ArrayList<String>()
-            p.beginArray()
-            while (p.hasNext()) row.add(stringOr(p, ""))
-            p.endArray()
-            out.add(row)
+            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+            val style = parseCellStyleObject(p) ?: continue
+            out[style.first] = style.second
         }
         p.endArray()
         return out.ifEmpty { null }
+    }
+
+    private fun parseCellStyleObject(p: JsonPull): Pair<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? {
+        var row = -1; var col = -1
+        var fill: Rgba? = null; var border: Rgba? = null; var width = 0.0
+        p.beginObject()
+        while (p.hasNext()) {
+            when (p.nextName()) {
+                "row" -> row = intOr(p, -1)
+                "col" -> col = intOr(p, -1)
+                "fill" -> fill = rgbaOrNull(p)
+                "border" -> border = rgbaOrNull(p)
+                "border_width" -> width = doubleOr(p, 0.0).coerceIn(0.0, BoxStyle.MAX_BORDER)
+                else -> p.skipValue()
+            }
+        }
+        p.endObject()
+        val style = com.xnotes.core.model.CellStyle(fill, border, width)
+        return if (row >= 0 && col >= 0 && !style.isEmpty) (row to col) to style else null
     }
 
     private fun doubleListOrNull(p: JsonPull): List<Double>? {

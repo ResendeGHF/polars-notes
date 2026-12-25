@@ -8,13 +8,43 @@ import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
+import com.xnotes.core.shapes.PathRole
+import com.xnotes.core.shapes.ShapePainter
+import com.xnotes.core.shapes.ShapePath
 import kotlin.math.max
+
+/** What the table tool and a table's Change style both set, colour aside. */
+data class TableLook(val width: Double, val box: BoxStyle, val lines: TableLines) {
+    fun applyTo(t: TableItem) {
+        t.strokeWidth = width
+        t.box = box
+        t.lines = lines
+    }
+
+    companion object {
+        fun of(t: TableItem) = TableLook(t.strokeWidth, t.box, t.lines)
+    }
+}
+
+/** How a table's lines look beyond colour and thickness: dashes and glow. */
+data class TableLines(
+    val dashed: Boolean = false,
+    val dashLength: Double = 10.0,
+    val dashGap: Double = 8.0,
+    val neon: Boolean = false,
+    val neonStrength: Double = 0.6,
+)
+
+/** A cell's own fill and border, drawn over the table's. */
+data class CellStyle(val fill: Rgba? = null, val border: Rgba? = null, val borderWidth: Double = 0.0) {
+    val isEmpty: Boolean get() = fill == null && border == null
+}
 
 /**
  * A grid table (spec: notes addition): an outer [rect] divided into columns and rows. Column
  * widths and row heights are stored as fractions that sum to 1, so the grid scales with the box and
- * individual columns/rows can be resized by moving an interior line. Only lines are drawn; cells
- * hold no content of their own (the user writes/draws over them like any paper ruling).
+ * individual columns/rows can be resized by moving an interior line. Cells hold optional text values
+ * and their own style; the table can also be drawn as plain ruling, with the user's writing over it.
  */
 class TableItem(
     var rect: Rect,
@@ -32,6 +62,15 @@ class TableItem(
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""
     override var link: String? = null
+
+    /** The frame around the grid: its fill, an outline of its own and rounded corners. */
+    var box: BoxStyle = BoxStyle.NONE
+
+    /** Dashes and glow on every line, the frame's included. */
+    var lines: TableLines = TableLines()
+
+    /** Per-cell styles, keyed by (row, column), drawn over the table's own. */
+    val cellStyles: MutableMap<Pair<Int, Int>, CellStyle> = mutableMapOf()
 
     val colFractions: MutableList<Double> = colFractions.toMutableList()
     val rowFractions: MutableList<Double> = rowFractions.toMutableList()
@@ -62,7 +101,7 @@ class TableItem(
     /** True when at least one cell holds text. */
     fun hasCells(): Boolean = (0 until rows).any { r -> (0 until cols).any { c -> cell(c, r).isNotBlank() } }
 
-    /** Write one cell; out-of-grid writes are ignored. */
+    /** Write one text cell; out-of-grid writes are ignored. */
     fun setCell(c: Int, r: Int, v: String) {
         if (c !in 0 until cols || r !in 0 until rows) return
         while (cells.size <= r) cells.add(MutableList(cols) { "" })
@@ -70,6 +109,16 @@ class TableItem(
         while (row.size <= c) row.add("")
         row[c] = v
     }
+
+    /** Set or clear one cell's own style. */
+    fun setCellStyle(row: Int, col: Int, style: CellStyle) {
+        if (style.isEmpty) cellStyles.remove(row to col) else cellStyles[row to col] = style
+    }
+
+    /** Sponka-compatible name for [setCellStyle]. */
+    fun setCell(row: Int, col: Int, style: CellStyle) = setCellStyle(row, col, style)
+
+    fun cellRect(row: Int, col: Int) = Rect(colX(col), rowY(row), colX(col + 1) - colX(col), rowY(row + 1) - rowY(row))
 
     /** Absolute x of the [i]-th vertical line (0 = left edge, [cols] = right edge). */
     fun colX(i: Int): Double {
@@ -86,10 +135,26 @@ class TableItem(
     }
 
     override fun paint(r: Renderer) {
-        val pen = Pen(color = strokeRgba, width = strokeWidth, cosmetic = false)
-        r.strokeRect(rect, pen)
-        for (i in 1 until cols) r.strokePolyline(listOf(Pt(colX(i), rect.top), Pt(colX(i), rect.bottom)), pen)
-        for (j in 1 until rows) r.strokePolyline(listOf(Pt(rect.left, rowY(j)), Pt(rect.right, rowY(j))), pen)
+        val pen = Pen(color = strokeRgba, width = strokeWidth, cosmetic = false, dashed = lines.dashed, dashOn = lines.dashLength, dashGap = lines.dashGap)
+        val frame = box.border?.takeIf { box.outlined }?.let { pen.copy(color = it, width = box.borderWidth) } ?: pen
+        // No rounder than the outer cells, so no inner line pokes out past a corner.
+        val corner = listOf(box.corner, colFractions.first() * rect.w, colFractions.last() * rect.w, rowFractions.first() * rect.h, rowFractions.last() * rect.h)
+            .min().coerceAtLeast(0.0)
+        val ring = if (corner > 0.0) TextItem.roundedRect(rect, corner) else null
+        box.fill?.let { if (ring != null) r.fillPolygon(ring, it) else r.fillRect(rect, it) }
+        val inner = (1 until cols).map { i -> ShapePath.lines(listOf(Pt(colX(i), rect.top), Pt(colX(i), rect.bottom)), closed = false) } +
+            (1 until rows).map { j -> ShapePath.lines(listOf(Pt(rect.left, rowY(j)), Pt(rect.right, rowY(j))), closed = false) }
+        val edge = ShapePath.lines(ring ?: listOf(Pt(rect.left, rect.top), Pt(rect.right, rect.top), Pt(rect.right, rect.bottom), Pt(rect.left, rect.bottom)), closed = true)
+        val shown = cellStyles.filterKeys { (row, col) -> row < rows && col < cols }
+        shown.forEach { (at, c) -> c.fill?.let { r.fillRect(cellRect(at.first, at.second), it) } }
+        if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), pen)
+        strokeLines(r, ShapePath(listOf(edge), PathRole.STROKE_ONLY), frame)
+        shown.forEach { (at, c) ->
+            val b = c.border ?: return@forEach
+            val cell = cellRect(at.first, at.second)
+            val outline = ShapePath.lines(listOf(Pt(cell.left, cell.top), Pt(cell.right, cell.top), Pt(cell.right, cell.bottom), Pt(cell.left, cell.bottom)), closed = true)
+            strokeLines(r, ShapePath(listOf(outline), PathRole.STROKE_ONLY), pen.copy(color = b, width = c.borderWidth))
+        }
         // Cell values, centred in their cell; numbers and short labels stay on one line.
         val flags = TextFlags(wordWrap = false, alignLeft = false)
         for (rj in 0 until rows) {
@@ -109,7 +174,17 @@ class TableItem(
         }
     }
 
-    override fun bounds(): Rect = rect.outset(strokeWidth / 2.0 + 1.0)
+    private fun strokeLines(r: Renderer, path: ShapePath, pen: Pen) {
+        if (lines.neon) Outline.paintNeon(r, listOf(path), null, pen, lines.neonStrength, paintBounds())
+        else ShapePainter.stroke(r, listOf(path), pen)
+    }
+
+    private val widest: Double get() = maxOf(strokeWidth, if (box.outlined) box.borderWidth else 0.0, cellStyles.values.maxOfOrNull { it.borderWidth } ?: 0.0)
+
+    override fun bounds(): Rect = rect.outset(widest / 2.0 + 1.0)
+
+    override fun paintBounds(): Rect =
+        if (lines.neon) bounds().outset(Outline.glowRadius(widest, lines.neonStrength) * 2.0 + 4.0) else bounds()
 
     override fun translate(dx: Double, dy: Double) { rect = rect.translate(dx, dy) }
 
@@ -134,7 +209,7 @@ class TableItem(
     }
 
     override fun snapshotGeometry(): GeometrySnapshot =
-        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid())
+        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid(), box, lines, cellStyles.toMap())
 
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is TableSnapshot) return
@@ -143,6 +218,9 @@ class TableItem(
         rowFractions.clear(); rowFractions.addAll(snap.rows)
         strokeWidth = snap.strokeWidth
         setCells(snap.cells)
+        box = snap.box
+        lines = snap.lines
+        cellStyles.clear(); cellStyles.putAll(snap.cellStyles)
     }
 
     /** Scale (and, for a rotation, re-fit upright) the box; fractions are relative, so they follow. */
@@ -180,54 +258,66 @@ class TableItem(
     /** Remove the last column (keeps at least one), renormalizing the rest. */
     fun removeColumn() {
         if (cols <= 1) return
-        colFractions.removeAt(colFractions.size - 1)
-        renormalize(colFractions)
-        setCells(cellGrid())
+        removeColumns(cols - 1..cols - 1)
     }
 
     /** Remove the last row (keeps at least one), renormalizing the rest. */
     fun removeRow() {
         if (rows <= 1) return
-        rowFractions.removeAt(rowFractions.size - 1)
-        renormalize(rowFractions)
-        setCells(cellGrid())
+        removeRows(rows - 1..rows - 1)
     }
 
     /** Insert a column of average width before column [at] (0..cols), keeping the others' proportions. */
     fun insertColumn(at: Int) {
+        if (cols >= MAX_LINES) return
         val old = cellGrid()
         insertLine(colFractions, at)
         val grid = old.map { it.toMutableList() }.toMutableList()
         val idx = at.coerceIn(0, cols - 1)
         for (row in grid) row.add(idx.coerceIn(0, row.size), "")
         setCells(grid)
+        moveCellStyles { (r, c) -> r to if (c >= idx) c + 1 else c }
     }
 
     /** Insert a row of average height before row [at] (0..rows), keeping the others' proportions. */
     fun insertRow(at: Int) {
+        if (rows >= MAX_LINES) return
         val old = cellGrid()
         insertLine(rowFractions, at)
         val grid = old.map { it.toMutableList() }.toMutableList()
-        grid.add(at.coerceIn(0, rows - 1), MutableList(cols) { "" })
+        val idx = at.coerceIn(0, rows - 1)
+        grid.add(idx, MutableList(cols) { "" })
         setCells(grid)
+        moveCellStyles { (r, c) -> (if (r >= idx) r + 1 else r) to c }
     }
 
     /** Remove columns [range] (at least one column always stays), renormalizing the rest. */
     fun removeColumns(range: IntRange) {
         val old = cellGrid()
         val keep = old.firstOrNull()?.indices?.filter { it !in range } ?: emptyList()
+        val n = cols
         removeLines(colFractions, range)
         if (keep.size == cols) setCells(old.map { row -> keep.map { row.getOrElse(it) { "" } } })
         else setCells(cellGrid())
+        if (cols != n) moveCellStyles { (r, c) -> if (c in range) null else r to c - range.count { it < c } }
     }
 
     /** Remove rows [range] (at least one row always stays), renormalizing the rest. */
     fun removeRows(range: IntRange) {
         val old = cellGrid()
         val keep = old.indices.filter { it !in range }
+        val n = rows
         removeLines(rowFractions, range)
         if (keep.size == rows) setCells(keep.map { old[it] })
         else setCells(cellGrid())
+        if (rows != n) moveCellStyles { (r, c) -> if (r in range) null else (r - range.count { it < r }) to c }
+    }
+
+    /** Re-key every styled cell; a null key drops it. */
+    private fun moveCellStyles(to: (Pair<Int, Int>) -> Pair<Int, Int>?) {
+        val moved = cellStyles.mapNotNull { (k, v) -> to(k)?.let { it to v } }
+        cellStyles.clear()
+        cellStyles.putAll(moved)
     }
 
     /**
@@ -352,11 +442,14 @@ class TableItem(
     }
 }
 
-/** Snapshot of a table's geometry (box + line distribution + line width + cells) for undo. */
+/** Snapshot of a table's geometry (box + line distribution + line width + cells + look) for undo. */
 private data class TableSnapshot(
     val rect: Rect,
     val cols: List<Double>,
     val rows: List<Double>,
     val strokeWidth: Double,
     val cells: List<List<String>>,
+    val box: BoxStyle,
+    val lines: TableLines,
+    val cellStyles: Map<Pair<Int, Int>, CellStyle>,
 ) : GeometrySnapshot

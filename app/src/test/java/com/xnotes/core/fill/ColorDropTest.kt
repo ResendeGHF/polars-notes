@@ -9,6 +9,7 @@ import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
@@ -166,6 +167,12 @@ class ColorDropTest {
         val picture = ImageItem(ImageData(File("x.png"), 10, 10), Rect(150.0, 50.0, 100.0, 100.0))
         assertNull(ColorDrop.lineAt(listOf(line, picture), Pt(200.0, 100.0), 2.0))
         assertSame(line, ColorDrop.lineAt(listOf(picture, line), Pt(200.0, 100.0), 2.0))
+    }
+
+    @Test fun aDropOnATableLineRecoloursTheTable() {
+        val table = TableItem.create(Rect(100.0, 100.0, 200.0, 200.0), 2, 2, ink)
+        assertSame(table, expect<DropAction.Recolour>(drop(listOf(table), Pt(200.0, 150.0))).item)
+        assertSame(DropAction.NotClosed, drop(listOf(table), Pt(150.0, 150.0)))
     }
 
     @Test fun aTextBoxsWordsTakeTheColour() {
