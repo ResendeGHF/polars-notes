@@ -23,7 +23,7 @@ As alterações em Configurações aplicam-se imediatamente e salvam automaticam
 - **Botões laterais 1 e 2:** ação ao segurar (Borracha, Mover, Selecionar, Nenhuma) e ao clicar (Desfazer, Refazer, alternâncias, Página anterior, Ajustes da ferramenta, Ocultar abas, Debug, Nenhuma).
 - **Suspensão:** usar botão de Borracha/Mover durante hover em canetas suportadas.
 - **Toque duplo:** mapear toque duplo do corpo da stylus para uma ação.
-- **Formas e rotação:** Encaixar traços segurados em formas; Encaixar rotação em 90 graus.
+- **Formas e rotação:** Encaixar traços segurados em formas; Ajustar rotação com Passo de Desativado, 1°, 15°, 30°, 45°, 90° ou 180° (também no modal Selecionar/Laço).
 - **Calibração da stylus:** mira guiada + campos de deslocamento X/Y e redefinir.
 
 ## Toque e teclas

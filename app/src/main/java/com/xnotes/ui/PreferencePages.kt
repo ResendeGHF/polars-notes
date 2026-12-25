@@ -141,7 +141,8 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 detectShapes = d.detectShapes,
                 stylusOffsetXDp = d.stylusOffsetXDp,
                 stylusOffsetYDp = d.stylusOffsetYDp,
-                snapRotation90 = d.snapRotation90,
+                snapRotation = d.snapRotation,
+                snapRotationStep = d.snapRotationStep,
             ),
         )
         PrefCategory.TOUCH -> s.update(
@@ -153,7 +154,8 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 threeFingerTap = d.threeFingerTap,
                 fourFingerTap = d.fourFingerTap,
                 volumeKeysTurnPages = d.volumeKeysTurnPages,
-                snapRotation90 = d.snapRotation90,
+                snapRotation = d.snapRotation,
+                snapRotationStep = d.snapRotationStep,
             ),
         )
         PrefCategory.NOTES -> s.update(
@@ -447,6 +449,7 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
     val p = s.prefs
     val holds = penButtonOptions.map { (id, res) -> id to stringResource(res) }
     val clicks = tapGestureOptions.map { (id, res) -> id to stringResource(res) }
+    val rotationSteps = listOf(0 to stringResource(R.string.off)) + Preferences.SNAP_ROTATION_STEPS.map { it to "$it°" }
     var circle by remember(s.editor.prefsVersion) { mutableStateOf(s.editor.toolConfig(Tool.LASSO).circleLasso) }
     return listOf(
         PrefGroup(
@@ -482,7 +485,13 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
                     s.update(p.copy(stylusDoubleTap = it))
                 },
                 switchItem(stringResource(R.string.pref_snap_shapes), p.detectShapes, stringResource(R.string.pref_snap_shapes_desc), anchor = TutorialAnchor.PREFS_PEN_SNAP) { s.update(p.copy(detectShapes = it)) },
-                switchItem(stringResource(R.string.pref_snap_rotation), p.snapRotation90) { s.update(p.copy(snapRotation90 = it)) },
+                choiceItem(
+                    stringResource(R.string.caption_snap_rotation),
+                    rotationSteps,
+                    if (p.snapRotation) p.snapRotationStep else 0,
+                ) { step ->
+                    s.update(if (step == 0) p.copy(snapRotation = false) else p.copy(snapRotation = true, snapRotationStep = step))
+                },
                 switchItem(stringResource(R.string.caption_circle_lasso), circle) {
                     circle = it
                     s.editor.updateToolConfig(Tool.LASSO, s.editor.toolConfig(Tool.LASSO).copy(circleLasso = it))

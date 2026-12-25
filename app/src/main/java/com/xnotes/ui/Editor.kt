@@ -1645,6 +1645,7 @@ class Editor(
             for (t in ToolDefaults.persistedTools) it.setToolConfig(t, settings.configFor(t))
             it.armShapeConfig(settings.shapeConfig)
             it.onDetectShapesChanged = { v -> snapHeldToShapes = v }
+            it.preferencesHost = this
             it.toolbarColors = toolbarColors
             it.recentColors = settings.recentColors
             it.toolbarColorCount = toolbarColorCount
@@ -1803,7 +1804,6 @@ class Editor(
             settings.prefs.zoomLockPan,
             settings.prefs.detectShapes,
             settings.prefs.scrollMomentum,
-            settings.prefs.snapRotation90,
         )
         canvas.interaction.stylusOffsetDp =
             com.xnotes.core.geometry.Pt(settings.prefs.stylusOffsetXDp, settings.prefs.stylusOffsetYDp)
@@ -4677,6 +4677,14 @@ class Editor(
         thumbnailVersion++
     }
 
+    /** Angle snapping lives in shared geometry helpers, so one switch covers notes and canvases alike. */
+    private fun applyGeometryPrefs(p: Preferences) {
+        com.xnotes.canvas.ResizeMath.snapStepDeg = if (p.snapRotation) p.snapRotationStep else 0
+        com.xnotes.core.stroke.ShapeRecognizer.straightenToAxes = p.snapRotation
+        // The canvas turns with the shared helper, so get its chrome redrawn when the step changes.
+        infiniteOrNull?.requestRender()
+    }
+
     private fun penButtonTool(id: String, fallback: Tool): Tool? = when (id) {
         "none" -> null
         "select" -> Tool.DEFAULT_SELECTION
@@ -4725,7 +4733,7 @@ class Editor(
         controller.zoomLockPan = p.zoomLockPan
         controller.flingEnabled = p.scrollMomentum
         controller.detectShapes = p.detectShapes
-        controller.snapRotation90 = p.snapRotation90
+        applyGeometryPrefs(p)
         flowText.markdownInput = p.markdownInput
         flowText.slashCommands = p.slashCommands
         flowText.highlight = { toolbarInk() }
@@ -4850,6 +4858,7 @@ class Editor(
     /** Apply preferences only the home screen reads, without the canvas refresh [applyPreferences] does. */
     fun applyHomePreferences(p: Preferences) {
         settings = settings.copy(prefs = p)
+        applyGeometryPrefs(p)
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly)
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
@@ -13545,6 +13554,9 @@ class Editor(
 
     /** The live config for a stroke tool (read by its config popup). */
     override fun toolConfig(tool: Tool): com.xnotes.core.tools.ToolConfig = controller.configFor(tool)
+
+    override val hostPreferences: Preferences get() = preferences
+    override fun updatePreferences(p: Preferences) = applyHomePreferences(p)
 
     override var snapHeldToShapes: Boolean
         get() = settings.prefs.detectShapes

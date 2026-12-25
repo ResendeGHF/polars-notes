@@ -13,6 +13,7 @@ import com.xnotes.core.shapes.ArrowKinds
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.shapes.ShapeParams
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.atan2
@@ -44,10 +45,51 @@ class ResizeMathTest {
         assertEquals(Pt(200.0, 60.0), e) // not aspect-locked
     }
 
-    @Test fun openShapeDragsGrabbedEndpoint() {
+    @Test fun openShapeDragsGrabbedEndpoint() = withStep(0) {
         val (s, e) = ResizeMath.resizeOpenShape(Pt(0.0, 0.0), Pt(100.0, 0.0), HandleId.END, Pt(50.0, 50.0))
         assertEquals(Pt(0.0, 0.0), s)
         assertEquals(Pt(50.0, 50.0), e)
+    }
+
+    private fun <T> withStep(deg: Int, block: () -> T): T {
+        ResizeMath.snapStepDeg = deg
+        try { return block() } finally { ResizeMath.snapStepDeg = 1 }
+    }
+
+    private fun snapDeg(deg: Double) = Math.toDegrees(ResizeMath.snapAngle(Math.toRadians(deg)))
+
+    @Test fun defaultStepPutsEveryAngleOnAWholeDegree() {
+        assertEquals(40.0, snapDeg(40.35), 1e-9)
+        assertEquals(snapDeg(319.6), snapDeg(320.4), 1e-9)
+    }
+
+    @Test fun snappingOffKeepsTheExactAngle() = withStep(0) {
+        assertEquals(40.35, snapDeg(40.35), 1e-9)
+        assertEquals(Pt(100.0, 3.0), ResizeMath.snapAbout(Pt(0.0, 0.0), Pt(100.0, 3.0)))
+    }
+
+    @Test fun rotationLandsOnTheChosenStep() = withStep(90) {
+        assertEquals(90.0, snapDeg(75.0), 1e-9)
+        assertEquals(180.0, snapDeg(170.0), 1e-9)
+    }
+
+    @Test fun openShapeEndSnapsToTheStepAtAnyDistanceFromIt() = withStep(45) {
+        assertEquals(Pt(100.0, 0.0), ResizeMath.resizeOpenShape(Pt(0.0, 0.0), Pt(50.0, 50.0), HandleId.END, Pt(100.0, 3.0)).second)
+        assertEquals(Pt(50.0, 100.0), ResizeMath.resizeOpenShape(Pt(0.0, 0.0), Pt(50.0, 0.0), HandleId.START, Pt(53.0, 100.0)).first)
+        val diag = ResizeMath.snapAbout(Pt(0.0, 0.0), Pt(100.0, 95.0))
+        assertEquals(97.5, diag.x, 1e-9)
+        assertEquals(97.5, diag.y, 1e-9)
+        val wide = ResizeMath.snapAbout(Pt(0.0, 0.0), Pt(100.0, 70.0))
+        assertEquals(45.0, Math.toDegrees(atan2(wide.y, wide.x)), 1e-9)
+    }
+
+    @Test fun snappedRunsLandExactlyOnTheirSteps() = withStep(30) {
+        val deg = Math.PI / 180.0
+        assertTrue(ResizeMath.onSnapStep(-135.0 * deg))
+        assertFalse(ResizeMath.onSnapStep(39.0 * deg))
+        val thirty = ResizeMath.snapAbout(Pt(0.0, 0.0), Pt(100.0, 60.0))
+        assertEquals(30.0 * deg, atan2(thirty.y, thirty.x), 1e-12)
+        assertTrue(ResizeMath.onSnapStep(atan2(thirty.y, thirty.x)))
     }
 
     @Test fun textResizeRightWidensWidthOnly() {
@@ -186,7 +228,7 @@ class ResizeMathTest {
             assertEquals("$k at 17 degrees goes to 15", 15.0, Math.toDegrees(atan2(end.y - 20.0, end.x - 10.0)), 1e-9)
             assertEquals("$k flat stays exactly flat", 20.0, ResizeMath.drawnEnd(s, Pt(110.0, 26.0), perfect = true).y, 0.0)
             assertEquals("$k upright stays exactly upright", 10.0, ResizeMath.drawnEnd(s, Pt(16.0, -80.0), perfect = true).x, 0.0)
-            assertEquals("$k free", Pt(110.0, 50.0), ResizeMath.drawnEnd(s, Pt(110.0, 50.0), perfect = false))
+            assertEquals("$k free", Pt(110.0, 50.0), withStep(0) { ResizeMath.drawnEnd(s, Pt(110.0, 50.0), perfect = false) })
         }
     }
 
@@ -235,7 +277,7 @@ class ResizeMathTest {
 
     @Test
     fun aLineIgnoresFromCentre() {
-        val (s, e) = drawn(ShapeKind.LINE, Pt(130.0, 160.0), perfect = false)
+        val (s, e) = withStep(0) { drawn(ShapeKind.LINE, Pt(130.0, 160.0), perfect = false) }
         assertEquals(Pt(100.0, 100.0), s)
         assertEquals(Pt(130.0, 160.0), e)
     }

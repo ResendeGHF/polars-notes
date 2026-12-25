@@ -1196,7 +1196,9 @@
     <string name="pref_sync_page">同步页面</string>
 
     <string name="pref_security_summary">PGP 加密、旧版笔记</string>
-    <string name="pref_snap_rotation">旋转时吸附到 90 度</string>
+    <string name="pref_snap_rotation">旋转吸附</string>
+    <string name="caption_snap_rotation">旋转吸附</string>
+    <string name="caption_snap_step">步长</string>
     <string name="pref_cache_resolution">页面缓存分辨率</string>
 
     <string name="tutorial_interactive_title">互动教程</string>

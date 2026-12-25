@@ -1357,7 +1357,7 @@ private fun selectKindIcon(k: SelectKind): ImageVector = when (k) {
 /**
  * Select/lasso configuration popup: rectangle or lasso ([onPick] switches to the other), which
  * kinds of item a selection picks up (shared by both), whether it needs items fully inside it,
- * switch-back and, on a paged select, snap to the text margins.
+ * switch-back, on a paged note snap to the text margins, and the shared Snap rotation and Step.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1370,6 +1370,8 @@ fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION
     var whole by remember(tool) { mutableStateOf(base.selectWholeItems) }
     var snap by remember(tool) { mutableStateOf(base.snapToMargins) }
     var kinds by remember { mutableStateOf(editor.toolConfig(Tool.SELECT).selectKinds) }
+    var prefs by remember { mutableStateOf(editor.hostPreferences) }
+    fun setPrefs(p: Preferences) { prefs = p; editor.updatePreferences(p) }
 
     fun emit() {
         editor.updateToolConfig(tool, base.copy(switchBackAfterSelect = switchBack, selectWholeItems = whole, snapToMargins = snap))
@@ -1398,8 +1400,17 @@ fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION
             // Re-arm the previous pen/highlighter once a selection action (move, resize, delete,
             // cut, copy, duplicate) finishes, so a quick edit doesn't strand you in select.
             add { MenuSwitch(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() } }
-            if (editor.hostIsPaged && tool == Tool.SELECT) add {
+            if (editor.hostIsPaged) add {
                 MenuSwitch(stringResource(R.string.caption_snap_to_margins), snap) { snap = it; emit() }
+            }
+            add {
+                MenuSwitch(stringResource(R.string.caption_snap_rotation), prefs.snapRotation) { setPrefs(prefs.copy(snapRotation = it)) }
+                if (prefs.snapRotation) MenuRow(stringResource(R.string.caption_snap_step)) {
+                    val steps = Preferences.SNAP_ROTATION_STEPS
+                    ChoiceDropdown(steps.map { "$it°" }, steps.indexOf(prefs.snapRotationStep).coerceAtLeast(0)) {
+                        setPrefs(prefs.copy(snapRotationStep = steps[it]))
+                    }
+                }
             }
         })
     }

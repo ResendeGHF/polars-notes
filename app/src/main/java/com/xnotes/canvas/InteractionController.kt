@@ -446,9 +446,6 @@ class InteractionController(
     /** Whether holding a freehand ink stroke still snaps it to a recognized shape (spec: "hold to snap"). */
     var detectShapes: Boolean = false
 
-    /** Whether rotating a selection snaps to the nearest 90 degrees. */
-    var snapRotation90: Boolean = false
-
     /** Tool the stylus side button activates while held, or null to ignore the button. */
     var penButtonTool: Tool? = Tool.ERASER
 
@@ -1947,10 +1944,10 @@ class InteractionController(
         } else rawLocal
         if (stroke.straight) {
             // Straight-line mode: the stroke is always pen-down → current point, so the moving
-            // endpoint just tracks the pointer (decimation/spacing gates don't apply). Near an axis
-            // it snaps flat like a dragged line, unless the ruler is already steering the angle.
+            // endpoint just tracks the pointer (decimation/spacing gates don't apply). It snaps to
+            // the configured angle step like a dragged line, unless the ruler is already steering it.
             val start = stroke.samples.firstOrNull()
-            val end = if (start != null && !ruler.visible) ResizeMath.snapAxis(Pt(start.x, start.y), local) else local
+            val end = if (start != null && !ruler.visible) ResizeMath.snapAbout(Pt(start.x, start.y), local) else local
             stroke.setStraightEnd(Sample(end.x, end.y, pressure.coerceIn(0.0, 1.0), t))
             if (stickyDrawTarget == null) onStrokeSample?.invoke(pi, end.x, end.y, pressure.coerceIn(0.0, 1.0))
             return
@@ -3347,7 +3344,7 @@ class InteractionController(
      */
     private fun snapMove(raw: Pt): Pt {
         snapGuides = emptyList()
-        if (!configFor(Tool.SELECT).snapToMargins) return raw
+        if (!configFor(if (tool == Tool.LASSO) Tool.LASSO else Tool.SELECT).snapToMargins) return raw
         val box = selObb?.let { Rect.bounding(it.corners()) }?.translate(raw.x, raw.y) ?: return raw
         val pi = state.pageIndexAtContent(box.center) ?: return raw
         val m = marginRect(pi) ?: return raw
@@ -4077,16 +4074,7 @@ class InteractionController(
             world = res.transform
         } else {
             val raw = atan2(content.y - txCenter.y, content.x - txCenter.x) - txGrabAngle
-            // A sticky zone around each 90-degree step, not a hard quantiser: the box clings to the
-            // nearest quarter turn only while within ROTATE_SNAP_STICK of it, and turns freely otherwise.
-            val theta = if (snapRotation90) {
-                val quarter = Math.PI / 2.0
-                val target = txStartAngle + raw
-                val nearest = Math.round(target / quarter) * quarter
-                if (Math.abs(target - nearest) <= ROTATE_SNAP_STICK_RAD) nearest - txStartAngle else raw
-            } else {
-                raw
-            }
+            val theta = ResizeMath.snapAngle(txStartAngle + raw) - txStartAngle
             selObb = obb0.copy(angle = txStartAngle + theta)
             world = Affine.rotateAbout(txCenter, theta)
         }

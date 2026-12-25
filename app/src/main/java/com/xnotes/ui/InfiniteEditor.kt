@@ -2237,6 +2237,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Fired when the snap-to-shapes toggle changed here, so the host can persist it. */
     var onDetectShapesChanged: ((Boolean) -> Unit)? = null
 
+    /** The paged editor that keeps the app's preferences. */
+    var preferencesHost: ToolPopupHost? = null
+    override val hostPreferences: com.xnotes.settings.Preferences get() = preferencesHost?.hostPreferences ?: com.xnotes.settings.Preferences()
+    override fun updatePreferences(p: com.xnotes.settings.Preferences) { preferencesHost?.updatePreferences(p) }
+
     override val hostShapeConfig: ShapeConfig get() = shapeConfig
 
     /** The app's hidden shape chips and pages, read live from the preferences the paged editor holds. */
@@ -3829,7 +3834,6 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         zoomLockPan: String,
         detectShapes: Boolean,
         scrollMomentum: Boolean,
-        snapRotation90: Boolean = false,
     ) {
         interaction.fingerDraws = fingerDraws
         interaction.flingEnabled = scrollMomentum
@@ -3837,12 +3841,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         interaction.penButton2Tool = penButton2Tool
         interaction.zoomLockPan = zoomLockPan
         this.detectShapes = detectShapes
-        selection.snapRotation90 = snapRotation90
-        this.snapRotation90 = snapRotation90
     }
-
-    /** Mirrors prefs.snapRotation90; re-applied to each freshly built selection. */
-    private var snapRotation90 = false
 
     override fun toggleZoomLock() {
         zoomLocked = !zoomLocked
@@ -3966,7 +3965,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         document.listener = null
         document = next
         next.listener = modelListener
-        selection = CanvasSelection(next).also { it.snapRotation90 = snapRotation90 }
+        selection = CanvasSelection(next)
         hasSelection = false
         history.clear()
         interaction.resetGestureState()

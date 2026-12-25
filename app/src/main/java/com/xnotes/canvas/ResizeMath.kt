@@ -32,6 +32,9 @@ object ResizeMath {
 
     const val MIN_SIZE = 24.0
 
+    /** Snap rotation's step (deg) for every rotation, line and line end; 0 is off, so angles stay exactly where the pen puts them. */
+    @Volatile var snapStepDeg = 1
+
     /** Lowest scale a generic box-handle drag yields, so a selection can't collapse to zero or
      *  flip. A ratio floor (vs the absolute [MIN_SIZE]) keeps thin selections from exploding. */
     const val MIN_SCALE = 0.05
@@ -278,9 +281,9 @@ object ResizeMath {
         return anchor to Pt(px, py)
     }
 
-    /** Open-shape resize: drag the grabbed endpoint; the other stays fixed. */
+    /** Open-shape resize: drag the grabbed endpoint, its angle about the other, which stays fixed, snapped by [snapAngle]. */
     fun resizeOpenShape(start: Pt, end: Pt, handle: HandleId, pointer: Pt): Pair<Pt, Pt> =
-        if (handle == HandleId.START) pointer to end else start to pointer
+        if (handle == HandleId.START) snapAbout(end, pointer) to end else start to snapAbout(start, pointer)
 
     /** Square-locked closed-shape resize (the perfect circle): the box stays square, sized by the
      *  larger pointer delta from the anchored corner. Returns new (start, end). */
@@ -298,7 +301,7 @@ object ResizeMath {
         val kind = shape.shape
         return when {
             kind.isEndpointShape && perfect -> stepAngle(shape.start, pen, InteractionController.SHAPE_PERFECT_STEP_DEG)
-            kind.isEndpointShape -> snapAxis(shape.start, pen)
+            kind.isEndpointShape -> snapAbout(shape.start, pen)
             perfect -> aspectCorner(shape.start, pen, kind.perfectAspect(shape.n))
             kind.keepsAspect -> aspectCorner(shape.start, pen, 1.0)
             else -> pen
@@ -343,6 +346,34 @@ object ResizeMath {
             fromHoriz >= Math.PI / 2.0 - snap -> Pt(anchor.x, p.y)
             else -> p
         }
+    }
+
+    /** [p] dropped onto the run from [anchor] at [angle] (rad), as far along it as [p] reaches. */
+    fun pointAlong(anchor: Pt, p: Pt, angle: Double): Pt {
+        // Drop the rounding dust so a level or upright run comes out exact.
+        val ux = cos(angle).let { if (abs(it) < 1e-12) 0.0 else it }
+        val uy = sin(angle).let { if (abs(it) < 1e-12) 0.0 else it }
+        val along = (p.x - anchor.x) * ux + (p.y - anchor.y) * uy
+        return Pt(anchor.x + ux * along, anchor.y + uy * along)
+    }
+
+    /** [angle] (rad) on the nearest whole step of [snapStepDeg], or as it is with snapping off. */
+    fun snapAngle(angle: Double): Double {
+        val step = snapStepDeg
+        return if (step <= 0) angle else Math.toRadians(Math.round(Math.toDegrees(angle) / step) * step.toDouble())
+    }
+
+    /** [p] turned about [pivot] onto the angle [snapAngle] gives it, as far along as [p] reaches. */
+    fun snapAbout(pivot: Pt, p: Pt): Pt {
+        val angle = atan2(p.y - pivot.y, p.x - pivot.x)
+        val snapped = snapAngle(angle)
+        return if (snapped == angle) p else pointAlong(pivot, p, snapped)
+    }
+
+    /** Whether [angle] (rad) sits exactly on a 15-degree step, where the snap guide shows. */
+    fun onSnapStep(angle: Double): Boolean {
+        val k = angle / Math.toRadians(15.0)
+        return abs(k - Math.round(k)) < 1e-9
     }
 
     /** [p] turned about [anchor] onto the nearest whole step of [stepDeg], as far along it as [p] reaches. */

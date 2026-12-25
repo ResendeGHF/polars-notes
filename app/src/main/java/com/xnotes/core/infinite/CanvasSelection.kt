@@ -25,9 +25,6 @@ import com.xnotes.core.model.TextItem
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tape.TapeGeometry
 
-/** Half-width of the sticky zone around each 90-degree step when snap-rotation is on. */
-private val SNAP_STICK_RAD = Math.toRadians(6.0)
-
 /** Allow smaller text via corner handles; this is deliberately below the toolbar's 6 pt floor. */
 private const val MIN_TEXT_CORNER_PT = 3.0
 /** Keep a small nonzero text-column width while allowing tighter reflow. */
@@ -56,9 +53,6 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         private set
 
     val isEmpty: Boolean get() = items.isEmpty()
-
-    /** When set, a rotate drag snaps the box angle to the nearest 90 degrees. */
-    var snapRotation90: Boolean = false
 
     /** Gesture-start geometry, captured by [beginTransform] and restored every frame of a drag. */
     private var startSnapshots: List<GeometrySnapshot> = emptyList()
@@ -387,18 +381,8 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         refreshBox()
     }
 
-    /**
-     * Give each 90-degree step a small sticky zone, if enabled: the box clings to the nearest
-     * quarter turn only while it is within [SNAP_STICK_RAD] of it, and rotates freely otherwise.
-     * Not a hard quantiser, so angles between the steps stay reachable.
-     */
-    private fun snapSwept(from: Obb, swept: Double): Double {
-        if (!snapRotation90) return swept
-        val quarter = Math.PI / 2.0
-        val target = from.angle + swept
-        val nearest = Math.round(target / quarter) * quarter
-        return if (Math.abs(target - nearest) <= SNAP_STICK_RAD) nearest - from.angle else swept
-    }
+    /** The swept turn that leaves the item's own angle on a snap step. */
+    private fun snapSwept(from: Obb, swept: Double): Double = ResizeMath.snapAngle(from.angle + swept) - from.angle
 
     /** Put the box back where the drag started, for a gesture that was cancelled rather than ended. */
     fun previewBack() {

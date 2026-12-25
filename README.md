@@ -254,10 +254,11 @@ Preferences → Export & import → Backup writes a portable ZIP containing **ev
 - Pressure-sensitive pen and highlighter input; stylus pressure, tilt where reported, and low-latency front-buffered rendering. Pen settings add adjustable ink opacity, **Circle to select** (a closed pen loop selects what it surrounds), and **Expand range** reaching 100 for pens while keeping the curved ink-width stops. Highlighter settings add round or square tips, **Keep in background** so highlights sit under later ink, and an **Expand range** toggle between 4–40 and 4–120.
 - **Eraser:** **Stroke** removes whole items, **Area** cuts touched ink and shapes, and **Lasso** removes what a drawn loop encloses. **What to erase** selects the item kinds it may take; **Grow with speed** enlarges it during fast sweeps; plus scale lock, switch-back, PDF text-markup erasing, and scribble-to-erase. Erasing keeps incremental region repair and batched chain queries on both canvases.
 - **Pan settings:** tapping the armed Pan tool opens its modal with **Pan along** X, Y, and Zoom toggles, a 1–10 **Sensitivity** slider, and **Glide** on/off, remembered across notes and canvases.
+- **Select and Lasso:** tap the armed selection tool for its modal: switch between **Select** and **Lasso**, filter item kinds, require **Only fully enclosed items**, re-arm the previous pen with **Switch back**, snap selection moves to page margins, and set **Snap rotation** and its **Step** (1°, 15°, 30°, 45°, 90°, or 180°).
 - Editable vector strokes for every tool; ink is never permanently flattened.
 - Neon glow, disappearing ink, tape overlays with tap-to-reveal, straight-line and freehand tools, calligraphy and speed/taper options.
 - Shape snapping on held strokes, including circles/squares/upright triangles, waves, parabolas, cubics, exponentials, logarithms, smooth curves, and function graphs.
-- Circles drawn from their centre; optional rotation snapping in 90° steps.
+- Circles drawn from their centre; rotation, line, and line-end snapping uses the chosen step (Off or 1°, 15°, 30°, 45°, 90°, and 180°).
 - Ruler, whole-stroke/partial-stroke selection, move grip, readable selection contrast, finger-tap selection, and an eyedropper.
 - Image cropping, hyperlinks, sticky notes, and selection/page clipping.
 - Mixed portrait/landscape pages in one note; page borders, margins, and custom/named page sizes.

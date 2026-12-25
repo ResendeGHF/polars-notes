@@ -23,7 +23,7 @@ Preferences changes apply immediately and save automatically. Use the search fie
 - **Side buttons 1 and 2:** action held (Eraser, Pan, Select, None) and click action (Undo, Redo, toggles, Previous page, Tool settings, Hide tabs, Debug, None).
 - **Hover:** use an assigned Eraser/Pan button while hovering on supported pens.
 - **Double-tap:** map stylus barrel double-tap to an action.
-- **Shapes and rotation:** Snap held strokes to shapes; Snap rotation to 90 degrees.
+- **Shapes and rotation:** Snap held strokes to shapes; Snap rotation with a Step of Off, 1°, 15°, 30°, 45°, 90°, or 180° (also in the Select/Lasso modal).
 - **Stylus calibration:** guided crosshair calibration plus X/Y offset fields/reset.
 - **Stylus offset** corrects parallax between nib and drawn ink.
 

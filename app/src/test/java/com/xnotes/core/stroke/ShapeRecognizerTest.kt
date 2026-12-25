@@ -532,6 +532,18 @@ class ShapeRecognizerTest {
 
     // --- axis snapping (horizontal / vertical) ---
 
+    @Test fun turningStraighteningOffKeepsANearAxisLineSlanted() {
+        ShapeRecognizer.straightenToAxes = false
+        try {
+            val rec = ShapeRecognizer.recognizePoints(line(Pt(20.0, 100.0), Pt(320.0, 108.0), 30, 2.0))
+            assertNotNull(rec)
+            assertEquals(ShapeKind.LINE, rec!!.kind)
+            assertTrue("no axis straightening when switched off", abs(rec.end.y - rec.start.y) > 5.0)
+        } finally {
+            ShapeRecognizer.straightenToAxes = true
+        }
+    }
+
     @Test fun nearHorizontalLineSnapsFlat() {
         // ~1.5° off horizontal: well inside the snap angle, so both ends level to one y.
         val rec = ShapeRecognizer.recognizePoints(line(Pt(20.0, 100.0), Pt(320.0, 108.0), 30, 2.0))

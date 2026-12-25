@@ -2739,7 +2739,9 @@
     <string name="pref_sync_page">Sync page</string>
 
     <string name="pref_security_summary">PGP encryption, older notes</string>
-    <string name="pref_snap_rotation">Snap rotation to 90 degrees</string>
+    <string name="pref_snap_rotation">Snap rotation</string>
+    <string name="caption_snap_rotation">Snap rotation</string>
+    <string name="caption_snap_step">Step</string>
     <string name="pref_cache_resolution">Page cache resolution</string>
 
     <!-- Fork: handwritten math download and split toolbars -->

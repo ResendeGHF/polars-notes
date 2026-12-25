@@ -2518,7 +2518,9 @@
     <string name="pref_status">Status</string>
     <string name="pref_sync_page">Página Sincronizar</string>
     <string name="pref_security_summary">Criptografia PGP, notas antigas</string>
-    <string name="pref_snap_rotation">Alinhar rotação a 90 graus</string>
+    <string name="pref_snap_rotation">Ajustar rotação</string>
+    <string name="caption_snap_rotation">Ajustar rotação</string>
+    <string name="caption_snap_step">Passo</string>
     <string name="pref_cache_resolution">Resolução do cache de páginas</string>
     <plurals name="waypoints_saved">
         <item quantity="one">%1$d visualização salva</item>

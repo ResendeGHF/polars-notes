@@ -500,6 +500,20 @@ class CanvasSelectionTest {
         assertEquals("a press alone must not turn anything", 0.0, sel.box!!.angle, 1e-9)
     }
 
+    @Test fun aRotationSnapsToTheChosenStep() {
+        val a = box(0.0, 0.0, 100.0, 60.0)
+        val sel = CanvasSelection(docOf(a))
+        sel.select(listOf(a))
+        val centre = sel.box!!.center
+        sel.beginTransform(Pt(centre.x, centre.y - 100.0))
+        com.xnotes.canvas.ResizeMath.snapStepDeg = 15
+        try {
+            val p = Math.toRadians(-90.0 + 38.0)
+            sel.rotateLive(Pt(centre.x + 100.0 * kotlin.math.cos(p), centre.y + 100.0 * kotlin.math.sin(p)))
+        } finally { com.xnotes.canvas.ResizeMath.snapStepDeg = 1 }
+        assertEquals(45.0, Math.toDegrees(sel.box!!.angle), 1e-6)
+    }
+
     @Test fun aRotationTurnsByWhatTheFingerSwept() {
         val a = box(0.0, 0.0, 100.0, 60.0)
         val sel = CanvasSelection(docOf(a))
