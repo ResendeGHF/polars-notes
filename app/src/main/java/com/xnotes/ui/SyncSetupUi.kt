@@ -11,15 +11,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -113,7 +110,8 @@ internal fun SyncSignInPanel(editor: Editor, state: SyncEngine.State, modifier: 
     val provider = SyncProvider.fromId(state.serviceId)
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(4.dp),
+            // The host scrolls: NotConnected's column and SheetDialog both already own a vertical scroll.
+            Modifier.widthIn(max = 460.dp).padding(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -300,7 +298,7 @@ internal fun SyncSignInDialog(editor: Editor, state: SyncEngine.State, onDismiss
         onDismiss = onDismiss,
         width = 420.dp,
         content = {
-            SyncSignInPanel(editor, state, Modifier.heightIn(max = 560.dp), onSignedIn = onDismiss)
+            SyncSignInPanel(editor, state, onSignedIn = onDismiss)
         },
     )
 }
