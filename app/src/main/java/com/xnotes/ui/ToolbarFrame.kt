@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.xnotes.core.tools.ToolbarBar
 import com.xnotes.core.tools.ToolbarDistribution
 import com.xnotes.core.tools.ToolbarEntry
@@ -172,27 +173,63 @@ internal fun ColumnScope.ToolbarAround(
 ) {
     val look = LocalToolbarLook.current
     val rest = Modifier.weight(1f).fillMaxWidth()
-    // Multi-dock occupies genuine document space on all four edges. The same plan drives
-    // the miniature preview; floating bars remain in the content's overlay layer.
+    // With liquid glass on, a docked bar lies over the page as a band so its glass can bend
+    // the pages scrolling under it. With glass off, docked bars keep the fork's own edge layout.
+    val band = !look.floating && !LocalToolbarHidden.current && com.xnotes.ui.glass.LocalGlassLook.current.shown
+    // Multi-dock occupies genuine document space on all four edges unless its bars are a glass band.
+    // The same plan drives the miniature preview; floating bars remain in the content's overlay layer.
     if (workspace != null && dockedContent != null && workspace.hasMultiDock(look)) {
-        SideEffect { onCover(0.0, 0.0, 0.0, 0.0) }
-        BoxWithConstraints(rest) {
-            val plan = toolbarDockPlan(workspace, look, maxWidth, maxHeight)
-            Box(Modifier.fillMaxSize().padding(
-                start = plan.leftInset.dp, top = plan.topInset.dp,
-                end = plan.rightInset.dp, bottom = plan.bottomInset.dp,
-            )) { content({}) }
-            for ((index, dockBar) in workspace.bars.withIndex()) {
-                val placement = plan.placement(dockBar.id) ?: continue
-                val barLook = look.copy(
-                    position = placement.edge.toolbarPosition(),
-                    size = toolbarBarSize(dockBar, index, look),
-                    floating = false,
+        if (band) {
+            BoxWithConstraints(rest) {
+                val plan = toolbarDockPlan(workspace, look, maxWidth, maxHeight)
+                val density = LocalDensity.current
+                val leftPx = with(density) { plan.leftInset.dp.toPx().toDouble() }
+                val topPx = with(density) { plan.topInset.dp.toPx().toDouble() }
+                val rightPx = with(density) { plan.rightInset.dp.toPx().toDouble() }
+                val bottomPx = with(density) { plan.bottomInset.dp.toPx().toDouble() }
+                SideEffect { onCover(leftPx, topPx, rightPx, bottomPx) }
+                val cover = PaddingValues.Absolute(
+                    left = plan.leftInset.dp, top = plan.topInset.dp,
+                    right = plan.rightInset.dp, bottom = plan.bottomInset.dp,
                 )
-                Box(Modifier.offset(x = placement.x.dp, y = placement.y.dp)
-                    .width(placement.width.dp).height(placement.height.dp)) {
-                    CompositionLocalProvider(LocalToolbarLook provides barLook) {
-                        if (index == 0) bar() else dockedContent(dockBar)
+                CompositionLocalProvider(LocalToolbarCover provides cover) {
+                    Box(Modifier.fillMaxSize()) { content({}) }
+                }
+                for ((index, dockBar) in workspace.bars.withIndex()) {
+                    val placement = plan.placement(dockBar.id) ?: continue
+                    val barLook = look.copy(
+                        position = placement.edge.toolbarPosition(),
+                        size = toolbarBarSize(dockBar, index, look),
+                        floating = false,
+                    )
+                    Box(Modifier.offset(x = placement.x.dp, y = placement.y.dp)
+                        .width(placement.width.dp).height(placement.height.dp).zIndex(1f)) {
+                        CompositionLocalProvider(LocalToolbarLook provides barLook) {
+                            if (index == 0) bar() else dockedContent(dockBar)
+                        }
+                    }
+                }
+            }
+        } else {
+            SideEffect { onCover(0.0, 0.0, 0.0, 0.0) }
+            BoxWithConstraints(rest) {
+                val plan = toolbarDockPlan(workspace, look, maxWidth, maxHeight)
+                Box(Modifier.fillMaxSize().padding(
+                    start = plan.leftInset.dp, top = plan.topInset.dp,
+                    end = plan.rightInset.dp, bottom = plan.bottomInset.dp,
+                )) { content({}) }
+                for ((index, dockBar) in workspace.bars.withIndex()) {
+                    val placement = plan.placement(dockBar.id) ?: continue
+                    val barLook = look.copy(
+                        position = placement.edge.toolbarPosition(),
+                        size = toolbarBarSize(dockBar, index, look),
+                        floating = false,
+                    )
+                    Box(Modifier.offset(x = placement.x.dp, y = placement.y.dp)
+                        .width(placement.width.dp).height(placement.height.dp)) {
+                        CompositionLocalProvider(LocalToolbarLook provides barLook) {
+                            if (index == 0) bar() else dockedContent(dockBar)
+                        }
                     }
                 }
             }
@@ -206,8 +243,6 @@ internal fun ColumnScope.ToolbarAround(
         return
     }
     if (!look.floating) {
-        SideEffect { onCover(0.0, 0.0, 0.0, 0.0) }
-        val docked: @Composable BoxScope.() -> Unit = {}
         // Match the preview: manually shortened docked bars stay centered on their edge.
         val dockedBar: @Composable () -> Unit = {
             when {
@@ -218,6 +253,42 @@ internal fun ColumnScope.ToolbarAround(
                 else -> bar()
             }
         }
+        if (band) {
+            val position = look.position
+            val metrics = resolvedBarMetrics(look.size, barGeometry)
+            val thickness = if (position.vertical) toolbarWidth(metrics, barLayout, barGeometry)
+                else toolbarHeight(metrics, barLayout, barGeometry)
+            val px = with(LocalDensity.current) { thickness.toPx().toDouble() }
+            SideEffect {
+                onCover(
+                    if (position == ToolbarPosition.LEFT) px else 0.0,
+                    if (position == ToolbarPosition.TOP) px else 0.0,
+                    if (position == ToolbarPosition.RIGHT) px else 0.0,
+                    if (position == ToolbarPosition.BOTTOM) px else 0.0,
+                )
+            }
+            val cover = when (position) {
+                ToolbarPosition.TOP -> PaddingValues(top = thickness)
+                ToolbarPosition.BOTTOM -> PaddingValues(bottom = thickness)
+                ToolbarPosition.LEFT -> PaddingValues.Absolute(left = thickness)
+                ToolbarPosition.RIGHT -> PaddingValues.Absolute(right = thickness)
+            }
+            val edge = when (position) {
+                ToolbarPosition.TOP -> Alignment.TopCenter
+                ToolbarPosition.BOTTOM -> Alignment.BottomCenter
+                ToolbarPosition.LEFT -> Alignment.CenterStart
+                ToolbarPosition.RIGHT -> Alignment.CenterEnd
+            }
+            CompositionLocalProvider(LocalToolbarCover provides cover) {
+                Box(rest) {
+                    content {}
+                    Box(Modifier.align(edge).zIndex(1f)) { dockedBar() }
+                }
+            }
+            return
+        }
+        SideEffect { onCover(0.0, 0.0, 0.0, 0.0) }
+        val docked: @Composable BoxScope.() -> Unit = {}
         // Left and right are the screen's, as the canvas insets are, whatever the language.
         val across = Arrangement.Absolute.Left
         when (look.position) {

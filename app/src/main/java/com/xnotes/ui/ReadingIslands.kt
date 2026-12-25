@@ -190,13 +190,9 @@ private fun Editor.tableOfContentsPages(): List<Pair<PdfOutlineEntry, Int>> {
     }
 }
 
-/** The lifted pill a floating toolbar is drawn as (local copy; the fork's ToolbarFrame has no barPill). */
+/** The lifted pill the reading islands are drawn as, glass when liquid glass is on. */
 @Composable
-private fun Modifier.barPillCompat(): Modifier {
-    val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.large
-    return shadow(6.dp, shape).clip(shape).background(palette.panel.toComposeColor()).border(1.dp, palette.border.toComposeColor(), shape)
-}
+private fun Modifier.barPillCompat(): Modifier = barPill()
 
 /** One pane's reading islands: up or faded, and what holds them up. */
 internal class ReadingChrome {

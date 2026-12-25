@@ -25,12 +25,11 @@ import com.xnotes.ui.theme.toComposeColor
 internal class SharedToolbarOcclusion {
     var bar by mutableStateOf(Rect.Zero)
 
-    fun insets(pane: Rect, look: ToolbarLook): ToolbarPaneInsets =
-        if (!look.floating) ToolbarPaneInsets() else sharedToolbarInsets(
-            ToolbarPaneBounds(bar.left.toDouble(), bar.top.toDouble(), bar.right.toDouble(), bar.bottom.toDouble()),
-            ToolbarPaneBounds(pane.left.toDouble(), pane.top.toDouble(), pane.right.toDouble(), pane.bottom.toDouble()),
-            look.position.id,
-        )
+    fun insets(pane: Rect, look: ToolbarLook): ToolbarPaneInsets = sharedToolbarInsets(
+        ToolbarPaneBounds(bar.left.toDouble(), bar.top.toDouble(), bar.right.toDouble(), bar.bottom.toDouble()),
+        ToolbarPaneBounds(pane.left.toDouble(), pane.top.toDouble(), pane.right.toDouble(), pane.bottom.toDouble()),
+        look.position.id,
+    )
 }
 
 /** Preserve the chosen interface's order, but never send a page command to a hidden note. */

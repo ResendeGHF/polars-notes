@@ -2719,15 +2719,28 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
     val sharedPrimary = sharedWorkspace.bars.firstOrNull()
     val occlusion = remember { com.xnotes.ui.SharedToolbarOcclusion() }
     var workspaceBounds by remember { mutableStateOf(Rect.Zero) }
+    // The shared bar lives outside the panes, so it borrows the active pane's page backdrop
+    // and one in-window menu layer; that is what lets glass see the page under it.
+    val paneWindow = androidx.compose.ui.platform.LocalView.current
+    val primaryGlassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
+    val secondaryGlassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
+    val sharedGlassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
+    val baseGlassLook = com.xnotes.ui.glass.LocalGlassLook.current
+    val activeGlassBackdrop =
+        if (active.pane == com.xnotes.ui.Pane.PRIMARY) primaryGlassBackdrop else secondaryGlassBackdrop
     // Single-bar legacy content for the workspace primary.
     val sharedPrimaryBar: @Composable () -> Unit = {
-        WorkspaceToolbar(active, layout, actions, occlusion, sharedGeometry,
-            tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+        SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
+            WorkspaceToolbar(active, layout, actions, occlusion, sharedGeometry,
+                tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+        }
     }
     // Every further bar renders with the same active editor, so taps, ink and popups follow focus.
     val sharedExtraBar: @Composable (com.xnotes.core.tools.ToolbarBar) -> Unit = { extraBar ->
-        WorkspaceToolbar(active, extraBar.layout, actions, occlusion, extraBar.geometry,
-            reportOcclusion = false, tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+        SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
+            WorkspaceToolbar(active, extraBar.layout, actions, occlusion, extraBar.geometry,
+                reportOcclusion = false, tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+        }
     }
     // The editor backdrop under the panes: the canvas paper (honouring inversion) or the page desk.
     val backdrop = run {
@@ -2751,6 +2764,7 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
     }
     // Opaque editor background: while a docked bar is lifted and dragged away from its slot,
     // the vacated strip must show the editor backdrop, never the Backstage screen underneath.
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(backdrop).then(SwallowTouches).imePadding()) {
         if (split) {
             com.xnotes.ui.SplitWorkspaceHeader(editor, second, mixed, onClose = actions.onClosePane)
@@ -2788,6 +2802,7 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
                         actions = actions,
                         closable = split,
                         sharedOcclusion = if (sharedChrome) occlusion else null,
+                        glassBackdrop = primaryGlassBackdrop,
                         modifier = paneSize(firstExtent),
                     )
                 }
@@ -2798,6 +2813,7 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
                         actions = actions,
                         closable = split,
                         sharedOcclusion = if (sharedChrome) occlusion else null,
+                        glassBackdrop = secondaryGlassBackdrop,
                         modifier = paneOffset(if (split) firstExtent else 0.dp).then(paneSize(secondExtent)),
                     )
                 }
@@ -2818,9 +2834,11 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
                         workspace = sharedWorkspace,
                         onMoveBar = { id, anchor -> editor.moveToolbarBar(sharedCtx, id, anchor) },
                         primaryContent = {
-                            WorkspaceToolbar(active, layout, actions, occlusion, sharedGeometry,
-                                reportOcclusion = false,
-                                tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+                            SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
+                                WorkspaceToolbar(active, layout, actions, occlusion, sharedGeometry,
+                                    reportOcclusion = false,
+                                    tabsVisible = editor.tabsVisible, onToggleTabs = editor::toggleTabs)
+                            }
                         },
                         content = sharedExtraBar,
                         colorCount = active.toolbarColorCount,
@@ -2828,8 +2846,31 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
                 }
             }
         }
-        if (!active.canvasOpen) com.xnotes.ui.TextFormatBar(active)
+        SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
+            if (!active.canvasOpen) com.xnotes.ui.TextFormatBar(active)
+        }
     }
+    SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
+        com.xnotes.ui.glass.GlassMenuLayer(sharedGlassMenus)
+    }
+    }
+}
+
+/** Gives the shared toolbar (and its in-window menu layer) the active pane's glass context. */
+@Composable
+private fun SharedToolbarGlass(
+    active: Editor,
+    backdrop: com.xnotes.ui.glass.GlassBackdrop,
+    menus: com.xnotes.ui.glass.GlassMenus,
+    look: com.xnotes.ui.glass.GlassLook,
+    content: @Composable () -> Unit,
+) {
+    val glassOk = !active.canvasOpen
+    CompositionLocalProvider(
+        com.xnotes.ui.glass.LocalGlassLook provides if (glassOk) look else com.xnotes.ui.glass.GlassLook(),
+        com.xnotes.ui.glass.LocalGlassBackdrop provides backdrop.takeIf { glassOk && look.shown },
+        com.xnotes.ui.glass.LocalGlassMenus provides menus.takeIf { glassOk },
+    ) { content() }
 }
 
 /** A toolbar frame can surround the workspace or each pane without duplicating surface code. */
@@ -2931,6 +2972,7 @@ private fun EditorPane(
     actions: PaneActions,
     closable: Boolean,
     sharedOcclusion: com.xnotes.ui.SharedToolbarOcclusion?,
+    glassBackdrop: com.xnotes.ui.glass.GlassBackdrop,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -2984,7 +3026,6 @@ private fun EditorPane(
     val floatingPanel = com.xnotes.ui.LocalToolbarLook.current.floating
     val panelPx = if (!floatingPanel && editor.sidebarVisible) with(LocalDensity.current) { com.xnotes.ui.SIDE_PANEL_WIDTH.toPx().toDouble() } else 0.0
     SideEffect { editor.setPanelCover(panelPx) }
-    val glassBackdrop = com.xnotes.ui.glass.rememberGlassBackdrop()
     val paneWindow = androidx.compose.ui.platform.LocalView.current
     val glassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
     val chatBook = remember(editor) { com.xnotes.ui.LlmChatBook() }
@@ -3220,12 +3261,14 @@ private fun EditorPane(
             if (sharedOcclusion != null) {
                 // Shared mode: bare document surface; the workspace bar lives in SplitHost.
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
-                        AndroidView(
-                            factory = { detached(editor.surfaces) },
-                            modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
-                            update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
-                        )
+                    Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor)) {
+                        Box(Modifier.fillMaxSize().then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
+                            AndroidView(
+                                factory = { detached(editor.surfaces) },
+                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
+                                update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
+                            )
+                        }
                         editor.editingField?.let { field ->
                             com.xnotes.ui.TextEditorOverlay(editor, field)
                         }
@@ -3356,12 +3399,14 @@ private fun EditorPane(
                 }
                 ToolbarAround(bar, onCover = editor::setToolbarCover, suppressBar = primary?.geometry?.floating == true, barLayout = primary?.layout, barGeometry = primary?.geometry, workspace = activeWorkspace, dockedContent = secondaryBar) { floatingBar ->
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor).then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
-                            AndroidView(
-                                factory = { detached(editor.surfaces) },
-                                modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
-                                update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
-                            )
+                        Box(modifier = Modifier.fillMaxSize().clipToBounds().endsPageSelection(editor)) {
+                            Box(Modifier.fillMaxSize().then(if (glassShown) Modifier.glassSource(glassBackdrop) else Modifier)) {
+                                AndroidView(
+                                    factory = { detached(editor.surfaces) },
+                                    modifier = Modifier.fillMaxSize().externalDropTarget(editor.externalDrop).onPageTouch(editor, pageTakesKeys).onGloballyPositioned { bounds = it.boundsInRoot() }.tutorialAnchor(editor, TutorialAnchor.NOTE_CANVAS),
+                                    update = { editor.view.requestRender() }, // repaint on (re)attach so a push never flashes blank
+                                )
+                            }
                             editor.editingField?.let { field ->
                                 com.xnotes.ui.TextEditorOverlay(editor, field)
                             }

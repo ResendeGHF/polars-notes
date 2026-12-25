@@ -1126,6 +1126,10 @@
     <string name="pref_experimental">实验性功能。</string>
     <string name="pref_glass_info">笔记上方的工具栏和菜单会变成玻璃，模糊并折射从其下方经过的页面。首页和画布保持实色外观。</string>
     <string name="pref_intensity">强度</string>
+    <string name="glass_more_clear">更透明</string>
+    <string name="glass_default">默认</string>
+    <string name="glass_more_tinted">更浓着色</string>
+    <string name="glass_blur_only">此 Android 版本会模糊页面但无法折射；完整效果需要 Android 13。</string>
     <string name="pref_toolbar_style_desc">停靠时横跨整条边，浮动时紧贴工具。</string>
     <string name="pref_toolbar_position_info">也可以长按工具栏，把它拖到任意一边。在离边缘较远处松开，它就会浮动。</string>
     <string name="pref_toolbar_colours">工具栏上的颜色</string>

@@ -277,7 +277,7 @@ Preferences → Export & import → Backup writes a portable ZIP containing **ev
 - LaTeX/math text in notes with a dedicated math keyboard, typed-math parsing, and a formula editor.
 - Audio recording attached to notes, including synchronized ink replay and waveform/playback UI.
 - 20+ built-in page templates, plus imported templates and image-derived page templates.
-- Customisable themes, OLED/dark modes, accent controls, Material colour options, corner styles, and liquid-glass chrome (experimental).
+- Customisable themes, OLED/dark modes, accent controls, Material colour options, corner styles, and experimental liquid-glass chrome: Preferences → Appearance → Liquid glass turns note toolbars, in-window menus, side panels, and floating chrome into refractive glass that blurs and bends the page beneath it (Android 12+ blur; Android 13+ refraction with the AGSL shader), with an intensity slider and solid Home/canvas surfaces.
 
 ### PDF, reading, and export
 
