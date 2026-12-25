@@ -7,7 +7,8 @@ import org.json.JSONObject
  * user credentials or unrelated settings.
  */
 object ToolbarWorkspaceExchangeJson {
-    private const val FORMAT = "xnotes-toolbar-workspaces"
+    private const val FORMAT = "polars-toolbar-workspaces"
+    private const val LEGACY_FORMAT = "xnotes-toolbar-workspaces"
     private const val VERSION = 1
 
     fun export(presets: List<ToolbarWorkspacePreset>): String = JSONObject()
@@ -18,7 +19,8 @@ object ToolbarWorkspaceExchangeJson {
 
     fun import(raw: String): List<ToolbarWorkspacePreset> {
         val json = JSONObject(raw)
-        require(json.optString("format") == FORMAT) { "File is not compatible with Polars workspaces." }
+        val format = json.optString("format")
+        require(format == FORMAT || format == LEGACY_FORMAT) { "File is not compatible with Polars workspaces." }
         require(json.optInt("version") == VERSION) { "Unsupported file version." }
         return ToolbarWorkspacePresetsJson.read(json.optJSONArray("presets")).also {
             require(it.isNotEmpty()) { "No valid workspace found." }

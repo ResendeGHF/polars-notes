@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
@@ -54,6 +55,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
@@ -139,8 +141,9 @@ fun ToolbarCustomizerBody(
         layout.sections.forEachIndexed { sec, section ->
             if (region != null && section.region != region) return@forEachIndexed
             if (draggingSection && sectionDropTarget == ToolbarSectionTarget(region ?: ToolbarRegion.START, sec)) SectionCaret()
+            val shownCount = section.entries.count { it.visible }
             SectionCard(
-                label = "Section ${sec + 1}",
+                label = "Section ${sec + 1}  ·  $shownCount shown",
                 canDelete = layout.sections.size > 1,
                 lanes = section.lanes,
                 region = section.region,
@@ -163,28 +166,37 @@ fun ToolbarCustomizerBody(
                 ) {
                     repeat(section.lanes) { lane ->
                         val cells = section.entries.withIndex().filter { it.value.lane == lane }
+                        val laneShape = RoundedCornerShape(8.dp)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onGloballyPositioned { laneBounds[sec to lane] = it.boundsInRoot() }
+                                .clip(laneShape)
+                                .background(panelColors().well)
                                 .border(
                                     1.dp,
                                     (if (dragging && dropTarget?.first == sec && dropTarget.second == lane)
                                         palette.accent else palette.border).toComposeColor(),
-                                    RoundedCornerShape(6.dp),
+                                    laneShape,
                                 )
-                                .padding(3.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                .padding(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             if (section.lanes > 1) {
-                                Text("Row ${lane + 1}", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                                Text(
+                                    "Lane ${lane + 1}",
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = MaterialTheme.typography.labelSmall.fontWeight,
+                                    modifier = Modifier.padding(start = 4.dp, top = 1.dp),
+                                )
                             }
                             if (cells.isEmpty()) {
                                 Text(
                                     stringResource(R.string.drop_here),
                                     color = palette.textDim.toComposeColor(),
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                                 )
                             }
                             cells.forEach { (idx, entry) ->
@@ -347,14 +359,16 @@ private fun SectionCard(
 ) {
     val palette = LocalPalette.current
     var sectionMenuOpen by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.small
     SectionCardScaffold(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (dimmed) 0.35f else 1f)
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
-            .clip(MaterialTheme.shapes.small)
-            .border(1.dp, (if (targeted) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.small)
-            .padding(start = 6.dp, top = 2.dp, end = 2.dp, bottom = 6.dp),
+            .clip(shape)
+            .background(if (targeted) palette.accent.toComposeColor().copy(alpha = 0.08f) else panelColors().card)
+            .border(1.dp, (if (targeted) palette.accent else palette.border).toComposeColor(), shape)
+            .padding(start = 8.dp, top = 3.dp, end = 4.dp, bottom = 8.dp),
         header = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionDragStrip(
@@ -369,19 +383,19 @@ private fun SectionCard(
                     onCancel = onGrabCancel,
                 )
                 Box {
-                    Tooltip("Configure section rows") {
-                        IconButton(onClick = { sectionMenuOpen = true }, modifier = Modifier.size(26.dp)) {
+                    Tooltip("Section options", hint = "Change how many lanes this section has, or pin it to a region.") {
+                        IconButton(onClick = { sectionMenuOpen = true }, modifier = Modifier.size(28.dp)) {
                             Icon(
-                                XnotesIcons.more, "Configure section rows",
+                                XnotesIcons.more, "Section options",
                                 tint = palette.textDim.toComposeColor(),
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
                     DropdownMenu(expanded = sectionMenuOpen, onDismissRequest = { sectionMenuOpen = false }) {
                         for (count in 1..3) {
                             DropdownMenuItem(
-                                text = { Text(if (count == 1) "1 row" else "$count rows") },
+                                text = { Text(if (count == 1) "1 lane" else "$count lanes") },
                                 leadingIcon = if (lanes == count) {
                                     { Icon(XnotesIcons.check, null, modifier = Modifier.size(16.dp)) }
                                 } else null,
@@ -412,12 +426,12 @@ private fun SectionCard(
                         }
                     }
                 }
-                Tooltip(stringResource(R.string.delete_section)) {
-                    IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(26.dp)) {
+                Tooltip(stringResource(R.string.delete_section), hint = "Remove this section and its hidden tools.") {
+                    IconButton(onClick = onDelete, enabled = canDelete, modifier = Modifier.size(28.dp)) {
                         Icon(
                             XnotesIcons.close, stringResource(R.string.delete_section),
                             tint = (if (canDelete) palette.textDim else palette.border).toComposeColor(),
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
@@ -476,8 +490,8 @@ private fun SectionDragStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(XnotesIcons.menu, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-        Text(label, color = palette.text.toComposeColor(), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Icon(XnotesIcons.grip, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+        Text(label, color = palette.text.toComposeColor(), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -517,11 +531,13 @@ private fun ChipCell(
                 )
             }
     if (layerStyle) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             LayerFace(item, visible, faceModifier.weight(1f), selected = selected, onToggle = onToggle)
-            Box(Modifier.size(30.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center) {
-                Icon(XnotesIcons.close, stringResource(R.string.remove), modifier = Modifier.size(14.dp))
+            Tooltip(stringResource(R.string.remove), hint = "Remove this tool from the toolbar.") {
+                Box(Modifier.size(32.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center) {
+                    Icon(XnotesIcons.trash, stringResource(R.string.remove), tint = LocalPalette.current.textDim.toComposeColor(), modifier = Modifier.size(15.dp))
+                }
             }
         }
     } else ChipFace(item, visible, faceModifier)
@@ -532,12 +548,13 @@ private fun ChipCell(
 @Composable
 private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
     Row(
         modifier
-            .alpha(if (!visible) 0.4f else 1f)
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .alpha(if (!visible) 0.45f else 1f)
+            .clip(shape)
+            .background(panelColors().card)
+            .border(1.dp, palette.border.toComposeColor(), shape)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -551,39 +568,61 @@ private fun ChipFace(item: ToolbarItem, visible: Boolean, modifier: Modifier = M
 @Composable
 private fun LayerFace(item: ToolbarItem, visible: Boolean, modifier: Modifier, selected: Boolean = false, onToggle: (() -> Unit)? = null) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
     Row(
         modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.surface.toComposeColor())
+            .clip(shape)
+            .background(if (selected) palette.selectionBackground.toComposeColor().copy(alpha = 0.55f) else panelColors().card)
             .border(if (selected) 2.dp else 1.dp,
-                (if (selected) palette.accent else palette.border).toComposeColor(), MaterialTheme.shapes.small)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+                (if (selected) palette.accent else palette.border).toComposeColor(), shape)
+            .padding(start = 7.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Icon(XnotesIcons.menu, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
-        Icon(toolbarItemIcon(item), null, tint = (if (visible) palette.text else palette.textDim).toComposeColor(), modifier = Modifier.size(16.dp))
-        Text(
-            stringResource(item.labelRes),
-            color = (if (visible) palette.text else palette.textDim).toComposeColor(),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        if (!visible) {
-            Text("Hidden", color = palette.textDim.toComposeColor(),
-                style = MaterialTheme.typography.labelSmall)
+        Icon(XnotesIcons.grip, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(panelColors().well),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                toolbarItemIcon(item), null,
+                tint = (if (visible) palette.accent else palette.textDim).toComposeColor(),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(item.labelRes),
+                color = (if (visible) palette.text else palette.textDim).toComposeColor(),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!visible) {
+                Text("Hidden", color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, lineHeight = 12.sp)
+            }
         }
         if (onToggle != null) {
-            Box(Modifier.size(30.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center) {
-                Icon(XnotesIcons.view, if (visible) "Hide element" else "Show element",
-                    tint = (if (visible) palette.accent else palette.textDim).toComposeColor(),
-                    modifier = Modifier.size(16.dp))
+            Tooltip(if (visible) "Hide tool" else "Show tool", hint = "Tap to show or hide this tool without removing it.") {
+                Box(
+                    Modifier.size(34.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (visible) XnotesIcons.eye else XnotesIcons.eyeOff,
+                        if (visible) "Hide tool" else "Show tool",
+                        tint = (if (visible) palette.accent else palette.textDim).toComposeColor(),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
         } else {
-            Icon(XnotesIcons.view, null, tint = (if (visible) palette.accent else palette.textDim).toComposeColor(), modifier = Modifier.size(16.dp))
+            Icon(
+                if (visible) XnotesIcons.eye else XnotesIcons.eyeOff, null,
+                tint = (if (visible) palette.accent else palette.textDim).toComposeColor(),
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
@@ -650,48 +689,87 @@ fun SectionCardGhost(section: ToolbarSection, widthPx: Float) {
     }
 }
 
-/** Add a missing tool (or another Colors / Spacer block) directly to this section's chosen line. */
+/** Add a missing tool (or another Colors / Spacer block) directly to this section's chosen lane. */
 @Composable
 private fun AddItemPicker(items: List<ToolbarItem>, onChoose: (ToolbarItem) -> Unit) {
     val palette = LocalPalette.current
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    val shape = MaterialTheme.shapes.small
     Box {
         Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+            Modifier.fillMaxWidth().clip(shape)
+                .border(1.dp, palette.border.toComposeColor(), shape)
+                .background(panelColors().well.copy(alpha = 0.55f))
                 .clickable(enabled = items.isNotEmpty()) { query = ""; open = true }
                 .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(XnotesIcons.plus, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp))
-            Text(stringResource(R.string.toolbar_add_element), color = palette.accent.toComposeColor(), fontSize = 12.sp)
+            Icon(XnotesIcons.plus, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(15.dp))
+            Text(stringResource(R.string.toolbar_add_element), color = palette.accent.toComposeColor(), fontSize = 12.5.sp, fontWeight = MaterialTheme.typography.labelMedium.fontWeight)
         }
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            modifier = Modifier.width(300.dp),
+            modifier = Modifier.width(340.dp),
         ) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it },
                 placeholder = { Text(stringResource(R.string.toolbar_search_elements)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
-            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                val needle = query.trim()
                 val filtered = items.filter { item ->
-                    stringResource(item.labelRes).contains(query, ignoreCase = true) ||
-                        item.id.contains(query, ignoreCase = true) ||
-                        (item == ToolbarItem.COLORS && "colours".contains(query, ignoreCase = true))
+                    val label = stringResource(item.labelRes)
+                    label.contains(needle, ignoreCase = true) ||
+                        toolbarItemDescription(item).contains(needle, ignoreCase = true) ||
+                        item.id.replace('_', ' ').contains(needle, ignoreCase = true) ||
+                        toolbarItemCategory(item).label.contains(needle, ignoreCase = true)
                 }
                 if (filtered.isEmpty()) {
-                    Text(stringResource(R.string.toolbar_no_elements), modifier = Modifier.padding(12.dp), fontSize = 12.sp)
-                }
-                filtered.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(item.labelRes), fontSize = 13.sp) },
-                        leadingIcon = { Icon(toolbarItemIcon(item), null, modifier = Modifier.size(18.dp)) },
-                        onClick = { open = false; onChoose(item) },
+                    Text(
+                        stringResource(R.string.toolbar_no_elements),
+                        color = palette.textDim.toComposeColor(),
+                        modifier = Modifier.padding(14.dp), fontSize = 12.5.sp,
                     )
+                }
+                for (category in ToolbarItemCategory.entries) {
+                    val group = filtered.filter { toolbarItemCategory(it) == category }
+                    if (group.isEmpty()) continue
+                    Text(
+                        category.label,
+                        color = palette.accent.toComposeColor(),
+                        fontSize = 11.sp,
+                        fontWeight = MaterialTheme.typography.labelMedium.fontWeight,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp),
+                    )
+                    for (item in group) {
+                        DropdownMenuItem(
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(stringResource(item.labelRes), fontSize = 13.5.sp, color = palette.text.toComposeColor())
+                                    Text(
+                                        toolbarItemDescription(item),
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        color = palette.textDim.toComposeColor(),
+                                        maxLines = 2,
+                                    )
+                                }
+                            },
+                            leadingIcon = {
+                                Box(
+                                    Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(panelColors().well),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(toolbarItemIcon(item), null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                                }
+                            },
+                            onClick = { open = false; onChoose(item) },
+                        )
+                    }
                 }
             }
         }
@@ -702,29 +780,31 @@ private fun AddItemPicker(items: List<ToolbarItem>, onChoose: (ToolbarItem) -> U
 private fun AddSectionChip(onClick: (Int) -> Unit) {
     val palette = LocalPalette.current
     var menuOpen by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.small
     Box {
         Row(
             Modifier
-                .clip(MaterialTheme.shapes.small)
-                .border(1.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small)
+                .clip(shape)
+                .background(panelColors().well.copy(alpha = 0.55f))
+                .border(1.dp, palette.border.toComposeColor(), shape)
                 .clickable { menuOpen = true }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.add_section), color = palette.accent.toComposeColor(), fontSize = 12.sp)
+            Icon(XnotesIcons.plus, stringResource(R.string.add_section), tint = palette.accent.toComposeColor(), modifier = Modifier.size(15.dp))
+            Text(stringResource(R.string.add_section), color = palette.accent.toComposeColor(), fontSize = 12.5.sp, fontWeight = MaterialTheme.typography.labelMedium.fontWeight)
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(text = { Text("One row") }, onClick = {
+            DropdownMenuItem(text = { Text("One lane") }, onClick = {
                 menuOpen = false
                 onClick(1)
             })
-            DropdownMenuItem(text = { Text("Two rows") }, onClick = {
+            DropdownMenuItem(text = { Text("Two lanes") }, onClick = {
                 menuOpen = false
                 onClick(2)
             })
-            DropdownMenuItem(text = { Text("Three rows") }, onClick = {
+            DropdownMenuItem(text = { Text("Three lanes") }, onClick = {
                 menuOpen = false
                 onClick(3)
             })
@@ -742,6 +822,83 @@ private fun InsertionCaret() {
 private fun SectionCaret() {
     Box(Modifier.fillMaxWidth().height(3.dp)
         .clip(RoundedCornerShape(2.dp)).background(LocalPalette.current.accent.toComposeColor()))
+}
+
+internal enum class ToolbarItemCategory(val label: String) {
+    WRITING("Writing"),
+    SELECTION("Selection & editing"),
+    INSERT("Text, shapes & insert"),
+    VIEW("View & appearance"),
+    NAVIGATION("Navigation & windows"),
+    HISTORY("History"),
+    CANVAS("Canvas only"),
+}
+
+internal fun toolbarItemCategory(item: ToolbarItem): ToolbarItemCategory = when (item) {
+    ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
+    ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER -> ToolbarItemCategory.WRITING
+    ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.SCREENSHOT, ToolbarItem.WAND,
+    ToolbarItem.MARKUP -> ToolbarItemCategory.SELECTION
+    ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.TABLE, ToolbarItem.SHAPE,
+    ToolbarItem.IMAGE, ToolbarItem.MATH, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT,
+    ToolbarItem.TAPE -> ToolbarItemCategory.INSERT
+    ToolbarItem.READER, ToolbarItem.RULER, ToolbarItem.STYLES, ToolbarItem.MARGINS,
+    ToolbarItem.VIEW, ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
+    ToolbarItem.FULLSCREEN, ToolbarItem.COLORS -> ToolbarItemCategory.VIEW
+    ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.TABS,
+    ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.SETTINGS,
+    ToolbarItem.PENCILCASE, ToolbarItem.SPACER -> ToolbarItemCategory.NAVIGATION
+    ToolbarItem.UNDO, ToolbarItem.REDO -> ToolbarItemCategory.HISTORY
+    ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP -> ToolbarItemCategory.CANVAS
+}
+
+internal fun toolbarItemDescription(item: ToolbarItem): String = when (item) {
+    ToolbarItem.HOME -> "Open Home and the note browser."
+    ToolbarItem.TITLE -> "Show the current note title; tap to rename it."
+    ToolbarItem.SIDEBAR -> "Show or hide the side panel."
+    ToolbarItem.TABS -> "Show or hide the open tabs strip."
+    ToolbarItem.PEN -> "Write with a pressure-sensitive pen."
+    ToolbarItem.DASHED -> "Draw dashed strokes."
+    ToolbarItem.CALLIGRAPHY -> "Write with a broad calligraphy nib."
+    ToolbarItem.SPEED -> "Vary stroke width with writing speed."
+    ToolbarItem.TAPER -> "Draw strokes that taper toward the ends."
+    ToolbarItem.HIGHLIGHTER -> "Highlight passages with translucent ink."
+    ToolbarItem.UNIFIED_PEN -> "Pen group button: pick a pen and open pen settings."
+    ToolbarItem.ERASER -> "Erase ink, shapes, text and other marks."
+    ToolbarItem.PAN -> "Move the page without drawing."
+    ToolbarItem.READER -> "Switch a note to reading view and back."
+    ToolbarItem.SELECT -> "Select, move and resize items; opens the lasso too."
+    ToolbarItem.SCREENSHOT -> "Capture a rectangular region as an image."
+    ToolbarItem.WAND -> "Disappearing ink that fades after writing."
+    ToolbarItem.TAPE -> "Lay decorative tape or attach an image strip."
+    ToolbarItem.SHAPE -> "Insert shapes, lines, arrows and connectors."
+    ToolbarItem.RULER -> "Show a ruler for aligned drawing."
+    ToolbarItem.TEXT -> "Type text directly on the page."
+    ToolbarItem.TEXT_BOX -> "Create a resizable text box."
+    ToolbarItem.MARKUP -> "Highlight, underline or annotate PDF text."
+    ToolbarItem.IMAGE -> "Insert an image, scan, photo, audio or note link."
+    ToolbarItem.TABLE -> "Insert and edit a table."
+    ToolbarItem.UNDO -> "Undo the last edit."
+    ToolbarItem.REDO -> "Redo the last undone edit."
+    ToolbarItem.PAGE_NAV -> "Previous page, page counter and next page."
+    ToolbarItem.SEARCH -> "Search inside the note."
+    ToolbarItem.CHAT -> "Open the AI chat side panel."
+    ToolbarItem.STYLES -> "Change page colour, template and ruling."
+    ToolbarItem.MARGINS -> "Adjust page margins."
+    ToolbarItem.VIEW -> "Change viewing mode, rotation and PDF filters."
+    ToolbarItem.SETTINGS -> "Open the note or canvas settings panel."
+    ToolbarItem.ZOOM -> "Zoom out, show the zoom level and zoom in."
+    ToolbarItem.FIT -> "Fit the page or width to the window."
+    ToolbarItem.ZOOM_LOCK -> "Lock zoom and pan to prevent accidental changes."
+    ToolbarItem.FULLSCREEN -> "Toggle full screen."
+    ToolbarItem.COLORS -> "Show the active colour swatches."
+    ToolbarItem.PENCILCASE -> "Show or hide the floating pencilcase of saved tools."
+    ToolbarItem.SPACER -> "Flexible blank space between tools."
+    ToolbarItem.WAYPOINTS -> "Canvas only: saved views and bookmarks."
+    ToolbarItem.MINIMAP -> "Canvas only: overview map of the canvas."
+    ToolbarItem.MATH -> "Open the Math Studio workspace."
+    ToolbarItem.INSERT_SPACE -> "Open or close blank space on the page."
+    ToolbarItem.OMIT -> "Collapse a page range behind a marker, or reveal it again."
 }
 
 @Composable

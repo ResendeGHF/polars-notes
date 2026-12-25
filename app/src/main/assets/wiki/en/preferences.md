@@ -14,7 +14,7 @@ Preferences changes apply immediately and save automatically. Use the search fie
 ## Toolbar
 
 - **Style:** Docked or Floating; position Top, Bottom, Left, or Right; size Compact, Regular, or Comfortable.
-- **Workspaces:** Configure toolbars opens saved workspaces for note/canvas bars, groups, show/hide/reorder, and shapes/connectors visibility.
+- **Workspaces:** The Toolbar page previews the current Polars Notes or Canvas toolbar. Configure toolbars opens a two-pane studio with a live device preview, Bar / Size & position / Elements tabs, searchable tool categories with descriptions, drag-and-drop sections and lanes, saved Polars workspaces, built-in templates, and shapes/connectors visibility.
 - **Colours and shapes:** choose toolbar colour count and hide unused shapes/connectors.
 - **Split toolbars:** share one split toolbar between notes and canvases or keep separate layouts; choose mixed/shared style.
 

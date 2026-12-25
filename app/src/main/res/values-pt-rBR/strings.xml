@@ -2113,8 +2113,8 @@
     <string name="toolbar_unified_pen">Grupo de canetas</string>
     <string name="toolbar_pen_advanced_settings">Configurações avançadas</string>
     <string name="split_interface_title">Layout da barra de ferramentas compartilhada</string>
-    <string name="split_interface_note">interface pnote</string>
-    <string name="split_interface_canvas">interface pcanvas</string>
+    <string name="split_interface_note">Interface Polars Notes</string>
+    <string name="split_interface_canvas">Interface Polars Canvas</string>
     <string name="split_tool_unavailable">%1$s — indisponível neste documento</string>
     <string name="split_close_document">Fechar %1$s</string>
     <string name="split_settings">Exibição dividida</string>
@@ -2122,7 +2122,7 @@
     <string name="split_per_pane">Ferramentas por painel</string>
     <string name="split_shared_help">Uma barra de ferramentas controla o documento ativo. Toque em um documento ou no título dele para ativá-lo.</string>
     <string name="split_per_pane_help">Cada documento tem sua própria barra de ferramentas e seleção de ferramentas.</string>
-    <string name="split_mixed_help">Somente para pnote + pcanvas. Ambos os documentos usam este layout; ferramentas indisponíveis ficam desativadas para o formato ativo.</string>
+    <string name="split_mixed_help">Somente para Polars Notes + Polars Canvas. Ambos os documentos usam este layout; ferramentas indisponíveis ficam desativadas para o formato ativo.</string>
     <string name="adjust">Ajustar</string>
     <string name="back_customize">"‹  Personalizar"</string>
     <string name="bookmark_entry">%1$s · p.%2$d</string>

@@ -462,8 +462,8 @@
     <string name="toolbar_region_start">Start</string>
     <string name="toolbar_region_center">Center</string>
     <string name="toolbar_region_end">End</string>
-    <string name="toolbar_add_element">Add element</string>
-    <string name="toolbar_search_elements">Search tools…</string>
+    <string name="toolbar_add_element">Add tool</string>
+    <string name="toolbar_search_elements">Search tools and commands…</string>
     <string name="toolbar_no_elements">No tools found</string>
 
     <!-- Preferences -->
@@ -607,7 +607,7 @@
     <string name="mono_suffix">"  mono"</string>
     <string name="remove">Remove</string>
     <string name="pref_toolbar">Toolbar</string>
-    <string name="toolbar_workspace_intro">Create independent toolbars, arrange their tools, and choose where they appear in notes and canvases.</string>
+    <string name="toolbar_workspace_intro">Design Polars Notes and Polars Canvas toolbars, arrange their tools, and choose where they appear.</string>
     <string name="toolbar_configure">Configure toolbars</string>
     <string name="toolbar_preview">Live preview</string>
     <string name="toolbar_select">Select a toolbar</string>
@@ -2303,8 +2303,8 @@
     <string name="toolbar_unified_pen">Pen group</string>
     <string name="toolbar_pen_advanced_settings">Advanced settings</string>
     <string name="split_interface_title">Shared toolbar layout</string>
-    <string name="split_interface_note">pnote interface</string>
-    <string name="split_interface_canvas">pcanvas interface</string>
+    <string name="split_interface_note">Polars Notes interface</string>
+    <string name="split_interface_canvas">Polars Canvas interface</string>
     <string name="split_tool_unavailable">%1$s — unavailable in this document</string>
     <string name="split_close_document">Close %1$s</string>
     <string name="split_settings">Split view</string>
@@ -2312,7 +2312,7 @@
     <string name="split_per_pane">Tools per pane</string>
     <string name="split_shared_help">One toolbox controls the active document. Tap a document or its title to activate it.</string>
     <string name="split_per_pane_help">Each document has its own toolbar and tool selection.</string>
-    <string name="split_mixed_help">For pnote + pcanvas only. Both documents use this layout; unavailable tools are disabled for the active format.</string>
+    <string name="split_mixed_help">For Polars Notes + Polars Canvas only. Both documents use this layout; unavailable tools are disabled for the active format.</string>
     <string name="adjust">Adjust</string>
     <string name="back_customize">"‹  Customize"</string>
     <string name="bookmark_entry">%1$s · p.%2$d</string>

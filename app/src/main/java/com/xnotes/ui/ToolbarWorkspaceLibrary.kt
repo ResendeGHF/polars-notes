@@ -86,10 +86,10 @@ internal fun ToolbarWorkspaceLibrary(
             onSelectTab = { state.selectedTab = it },
             onExportOne = { preset ->
                 val basename = preset.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)
-                export(listOf(preset), "$basename.xworkspaces.json")
+                export(listOf(preset), "$basename.polars-workspaces.json")
             },
-            onExportCurrent = { export(listOf(currentPreset()), "toolbar-current.xworkspaces.json") },
-            onExportAll = { export(state.presets, "saved-toolbars.xworkspaces.json") },
+            onExportCurrent = { export(listOf(currentPreset()), "toolbar-current.polars-workspaces.json") },
+            onExportAll = { export(state.presets, "saved-toolbars.polars-workspaces.json") },
             onImport = { importLauncher.launch(arrayOf("application/json", "application/octet-stream")) },
             onUseTemplate = { showPreview(it) },
             onSave = { name ->

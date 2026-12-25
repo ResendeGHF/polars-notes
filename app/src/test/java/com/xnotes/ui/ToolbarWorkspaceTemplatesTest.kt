@@ -2,10 +2,12 @@ package com.xnotes.ui
 
 import androidx.compose.ui.unit.dp
 import com.xnotes.core.tools.ToolbarContext
+import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.settings.ToolbarWorkspaceJson
 import com.xnotes.settings.ToolbarWorkspaceTemplates
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +28,13 @@ class ToolbarWorkspaceTemplatesTest {
                     assertTrue(preset.name, bar.layout.sections.flatMap { it.entries }.all { it.item in permitted })
                 }
             }
+        }
+    }
+
+    @Test fun everyToolbarItemHasCategoryAndDescription() {
+        for (item in ToolbarItem.entries) {
+            assertNotNull(item.id, toolbarItemCategory(item))
+            assertTrue(item.id, toolbarItemDescription(item).isNotBlank())
         }
     }
 

@@ -17,6 +17,14 @@ class ToolbarWorkspaceExchangeJsonTest {
         assertEquals(presets, ToolbarWorkspaceExchangeJson.import(ToolbarWorkspaceExchangeJson.export(presets)))
     }
 
+    @Test fun legacyXnotesPackStillImports() {
+        val profiles = ToolbarWorkspaces.fromLegacy(ToolbarLayout.DEFAULT, ToolbarLayout.CANVAS_DEFAULT)
+        val preset = ToolbarWorkspacePreset("one", "Legacy", profiles)
+        val legacy = ToolbarWorkspaceExchangeJson.export(listOf(preset))
+            .replace("\"polars-toolbar-workspaces\"", "\"xnotes-toolbar-workspaces\"")
+        assertEquals(listOf(preset), ToolbarWorkspaceExchangeJson.import(legacy))
+    }
+
     @Test fun incompatibleFilesAreRejectedWithoutImporting() {
         val wrongFormat = JSONObject()
             .put("format", "other-app")

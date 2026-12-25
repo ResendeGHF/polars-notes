@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,6 +96,9 @@ internal fun ToolbarWorkspacePreview(
     onSelectEntry: (String, Int, Int) -> Unit,
     selectedEntry: Pair<Int, Int>?,
     onMoveBar: (String, ToolbarAnchor) -> Unit,
+    modifier: Modifier = Modifier,
+    heightLimit: Dp? = null,
+    readOnly: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val configuration = LocalConfiguration.current
@@ -102,6 +106,7 @@ internal fun ToolbarWorkspacePreview(
     val screenHeight = configuration.screenHeightDp.dp
     val screenDensity = LocalDensity.current
     var stageBounds by remember { mutableStateOf(Rect.Zero) }
+    val aspect = toolbarPreviewAspectRatio(screenWidth, screenHeight)
     // Exactly the same screen-space dock plan as the real note and canvas.
     val dockPlan = toolbarDockPlan(workspace, look, screenWidth, screenHeight)
     val floatingPlan = toolbarFloatingPlan(
@@ -110,10 +115,12 @@ internal fun ToolbarWorkspacePreview(
         screenHeight - dockPlan.topInset.dp - dockPlan.bottomInset.dp,
         colors.size,
     )
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val stageH = if (heightLimit == null) maxWidth / aspect else minOf(heightLimit, maxWidth / aspect)
+        val stageW = stageH * aspect
     BoxWithConstraints(
         Modifier
-            .fillMaxWidth()
-            .aspectRatio(toolbarPreviewAspectRatio(screenWidth, screenHeight))
+            .size(stageW, stageH)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFFE7EAF0))
             .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
@@ -166,13 +173,7 @@ internal fun ToolbarWorkspacePreview(
                 val positionModifier = Modifier.offset(x = x.dp, y = y.dp)
                     .width(placement.width.dp).height(placement.height.dp)
                 Box(positionModifier, contentAlignment = Alignment.Center) {
-                    ToolbarDragSurface(
-                        id = bar.id,
-                        anchor = anchor,
-                        movable = bar.geometry.movable,
-                        paneBounds = stageBounds,
-                        onMoveBar = onMoveBar,
-                    ) {
+                    val previewBar: @Composable () -> Unit = {
                         PreviewBar(
                             bar = bar,
                             selected = bar.id == selectedId,
@@ -196,9 +197,18 @@ internal fun ToolbarWorkspacePreview(
                             selectedEntry = if (bar.id == selectedId) selectedEntry else null,
                         )
                     }
+                    if (readOnly) previewBar()
+                    else ToolbarDragSurface(
+                        id = bar.id,
+                        anchor = anchor,
+                        movable = bar.geometry.movable,
+                        paneBounds = stageBounds,
+                        onMoveBar = onMoveBar,
+                    ) { previewBar() }
                 }
             }
         }
+    }
     }
 }
 

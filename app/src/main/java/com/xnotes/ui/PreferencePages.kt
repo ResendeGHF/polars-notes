@@ -416,6 +416,12 @@ private fun toolbarGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
+                PrefItem(stringResource(R.string.toolbar_preview), searchable = false) { ToolbarPreferencesPreview(s) },
+            ),
+            caption = stringResource(R.string.toolbar_preview),
+        ),
+        PrefGroup(
+            listOf(
                 choiceItem(stringResource(R.string.pref_toolbar_style), styles, look.floating, stringResource(R.string.pref_toolbar_style_desc), anchor = TutorialAnchor.PREFS_TOOLBAR_LOOK) {
                     s.updateHome(p.copy(toolbarLook = look.copy(floating = it)))
                 },

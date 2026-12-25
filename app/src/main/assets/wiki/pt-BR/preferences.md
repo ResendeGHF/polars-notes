@@ -14,7 +14,7 @@ As alterações em Configurações aplicam-se imediatamente e salvam automaticam
 ## Barra de ferramentas
 
 - **Estilo:** fixa ou flutuante; posição Superior, Inferior, Esquerda ou Direita; tamanho Compacto, Regular ou Confortável.
-- **Espaços de trabalho:** Configurar barras de ferramentas abre espaços salvos para barras de notas/telas, grupos, mostrar/ocultar/reordenar e visibilidade de formas/conectores.
+- **Espaços de trabalho:** A página Barra de ferramentas mostra uma prévia ao vivo da barra atual de Polars Notes ou Polars Canvas. Configurar barras de ferramentas abre um estúdio em dois painéis com prévia do dispositivo, abas Barra / Tamanho e posição / Elementos, categorias de ferramentas pesquisáveis com descrições, seções e faixas por arrastar e soltar, espaços salvos da Polars, modelos prontos e visibilidade de formas/conectores.
 - **Cores e formas:** quantidade de cores na barra e ocultar formas/conectores não usados.
 - **Barras divididas:** compartilhar uma barra dividida entre notas e telas ou manter layouts separados; escolher estilo misto/compartilhado.
 

@@ -724,6 +724,54 @@ private fun HiddenShapesControl(p: Preferences, update: (Preferences) -> Unit) {
     }
 }
 
+/** A scaled live preview of the current Polars Notes or Polars Canvas toolbar from General preferences. */
+@Composable
+internal fun ToolbarPreferencesPreview(s: PrefsState) {
+    val p = s.prefs
+    val e = s.editor
+    var canvas by remember { mutableStateOf(false) }
+    val context = if (canvas) com.xnotes.core.tools.ToolbarContext.CANVAS else com.xnotes.core.tools.ToolbarContext.NOTE
+    val workspace = e.toolbarWorkspaces.forContext(context)
+    val selectedId = workspace.bars.firstOrNull()?.id.orEmpty()
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            PanelChip("Polars Notes", icon = XnotesIcons.file, selected = !canvas) {
+                canvas = false
+            }
+            Spacer(Modifier.width(6.dp))
+            PanelChip("Polars Canvas", icon = XnotesIcons.canvas, selected = canvas) {
+                canvas = true
+            }
+        }
+        if (canvas && e.toolbarWorkspaces.shared) {
+            Text(
+                "Polars Canvas is using the Polars Notes toolbar.",
+                color = LocalPalette.current.textDim.toComposeColor(), fontSize = 12.sp,
+            )
+        }
+        ToolbarWorkspacePreview(
+            workspace = workspace,
+            look = p.toolbarLook,
+            selectedId = selectedId,
+            selectedEntry = null,
+            colors = e.toolbarColors.take(e.toolbarColorCount),
+            activeColorIndex = e.activeColorIndex,
+            pageNumber = e.pageIndex + 1,
+            pageCount = e.pageCount,
+            zoomLabel = "${e.zoomPercent}%",
+            titleLabel = e.title,
+            onSelectBar = {},
+            onSelectEntry = { _, _, _ -> },
+            onMoveBar = { _, _ -> },
+            heightLimit = 260.dp,
+            readOnly = true,
+        )
+    }
+}
+
 @Composable
 internal fun toolbarForkGroups(s: PrefsState): List<PrefGroup> {
     val p = s.prefs

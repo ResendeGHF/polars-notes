@@ -2,11 +2,9 @@ package com.xnotes.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -15,27 +13,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.xnotes.R
 import com.xnotes.core.tools.ToolbarEntry
 import com.xnotes.core.tools.ToolbarGeometry
+import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.roundToInt
 
 /**
- * Size controls for the selected bar only. Null leaves the bar at its natural
- * size. Sliding any control creates an explicit override; Reset returns to auto.
+ * Size controls for the selected bar only. Null leaves the bar at its natural size. Sliding any
+ * control creates an explicit override; Reset returns to auto.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ToolbarGeometryControls(
     geometry: ToolbarGeometry,
     onChange: (ToolbarGeometry) -> Unit,
 ) {
     val screen = LocalConfiguration.current
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ToolbarMeasure("Width", geometry.widthDp, screen.screenWidthDp.coerceIn(48, 1200), 48, 1200) {
             onChange(geometry.copy(widthDp = it))
         }
@@ -48,7 +47,7 @@ internal fun ToolbarGeometryControls(
         ToolbarMeasure("Spacing", geometry.spacingDp, 2, 0, 32) {
             onChange(geometry.copy(spacingDp = it))
         }
-        ToolbarMeasure("Buttons", geometry.elementSizeDp, 42, 28, 72) {
+        ToolbarMeasure("Button size", geometry.elementSizeDp, 42, 28, 72) {
             onChange(geometry.copy(elementSizeDp = it))
         }
     }
@@ -63,24 +62,35 @@ private fun ToolbarMeasure(
     maximum: Int,
     onChange: (Int?) -> Unit,
 ) {
-    Column(Modifier.width(196.dp)) {
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "$title: ${value?.let { "$it dp" } ?: "auto"}",
+                title,
+                color = palette.text.toComposeColor(),
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
-            // Keep the button's space even in auto mode; otherwise the row shifts
-            // when the first slider touch creates an override.
-            TextButton(enabled = value != null, onClick = { onChange(null) }) {
-                Text("Auto", style = MaterialTheme.typography.labelSmall)
+            Text(
+                value?.let { "$it dp" } ?: "Auto",
+                color = if (value == null) palette.textDim.toComposeColor() else palette.accent.toComposeColor(),
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+            TextButton(
+                enabled = value != null,
+                onClick = { onChange(null) },
+                modifier = Modifier.padding(start = 2.dp),
+            ) {
+                Text("Auto", fontSize = 12.sp)
             }
         }
         Slider(
             value = (value ?: defaultValue).coerceIn(minimum, maximum).toFloat(),
             onValueChange = { onChange(it.roundToInt()) },
             valueRange = minimum.toFloat()..maximum.toFloat(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(top = 0.dp),
         )
     }
 }
@@ -94,15 +104,29 @@ internal fun ToolbarEntrySizeControls(
 ) {
     if (entry == null) {
         Text(
-            "Tap a tool in the preview to resize only that tool.",
-            style = MaterialTheme.typography.bodySmall,
+            "Tap a tool in Elements or in the preview to select it and resize only that tool.",
+            color = LocalPalette.current.textDim.toComposeColor(),
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp,
         )
         return
     }
-    Text(
-        stringResource(entry.item.labelRes),
-        style = MaterialTheme.typography.titleSmall,
-    )
+    val palette = LocalPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(entry.item.labelRes),
+            color = palette.text.toComposeColor(),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            toolbarItemDescription(entry.item),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            modifier = Modifier.weight(1f),
+        )
+    }
     val isSpacer = entry.item == com.xnotes.core.tools.ToolbarItem.SPACER
     ToolbarMeasure(
         title = if (isSpacer) "Space between elements" else "Individual size",
