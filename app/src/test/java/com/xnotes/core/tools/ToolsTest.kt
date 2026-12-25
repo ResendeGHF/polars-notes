@@ -89,6 +89,34 @@ class ToolsTest {
     @Test fun widthRanges() {
         assertEquals(4.0..120.0, ToolConversions.widthRange(Tool.HIGHLIGHTER))
         assertEquals(1.0..20.0, ToolConversions.widthRange(Tool.PEN))
+        assertEquals(1.0..100.0, ToolConversions.widthRange(Tool.PEN, expanded = true))
+        assertEquals(1.0..100.0, ToolConversions.widthRange(Tool.CALLIGRAPHY, expanded = true))
+        assertEquals(1.0..20.0, ToolConversions.widthRange(Tool.CALLIGRAPHY, expanded = false))
+        assertEquals(1.0..80.0, ToolConversions.widthRange(Tool.ERASER))
+        // The highlighter already uses the extended range by default.
+        assertEquals(4.0..120.0, ToolConversions.widthRange(Tool.HIGHLIGHTER, expanded = false))
+    }
+
+    @Test fun expandedPenRangeKeepsCurvedStops() {
+        val narrow = ToolConversions.widthStops(Tool.PEN, expanded = false)
+        val expanded = ToolConversions.widthStops(Tool.PEN, expanded = true)
+        assertEquals(20.0, narrow.last(), 0.0)
+        assertEquals(100.0, expanded.last(), 0.0)
+        assertTrue(expanded.any { it == 25.0 } && expanded.any { it == 50.0 } && expanded.any { it == 80.0 })
+        assertEquals(100.0, ToolConversions.snapWidth(Tool.PEN, 99.4, expanded = true), 0.0)
+        assertEquals(25.0, ToolConversions.snapWidth(Tool.PEN, 25.1, expanded = true), 0.0)
+        assertEquals(20.0, ToolConversions.narrowWidth(Tool.PEN, 50.0), 0.0)
+        assertTrue(ToolConversions.needsExpandedRange(Tool.PEN, 21.0))
+        assertFalse(ToolConversions.needsExpandedRange(Tool.PEN, 2.5))
+        assertFalse(ToolConversions.needsExpandedRange(Tool.HIGHLIGHTER, 119.0))
+    }
+
+    @Test fun opacityPercentSnapsToWholeStepsInRange() {
+        assertEquals(1.0, ToolConversions.percentToOpacity(99.6), 0.0)
+        assertEquals(0.5, ToolConversions.percentToOpacity(50.2), 0.0)
+        assertEquals(0.1, ToolConversions.percentToOpacity(3.0), 0.0)
+        assertEquals(1.0, ToolConversions.percentToOpacity(140.0), 0.0)
+        assertEquals(50.0, ToolConversions.opacityToPercent(0.5), 1e-9)
     }
 
     @Test fun widthStopsLookAlike() {

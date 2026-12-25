@@ -21,6 +21,7 @@ import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
+import com.xnotes.core.tools.ToolConversions
 import com.xnotes.core.tools.ToolDefaults
 import com.xnotes.core.tools.PencilcaseItem
 import com.xnotes.core.tools.ToolbarLayout
@@ -573,12 +574,16 @@ data class Settings(
             .put("insert_whole_strokes", c.insertWholeStrokes)
             .put("switch_back_after_select", c.switchBackAfterSelect)
             .put("select_whole_items", c.selectWholeItems)
+            .put("circle_lasso", c.circleLasso)
             .put("select_kinds", JSONArray(c.selectKinds.map { it.id }))
             .put("snap_to_margins", c.snapToMargins)
             .put("straight_line", c.straightLine)
             .put("scale", c.scale)
             .put("highlighter_alpha", c.highlighterAlpha)
             .put("highlighter_inverse", c.highlighterInverse)
+            .put("opacity_enabled", c.opacityEnabled)
+            .put("opacity", c.opacity)
+            .put("expand_range", c.expandRange)
             .put("markup_mode", c.markupMode.id)
             .put("markup_intensity", c.markupIntensity)
             .put("tape_mode", c.tapeMode.id)
@@ -588,8 +593,9 @@ data class Settings(
 
         private fun toolConfig(o: JSONObject, tool: Tool): ToolConfig {
             val d = ToolDefaults.configFor(tool)
+            val baseWidth = o.optDouble("base_width", d.baseWidth)
             return ToolConfig(
-                baseWidth = o.optDouble("base_width", d.baseWidth),
+                baseWidth = baseWidth,
                 pressureEnabled = o.optBoolean("pressure_enabled", d.pressureEnabled),
                 pressureMinFactor = o.optDouble("pressure_min_factor", d.pressureMinFactor),
                 directionStrength = o.optDouble("direction_strength", d.directionStrength),
@@ -614,6 +620,7 @@ data class Settings(
                 insertWholeStrokes = o.optBoolean("insert_whole_strokes", d.insertWholeStrokes),
                 switchBackAfterSelect = o.optBoolean("switch_back_after_select", d.switchBackAfterSelect),
                 selectWholeItems = o.optBoolean("select_whole_items", d.selectWholeItems),
+                circleLasso = o.optBoolean("circle_lasso", d.circleLasso),
                 selectKinds = o.optJSONArray("select_kinds")?.let { a ->
                     (0 until a.length()).mapNotNull { SelectKind.fromId(a.optString(it)) }.toSet()
                 }?.ifEmpty { null } ?: d.selectKinds,
@@ -622,6 +629,12 @@ data class Settings(
                 scale = o.optBoolean("scale", d.scale),
                 highlighterAlpha = o.optDouble("highlighter_alpha", d.highlighterAlpha),
                 highlighterInverse = o.optBoolean("highlighter_inverse", d.highlighterInverse),
+                opacityEnabled = o.optBoolean("opacity_enabled", d.opacityEnabled),
+                opacity = o.optDouble("opacity", d.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
+                expandRange = o.optBoolean(
+                    "expand_range",
+                    d.expandRange || ToolConversions.needsExpandedRange(tool, baseWidth),
+                ),
                 markupMode = if (o.has("markup_mode")) MarkupMode.fromId(o.optString("markup_mode")) else d.markupMode,
                 markupIntensity = o.optDouble("markup_intensity", d.markupIntensity)
                     .coerceIn(ToolConfig.MARKUP_INTENSITY_MIN, 1.0),

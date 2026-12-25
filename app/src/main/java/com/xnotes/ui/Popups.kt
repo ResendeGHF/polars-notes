@@ -138,6 +138,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     var topSpeed by remember(tool) { mutableStateOf(ToolConversions.dpPerMsToTopSpeed(base.speedTop).toFloat()) }
     var taperTip by remember(tool) { mutableStateOf((base.taperMinFactor * 100).toFloat()) }
     var width by remember(tool) { mutableStateOf(ToolConversions.snapWidth(tool, base.baseWidth).toFloat()) }
+    var wide by remember(tool) { mutableStateOf(base.expandRange || ToolConversions.needsExpandedRange(tool, base.baseWidth)) }
     var glow by remember(tool) { mutableStateOf(base.neon) }
     var glowIntensity by remember(tool) { mutableStateOf(ToolConversions.neonStrengthToIntensity(base.neonStrength).toFloat()) }
     var dashLen by remember(tool) { mutableStateOf(base.dashLength.toFloat()) }
@@ -146,8 +147,11 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     var scale by remember(tool) { mutableStateOf(base.scale) }
     var intensity by remember(tool) { mutableStateOf(ToolConversions.highlighterAlphaToIntensity(base.highlighterAlpha).toFloat()) }
     var inverse by remember(tool) { mutableStateOf(base.highlighterInverse) }
+    var faded by remember(tool) { mutableStateOf(base.opacityEnabled) }
+    var opacity by remember(tool) { mutableStateOf(ToolConversions.opacityToPercent(base.opacity).toFloat()) }
     var colorOverride by remember(tool) { mutableStateOf(base.colorOverride) }
     var snapShapes by remember(tool) { mutableStateOf(editor.snapHeldToShapes) }
+    var circle by remember(tool) { mutableStateOf(editor.toolConfig(Tool.LASSO).circleLasso) }
     var steady by remember(tool) { mutableStateOf(base.stabilize) }
     var steadyStrength by remember(tool) { mutableStateOf(ToolConversions.trailToStrength(base.stabilizeTrail).toFloat()) }
     var crossover by remember(tool) { mutableStateOf(ToolConversions.dpPerSToCrossover(base.stabilizeCrossover).toFloat()) }
@@ -160,8 +164,9 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
         val top = if (tool == Tool.SPEED) ToolConversions.topSpeedToDpPerMs(topSpeed.toDouble()) else base.speedTop
         val tmf = if (tool == Tool.TAPER) taperTip.toDouble() / 100.0 else base.taperMinFactor
         val ha = if (tool == Tool.HIGHLIGHTER) ToolConversions.intensityToHighlighterAlpha(intensity.toDouble()) else base.highlighterAlpha
+        val op = if (tool != Tool.HIGHLIGHTER) ToolConversions.percentToOpacity(opacity.toDouble()) else base.opacity
         return base.copy(
-            baseWidth = ToolConversions.snapWidth(tool, width.toDouble()),
+            baseWidth = ToolConversions.snapWidth(tool, width.toDouble(), expanded = wide),
             pressureEnabled = pressure,
             pressureMinFactor = m,
             directionStrength = ds,
@@ -181,6 +186,9 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             stabilize = steady,
             stabilizeTrail = ToolConversions.strengthToTrail(steadyStrength.toDouble()),
             stabilizeCrossover = ToolConversions.crossoverToDpPerS(crossover.toDouble()),
+            opacityEnabled = faded,
+            opacity = op,
+            expandRange = wide,
         )
     }
 
@@ -192,7 +200,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     // Glow is offered on every stroke tool except the highlighter (translucent) and the
     // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
     val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
-    val range = ToolConversions.widthRange(tool)
+    val range = ToolConversions.widthRange(tool, expanded = wide)
 
     ToolMenu(stringResource(tool.labelRes), onDismiss) {
         // The stroke itself: how it comes out, its colour and its width.
@@ -216,10 +224,19 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                     stringResource(R.string.caption_thickness), width,
                     range.start.toFloat()..range.endInclusive.toFloat(), step = ToolConversions.WIDTH_STEP.toFloat(),
                     onType = {
-                        width = ToolConversions.snapWidth(tool, it.toDouble()).toFloat()
+                        val typed = ToolConversions.snapWidth(tool, it.toDouble(), expanded = true)
+                        wide = wide || ToolConversions.needsExpandedRange(tool, typed)
+                        width = typed.toFloat()
                         emit()
                     },
                 ) { width = it; emit() }
+                if (tool in Tool.PENS) add {
+                    MenuSwitch(stringResource(R.string.expand_range), wide) {
+                        wide = it
+                        if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
+                        emit()
+                    }
+                }
             }
             if (tool == Tool.HIGHLIGHTER) add { MenuSlider(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() } }
             if (tool == Tool.DASHED) {
@@ -253,6 +270,16 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
         })
         // How it sits on the page.
         MenuCard(buildList<MenuGroup> {
+            // Neon paints at full strength whatever the opacity, so opacity hides under it.
+            if (tool.isStroke && tool != Tool.HIGHLIGHTER && !(hasGlow && glow)) add {
+                MenuSwitch(stringResource(R.string.caption_opacity), faded) { faded = it; emit() }
+                if (faded) {
+                    MenuSlider(stringResource(R.string.caption_intensity), opacity, 10f..100f, step = 1f, child = true) {
+                        opacity = it
+                        emit()
+                    }
+                }
+            }
             if (hasGlow) add {
                 MenuSwitch(stringResource(R.string.caption_neon), glow) { glow = it; emit() }
                 if (glow) MenuSlider(stringResource(R.string.caption_glow_intensity), glowIntensity, 0f..100f, child = true) { glowIntensity = it; emit() }
@@ -265,6 +292,13 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             // Global dwell shape detection (holding the pen still). Off for the highlighter, which never dwells.
             if (tool.isStroke && tool != Tool.HIGHLIGHTER) add {
                 MenuSwitch(stringResource(R.string.caption_snap_to_shapes), snapShapes) { snapShapes = it; editor.snapHeldToShapes = it }
+            }
+            // A closed pen loop selects what it encircles instead of leaving ink; stored on the lasso.
+            if (tool in Tool.PENS) add {
+                MenuSwitch(stringResource(R.string.caption_circle_lasso), circle) {
+                    circle = it
+                    editor.updateToolConfig(Tool.LASSO, editor.toolConfig(Tool.LASSO).copy(circleLasso = it))
+                }
             }
         })
     }
@@ -1281,6 +1315,9 @@ private fun selectKindIcon(k: SelectKind): ImageVector = when (k) {
 @Composable
 fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION, onPick: (Tool) -> Unit = {}, onDismiss: () -> Unit) {
     val base = remember(tool) { editor.toolConfig(tool) }
+    var circle by remember(tool) {
+        mutableStateOf(editor.toolConfig(Tool.LASSO).circleLasso)
+    }
     var switchBack by remember(tool) { mutableStateOf(base.switchBackAfterSelect) }
     var whole by remember(tool) { mutableStateOf(base.selectWholeItems) }
     var snap by remember(tool) { mutableStateOf(base.snapToMargins) }
@@ -1289,6 +1326,7 @@ fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION
     fun emit() {
         editor.updateToolConfig(tool, base.copy(switchBackAfterSelect = switchBack, selectWholeItems = whole, snapToMargins = snap))
         editor.updateToolConfig(Tool.SELECT, editor.toolConfig(Tool.SELECT).copy(selectKinds = kinds))
+        editor.updateToolConfig(Tool.LASSO, editor.toolConfig(Tool.LASSO).copy(circleLasso = circle))
     }
 
     ToolMenu(stringResource(if (tool == Tool.LASSO) R.string.tool_lasso else R.string.title_select), onDismiss) {
@@ -1308,6 +1346,7 @@ fun SelectConfigPopup(editor: ToolPopupHost, tool: Tool = Tool.DEFAULT_SELECTION
         }
         MenuCard(buildList<MenuGroup> {
             add { MenuSwitch(stringResource(R.string.caption_select_whole_items), whole) { whole = it; emit() } }
+            add { MenuSwitch(stringResource(R.string.caption_circle_lasso), circle) { circle = it; emit() } }
             // Re-arm the previous pen/highlighter once a selection action (move, resize, delete,
             // cut, copy, duplicate) finishes, so a quick edit doesn't strand you in select.
             add { MenuSwitch(stringResource(R.string.caption_switch_back), switchBack) { switchBack = it; emit() } }

@@ -347,6 +347,16 @@ class CanvasCodecTest {
         assertEquals(8.0, dashed.config.dashGap, 1e-9)
     }
 
+    @Test fun penOpacitySurvivesTheCanvasRoundTrip() {
+        val doc = InfiniteDocument()
+        doc.add(
+            Stroke(Tool.PEN, ToolConfig(opacityEnabled = true, opacity = 0.35), mutableListOf(Sample(1.0, 2.0, 1.0))),
+        )
+        val back = roundTrip(doc).items[0] as Stroke
+        assertTrue(back.config.opacityEnabled)
+        assertEquals(0.35, back.config.opacity, 1e-9)
+    }
+
     @Test fun neonAndStraightSurvive() {
         val doc = InfiniteDocument()
         doc.add(

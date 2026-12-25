@@ -54,6 +54,9 @@ enum class Tool(val id: String) {
         /** Armed at startup. */
         val DEFAULT = PAN
 
+        /** The pen kinds the one toolbar pen switches between. */
+        val PENS = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER)
+
         /** Default armed selection mode for the shared Select button and Select shortcuts. */
         val DEFAULT_SELECTION = LASSO
 

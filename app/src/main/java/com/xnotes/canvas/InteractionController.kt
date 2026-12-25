@@ -92,6 +92,7 @@ import com.xnotes.core.room.OmitCut
 import com.xnotes.gl.JetpackWetPad
 import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.stroke.RecognizedShape
+import com.xnotes.core.stroke.CircleLasso
 import com.xnotes.core.stroke.Scribble
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.HighlighterShape
@@ -2237,6 +2238,11 @@ class InteractionController(
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
+                circleSelect(stroke, pi) -> {
+                    frontInk?.wet(null, null)
+                    stickyDrawTarget = null
+                    stickyDrawBefore = null
+                }
                 scribbleErase(stroke, pi) -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
@@ -2630,6 +2636,23 @@ class InteractionController(
         onContentChanged()
         onHaptic()
         requestRender()
+    }
+
+    /** Circle to select: a pen loop around something selects what it holds, and the loop never lands as ink. */
+    private fun circleSelect(stroke: Stroke, pageIndex: Int): Boolean {
+        if (!configFor(Tool.LASSO).circleLasso || !stroke.tool.isStroke || stroke.tool == Tool.HIGHLIGHTER) return false
+        if (crossedSegments.isNotEmpty()) return false // it ran across a page edge
+        val page = state.document.pages.getOrNull(pageIndex) ?: return false
+        val dpPerUnit = state.zoom / state.devicePxPerDp
+        val ring = CircleLasso.loop(List(stroke.sampleCount) { Pt(stroke.xAt(it), stroke.yAt(it)) }, dpPerUnit) ?: return false
+        val members = SelectionMath.lassoMembers(
+            page.items, ring, configFor(Tool.LASSO).selectWholeItems, configFor(Tool.SELECT).selectKinds,
+        )
+        if (members.isEmpty()) return false
+        setSelection(members.map { Selected(pageIndex, it) })
+        // The selection menu waits until commitLiveStroke has returned the mode to IDLE.
+        snappedSelectionPendingMenu = true
+        return true
     }
 
     /**

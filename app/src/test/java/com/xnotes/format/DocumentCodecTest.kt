@@ -478,6 +478,26 @@ class DocumentCodecTest {
         assertEquals(0.0, taper.samples[0].t, 1e-9)   // non-speed stroke writes no time
     }
 
+    @Test fun penOpacitySurvivesTheDocumentRoundTrip() {
+        val doc = Document(dpi = 150)
+        val page = Page(1240.0, 1754.0)
+        page.items.add(
+            Stroke(Tool.PEN, ToolConfig(opacityEnabled = true, opacity = 0.4), mutableListOf(Sample(1.0, 2.0, 1.0))),
+        )
+        page.items.add(
+            Stroke(Tool.HIGHLIGHTER, ToolConfig(opacityEnabled = true, opacity = 0.25), mutableListOf(Sample(3.0, 4.0, 1.0))),
+        )
+        doc.pages.add(page)
+        val items = roundTrip(doc).pages[0].items
+        val pen = items[0] as Stroke
+        assertTrue(pen.config.opacityEnabled)
+        assertEquals(0.4, pen.config.opacity, 1e-9)
+        // The highlighter keeps its own alpha route; opacity stays persisted for compatibility.
+        val hl = items[1] as Stroke
+        assertTrue(hl.config.opacityEnabled)
+        assertEquals(0.25, hl.config.opacity, 1e-9)
+    }
+
     @Test fun legacyTaperLengthLoadsAsEnabledTaper() {
         // Files written before the whole-stroke taper carry taper_length but no taper_enabled; a
         // positive legacy length must still load as an enabled taper so old notes keep tapering.

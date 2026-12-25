@@ -58,6 +58,7 @@ import com.xnotes.platform.AppIcons
 import com.xnotes.settings.MaterialColourMode
 import com.xnotes.settings.MaterialStyle
 import com.xnotes.core.tools.InkPalette
+import com.xnotes.core.tools.Tool
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.Settings
 import com.xnotes.settings.ToolbarPosition
@@ -446,6 +447,7 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
     val p = s.prefs
     val holds = penButtonOptions.map { (id, res) -> id to stringResource(res) }
     val clicks = tapGestureOptions.map { (id, res) -> id to stringResource(res) }
+    var circle by remember(s.editor.prefsVersion) { mutableStateOf(s.editor.toolConfig(Tool.LASSO).circleLasso) }
     return listOf(
         PrefGroup(
             buildList {
@@ -481,6 +483,10 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
                 },
                 switchItem(stringResource(R.string.pref_snap_shapes), p.detectShapes, stringResource(R.string.pref_snap_shapes_desc), anchor = TutorialAnchor.PREFS_PEN_SNAP) { s.update(p.copy(detectShapes = it)) },
                 switchItem(stringResource(R.string.pref_snap_rotation), p.snapRotation90) { s.update(p.copy(snapRotation90 = it)) },
+                switchItem(stringResource(R.string.caption_circle_lasso), circle) {
+                    circle = it
+                    s.editor.updateToolConfig(Tool.LASSO, s.editor.toolConfig(Tool.LASSO).copy(circleLasso = it))
+                },
             ),
             caption = stringResource(R.string.pref_pen),
         ),

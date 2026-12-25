@@ -73,8 +73,13 @@ internal fun UnifiedPenDetails(
     val border = palette.border.toComposeColor()
     val tool = Tool.fromId(current.id) ?: Tool.PEN
     val initial = host.toolConfig(tool)
-    val widthRange = ToolConversions.widthRange(tool)
+    var wide by remember(tool) { mutableStateOf(initial.expandRange || ToolConversions.needsExpandedRange(tool, initial.baseWidth)) }
+    val widthRange = ToolConversions.widthRange(tool, expanded = wide)
     var width by remember(tool) { mutableFloatStateOf(initial.baseWidth.toFloat()) }
+    fun setWidth(next: Float) {
+        width = next
+        host.updateToolConfig(tool, host.toolConfig(tool).copy(baseWidth = next.toDouble(), expandRange = wide))
+    }
     var advanced by remember { mutableStateOf(false) }
     var pressure by remember(tool) { mutableStateOf(initial.pressureEnabled) }
     var sensitivity by remember(tool) {
@@ -112,6 +117,11 @@ internal fun UnifiedPenDetails(
     var neonIntensity by remember(tool) {
         mutableFloatStateOf(ToolConversions.neonStrengthToIntensity(initial.neonStrength).toFloat())
     }
+    var faded by remember(tool) { mutableStateOf(initial.opacityEnabled) }
+    var opacity by remember(tool) {
+        mutableFloatStateOf(ToolConversions.opacityToPercent(initial.opacity).toFloat())
+    }
+    var circle by remember(tool) { mutableStateOf(host.toolConfig(Tool.LASSO).circleLasso) }
 
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
         Column(
@@ -182,22 +192,24 @@ internal fun UnifiedPenDetails(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
-                    width = (width - 1f).coerceAtLeast(widthRange.start.toFloat())
-                    host.updateToolConfig(tool, host.toolConfig(tool).copy(baseWidth = width.toDouble()))
+                    setWidth((width - 1f).coerceAtLeast(widthRange.start.toFloat()))
                 }) { Text("−", style = MaterialTheme.typography.titleLarge) }
                 Slider(
                     value = width.coerceIn(widthRange.start.toFloat(), widthRange.endInclusive.toFloat()),
-                    onValueChange = {
-                        width = it
-                        host.updateToolConfig(tool, host.toolConfig(tool).copy(baseWidth = it.toDouble()))
-                    },
+                    onValueChange = { setWidth(it) },
                     valueRange = widthRange.start.toFloat()..widthRange.endInclusive.toFloat(),
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = {
-                    width = (width + 1f).coerceAtMost(widthRange.endInclusive.toFloat())
-                    host.updateToolConfig(tool, host.toolConfig(tool).copy(baseWidth = width.toDouble()))
+                    setWidth((width + 1f).coerceAtMost(widthRange.endInclusive.toFloat()))
                 }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+            }
+            if (tool in Tool.PENS) {
+                PenDetailToggle(stringResource(R.string.expand_range), wide) {
+                    wide = it
+                    if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
+                    host.updateToolConfig(tool, host.toolConfig(tool).copy(baseWidth = width.toDouble(), expandRange = wide))
+                }
             }
             Box(
                 Modifier.fillMaxWidth().height(44.dp)
@@ -352,7 +364,32 @@ internal fun UnifiedPenDetails(
                         }
                     }
                 }
-                if (tool != Tool.HIGHLIGHTER && tool != Tool.DASHED) {
+                if (tool in Tool.PENS) {
+                    PenDetailToggle(stringResource(R.string.caption_circle_lasso), circle) {
+                        circle = it
+                        host.updateToolConfig(Tool.LASSO, host.toolConfig(Tool.LASSO).copy(circleLasso = it))
+                    }
+                }
+                val hasGlow = tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
+                if (tool != Tool.HIGHLIGHTER && !(hasGlow && neon)) {
+                    PenDetailToggle(stringResource(R.string.caption_opacity), faded) {
+                        faded = it
+                        host.updateToolConfig(tool, host.toolConfig(tool).copy(
+                            opacityEnabled = it,
+                            opacity = ToolConversions.percentToOpacity(opacity.toDouble()),
+                        ))
+                    }
+                    if (faded) {
+                        PenDetailSlider(stringResource(R.string.caption_intensity), opacity, 10f..100f) {
+                            opacity = it
+                            host.updateToolConfig(tool, host.toolConfig(tool).copy(
+                                opacityEnabled = faded,
+                                opacity = ToolConversions.percentToOpacity(it.toDouble()),
+                            ))
+                        }
+                    }
+                }
+                if (hasGlow) {
                     PenDetailToggle(stringResource(R.string.caption_neon), neon) {
                         neon = it
                         host.updateToolConfig(tool, host.toolConfig(tool).copy(neon = it))

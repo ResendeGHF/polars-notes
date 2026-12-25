@@ -106,6 +106,8 @@ data class ToolConfig(
     val switchBackAfterSelect: Boolean = false,
     /** Select/lasso: take only items lying fully inside the band or loop, not ones it merely touches. */
     val selectWholeItems: Boolean = false,
+    /** Lasso: a pen loop drawn around something selects what it holds. Only used by [Tool.LASSO]. */
+    val circleLasso: Boolean = false,
     /** Select/lasso: the kinds of item a band or loop picks up. Kept on [Tool.SELECT] for both. */
     val selectKinds: Set<SelectKind> = SelectKind.ALL,
     /** Select: a moved selection snaps to the page's text margins and centre lines. Only [Tool.SELECT]. */
@@ -162,6 +164,8 @@ data class ToolConfig(
     val opacityEnabled: Boolean = false,
     /** Ink opacity in [OPACITY_MIN, 1]. Only used when [opacityEnabled]. */
     val opacity: Double = 0.5,
+    /** The width slider's Expand range switch: pens reach 100 instead of 20. Never written to a file. */
+    val expandRange: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MARKUP_INTENSITY = 0.9
@@ -263,13 +267,22 @@ object ToolConversions {
     fun opacityToPercent(o: Double): Double = o * 100.0
 
     /** WIDTH slider range per tool (spec 04 §5): 4..120 for the highlighter, 1..80 for the eraser
-     *  (its radius, default 24), tape's own range, else 1..20. */
-    fun widthRange(tool: Tool): ClosedFloatingPointRange<Double> = when (tool) {
+     *  (its radius, default 24), tape's own range, else 1..20; the pen kinds reach 1..100 when
+     *  [expanded]. The highlighter already has the extended range by default. */
+    fun widthRange(tool: Tool, expanded: Boolean = false): ClosedFloatingPointRange<Double> = when (tool) {
         Tool.HIGHLIGHTER -> 4.0..120.0
         Tool.ERASER -> 1.0..80.0
         Tool.TAPE -> TapeItem.MIN_WIDTH..TapeItem.MAX_WIDTH
+        Tool.SHAPE, in Tool.PENS -> if (expanded) 1.0..PEN_MAX_WIDTH else 1.0..PEN_NARROW_WIDTH
         else -> 1.0..20.0
     }
+
+    const val PEN_NARROW_WIDTH = 20.0
+    const val PEN_MAX_WIDTH = 100.0
+
+    /** Whether only the expanded range can show [width]: saved widths above 20 reopen expanded. */
+    fun needsExpandedRange(tool: Tool, width: Double): Boolean =
+        width > widthRange(tool, expanded = false).endInclusive
 
     /** Legacy half-pixel step used by the fork's sliders; kept while the width-stops list is adopted. */
     const val WIDTH_STEP: Double = 0.5
@@ -285,7 +298,7 @@ object ToolConversions {
     fun widthStops(range: ClosedFloatingPointRange<Double>): DoubleArray =
         (listOf(range.start) + WIDTH_STOPS.filter { it > range.start && it < range.endInclusive } + range.endInclusive).toDoubleArray()
 
-    fun widthStops(tool: Tool): DoubleArray = widthStops(widthRange(tool))
+    fun widthStops(tool: Tool, expanded: Boolean = false): DoubleArray = widthStops(widthRange(tool, expanded))
 
     /** The index of the stop nearest [value], nearest by ratio, as the eye judges widths. */
     fun nearestStop(stops: DoubleArray, value: Double): Int {
@@ -298,7 +311,11 @@ object ToolConversions {
     fun snapWidth(range: ClosedFloatingPointRange<Double>, value: Double): Double =
         widthStops(range).let { it[nearestStop(it, value)] }
 
-    fun snapWidth(tool: Tool, value: Double): Double = snapWidth(widthRange(tool), value)
+    /** [value] at the nearest stop in the tool's range; defaults to the widest (expanded) range. */
+    fun snapWidth(tool: Tool, value: Double, expanded: Boolean = true): Double = snapWidth(widthRange(tool, expanded), value)
+
+    /** [width] pulled back to the narrow slider's stops, used when Expand range is turned off. */
+    fun narrowWidth(tool: Tool, width: Double): Double = snapWidth(tool, width, expanded = false)
 
     /** [value] at the nearest of all the [WIDTH_STOPS]. */
     fun snapWidth(value: Double): Double = WIDTH_STOPS[nearestStop(WIDTH_STOPS, value)]

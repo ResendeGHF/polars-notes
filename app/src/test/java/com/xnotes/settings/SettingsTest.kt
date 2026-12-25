@@ -117,6 +117,25 @@ class SettingsTest {
         assertTrue(back.prefs.hidePageBorders)
     }
 
+    @Test fun penOpacityCircleSelectAndExpandRangeRoundTrip() {
+        val pen = com.xnotes.core.tools.ToolDefaults.configFor(Tool.PEN)
+            .copy(baseWidth = 42.0, opacityEnabled = true, opacity = 0.4, expandRange = true)
+        val lasso = com.xnotes.core.tools.ToolDefaults.configFor(Tool.LASSO).copy(circleLasso = true)
+        val saved = Settings(tools = mapOf(Tool.PEN to pen, Tool.LASSO to lasso))
+        val back = Settings.fromJson(saved.toJson())
+        assertTrue(back.configFor(Tool.PEN).opacityEnabled)
+        assertEquals(0.4, back.configFor(Tool.PEN).opacity, 1e-9)
+        assertTrue(back.configFor(Tool.PEN).expandRange)
+        assertTrue(back.configFor(Tool.LASSO).circleLasso)
+        assertEquals(42.0, back.configFor(Tool.PEN).baseWidth, 1e-9)
+
+        // Older settings without expand_range reopen expanded when their width needs it.
+        val legacy = saved.toJson().apply {
+            getJSONObject("tools").getJSONObject(Tool.PEN.id).remove("expand_range")
+        }
+        assertTrue(Settings.fromJson(legacy).configFor(Tool.PEN).expandRange)
+    }
+
     @Test fun starredZoomsSurviveTheSettingsRoundTrip() {
         val starred = Settings(favoriteZooms = listOf(1.5f, 3f))
         assertEquals(starred.favoriteZooms, Settings.fromJson(starred.toJson()).favoriteZooms)

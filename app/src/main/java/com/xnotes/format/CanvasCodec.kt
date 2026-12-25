@@ -546,6 +546,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             j.name("highlighter_alpha").value(s.config.highlighterAlpha)
             if (s.config.highlighterInverse) j.name("highlighter_inverse").value(true)
         }
+        if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
         j.name("samples").beginArray()
         for (sm in s.samples) j.samplePoint(sm.x, sm.y, sm.pressure, if (withTime) sm.t else null)
@@ -1251,6 +1252,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             dashGap = c?.dashGap ?: def.dashGap,
             highlighterAlpha = c?.highlighterAlpha ?: def.highlighterAlpha,
             highlighterInverse = c?.highlighterInverse ?: def.highlighterInverse,
+            opacityEnabled = c?.opacity != null,
+            opacity = (c?.opacity ?: def.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
         val stroke = Stroke(t, cfg, emptyList(), speedScale, straight, smoothScale)
         samples?.let { stroke.setSamples(it.xs, it.ys, it.ps, it.ts, it.n) }

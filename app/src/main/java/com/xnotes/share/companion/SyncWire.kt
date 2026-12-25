@@ -57,6 +57,7 @@ object SyncWire {
         o.put("dash_g", cfg.dashGap)
         o.put("hl_alpha", cfg.highlighterAlpha)
         if (cfg.highlighterInverse) o.put("hl_inv", true)
+        if (cfg.opacityEnabled) o.put("opacity", cfg.opacity)
         // Tool id already travels alongside; defaults below fill anything missing.
         return o
     }
@@ -81,6 +82,8 @@ object SyncWire {
             dashGap = if (o.isNull("dash_g")) base.dashGap else o.optDouble("dash_g", base.dashGap),
             highlighterAlpha = if (o.isNull("hl_alpha")) base.highlighterAlpha else o.optDouble("hl_alpha", base.highlighterAlpha),
             highlighterInverse = if (o.isNull("hl_inv")) base.highlighterInverse else o.optBoolean("hl_inv", base.highlighterInverse),
+            opacityEnabled = if (o.isNull("opacity")) base.opacityEnabled else true,
+            opacity = if (o.isNull("opacity")) base.opacity else o.optDouble("opacity", base.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
     }
 
