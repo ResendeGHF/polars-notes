@@ -612,6 +612,8 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
         progress.animateTo(1f, tween((GLIDE_BASE_MS + hopDp * GLIDE_MS_PER_DP).toInt().coerceAtMost(GLIDE_MAX_MS), easing = LinearEasing))
     }
     val fill = LocalPalette.current.selectionBackground.toComposeColor()
+    val bead = glassHere()
+    val dark = LocalPalette.current.isDark
     return onPlaced { glide.row = it }.drawBehind {
         if (shown.value == 0f) return@drawBehind
         val t = progress.value
@@ -622,12 +624,11 @@ internal fun Modifier.toolGlide(glide: ToolGlide, armed: Any?): Modifier {
         // The leading side takes most of the stretch, so the tail seems to trail behind.
         val ahead = if (trip.to >= trip.from) GLIDE_LEAD else 1 - GLIDE_LEAD
         val start = x - r - s * (1 - ahead)
-        drawRoundRect(
-            fill.copy(alpha = fill.alpha * shown.value),
-            topLeft = if (bar.vertical) Offset(cross - r, start) else Offset(start, cross - r),
-            size = if (bar.vertical) Size(2 * r, 2 * r + s) else Size(2 * r + s, 2 * r),
-            cornerRadius = CornerRadius(r),
-        )
+        val topLeft = if (bar.vertical) Offset(cross - r, start) else Offset(start, cross - r)
+        val size = if (bar.vertical) Size(2 * r, 2 * r + s) else Size(2 * r + s, 2 * r)
+        val color = fill.copy(alpha = fill.alpha * shown.value)
+        if (bead) drawGlassBead(topLeft, size, color, dark)
+        else drawRoundRect(color, topLeft, size, CornerRadius(r))
     }
 }
 

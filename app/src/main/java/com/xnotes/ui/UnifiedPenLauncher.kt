@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import com.xnotes.ui.glass.drawGlassBead
+import com.xnotes.ui.glass.glassHere
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.res.stringResource
 import com.xnotes.R
@@ -90,6 +92,7 @@ internal fun UnifiedPenLauncher(
     val glide = LocalToolGlide.current
     val glideKey = Tool.fromId(lastItem.id)
     val selection = palette.selectionBackground.toComposeColor()
+    val bead = glassHere()
     val activeFill by animateFloatAsState(
         if (armedTool.id == lastItem.id && glide == null) 1f else 0f,
         tween(durationMillis = 150),
@@ -248,7 +251,8 @@ internal fun UnifiedPenLauncher(
                     }
                     .drawBehind {
                         if (activeFill > 0f) {
-                            drawCircle(selection.copy(alpha = selection.alpha * activeFill))
+                            val fill = selection.copy(alpha = selection.alpha * activeFill)
+                            if (bead) drawGlassBead(Offset.Zero, size, fill, palette.isDark) else drawCircle(fill)
                         }
                     },
                 contentAlignment = Alignment.Center,

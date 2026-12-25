@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -124,14 +123,17 @@ internal fun UnifiedPenDetails(
         mutableFloatStateOf(ToolConversions.opacityToPercent(initial.opacity).toFloat())
     }
     var circle by remember(tool) { mutableStateOf(host.toolConfig(Tool.LASSO).circleLasso) }
+    // A pane with a glass menu layer already scrolls the sheet; only the canvas popup needs its own.
+    val sheetScrolls = com.xnotes.ui.glass.reachableMenus() != null
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss, containerColor = surface) {
+        val onGlass = com.xnotes.ui.glass.LocalOnGlass.current
+        val card = if (onGlass) panelColors().card else palette.surface.toComposeColor()
+        val well = if (onGlass) panelColors().well else palette.selectionBackground.toComposeColor()
         Column(
             Modifier
                 .width(360.dp)
-                .heightIn(max = 510.dp)
-                .verticalScroll(rememberScrollState())
-                .background(surface)
+                .then(if (sheetScrolls) Modifier else Modifier.heightIn(max = 510.dp).verticalScroll(rememberScrollState()))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -161,7 +163,7 @@ internal fun UnifiedPenDetails(
                             // Marca-texto) to stay on one line instead of breaking mid-word.
                             .width(88.dp)
                             .clip(MaterialTheme.shapes.medium)
-                            .background(if (active) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
+                            .background(if (active) palette.selectionBackground.toComposeColor() else card)
                             .border(
                                 if (active) 1.5.dp else 1.dp,
                                 if (active) palette.accent.toComposeColor() else border,
@@ -216,7 +218,7 @@ internal fun UnifiedPenDetails(
             Box(
                 Modifier.fillMaxWidth().height(44.dp)
                     .clip(MaterialTheme.shapes.medium)
-                    .background(palette.selectionBackground.toComposeColor()),
+                    .background(well),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 24.dp)) {
