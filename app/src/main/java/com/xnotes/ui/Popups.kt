@@ -110,6 +110,7 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolConversions
+import com.xnotes.core.tools.ToolDefaults
 import com.xnotes.platform.FontCatalog
 import com.xnotes.platform.TemplateLibrary
 import com.xnotes.settings.Preferences
@@ -1231,6 +1232,33 @@ private fun ZoomLimitRow(label: String, enabled: Boolean, value: Int, onToggle: 
         }
         Spacer(Modifier.weight(1f))
         Switch(checked = enabled, onCheckedChange = onToggle)
+    }
+}
+
+/** Pan configuration popup: which axes a finger pan moves along, how fast, and whether a flick glides on. */
+@Composable
+fun PanConfigPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
+    var cfg by remember { mutableStateOf(editor.toolConfig(Tool.PAN)) }
+    fun emit(next: ToolConfig) { cfg = next; editor.updateToolConfig(Tool.PAN, next) }
+
+    fun reset() {
+        val d = ToolDefaults.configFor(Tool.PAN)
+        emit(cfg.copy(lockPanX = d.lockPanX, lockPanY = d.lockPanY, panSensitivity = d.panSensitivity, panGlide = d.panGlide))
+    }
+
+    ToolMenu(stringResource(R.string.tool_pan), onDismiss, action = { PanelChip(stringResource(R.string.reset), onClick = ::reset) }) {
+        PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 12.dp)) {
+            PanelCaption(stringResource(R.string.caption_pan_axes))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ModeChip(stringResource(R.string.pan_axis_x), selected = !cfg.lockPanX) { emit(cfg.copy(lockPanX = !cfg.lockPanX)) }
+                ModeChip(stringResource(R.string.pan_axis_y), selected = !cfg.lockPanY) { emit(cfg.copy(lockPanY = !cfg.lockPanY)) }
+                ModeChip(stringResource(R.string.pan_axis_zoom), selected = !editor.hostZoomLocked) { editor.toggleHostZoomLock() }
+            }
+        }
+        MenuCard(buildList<MenuGroup> {
+            add { MenuSlider(stringResource(R.string.caption_pan_sensitivity), cfg.panSensitivity.toFloat(), 1f..10f, step = 1f) { emit(cfg.copy(panSensitivity = it.roundToInt())) } }
+            add { MenuSwitch(stringResource(R.string.caption_pan_glide), cfg.panGlide) { emit(cfg.copy(panGlide = it)) } }
+        })
     }
 }
 

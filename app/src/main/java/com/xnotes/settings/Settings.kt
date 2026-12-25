@@ -569,6 +569,10 @@ data class Settings(
             .put("erase_mode", c.eraseMode.id)
             .put("switch_back_after_erase", c.switchBackAfterErase)
             .put("erase_markups", c.eraseMarkups)
+            .put("lock_pan_x", c.lockPanX)
+            .put("lock_pan_y", c.lockPanY)
+            .put("pan_sensitivity", c.panSensitivity)
+            .put("pan_glide", c.panGlide)
             .put("scribble_erase", c.scribbleErase)
             .put("dynamic_erase", c.dynamicErase)
             .put("erasable_kinds", JSONArray(c.erasableKinds.map { it.id }))
@@ -619,6 +623,10 @@ data class Settings(
                 eraseMode = EraseMode.fromId(o.optString("erase_mode", d.eraseMode.id)),
                 switchBackAfterErase = o.optBoolean("switch_back_after_erase", d.switchBackAfterErase),
                 eraseMarkups = o.optBoolean("erase_markups", d.eraseMarkups),
+                lockPanX = o.optBoolean("lock_pan_x", d.lockPanX),
+                lockPanY = o.optBoolean("lock_pan_y", d.lockPanY),
+                panSensitivity = o.optInt("pan_sensitivity", d.panSensitivity).coerceIn(1, 10),
+                panGlide = o.optBoolean("pan_glide", d.panGlide),
                 scribbleErase = o.optBoolean("scribble_erase", d.scribbleErase),
                 dynamicErase = o.optBoolean("dynamic_erase", d.dynamicErase),
                 erasableKinds = eraserKinds(o) ?: d.erasableKinds,

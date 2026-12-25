@@ -337,6 +337,26 @@ class SettingsTest {
         )
     }
 
+    @Test fun panAxesSensitivityAndGlideRoundTrip() {
+        val pan = Settings().configFor(Tool.PAN)
+        assertFalse(pan.lockPanX)
+        assertFalse(pan.lockPanY)
+        assertEquals(5, pan.panSensitivity)
+        assertTrue(pan.panGlide)
+        val saved = pan.copy(lockPanX = true, lockPanY = true, panSensitivity = 9, panGlide = false)
+        val back = Settings.fromJson(Settings(tools = mapOf(Tool.PAN to saved)).toJson()).configFor(Tool.PAN)
+        assertTrue(back.lockPanX)
+        assertTrue(back.lockPanY)
+        assertEquals(9, back.panSensitivity)
+        assertFalse(back.panGlide)
+        // Out-of-range sensitivity clamps, and old settings without pan keys use defaults.
+        val json = Settings(tools = mapOf(Tool.PAN to saved)).toJson()
+        json.getJSONObject("tools").getJSONObject(Tool.PAN.id).remove("pan_sensitivity")
+        assertEquals(5, Settings.fromJson(json).configFor(Tool.PAN).panSensitivity)
+        json.getJSONObject("tools").getJSONObject(Tool.PAN.id).put("pan_sensitivity", 99)
+        assertEquals(10, Settings.fromJson(json).configFor(Tool.PAN).panSensitivity)
+    }
+
     @Test fun scribbleToEraseIsOffUnlessSwitchedOn() {
         assertFalse(Settings().configFor(Tool.ERASER).scribbleErase)
         val on = Settings().configFor(Tool.ERASER).copy(scribbleErase = true)

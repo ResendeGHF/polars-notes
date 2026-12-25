@@ -13572,6 +13572,8 @@ class Editor(
             return filter?.let { com.xnotes.canvas.PdfColorFilter.apply(it, paper) } ?: paper
         }
     override val hostZoom: Double get() = state.zoom
+    override val hostZoomLocked: Boolean get() = zoomLocked
+    override fun toggleHostZoomLock() = toggleZoomLock()
     override val hostIsPaged: Boolean get() = true
 
     override val hostHiddenShapes: Set<String> get() = settings.prefs.hiddenShapes

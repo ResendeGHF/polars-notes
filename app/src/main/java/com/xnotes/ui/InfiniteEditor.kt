@@ -2291,6 +2291,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override val hostRecentColors: List<Rgba> get() = recentsWith(recentColors, toolbarColors)
     override val hostPaperColor: Rgba get() = view.paperColor
     override val hostZoom: Double get() = viewport.zoom
+    override val hostZoomLocked: Boolean get() = zoomLocked
+    override fun toggleHostZoomLock() = toggleZoomLock()
 
     /**
      * Recolour a swatch from the picker. The swatches belong to the host, which owns the settings

@@ -522,6 +522,12 @@
     <string name="pan_single">Mover com um dedo</string>
     <string name="pan_two">Mover com dois dedos</string>
     <string name="pan_none">Sem mover</string>
+    <string name="caption_pan_axes">Mover ao longo de</string>
+    <string name="caption_pan_sensitivity">Sensibilidade</string>
+    <string name="caption_pan_glide">Deslize</string>
+    <string name="pan_axis_x">X</string>
+    <string name="pan_axis_y">Y</string>
+    <string name="pan_axis_zoom">Zoom</string>
     <string name="pref_detect_shapes">Ajustar traços mantidos a formas (segure a caneta parada)</string>
     <string name="pref_pen_button_hold">Botão lateral da caneta/stylus (segurar)</string>
     <string name="pref_pen_button_hover">Ativar durante o hover (sem tocar na tela)</string>
