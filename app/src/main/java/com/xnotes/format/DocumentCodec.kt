@@ -443,6 +443,8 @@ class DocumentCodec(
         if (s.tool == Tool.HIGHLIGHTER) {
             j.name("highlighter_alpha").value(s.config.highlighterAlpha)
             if (s.config.highlighterInverse) j.name("highlighter_inverse").value(true)
+            if (s.config.highlighterSquareTip) j.name("highlighter_square_tip").value(true)
+            if (s.config.highlighterBehind) j.name("highlighter_behind").value(true)
         }
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
@@ -490,6 +492,7 @@ class DocumentCodec(
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
+        if (item.paper) j.name("paper").value(true)
         j.endObject()
     }
 
@@ -748,6 +751,8 @@ class DocumentCodec(
         if (s.tool == Tool.HIGHLIGHTER) {
             j.name("highlighter_alpha").value(s.config.highlighterAlpha)
             if (s.config.highlighterInverse) j.name("highlighter_inverse").value(true)
+            if (s.config.highlighterSquareTip) j.name("highlighter_square_tip").value(true)
+            if (s.config.highlighterBehind) j.name("highlighter_behind").value(true)
         }
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
@@ -1063,6 +1068,12 @@ class DocumentCodec(
                     if (spec is PendingImage) glue.named(item, spec.id)
                 }
             }
+            // Notes from before the paper flag: an image imported as the page sits under any colour, filling it exactly.
+            (page.items.firstOrNull { (it as? ShapeItem)?.isFill != true } as? ImageItem)?.let {
+                if (it.angle == 0.0 && it.orientation == 0 && it.part == null &&
+                    it.rect.x == 0.0 && it.rect.y == 0.0 && it.rect.w == page.width && it.rect.h == page.height
+                ) it.paper = true
+            }
         }
         // A recording whose item did not survive leaves its file behind; nothing else will delete it.
         val used = m.pageImages.flatMap { it.second }.filterIsInstance<PendingAudio>().map { it.asset }.toSet()
@@ -1132,6 +1143,7 @@ class DocumentCodec(
         val part: Rect? = null,
         val uid: String? = null,
         val omittedBy: Int = 0,
+        val paper: Boolean = false,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1317,6 +1329,7 @@ class DocumentCodec(
     /** Union of every kind's fields, so an item parses in one pass whatever its key order. */
     private class ItemScratch {
         var locked = false
+        var paper = false
         var link: String? = null
         var group: Int? = null
         var uid: String? = null
@@ -1420,6 +1433,8 @@ class DocumentCodec(
         var dashGap: Double? = null
         var highlighterAlpha: Double? = null
         var highlighterInverse: Boolean? = null
+        var highlighterSquareTip: Boolean? = null
+        var highlighterBehind: Boolean? = null
         var opacity: Double? = null
     }
 
@@ -1511,6 +1526,7 @@ class DocumentCodec(
                 "cuts" -> s.cuts = parseCuts(p)
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "omitted_by" -> s.omittedBy = intOr(p, 0)
+                "paper" -> s.paper = boolOr(p, false)
                 else -> p.skipValue()
             }
         }
@@ -1526,7 +1542,7 @@ class DocumentCodec(
                         PendingImage(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
                             s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, s.link, sync, s.group, s.part, s.uid,
-                            s.omittedBy,
+                            s.omittedBy, s.paper,
                         ),
                     )
                 }
@@ -1667,6 +1683,8 @@ class DocumentCodec(
             // Absent on legacy highlighter strokes -> the historical 0.35, so they reload unchanged.
             highlighterAlpha = c?.highlighterAlpha ?: def.highlighterAlpha,
             highlighterInverse = c?.highlighterInverse ?: def.highlighterInverse,
+            highlighterSquareTip = c?.highlighterSquareTip ?: def.highlighterSquareTip,
+            highlighterBehind = c?.highlighterBehind ?: def.highlighterBehind,
             opacityEnabled = c?.opacity != null,
             opacity = (c?.opacity ?: def.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
@@ -1958,6 +1976,8 @@ class DocumentCodec(
             dashGap = c?.dashGap ?: def.dashGap,
             highlighterAlpha = c?.highlighterAlpha ?: def.highlighterAlpha,
             highlighterInverse = c?.highlighterInverse ?: def.highlighterInverse,
+            highlighterSquareTip = c?.highlighterSquareTip ?: def.highlighterSquareTip,
+            highlighterBehind = c?.highlighterBehind ?: def.highlighterBehind,
             opacityEnabled = c?.opacity != null,
             opacity = (c?.opacity ?: def.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
@@ -1993,6 +2013,8 @@ class DocumentCodec(
                 "dash_gap" -> c.dashGap = doubleOrNull(p)
                 "highlighter_alpha" -> c.highlighterAlpha = doubleOrNull(p)
                 "highlighter_inverse" -> c.highlighterInverse = boolOrNull(p)
+                "highlighter_square_tip" -> c.highlighterSquareTip = boolOrNull(p)
+                "highlighter_behind" -> c.highlighterBehind = boolOrNull(p)
                 "opacity" -> c.opacity = doubleOrNull(p)
                 else -> p.skipValue()
             }
@@ -2159,6 +2181,7 @@ class DocumentCodec(
                 it.group = spec.group
                 it.uid = spec.uid ?: legacyUid("image", it, spec.index)
                 it.omittedBy = spec.omittedBy
+                it.paper = spec.paper
             }
     }
 

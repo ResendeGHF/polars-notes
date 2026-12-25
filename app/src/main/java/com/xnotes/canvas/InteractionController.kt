@@ -31,6 +31,8 @@ import com.xnotes.core.history.EditText
 import com.xnotes.core.history.MoveItems
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.ReorderItems
+import com.xnotes.core.history.InsertItem
+import com.xnotes.core.history.RestyleHighlighters
 import com.xnotes.core.history.Regroup
 import com.xnotes.core.infinite.sameOrder
 import com.xnotes.core.model.Arrange
@@ -60,6 +62,7 @@ import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.StickyNoteItem
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.PageLayers
 import com.xnotes.core.model.RectHandle
 import com.xnotes.core.model.Resizable
 import com.xnotes.core.model.Rgba
@@ -2118,13 +2121,16 @@ class InteractionController(
     private fun fileStroke(stroke: Stroke, pageIndex: Int): Command {
         simplifyForCommit(stroke)
         val page = state.document.pages[pageIndex]
-        page.items.add(stroke)
+        // A highlighter kept behind goes under all the ink, just above the fills under the typed text.
+        val behind = stroke.isBehindHighlighter()
+        val at = if (behind) PageLayers.underText(page.items) else page.items.size
+        page.items.add(at, stroke)
         // The front buffer is still showing this stroke, and drawing it here as well would put two
         // antialiased edges over each other. It goes into the cache once the pad has let go.
         if (frontInk?.hold(stroke, page) != true) state.appendToCache(page, stroke)
         state.document.dirty = true
         onStrokeCommitted?.invoke(pageIndex, stroke)
-        return AddItem(page, stroke)
+        return if (behind) InsertItem(page, stroke, at) else AddItem(page, stroke)
     }
 
     /** Commit a finished stroke into an expanded sticky's note-local ink. */
@@ -6181,6 +6187,18 @@ class InteractionController(
             cmds.add(ReorderItems(page, old, new))
             page.items.clear()
             page.items.addAll(new)
+        }
+        // A highlighter otherwise paints over all ink whatever its depth, so going back keeps it behind.
+        if (how == Arrange.BACK || how == Arrange.BACKWARD) {
+            val entries = selection.map { it.item }.filterIsInstance<Stroke>().mapNotNull { stroke ->
+                if (stroke.tool != Tool.HIGHLIGHTER || stroke.config.highlighterBehind) null
+                else RestyleHighlighters.Entry(stroke, stroke.config, stroke.config.copy(highlighterBehind = true))
+            }
+            if (entries.isNotEmpty()) {
+                val command = RestyleHighlighters(entries)
+                command.redo()
+                cmds.add(command)
+            }
         }
         if (cmds.isEmpty()) return
         history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))

@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import com.xnotes.R
 import com.xnotes.canvas.InteractionController
 import com.xnotes.canvas.ItemClipboard
+import com.xnotes.canvas.isBehindHighlighter
 import com.xnotes.core.fill.ColorDrop
 import com.xnotes.core.fill.DropAction
 import com.xnotes.core.fill.FillGrid
@@ -24,6 +25,7 @@ import com.xnotes.core.history.History
 import com.xnotes.core.history.LockItems
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
+import com.xnotes.core.history.RestyleHighlighters
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.AddCanvasItems
 import com.xnotes.core.infinite.CanvasBackground
@@ -1659,9 +1661,22 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val before = document.items.toList()
         val picked = HashSet(selection.items)
         val after = com.xnotes.core.model.arrangeOrder(before, { it in picked }, how) { it.paintBounds() }
-        if (!com.xnotes.core.infinite.sameOrder(before, after)) {
-            document.replaceAll(after)
-            history.push(ReplaceCanvasItems(document, before, after))
+        val back = how == com.xnotes.core.model.Arrange.BACK || how == com.xnotes.core.model.Arrange.BACKWARD
+        // A highlighter otherwise paints over all ink whatever its depth, so going back keeps it behind.
+        val entries = if (back) selection.items.filterIsInstance<Stroke>().mapNotNull { stroke ->
+            if (stroke.tool != Tool.HIGHLIGHTER || stroke.config.highlighterBehind) null
+            else RestyleHighlighters.Entry(stroke, stroke.config, stroke.config.copy(highlighterBehind = true))
+        } else emptyList()
+        val restyle = if (entries.isEmpty()) null else RestyleHighlighters(entries).also { it.redo() }
+        val reorder = !com.xnotes.core.infinite.sameOrder(before, after)
+        if (reorder || restyle != null) {
+            if (reorder) document.replaceAll(after)
+            if (restyle != null && !reorder) document.itemsChanged(selection.items)
+            val cmds = listOfNotNull(
+                ReplaceCanvasItems(document, before, after).takeIf { reorder },
+                restyle?.let { OnCanvas(document, it, selection.items) },
+            )
+            history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
             markDirty()
             refresh()
             publishOverlay()
@@ -3063,13 +3078,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** Add a finished item and record the edit, the common tail of every creating tool. */
     private fun commitItem(item: CanvasItem) {
+        // A highlighter kept behind goes under everything already drawn.
+        val behind = item.isBehindHighlighter()
         committingWetStroke = true
         try {
-            document.add(item)
+            if (behind) document.add(0, item) else document.add(item)
         } finally {
             committingWetStroke = false
         }
-        history.push(AddCanvasItem(document, item))
+        history.push(if (behind) InsertCanvasItem(document, item, 0) else AddCanvasItem(document, item))
         markDirty()
         refresh()
     }

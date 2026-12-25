@@ -554,7 +554,10 @@ private fun ItemButton(item: PencilcaseItem, widthMark: String, description: Str
                 .size(18.dp),
         )
         if (item.tool.isStroke && widthMark == "dot") {
-            val range = ToolConversions.widthRange(item.tool)
+            val range = ToolConversions.widthRange(
+                item.tool,
+                expanded = item.config.expandRange || ToolConversions.needsExpandedRange(item.tool, item.config.baseWidth),
+            )
             val f = ((item.config.baseWidth - range.start) / (range.endInclusive - range.start)).coerceIn(0.0, 1.0).toFloat()
             Box(
                 Modifier

@@ -15,6 +15,7 @@ import com.xnotes.core.model.PageShape
 import com.xnotes.core.model.Resizable
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.ShapeLabel
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TapePattern
@@ -22,6 +23,7 @@ import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.TextStyle
+import com.xnotes.core.tools.ToolConfig
 
 /**
  * A reversible edit (spec 07). A command is pushed onto the history **after**
@@ -293,6 +295,27 @@ class RestyleItems(private val entries: List<Entry>) : Command {
     }
 
     override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(entries.map { it.item }, locate)
+}
+
+/** Restyle highlighters' configuration (e.g. keep in background) in place: one step for the whole selection. */
+class RestyleHighlighters(private val entries: List<Entry>) : Command {
+    class Entry(val stroke: Stroke, val before: ToolConfig, val after: ToolConfig)
+
+    override fun redo() {
+        for (e in entries) {
+            e.stroke.config = e.after
+            e.stroke.invalidate()
+        }
+    }
+
+    override fun undo() {
+        for (e in entries) {
+            e.stroke.config = e.before
+            e.stroke.invalidate()
+        }
+    }
+
+    override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(entries.map { it.stroke }, locate)
 }
 
 /** Print a new pattern on tape: one step for the whole selection. */

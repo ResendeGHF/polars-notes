@@ -8,12 +8,16 @@ import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.stroke.RibbonPoints
 import com.xnotes.core.stroke.Sample
+import com.xnotes.core.stroke.SquareTip
 import com.xnotes.core.stroke.StrokeEngine
 import com.xnotes.core.stroke.StrokeGeometry
 import com.xnotes.core.stroke.WetRibbon
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
+import com.xnotes.core.vector.VectorContour
+import com.xnotes.core.vector.VectorSeg
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -522,10 +526,20 @@ class Stroke(
 
     // The ribbon is a circular brush disc swept down the centreline: a disc at every sample plus
     // the body bridging them. Round caps and joins come for free on every pen, and the union of
-    // convex pieces can't hole the way one self-overlapping outline does at a sharp turn.
+    // convex pieces can't hole the way one self-overlapping outline does at a sharp turn. The
+    // highlighter's square tip swaps the disc for the convex hull of its two end squares.
     private fun paintFills(r: Renderer, g: StrokeGeometry, color: Rgba) {
+        if (squareTip) return paintSquare(r, g, 0, g.pointCount, color)
         r.fillDiskRibbon(g.centerline, g.halfWidths, color)
     }
+
+    private fun paintSquare(r: Renderer, g: RibbonPoints, from: Int, count: Int, color: Rgba) {
+        val hulls = SquareTip.hulls(g, from, count).filter { it.size >= 3 }
+        if (hulls.isEmpty()) return
+        r.fillPath(hulls.map { h -> VectorContour(h[0], h.drop(1).map { VectorSeg.Line(it) }, true) }, color)
+    }
+
+    val squareTip get() = tool == Tool.HIGHLIGHTER && config.highlighterSquareTip
 
     /**
      * Paint just the opaque highlighter ribbon (full alpha, no blend) into [r]. The canvas
@@ -568,6 +582,8 @@ class Stroke(
                     dashPhase = dashPhase,
                 ),
             )
+        } else if (squareTip) {
+            paintSquare(r, ribbon, from, count, color)
         } else {
             r.fillDiskRibbon(centers, ribbon.halfWidthArray(), from, count, color)
         }

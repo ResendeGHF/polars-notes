@@ -1,6 +1,7 @@
 package com.xnotes.core.model
 
 import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.shapes.ShapeKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -13,10 +14,15 @@ class PageLayersTest {
 
     private fun box() = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(10.0, 10.0), ink)
 
+    private fun image(paper: Boolean) =
+        ImageItem(ImageData(java.io.File("x.png"), 10, 10), Rect(0.0, 0.0, 10.0, 10.0)).also { it.paper = paper }
+
     @Test fun onlyTheFillsAtTheVeryBottomGoUnderTheText() {
         assertEquals(0, PageLayers.underText(emptyList()))
         assertEquals(2, PageLayers.underText(listOf(fill(), fill(), box(), fill())))
         assertEquals(0, PageLayers.underText(listOf(box(), fill())))
+        assertEquals(2, PageLayers.underText(listOf(image(paper = true), fill(), box())))
+        assertEquals(0, PageLayers.underText(listOf(image(paper = false), fill())))
     }
 
     @Test fun theTextPaintsBetweenThem() {

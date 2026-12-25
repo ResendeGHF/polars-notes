@@ -498,6 +498,34 @@ class DocumentCodecTest {
         assertEquals(0.25, hl.config.opacity, 1e-9)
     }
 
+    @Test fun anImagePageRemembersAndMigratesItsPaperFlag() {
+        val doc = Document.blank(count = 1)
+        val page = doc.pages[0]
+        page.items.add(ImageItem(ImageData(imageFile(), 8, 8), Rect(0.0, 0.0, page.width, page.height)).apply { paper = true })
+        assertTrue((roundTrip(doc).pages[0].items.single() as ImageItem).paper)
+
+        val legacy = Document.blank(count = 1)
+        val oldPage = legacy.pages[0]
+        oldPage.items.add(ImageItem(ImageData(imageFile(), 8, 8), Rect(0.0, 0.0, oldPage.width, oldPage.height)))
+        assertTrue((roundTrip(legacy).pages[0].items.single() as ImageItem).paper)
+    }
+
+    @Test fun highlighterOptionsSurviveTheDocumentRoundTrip() {
+        val doc = Document(dpi = 150)
+        val page = Page(1240.0, 1754.0)
+        val plain = ToolDefaults.configFor(Tool.HIGHLIGHTER)
+        page.items.add(Stroke(Tool.HIGHLIGHTER, plain.copy(highlighterSquareTip = true, highlighterBehind = true), mutableListOf(Sample(1.0, 2.0, 1.0))))
+        page.items.add(Stroke(Tool.HIGHLIGHTER, plain, mutableListOf(Sample(3.0, 4.0, 1.0))))
+        doc.pages.add(page)
+        val items = roundTrip(doc).pages[0].items
+        val square = items[0] as Stroke
+        assertTrue(square.config.highlighterSquareTip)
+        assertTrue(square.config.highlighterBehind)
+        val round = items[1] as Stroke
+        assertFalse(round.config.highlighterSquareTip)
+        assertFalse(round.config.highlighterBehind)
+    }
+
     @Test fun legacyTaperLengthLoadsAsEnabledTaper() {
         // Files written before the whole-stroke taper carry taper_length but no taper_enabled; a
         // positive legacy length must still load as an enabled taper so old notes keep tapering.

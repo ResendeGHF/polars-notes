@@ -147,6 +147,8 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     var scale by remember(tool) { mutableStateOf(base.scale) }
     var intensity by remember(tool) { mutableStateOf(ToolConversions.highlighterAlphaToIntensity(base.highlighterAlpha).toFloat()) }
     var inverse by remember(tool) { mutableStateOf(base.highlighterInverse) }
+    var squareTip by remember(tool) { mutableStateOf(base.highlighterSquareTip) }
+    var behind by remember(tool) { mutableStateOf(base.highlighterBehind) }
     var faded by remember(tool) { mutableStateOf(base.opacityEnabled) }
     var opacity by remember(tool) { mutableStateOf(ToolConversions.opacityToPercent(base.opacity).toFloat()) }
     var colorOverride by remember(tool) { mutableStateOf(base.colorOverride) }
@@ -182,6 +184,8 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             scale = scale,
             highlighterAlpha = ha,
             highlighterInverse = inverse,
+            highlighterSquareTip = squareTip,
+            highlighterBehind = behind,
             colorOverride = colorOverride,
             stabilize = steady,
             stabilizeTrail = ToolConversions.strengthToTrail(steadyStrength.toDouble()),
@@ -205,6 +209,12 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     ToolMenu(stringResource(tool.labelRes), onDismiss) {
         // The stroke itself: how it comes out, its colour and its width.
         MenuCard(buildList<MenuGroup> {
+            if (tool == Tool.HIGHLIGHTER) add {
+                MenuSegmented(
+                    listOf(stringResource(R.string.tip_round), stringResource(R.string.tip_square)),
+                    if (squareTip) 1 else 0,
+                ) { squareTip = it == 1; emit() }
+            }
             add {
                 StrokePreview(tool, current().copy(rgba = ink), editor, Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp))
                 // "Default" follows the toolbar's active ink colour; a colour picked here pins the tool to it.
@@ -230,7 +240,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                         emit()
                     },
                 ) { width = it; emit() }
-                if (tool in Tool.PENS) add {
+                if (tool in Tool.PENS || tool == Tool.HIGHLIGHTER) add {
                     MenuSwitch(stringResource(R.string.expand_range), wide) {
                         wide = it
                         if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
@@ -259,6 +269,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
             if (tool == Tool.TAPER) add { MenuSlider(stringResource(R.string.caption_tip_width), taperTip, 0f..100f) { taperTip = it; emit() } }
             // A straight-segment lock, for ruling and underlining.
             if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_straight_line), straight) { straight = it; emit() } }
+            if (tool == Tool.HIGHLIGHTER) add { MenuSwitch(stringResource(R.string.caption_keep_behind), behind) { behind = it; emit() } }
             // STABILIZATION steadies the path while drawing; a straight line has nothing to steady.
             if (tool.isStroke && !(tool == Tool.HIGHLIGHTER && straight)) add {
                 MenuSwitch(stringResource(R.string.caption_stabilization), steady) { steady = it; emit() }

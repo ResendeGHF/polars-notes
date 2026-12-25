@@ -9,6 +9,7 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
+import com.xnotes.core.tools.ToolDefaults
 import com.xnotes.format.DocumentCodec
 import com.xnotes.share.ShareServer.ShareBackend
 import com.xnotes.share.companion.HostEngine
@@ -166,6 +167,17 @@ class HostEngineTest {
             "11812f53989ff4dc",
             SyncWire.fingerprintOf("pen", 3.0, "#00e676", listOf(Triple(10.0, 20.0, 0.5), Triple(11.5, 21.0, 0.6))),
         )
+    }
+
+    @Test fun highlighterOptionsSurviveTheSyncWire() {
+        val cfg = ToolDefaults.configFor(Tool.HIGHLIGHTER).copy(
+            highlighterSquareTip = true, highlighterBehind = true, highlighterAlpha = 0.42,
+        )
+        val wire = SyncWire.toWire(Stroke(Tool.HIGHLIGHTER, cfg, listOf(Sample(1.0, 2.0, 1.0))))
+        val back = SyncWire.toNative(wire)!!
+        assertTrue(back.config.highlighterSquareTip)
+        assertTrue(back.config.highlighterBehind)
+        assertEquals(0.42, back.config.highlighterAlpha, 1e-9)
     }
 
     @Test fun markupsReplayAsAddAndRemove() {

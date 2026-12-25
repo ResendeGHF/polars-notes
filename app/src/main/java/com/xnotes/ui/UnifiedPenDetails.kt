@@ -112,6 +112,8 @@ internal fun UnifiedPenDetails(
     }
     var straight by remember(tool) { mutableStateOf(initial.straightLine) }
     var inverse by remember(tool) { mutableStateOf(initial.highlighterInverse) }
+    var squareTip by remember(tool) { mutableStateOf(initial.highlighterSquareTip) }
+    var behind by remember(tool) { mutableStateOf(initial.highlighterBehind) }
     var scale by remember(tool) { mutableStateOf(initial.scale) }
     var neon by remember(tool) { mutableStateOf(initial.neon) }
     var neonIntensity by remember(tool) {
@@ -204,7 +206,7 @@ internal fun UnifiedPenDetails(
                     setWidth((width + 1f).coerceAtMost(widthRange.endInclusive.toFloat()))
                 }) { Text("+", style = MaterialTheme.typography.titleLarge) }
             }
-            if (tool in Tool.PENS) {
+            if (tool in Tool.PENS || tool == Tool.HIGHLIGHTER) {
                 PenDetailToggle(stringResource(R.string.expand_range), wide) {
                     wide = it
                     if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
@@ -223,7 +225,7 @@ internal fun UnifiedPenDetails(
                         start = Offset(0f, size.height / 2),
                         end = Offset(size.width, size.height / 2),
                         strokeWidth = (width / widthRange.endInclusive.toFloat()).coerceAtLeast(.08f) * 10.dp.toPx(),
-                        cap = StrokeCap.Round,
+                        cap = if (tool == Tool.HIGHLIGHTER && squareTip) StrokeCap.Butt else StrokeCap.Round,
                     )
                 }
             }
@@ -327,6 +329,13 @@ internal fun UnifiedPenDetails(
                         }
                     }
                     Tool.HIGHLIGHTER -> {
+                        MenuSegmented(
+                            listOf(stringResource(R.string.tip_round), stringResource(R.string.tip_square)),
+                            if (squareTip) 1 else 0,
+                        ) {
+                            squareTip = it == 1
+                            host.updateToolConfig(tool, host.toolConfig(tool).copy(highlighterSquareTip = squareTip))
+                        }
                         PenDetailSlider(stringResource(R.string.caption_intensity), highlighterIntensity, 10f..100f) {
                             highlighterIntensity = it
                             host.updateToolConfig(tool, host.toolConfig(tool).copy(
@@ -340,6 +349,10 @@ internal fun UnifiedPenDetails(
                         PenDetailToggle(stringResource(R.string.caption_inverse), inverse) {
                             inverse = it
                             host.updateToolConfig(tool, host.toolConfig(tool).copy(highlighterInverse = it))
+                        }
+                        PenDetailToggle(stringResource(R.string.caption_keep_behind), behind) {
+                            behind = it
+                            host.updateToolConfig(tool, host.toolConfig(tool).copy(highlighterBehind = it))
                         }
                     }
                     else -> Unit

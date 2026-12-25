@@ -11,7 +11,7 @@ import com.xnotes.core.pal.TextMeasurer
  */
 fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
     is Stroke -> Stroke(this)
-    is ImageItem -> ImageItem(image, rect, orientation, angle, flip, part)
+    is ImageItem -> ImageItem(image, rect, orientation, angle, flip, part).also { it.paper = paper }
     is NoteLinkItem -> NoteLinkItem(rect, displayName, targetUri, targetName, pages.toList(), color, rounded)
     is AudioItem -> AudioItem(audio, rect, name, rid, measurer)
     // The shape is immutable, so the copy can share it; a copy starts covered.

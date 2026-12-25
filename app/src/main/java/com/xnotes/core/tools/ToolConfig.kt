@@ -133,6 +133,10 @@ data class ToolConfig(
      *  is under it. A multiply has nothing to darken on a dark page, where it ends up tinting the
      *  light ink instead of the paper. Only used by [Tool.HIGHLIGHTER]. */
     val highlighterInverse: Boolean = false,
+    /** Highlighter: a square tip with flat ends instead of the round one. Only used by [Tool.HIGHLIGHTER]. */
+    val highlighterSquareTip: Boolean = false,
+    /** Highlighter: drawn in the ink's stacking order (new ones at the bottom) instead of over all ink. Only [Tool.HIGHLIGHTER]. */
+    val highlighterBehind: Boolean = false,
     /** Text markup tool: what a drag over PDF text does. Only used by [Tool.MARKUP]. */
     val markupMode: MarkupMode = MarkupMode.HIGHLIGHT,
     /** Text markup tool: how deep a new highlight's colour goes, in [MARKUP_INTENSITY_MIN, 1]. Only [Tool.MARKUP]. */
@@ -164,7 +168,7 @@ data class ToolConfig(
     val opacityEnabled: Boolean = false,
     /** Ink opacity in [OPACITY_MIN, 1]. Only used when [opacityEnabled]. */
     val opacity: Double = 0.5,
-    /** The width slider's Expand range switch: pens reach 100 instead of 20. Never written to a file. */
+    /** The width slider's Expand range switch: pens reach 100 instead of 20 and the highlighter 120 instead of 40. Kept in settings, never per stroke. */
     val expandRange: Boolean = false,
 ) {
     companion object {
@@ -190,7 +194,8 @@ object ToolDefaults {
         Tool.CALLIGRAPHY -> ToolConfig(baseWidth = 6.0, pressureEnabled = true, pressureMinFactor = 0.40, directionStrength = 0.60)
         Tool.SPEED -> ToolConfig(baseWidth = 4.0, pressureEnabled = true, pressureMinFactor = 0.35, directionStrength = 0.0, speedStrength = 0.8)
         Tool.TAPER -> ToolConfig(baseWidth = 4.0, pressureEnabled = true, pressureMinFactor = 0.45, directionStrength = 0.0, taperEnabled = true, taperMinFactor = DEFAULT_TAPER_TIP)
-        Tool.HIGHLIGHTER -> ToolConfig(baseWidth = 16.0, pressureEnabled = false, pressureMinFactor = 1.0, directionStrength = 0.0, highlighterAlpha = 0.90)
+        // The highlighter keeps the fork's historical 4..120 range open by default; Expand range can narrow it to 4..40.
+        Tool.HIGHLIGHTER -> ToolConfig(baseWidth = 16.0, pressureEnabled = false, pressureMinFactor = 1.0, directionStrength = 0.0, highlighterAlpha = 0.90, expandRange = true)
         Tool.ERASER -> ToolConfig(baseWidth = 24.0, pressureEnabled = false, pressureMinFactor = 1.0, directionStrength = 0.0)
         Tool.LASSO -> ToolConfig(baseWidth = 2.0, pressureEnabled = false, pressureMinFactor = 1.0, directionStrength = 0.0, selectWholeItems = true)
         Tool.TAPE -> ToolConfig(
@@ -266,11 +271,11 @@ object ToolConversions {
 
     fun opacityToPercent(o: Double): Double = o * 100.0
 
-    /** WIDTH slider range per tool (spec 04 §5): 4..120 for the highlighter, 1..80 for the eraser
-     *  (its radius, default 24), tape's own range, else 1..20; the pen kinds reach 1..100 when
-     *  [expanded]. The highlighter already has the extended range by default. */
+    /** WIDTH slider range per tool (spec 04 §5): the highlighter reaches 4..120 when [expanded] and
+     *  4..40 otherwise, the eraser 1..80 (its radius, default 24), tape its own range, else 1..20;
+     *  the pen kinds reach 1..100 when [expanded]. */
     fun widthRange(tool: Tool, expanded: Boolean = false): ClosedFloatingPointRange<Double> = when (tool) {
-        Tool.HIGHLIGHTER -> 4.0..120.0
+        Tool.HIGHLIGHTER -> if (expanded) 4.0..120.0 else 4.0..40.0
         Tool.ERASER -> 1.0..80.0
         Tool.TAPE -> TapeItem.MIN_WIDTH..TapeItem.MAX_WIDTH
         Tool.SHAPE, in Tool.PENS -> if (expanded) 1.0..PEN_MAX_WIDTH else 1.0..PEN_NARROW_WIDTH
@@ -280,7 +285,7 @@ object ToolConversions {
     const val PEN_NARROW_WIDTH = 20.0
     const val PEN_MAX_WIDTH = 100.0
 
-    /** Whether only the expanded range can show [width]: saved widths above 20 reopen expanded. */
+    /** Whether only the expanded range can show [width]: saved widths above the narrow maximum reopen expanded. */
     fun needsExpandedRange(tool: Tool, width: Double): Boolean =
         width > widthRange(tool, expanded = false).endInclusive
 

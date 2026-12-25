@@ -108,6 +108,10 @@
     <string name="caption_grain">Granulado</string>
     <string name="caption_straight_line">Linha reta</string>
     <string name="caption_inverse">Inverso</string>
+    <string name="caption_square_tip">Ponta quadrada</string>
+    <string name="caption_keep_behind">Manter em segundo plano</string>
+    <string name="tip_round">Redonda</string>
+    <string name="tip_square">Quadrada</string>
     <string name="caption_stabilization">Estabilização</string>
     <string name="caption_strength">Força</string>
     <string name="caption_crossover">Cruzamento</string>

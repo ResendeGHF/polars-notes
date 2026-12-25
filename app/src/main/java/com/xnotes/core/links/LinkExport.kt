@@ -133,7 +133,7 @@ object LinkExport {
                 ImageItem(
                     ImageData(baked.file, baked.widthPx, baked.heightPx),
                     Rect(0.0, 0.0, copy.width, copy.height),
-                ),
+                ).also { it.paper = true },
             )
             copy.pdfPage = null
             copy.pdfTurn = 0

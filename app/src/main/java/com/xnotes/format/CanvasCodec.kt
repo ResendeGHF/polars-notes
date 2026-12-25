@@ -290,6 +290,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (s.tool == Tool.HIGHLIGHTER) {
             j.name("highlighter_alpha").value(s.config.highlighterAlpha)
             if (s.config.highlighterInverse) j.name("highlighter_inverse").value(true)
+            if (s.config.highlighterSquareTip) j.name("highlighter_square_tip").value(true)
+            if (s.config.highlighterBehind) j.name("highlighter_behind").value(true)
         }
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
@@ -545,6 +547,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (s.tool == Tool.HIGHLIGHTER) {
             j.name("highlighter_alpha").value(s.config.highlighterAlpha)
             if (s.config.highlighterInverse) j.name("highlighter_inverse").value(true)
+            if (s.config.highlighterSquareTip) j.name("highlighter_square_tip").value(true)
+            if (s.config.highlighterBehind) j.name("highlighter_behind").value(true)
         }
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
@@ -997,6 +1001,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var dashGap: Double? = null
         var highlighterAlpha: Double? = null
         var highlighterInverse: Boolean? = null
+        var highlighterSquareTip: Boolean? = null
+        var highlighterBehind: Boolean? = null
         var opacity: Double? = null
     }
 
@@ -1252,6 +1258,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             dashGap = c?.dashGap ?: def.dashGap,
             highlighterAlpha = c?.highlighterAlpha ?: def.highlighterAlpha,
             highlighterInverse = c?.highlighterInverse ?: def.highlighterInverse,
+            highlighterSquareTip = c?.highlighterSquareTip ?: def.highlighterSquareTip,
+            highlighterBehind = c?.highlighterBehind ?: def.highlighterBehind,
             opacityEnabled = c?.opacity != null,
             opacity = (c?.opacity ?: def.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
@@ -1282,6 +1290,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             dashGap = c?.dashGap ?: def.dashGap,
             highlighterAlpha = c?.highlighterAlpha ?: def.highlighterAlpha,
             highlighterInverse = c?.highlighterInverse ?: def.highlighterInverse,
+            highlighterSquareTip = c?.highlighterSquareTip ?: def.highlighterSquareTip,
+            highlighterBehind = c?.highlighterBehind ?: def.highlighterBehind,
             opacityEnabled = c?.opacity != null,
             opacity = (c?.opacity ?: def.opacity).coerceIn(ToolConfig.OPACITY_MIN, 1.0),
         )
@@ -1498,6 +1508,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "dash_gap" -> c.dashGap = doubleOrNull(p)
                 "highlighter_alpha" -> c.highlighterAlpha = doubleOrNull(p)
                 "highlighter_inverse" -> c.highlighterInverse = boolOrNull(p)
+                "highlighter_square_tip" -> c.highlighterSquareTip = boolOrNull(p)
+                "highlighter_behind" -> c.highlighterBehind = boolOrNull(p)
                 "opacity" -> c.opacity = doubleOrNull(p)
                 else -> p.skipValue()
             }

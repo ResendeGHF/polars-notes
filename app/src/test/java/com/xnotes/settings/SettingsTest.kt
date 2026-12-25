@@ -136,6 +136,30 @@ class SettingsTest {
         assertTrue(Settings.fromJson(legacy).configFor(Tool.PEN).expandRange)
     }
 
+    @Test fun highlighterOptionsRoundTripAndKeepExpandedByDefault() {
+        val hl = com.xnotes.core.tools.ToolDefaults.configFor(Tool.HIGHLIGHTER).copy(
+            baseWidth = 72.0, highlighterSquareTip = true, highlighterBehind = true, expandRange = true,
+        )
+        val saved = Settings(tools = mapOf(Tool.HIGHLIGHTER to hl))
+        val back = Settings.fromJson(saved.toJson()).configFor(Tool.HIGHLIGHTER)
+        assertTrue(back.highlighterSquareTip)
+        assertTrue(back.highlighterBehind)
+        assertTrue(back.expandRange)
+        assertEquals(72.0, back.baseWidth, 1e-9)
+
+        // Older settings without expand_range reopen expanded for the highlighter's historical 4..120 range.
+        val legacy = saved.toJson().apply {
+            getJSONObject("tools").getJSONObject(Tool.HIGHLIGHTER.id).remove("expand_range")
+        }
+        assertTrue(Settings.fromJson(legacy).configFor(Tool.HIGHLIGHTER).expandRange)
+
+        // A narrow choice is remembered too.
+        val narrow = hl.copy(baseWidth = 20.0, expandRange = false)
+        val narrowBack = Settings.fromJson(Settings(tools = mapOf(Tool.HIGHLIGHTER to narrow)).toJson()).configFor(Tool.HIGHLIGHTER)
+        assertFalse(narrowBack.expandRange)
+        assertEquals(20.0, narrowBack.baseWidth, 1e-9)
+    }
+
     @Test fun starredZoomsSurviveTheSettingsRoundTrip() {
         val starred = Settings(favoriteZooms = listOf(1.5f, 3f))
         assertEquals(starred.favoriteZooms, Settings.fromJson(starred.toJson()).favoriteZooms)

@@ -40,9 +40,12 @@ import kotlin.math.min
  * Highlighters are composited live over the finished page each frame (so their MULTIPLY
  * blend darkens against paper, PDF background and ink alike), never baked into the
  * transparent ink cache that sits above the background — see [CanvasView]. All other
- * ink is cached.
+ * ink is cached. A highlighter kept in the background opts out of this live pass.
  */
-internal fun CanvasItem.isHighlighterInk(): Boolean = this is Stroke && this.tool == Tool.HIGHLIGHTER
+internal fun CanvasItem.isHighlighterInk(): Boolean = this is Stroke && this.tool == Tool.HIGHLIGHTER && !config.highlighterBehind
+
+/** A highlighter kept in the ink's stacking order ([ToolConfig.highlighterBehind]): cached like ink, usually under it. */
+internal fun CanvasItem.isBehindHighlighter(): Boolean = this is Stroke && this.tool == Tool.HIGHLIGHTER && config.highlighterBehind
 
 /**
  * A rasterized page cache plus the resolution it was built at and the page-space rect it covers
@@ -1836,6 +1839,14 @@ class CanvasState(
     /** Append a single just-committed stroke into an existing cache (cheap), else rebuild. */
     fun appendToCache(page: Page, item: CanvasItem) {
         if (item.isHighlighterInk()) return // composited live over the page, never cached
+        // A highlighter kept behind sits under ink already in the cache, so painting it on top would be wrong.
+        if (item.isBehindHighlighter()) {
+            val existing = caches[page]
+            if (existing == null || !existing.usableFor(page, clampedRes(page)) || !repairRegion(page, item.paintBounds())) {
+                invalidatePage(page)
+            }
+            return
+        }
         appendToSharpInk(page, item) // keep the sharp viewport crisp without a full re-render
         if (pendingSharp) pendingSharpEdits.add(page to item.paintBounds().outset(SHARP_EDIT_PAD))
         val res = clampedRes(page)

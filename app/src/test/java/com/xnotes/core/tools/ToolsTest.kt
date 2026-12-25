@@ -34,6 +34,9 @@ class ToolsTest {
         assertEquals(16.0, hi.baseWidth, 1e-9)
         assertFalse(hi.pressureEnabled)
         assertEquals(0.90, hi.highlighterAlpha, 1e-9)
+        assertTrue(hi.expandRange) // the fork's historical 4..120 range stays open by default
+        assertFalse(hi.highlighterSquareTip)
+        assertFalse(hi.highlighterBehind)
         assertEquals(1.0, ToolConversions.intensityToHighlighterAlpha(100.0), 1e-9)
         assertEquals(24.0, ToolDefaults.configFor(Tool.ERASER).baseWidth, 1e-9)
         assertEquals(2.0, ToolDefaults.configFor(Tool.LASSO).baseWidth, 1e-9)
@@ -87,14 +90,14 @@ class ToolsTest {
     }
 
     @Test fun widthRanges() {
-        assertEquals(4.0..120.0, ToolConversions.widthRange(Tool.HIGHLIGHTER))
+        assertEquals(4.0..40.0, ToolConversions.widthRange(Tool.HIGHLIGHTER))
+        assertEquals(4.0..120.0, ToolConversions.widthRange(Tool.HIGHLIGHTER, expanded = true))
         assertEquals(1.0..20.0, ToolConversions.widthRange(Tool.PEN))
         assertEquals(1.0..100.0, ToolConversions.widthRange(Tool.PEN, expanded = true))
         assertEquals(1.0..100.0, ToolConversions.widthRange(Tool.CALLIGRAPHY, expanded = true))
         assertEquals(1.0..20.0, ToolConversions.widthRange(Tool.CALLIGRAPHY, expanded = false))
         assertEquals(1.0..80.0, ToolConversions.widthRange(Tool.ERASER))
-        // The highlighter already uses the extended range by default.
-        assertEquals(4.0..120.0, ToolConversions.widthRange(Tool.HIGHLIGHTER, expanded = false))
+        assertEquals(4.0..40.0, ToolConversions.widthRange(Tool.HIGHLIGHTER, expanded = false))
     }
 
     @Test fun expandedPenRangeKeepsCurvedStops() {
@@ -108,7 +111,10 @@ class ToolsTest {
         assertEquals(20.0, ToolConversions.narrowWidth(Tool.PEN, 50.0), 0.0)
         assertTrue(ToolConversions.needsExpandedRange(Tool.PEN, 21.0))
         assertFalse(ToolConversions.needsExpandedRange(Tool.PEN, 2.5))
-        assertFalse(ToolConversions.needsExpandedRange(Tool.HIGHLIGHTER, 119.0))
+        assertTrue(ToolConversions.needsExpandedRange(Tool.HIGHLIGHTER, 41.0))
+        assertTrue(ToolConversions.needsExpandedRange(Tool.HIGHLIGHTER, 119.0))
+        assertFalse(ToolConversions.needsExpandedRange(Tool.HIGHLIGHTER, 40.0))
+        assertEquals(40.0, ToolConversions.narrowWidth(Tool.HIGHLIGHTER, 90.0), 0.0)
     }
 
     @Test fun opacityPercentSnapsToWholeStepsInRange() {
@@ -136,7 +142,11 @@ class ToolsTest {
         )
         assertArrayEquals(
             doubleArrayOf(4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0, 120.0),
-            ToolConversions.widthStops(Tool.HIGHLIGHTER), 0.0,
+            ToolConversions.widthStops(Tool.HIGHLIGHTER, expanded = true), 0.0,
+        )
+        assertArrayEquals(
+            doubleArrayOf(4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 25.0, 30.0, 35.0, 40.0),
+            ToolConversions.widthStops(Tool.HIGHLIGHTER, expanded = false), 0.0,
         )
         assertEquals(8.0, ToolConversions.widthStops(Tool.TAPE).first(), 0.0)
         assertEquals(80.0, ToolConversions.widthStops(1.0..80.0).last(), 0.0)

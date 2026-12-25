@@ -357,6 +357,20 @@ class CanvasCodecTest {
         assertEquals(0.35, back.config.opacity, 1e-9)
     }
 
+    @Test fun highlighterOptionsSurviveTheCanvasRoundTrip() {
+        val doc = InfiniteDocument()
+        doc.add(
+            Stroke(
+                Tool.HIGHLIGHTER,
+                ToolConfig(highlighterSquareTip = true, highlighterBehind = true),
+                mutableListOf(Sample(1.0, 2.0, 1.0)),
+            ),
+        )
+        val back = roundTrip(doc).items[0] as Stroke
+        assertTrue(back.config.highlighterSquareTip)
+        assertTrue(back.config.highlighterBehind)
+    }
+
     @Test fun neonAndStraightSurvive() {
         val doc = InfiniteDocument()
         doc.add(
