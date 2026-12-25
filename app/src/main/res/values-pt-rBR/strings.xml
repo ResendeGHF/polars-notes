@@ -1041,6 +1041,12 @@
     <string name="duplicate">Duplicar</string>
     <string name="change_style">Alterar estilo</string>
     <string name="lock">Bloquear</string>
+    <string name="selection_size">Tamanho</string>
+    <string name="units_px">px</string>
+    <string name="units_mm">mm</string>
+    <string name="width">Largura</string>
+    <string name="height">Altura</string>
+    <string name="keep_aspect_ratio">Manter proporção</string>
     <string name="shape_label">Rótulo</string>
     <string name="connector_reroute">Redirecionar</string>
     <string name="mirror_left_right">Espelhar na horizontal</string>

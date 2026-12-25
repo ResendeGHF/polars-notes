@@ -111,6 +111,18 @@ interface Resizable {
     fun setGeometry(handle: GeoHandle)
 }
 
+/**
+ * [CanvasItem.applyTransform] for a selection resize. A shape keeps its line width when resized on
+ * its own, but scales it like the strokes around it when [mixed] with other kinds of item.
+ */
+fun CanvasItem.applySelectionTransform(t: Affine, mixed: Boolean) {
+    applyTransform(t)
+    if (mixed && this is ShapeItem) strokeWidth *= t.linearScale
+}
+
+/** True when a resize of [items] should scale shape line widths too: some of them are not shapes. */
+fun isMixedSelection(items: Iterable<CanvasItem>): Boolean = items.any { it !is ShapeItem }
+
 /** [this] as an export draws it: without the items that never print (see [CanvasItem.exported]). */
 fun List<CanvasItem>.forExport(): List<CanvasItem> =
     if (all { it.exported && it.omittedBy == 0 }) this else filter { it.exported && it.omittedBy == 0 }

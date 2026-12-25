@@ -78,6 +78,7 @@ import com.xnotes.R
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.FunctionCurve
 import com.xnotes.core.model.FunctionSpec
+import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.ui.icons.XnotesIcons
@@ -299,6 +300,15 @@ interface SelectionMenuHost : SwatchHost {
     /** Put that picture in crop mode, the frame standing over it. */
     fun startCrop()
 
+    /** Pixels per inch of the document's units, to show sizes in mm. */
+    fun documentDpi(): Int = 150
+
+    /** The selection box's width and height in document px, or null when it cannot be sized. */
+    fun selectionSize(): Pair<Double, Double>? = null
+
+    /** Scale the selection about its centre to [width] by [height] document px, as one undo step. */
+    fun resizeSelection(width: Double, height: Double) {}
+
     /** The single selected sticky note, or null (backs the sticky edit/collapse actions). */
     val singleSelectedSticky: com.xnotes.core.model.StickyNoteItem? get() = null
 
@@ -337,11 +347,13 @@ fun SelectionMenu(
     var mathDialogOpen by remember { mutableStateOf(false) }
     var mathSendOpen by remember { mutableStateOf(false) }
     var tableCellsOpen by remember { mutableStateOf(false) }
+    var sizeDialogOpen by remember { mutableStateOf(false) }
     var renamingAudio by remember { mutableStateOf<com.xnotes.core.model.AudioItem?>(null) }
     var mirrorOpen by remember { mutableStateOf(false) }
 
     val audio = host.selectedAudio()
     val crops = host.canCropSelection()
+    val size = host.selectionSize()
     val mirrors = host.canMirrorSelection()
     val barHeightPx = with(density) { 48.dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
@@ -389,6 +401,7 @@ fun SelectionMenu(
             }
             ActionIcon(XnotesIcons.duplicate, stringResource(R.string.duplicate)) { host.duplicateSelection() }
             ActionIcon(XnotesIcons.lock, stringResource(R.string.lock)) { host.lockSelection() }
+            if (size != null) ActionIcon(XnotesIcons.resize, stringResource(R.string.selection_size)) { sizeDialogOpen = true }
             if (mirrors) Box {
                 ActionIcon(XnotesIcons.mirror, stringResource(R.string.mirror)) { mirrorOpen = true }
                 DropdownMenu(
@@ -594,6 +607,14 @@ fun SelectionMenu(
                         onDismiss = { mathSendOpen = false },
                     )
                 }
+                if (sizeDialogOpen && size != null) {
+                    SizeDialog(
+                        initial = size,
+                        dpi = host.documentDpi(),
+                        onConfirm = { w, h -> sizeDialogOpen = false; host.resizeSelection(w, h) },
+                        onDismiss = { sizeDialogOpen = false },
+                    )
+                }
                 val table = host.singleSelectedTable
                 if (tableCellsOpen && table != null) {
                     key(table) {
@@ -620,6 +641,75 @@ private val ARRANGE_ROWS = listOf(
     com.xnotes.core.model.Arrange.BACKWARD to R.string.send_backward,
     com.xnotes.core.model.Arrange.BACK to R.string.send_to_back,
 )
+
+/** Exact width and height in px or mm. With the aspect ratio kept, the other side follows.
+ * A flat side, like a straight line, is left alone. */
+@Composable
+private fun SizeDialog(initial: Pair<Double, Double>, dpi: Int, onConfirm: (Double, Double) -> Unit, onDismiss: () -> Unit) {
+    val ratio = if (initial.first > 0.0 && initial.second > 0.0) initial.second / initial.first else null
+    var mm by remember { mutableStateOf(false) }
+    fun toUnit(px: Double) = if (mm) PageSize.pxToMm(px, dpi) else px
+    fun toPx(v: Double) = if (mm) PageSize.mmToPx(v, dpi) else v
+    fun fmt(v: Double) = "%.1f".format(java.util.Locale.ROOT, v).removeSuffix(".0")
+    fun parse(raw: String) = raw.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 && it.isFinite() }
+    var w by remember { mutableStateOf(fmt(initial.first)) }
+    var h by remember { mutableStateOf(fmt(initial.second)) }
+    var keep by remember { mutableStateOf(ratio != null) }
+    val wPx = parse(w)?.let(::toPx)
+    val hPx = parse(h)?.let(::toPx)
+    fun switchUnits(toMm: Boolean) {
+        if (toMm == mm) return
+        val pw = wPx ?: initial.first
+        val ph = hPx ?: initial.second
+        mm = toMm
+        w = fmt(toUnit(pw))
+        h = fmt(toUnit(ph))
+    }
+    val number = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+    val unit = stringResource(if (mm) R.string.units_mm else R.string.units_px)
+    SheetDialog(
+        title = stringResource(R.string.selection_size),
+        onDismiss = onDismiss,
+        foot = {
+            ConfirmButtons(stringResource(R.string.apply), onDismiss, enabled = wPx != null && hPx != null) {
+                if (wPx != null && hPx != null) onConfirm(wPx, hPx)
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(stringResource(R.string.units_px), !mm) { switchUnits(false) }
+                ModeChip(stringResource(R.string.units_mm), mm) { switchUnits(true) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = w,
+                    onValueChange = { w = it; if (keep && ratio != null) parse(it)?.let { v -> h = fmt(v * ratio) } },
+                    singleLine = true,
+                    label = { Text("${stringResource(R.string.width)} ($unit)") },
+                    isError = wPx == null,
+                    keyboardOptions = number,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = h,
+                    onValueChange = { h = it; if (keep && ratio != null) parse(it)?.let { v -> w = fmt(v / ratio) } },
+                    singleLine = true,
+                    label = { Text("${stringResource(R.string.height)} ($unit)") },
+                    isError = hPx == null,
+                    keyboardOptions = number,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (ratio != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { keep = !keep }) {
+                    androidx.compose.material3.Checkbox(keep, { keep = it })
+                    Text(stringResource(R.string.keep_aspect_ratio))
+                }
+            }
+        }
+    }
+}
 
 /** Pick where a selection's expression goes: symbolic calculus or one of the plotters. */
 @Composable

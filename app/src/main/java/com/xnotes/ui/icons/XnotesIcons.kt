@@ -333,6 +333,8 @@ object XnotesIcons {
     )
     /** Two corner brackets crossing: cutting a picture down. */
     val crop = icon("M6 2v14a2 2 0 0 0 2 2h14", "M18 22V8a2 2 0 0 0-2-2H2")
+    /** A box with an arrow pulling its corner out: setting a selection's exact size. */
+    val resize = icon("M21 3L9 15", "M12 3H3v18h18v-9", "M16 3h5v5", "M14 15H9v-5")
     /** Corner brackets closing on a line of ink: a scan traced into editable strokes. */
     val traceScan = icon(
         "M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2",

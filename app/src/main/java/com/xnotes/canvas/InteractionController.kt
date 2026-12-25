@@ -46,6 +46,8 @@ import com.xnotes.core.history.RestyleText
 import com.xnotes.core.history.TransferItems
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.applySelectionTransform
+import com.xnotes.core.model.isMixedSelection
 import com.xnotes.core.model.ConnectorDraft
 import com.xnotes.core.model.ConnectorEdit
 import com.xnotes.core.model.ConnectorItem
@@ -4185,9 +4187,10 @@ class InteractionController(
         }
         // Items hold page-space geometry, so express the content-space transform per page
         // (a translation shift, plus the display rotation when the view is rotated).
+        val mixed = isMixedSelection(txItems.map { it.item })
         for (sel in txItems) {
             if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
-            sel.item.applyTransform(state.affineToPageSpace(sel.pageIndex, world))
+            sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), mixed)
         }
         // A pill stops at its smallest by itself, so its box is read back from it.
         if (txItems.isNotEmpty() && txItems.all { it.item is AudioItem }) selObb = selectionBox()
@@ -5404,6 +5407,43 @@ class InteractionController(
         state.document.dirty = true
         // Members stay lifted, so only the box needs to follow: mirrored about its own centre.
         selObb = if ((selection.singleOrNull()?.item as? ShapeItem)?.frameObb() != null) selectionBox() else box.copy(angle = -box.angle)
+        onContentChanged()
+        refreshSelectionMenu()
+        requestRender()
+    }
+
+    /** The selection box's width and height in page units, or null when the selection has no box to size (a lone connector or table). */
+    fun selectionSize(): Pair<Double, Double>? {
+        if (loneConnector() != null || singleSelectedTable() != null) return null
+        val box = selObb ?: return null
+        return box.halfW * 2.0 to box.halfH * 2.0
+    }
+
+    /** Scale the selection about its box's centre, along the box's own axes, to [w] by [h], as one undo step. A flat side keeps its size. */
+    fun resizeSelection(w: Double, h: Double) {
+        val (bw, bh) = selectionSize() ?: return
+        val box = selObb ?: return
+        if (w <= 0.0 || h <= 0.0) return
+        val world = Affine.scaleAlongAxes(box.center, box.angle, if (bw > 0.0) w / bw else 1.0, if (bh > 0.0) h / bh else 1.0)
+        val members = selection.toList()
+        val before = members.map { it.item.snapshotGeometry() }
+        val mixed = isMixedSelection(members.map { it.item })
+        beginFollow(rigid = true, pin = true)
+        for (sel in members) {
+            if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
+            sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), mixed)
+        }
+        for ((pi, f) in follows) {
+            if (state.pageRects.getOrNull(pi) == null) continue
+            f.follow(state.affineToPageSpace(pi, world))
+        }
+        for ((_, f) in follows) f.settle()
+        val tx = TransformItems(members.map { it.item }, before, members.map { it.item.snapshotGeometry() })
+        val cmds = listOfNotNull(tx, followCommand(), reassignSelectionPages())
+        history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
+        endFollow()
+        state.document.dirty = true
+        selObb = selectionBox()
         onContentChanged()
         refreshSelectionMenu()
         requestRender()

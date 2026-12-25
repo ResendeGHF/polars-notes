@@ -701,6 +701,38 @@ class CanvasSelectionTest {
         assertEquals(start, c.start.at)
     }
 
+    @Test fun anExactSizeTransformScalesSelectionAndIsUndoable() {
+        val a = box(0.0, 0.0, 100.0, 50.0)
+        val doc = docOf(a)
+        val sel = CanvasSelection(doc)
+        sel.select(listOf(a))
+        val cmd = sel.transform(Affine.scaleAbout(Pt(50.0, 25.0), 2.0, 2.0))!!
+        assertEquals(200.0, a.rect.w, 1e-9)
+        assertEquals(100.0, a.rect.h, 1e-9)
+        assertEquals(100.0, sel.box!!.halfW, 1e-9)
+        assertEquals(50.0, sel.box!!.halfH, 1e-9)
+        cmd.undo()
+        assertEquals(100.0, a.rect.w, 1e-9)
+        assertEquals(50.0, a.rect.h, 1e-9)
+        cmd.redo()
+        assertEquals(200.0, a.rect.w, 1e-9)
+    }
+
+    @Test fun anExactSizeTransformScalesAShapeWidthOnlyInAMixedSelection() {
+        val lone = rect(0.0, 0.0, 100.0, 50.0)
+        val one = CanvasSelection(docOf(lone))
+        one.select(listOf(lone))
+        one.transform(Affine.scaleAbout(Pt(50.0, 25.0), 2.0, 2.0))!!
+        assertEquals(3.0, lone.strokeWidth, 1e-9)
+
+        val shape = rect(0.0, 100.0, 100.0, 50.0)
+        val ink = line(0.0, 0.0)
+        val mixed = CanvasSelection(docOf(shape, ink))
+        mixed.select(listOf(shape, ink))
+        mixed.transform(Affine.scaleAbout(Pt(50.0, 75.0), 2.0, 2.0))!!
+        assertTrue(shape.strokeWidth > 3.0)
+    }
+
     @Test fun aMirroredBoxTurnsTheOtherWay() {
         val items = listOf(line(0.0, 0.0), line(0.0, 80.0))
         val doc = docOf(*items.toTypedArray())

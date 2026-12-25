@@ -12,6 +12,8 @@ import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.MoveItems
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.model.AudioItem
+import com.xnotes.core.model.applySelectionTransform
+import com.xnotes.core.model.isMixedSelection
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.FunctionSpec
@@ -190,8 +192,9 @@ class CanvasSelection(private val doc: InfiniteDocument) {
      */
     fun applyLive(transform: Affine, textScale: Double? = null) {
         for (i in items.indices) items[i].restoreGeometry(startSnapshots[i])
+        val mixed = isMixedSelection(items)
         for (item in items) {
-            item.applyTransform(transform)
+            item.applySelectionTransform(transform, mixed)
             if (textScale != null && item is ShapeItem && item.isTextOnlyBox()) {
                 // Restore the original label on every sample, then scale once from that size.
                 // This keeps the font proportional to a corner resize without compounding it.
@@ -208,11 +211,12 @@ class CanvasSelection(private val doc: InfiniteDocument) {
     /** [applyLive] for [only] some of the items, the ones a renderer-driven drag cannot carry. */
     fun applyLiveTo(only: Set<CanvasItem>, transform: Affine) {
         val changed = ArrayList<CanvasItem>(only.size)
+        val mixed = isMixedSelection(items)
         for (i in items.indices) {
             val item = items[i]
             if (item !in only) continue
             item.restoreGeometry(startSnapshots[i])
-            item.applyTransform(transform)
+            item.applySelectionTransform(transform, mixed)
             changed.add(item)
         }
         // The rest the renderer is scaling, so connectors glued to them follow where they are drawn.
@@ -444,6 +448,15 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         applyLive(if (upsideDown) Affine.scaleAbout(c, 1.0, -1.0) else Affine.scaleAbout(c, -1.0, 1.0))
         val command = buildCommand(movedOnly = false)
         box = if (isFramedShape) boxOf(items) else b.copy(angle = -b.angle)
+        return command
+    }
+
+    /** Apply [t] to everything selected, with the connectors glued to it, and refit the box; the undoable edit. */
+    fun transform(t: Affine): Command? {
+        beginTransform(rigid = true)
+        applyLive(t)
+        val command = buildCommand(movedOnly = false)
+        box = boxOf(items)
         return command
     }
 
