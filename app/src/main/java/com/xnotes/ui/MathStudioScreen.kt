@@ -326,12 +326,19 @@ internal fun MathStudioScreen(
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .background(palette.panel.toComposeColor())
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .tutorialAnchor(TutorialAnchor.MATH_TABS),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (entry in MathTab.entries) {
-                MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
+                if (entry == MathTab.GRAPH_2D) {
+                    TutorialAnchorBox(TutorialAnchor.MATH_TAB_GRAPH2D) {
+                        MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
+                    }
+                } else {
+                    MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
+                }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -564,7 +571,7 @@ private fun CalculatorBody(
             OutlinedTextField(
                 value = state.input,
                 onValueChange = { state.input = it; state.error = null; state.justEvaluated = false },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tutorialAnchor(TutorialAnchor.MATH_EXPRESSION),
                 textStyle = TextStyle(
                     color = palette.text.toComposeColor(),
                     fontSize = 21.sp,

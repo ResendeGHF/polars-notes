@@ -51,7 +51,7 @@
 
 ## Ajuda e redefinições
 
-- **Sobre → Wiki** abre esta documentação; **Sobre → Tutorial interativo** inicia o tour prático.
+- **Sobre → Wiki** abre esta documentação; **Sobre → Tutorial interativo** inicia o tour guiado em arquivos temporários de prática.
 - **Configurações → Dispositivo** tem **Redefinir tudo**; redefinições de página restauram só aquela categoria.
 - Links do Wiki (`polars://setup`) reexecutam o guia de configuração; ele altera só ajustes, nunca notas.
 - **Sobre → Licenças de código aberto** lista bibliotecas e textos de licença.

@@ -530,7 +530,7 @@ internal fun LlmChatPanel(
         }
         HorizontalDivider(color = palette.border.toComposeColor())
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).tutorialAnchor(TutorialAnchor.CHAT_MODEL),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -638,7 +638,7 @@ internal fun LlmChatPanel(
                 OutlinedTextField(
                     value = chat.prompt,
                     onValueChange = { chat.prompt = it.take(LlmChat.MAX_CURRENT_PROMPT_CHARS) },
-                    modifier = Modifier.weight(1f).onFocusChanged { promptFocused = it.isFocused },
+                    modifier = Modifier.weight(1f).onFocusChanged { promptFocused = it.isFocused }.tutorialAnchor(TutorialAnchor.CHAT_PROMPT),
                     label = { Text(stringResource(R.string.llm_chat_prompt), fontSize = 12.sp) },
                     placeholder = { Text(stringResource(R.string.llm_chat_prompt_placeholder), fontSize = 12.sp) },
                     textStyle = TextStyle(fontSize = 14.sp, color = palette.text.toComposeColor()),

@@ -278,6 +278,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     com.xnotes.ui.LocalToolbarLook provides ed.toolbarLook,
                     com.xnotes.ui.glass.LocalGlassLook provides ed.glassLook,
+                    com.xnotes.ui.LocalTutorialEditor provides ed,
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (ready) {
@@ -741,6 +742,8 @@ private fun EditorScreen(
         // Sending a selection to Math Studio opens it on the requested tab with the expression set.
         editor.onMathStudioRequest = { req -> mathInstanceItem = null; mathInstanceHost = null; mathStudioRequest = req; mathAnimSpec = null; openMathStudio() }
         editor.secondary?.onMathStudioRequest = { req -> mathInstanceItem = null; mathInstanceHost = null; mathStudioRequest = req; mathAnimSpec = null; openMathStudio() }
+        editor.onCloseMathStudioRequest = { closeMathStudio() }
+        editor.secondary?.onCloseMathStudioRequest = { closeMathStudio() }
         // A Math instance icon opens its private workspace.
         editor.onMathInstanceOpen = { item -> openMathInstanceStudio(item, editor) }
         editor.secondary?.onMathInstanceOpen = { item -> openMathInstanceStudio(item, editor.secondary!!) }
@@ -2853,7 +2856,10 @@ private fun WorkspaceToolbar(
     } else Modifier
     Box(measured
         .then(if (!editor.canvasOpen) Modifier.endsPageSelection(editor) else Modifier)
-        .then(if (!editor.canvasOpen) Modifier.tutorialAnchor(editor, TutorialAnchor.NOTE_TOOLBAR) else Modifier)) {
+        .then(
+            if (editor.canvasOpen) Modifier.tutorialAnchor(editor, TutorialAnchor.CANVAS_TOOLBAR)
+            else Modifier.tutorialAnchor(editor, TutorialAnchor.NOTE_TOOLBAR),
+        )) {
         // The frame (scroll position and tool animation) survives focus changes; popups do not.
         com.xnotes.ui.SharedToolbarFrame(if (editor.canvasOpen) editor.infinite.tool else editor.tool, layout, geometry) {
             androidx.compose.runtime.key(editor, editor.canvasOpen) {

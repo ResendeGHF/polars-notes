@@ -196,6 +196,17 @@ fun PreferencesPane(
     val tutorialPrefs = editor.tutorialOpen && onClose != null
     val tutorialSearchModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_SEARCH) else Modifier
     val tutorialCategoryModifier = if (tutorialPrefs) Modifier.tutorialAnchor(editor, TutorialAnchor.PREFS_CATEGORY) else Modifier
+    // The walkthrough drives the real list and pages, so its cards point at actual settings.
+    val tutorialCategory = editor.tutorialPrefCategory
+    val tutorialSub = editor.tutorialPrefSub
+    LaunchedEffect(tutorialPrefs, tutorialCategory, tutorialSub) {
+        if (tutorialPrefs) {
+            category = tutorialCategory
+            sub = tutorialSub
+            query = ""
+            focusManager.clearFocus()
+        }
+    }
 
     // The leading button of the list's title: close the sheet, back to Home, or bring the sidebar back.
     val leading: (@Composable () -> Unit)? = when {

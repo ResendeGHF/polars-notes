@@ -314,12 +314,13 @@ private fun appearanceGroups(s: PrefsState): List<PrefGroup> {
     val ctx = LocalContext.current
     val appIcon = remember(s.editor.appIconsVersion) { AppIcons.current(ctx) }
     return listOf(
-        PrefGroup(listOf(choiceItem(stringResource(R.string.pref_theme), themes, p.uiAppearance) { s.update(p.copy(uiAppearance = it)) })),
+        PrefGroup(listOf(choiceItem(stringResource(R.string.pref_theme), themes, p.uiAppearance, anchor = TutorialAnchor.PREFS_THEME) { s.update(p.copy(uiAppearance = it)) })),
         PrefGroup(listOf(
             navItem(
                 title = stringResource(R.string.pref_app_icon),
                 desc = stringResource(R.string.pref_app_icon_desc),
                 trailing = { AppIconImage(appIcon, 36.dp, null) },
+                anchor = TutorialAnchor.PREFS_APP_ICON,
                 onClick = { s.open(PrefCategory.APPEARANCE, PrefSub.APP_ICONS) },
             ),
         )),
@@ -404,7 +405,7 @@ private fun toolbarGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                choiceItem(stringResource(R.string.pref_toolbar_style), styles, look.floating, stringResource(R.string.pref_toolbar_style_desc)) {
+                choiceItem(stringResource(R.string.pref_toolbar_style), styles, look.floating, stringResource(R.string.pref_toolbar_style_desc), anchor = TutorialAnchor.PREFS_TOOLBAR_LOOK) {
                     s.updateHome(p.copy(toolbarLook = look.copy(floating = it)))
                 },
                 choiceItem(stringResource(R.string.pref_toolbar_position), positions, look.position, info = stringResource(R.string.pref_toolbar_position_info)) {
@@ -453,6 +454,7 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
                 add(
                     pairItem(
                         stringResource(R.string.pref_side_button_1),
+                        anchor = TutorialAnchor.PREFS_PEN_BUTTONS,
                         first = { ChoiceField(holds, p.penButtonTool) { s.update(p.copy(penButtonTool = it)) } },
                         second = { ChoiceField(clicks, p.stylusButtonTap) { s.update(p.copy(stylusButtonTap = it)) } },
                     ),
@@ -478,7 +480,7 @@ private fun penGroups(s: PrefsState): List<PrefGroup> {
                 choiceItem(stringResource(R.string.pref_stylus_double_tap), clicks, p.stylusDoubleTap, stringResource(R.string.pref_double_tap_desc)) {
                     s.update(p.copy(stylusDoubleTap = it))
                 },
-                switchItem(stringResource(R.string.pref_snap_shapes), p.detectShapes, stringResource(R.string.pref_snap_shapes_desc)) { s.update(p.copy(detectShapes = it)) },
+                switchItem(stringResource(R.string.pref_snap_shapes), p.detectShapes, stringResource(R.string.pref_snap_shapes_desc), anchor = TutorialAnchor.PREFS_PEN_SNAP) { s.update(p.copy(detectShapes = it)) },
                 switchItem(stringResource(R.string.pref_snap_rotation), p.snapRotation90) { s.update(p.copy(snapRotation90 = it)) },
             ),
             caption = stringResource(R.string.pref_pen),
@@ -501,14 +503,14 @@ private fun touchGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                switchItem(stringResource(R.string.pref_draw_finger), p.fingerDraws, stringResource(R.string.pref_draw_finger_desc)) { s.update(p.copy(fingerDraws = it)) },
+                switchItem(stringResource(R.string.pref_draw_finger), p.fingerDraws, stringResource(R.string.pref_draw_finger_desc), anchor = TutorialAnchor.PREFS_TOUCH_FINGER) { s.update(p.copy(fingerDraws = it)) },
                 switchItem(stringResource(R.string.pref_scroll_momentum), p.scrollMomentum) { s.update(p.copy(scrollMomentum = it)) },
                 choiceItem(stringResource(R.string.pref_zoom_lock_pan), pans, p.zoomLockPan) { s.update(p.copy(zoomLockPan = it)) },
             ),
         ),
         PrefGroup(
             listOf(
-                choiceItem(stringResource(R.string.pref_two_finger_tap), taps, p.twoFingerTap) { s.update(p.copy(twoFingerTap = it)) },
+                choiceItem(stringResource(R.string.pref_two_finger_tap), taps, p.twoFingerTap, anchor = TutorialAnchor.PREFS_TOUCH_TAPS) { s.update(p.copy(twoFingerTap = it)) },
                 choiceItem(stringResource(R.string.pref_three_finger_tap), taps, p.threeFingerTap) { s.update(p.copy(threeFingerTap = it)) },
                 choiceItem(stringResource(R.string.pref_four_finger_tap), taps, p.fourFingerTap) { s.update(p.copy(fourFingerTap = it)) },
             ),
@@ -547,7 +549,7 @@ private fun notesGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                switchItem(stringResource(R.string.pref_start_fullscreen), e.fullscreen) { e.setFullscreenPref(it) },
+                switchItem(stringResource(R.string.pref_start_fullscreen), e.fullscreen, anchor = TutorialAnchor.PREFS_NOTES_FULLSCREEN) { e.setFullscreenPref(it) },
                 switchItem(stringResource(R.string.pref_open_in_tabs), p.openInTabs) { s.update(p.copy(openInTabs = it)) },
                 switchItem(stringResource(R.string.pref_keep_screen_on_title), p.keepScreenOn, stringResource(R.string.pref_keep_screen_on_desc)) {
                     s.update(p.copy(keepScreenOn = it))
@@ -562,6 +564,7 @@ private fun notesGroups(s: PrefsState): List<PrefGroup> {
                     p.sideMargin.toFloat(),
                     0f..64f,
                     info = stringResource(R.string.pref_page_margin_info),
+                    anchor = TutorialAnchor.PREFS_NOTES_PAGES,
                 ) { s.update(p.copy(sideMargin = Math.round(it).toDouble())) },
                 switchItem(stringResource(R.string.pref_hide_page_borders), p.hidePageBorders) { s.update(p.copy(hidePageBorders = it)) },
             ),
@@ -571,6 +574,7 @@ private fun notesGroups(s: PrefsState): List<PrefGroup> {
             listOf(
                 pairItem(
                     stringResource(R.string.pref_zoom_notes),
+                    anchor = TutorialAnchor.PREFS_NOTES_ZOOM,
                     first = {
                         ChoiceField(noteSmallest, if (p.minZoomEnabled) p.minZoomPercent else 0) {
                             s.update(if (it == 0) p.copy(minZoomEnabled = false) else p.copy(minZoomEnabled = true, minZoomPercent = it))
@@ -613,7 +617,7 @@ private fun newNotesGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                PrefItem(filename) {
+                PrefItem(filename, anchor = TutorialAnchor.PREFS_NEW_NOTES_NAME) {
                     val palette = LocalPalette.current
                     Column(
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
@@ -640,7 +644,7 @@ private fun newNotesGroups(s: PrefsState): List<PrefGroup> {
         ),
         PrefGroup(
             buildList {
-                add(choiceItem(stringResource(R.string.pref_page_size), sizes, p.defaultPageSize) { s.update(p.copy(defaultPageSize = it)) })
+                add(choiceItem(stringResource(R.string.pref_page_size), sizes, p.defaultPageSize, anchor = TutorialAnchor.PREFS_NEW_NOTES_PAGE) { s.update(p.copy(defaultPageSize = it)) })
                 // A custom page is taken as typed, so its sides stand in for the orientation.
                 if (p.defaultPageSize == PageSize.CUSTOM) {
                     add(
@@ -711,7 +715,7 @@ private fun textGroups(s: PrefsState): List<PrefGroup> {
         add(
             PrefGroup(
                 listOf(
-                    switchItem(stringResource(R.string.markdown_shortcuts), e.markdownInput, stringResource(R.string.pref_markdown_desc)) {
+                    switchItem(stringResource(R.string.markdown_shortcuts), e.markdownInput, stringResource(R.string.pref_markdown_desc), anchor = TutorialAnchor.PREFS_TEXT_MARKDOWN) {
                         e.setMarkdownInputPref(it)
                         s.prefs = e.preferences
                     },
@@ -728,7 +732,7 @@ private fun textGroups(s: PrefsState): List<PrefGroup> {
             add(
                 PrefGroup(
                     listOf(
-                        choiceItem(stringResource(R.string.pref_default_code_language), languages, p.defaultCodeLanguage, info = stringResource(R.string.pref_code_language_help)) {
+                        choiceItem(stringResource(R.string.pref_default_code_language), languages, p.defaultCodeLanguage, info = stringResource(R.string.pref_code_language_help), anchor = TutorialAnchor.PREFS_TEXT_CODE) {
                             s.update(p.copy(defaultCodeLanguage = it))
                         },
                         controlItem(stringResource(R.string.pref_code_theme), info = stringResource(R.string.pref_code_theme_help)) {
@@ -844,8 +848,8 @@ private fun homeGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                choiceItem(stringResource(R.string.pref_home_opens_to), opens, p.homeOpensTo) { s.updateHome(p.copy(homeOpensTo = it)) },
-                choiceItem(stringResource(R.string.pref_default_layout), layouts, e.explorerView.layout, info = stringResource(R.string.pref_home_explorer_help)) {
+                choiceItem(stringResource(R.string.pref_home_opens_to), opens, p.homeOpensTo, anchor = TutorialAnchor.PREFS_HOME_OPEN) { s.updateHome(p.copy(homeOpensTo = it)) },
+                choiceItem(stringResource(R.string.pref_default_layout), layouts, e.explorerView.layout, info = stringResource(R.string.pref_home_explorer_help), anchor = TutorialAnchor.PREFS_HOME_LAYOUT) {
                     e.setDefaultLayout(it)
                 },
                 checksItem(
@@ -966,7 +970,7 @@ private fun ColourNamesPage(e: Editor, onBack: () -> Unit) {
  * for Automatic, and [auto] what Automatic comes to on this device.
  */
 @Composable
-private fun memoryItem(title: String, info: String, mb: Int, min: Int, step: Int, max: Int, auto: Long, onSet: (Int) -> Unit): PrefItem {
+private fun memoryItem(title: String, info: String, mb: Int, min: Int, step: Int, max: Int, auto: Long, anchor: TutorialAnchor? = null, onSet: (Int) -> Unit): PrefItem {
     val stops = (max - min) / step + 1
     val stop = if (mb <= 0) 0 else ((mb - min) / step + 1).coerceIn(1, stops)
     return sliderItem(
@@ -977,6 +981,7 @@ private fun memoryItem(title: String, info: String, mb: Int, min: Int, step: Int
         steps = (stops - 1).coerceAtLeast(0),
         desc = stringResource(R.string.pref_automatic_is, (auto shr 20).toInt()),
         info = info,
+        anchor = anchor,
     ) {
         val at = Math.round(it)
         onSet(if (at == 0) 0 else min + (at - 1) * step)
@@ -999,6 +1004,7 @@ private fun deviceGroups(s: PrefsState): List<PrefGroup> {
                     com.xnotes.canvas.CacheBudget.STEP_MB,
                     e.maxCacheMemoryMb(),
                     e.automaticCacheBudget(),
+                    anchor = TutorialAnchor.PREFS_DEVICE_MEMORY,
                 ) { s.update(p.copy(cacheMemoryMb = it)) },
                 memoryItem(
                     stringResource(R.string.pref_tab_memory),
@@ -1032,7 +1038,7 @@ private fun deviceGroups(s: PrefsState): List<PrefGroup> {
         ),
         PrefGroup(
             listOf(
-                navItem(stringResource(R.string.pref_export_settings), stringResource(R.string.pref_export_settings_desc), XnotesIcons.exportDoc) { s.onBackup(true) },
+                navItem(stringResource(R.string.pref_export_settings), stringResource(R.string.pref_export_settings_desc), XnotesIcons.exportDoc, anchor = TutorialAnchor.PREFS_DEVICE_BACKUP) { s.onBackup(true) },
                 navItem(stringResource(R.string.pref_import_settings), stringResource(R.string.pref_import_settings_desc), XnotesIcons.importDoc) { s.onBackup(false) },
             ),
             caption = stringResource(R.string.pref_backup),
@@ -1040,7 +1046,7 @@ private fun deviceGroups(s: PrefsState): List<PrefGroup> {
         ),
         PrefGroup(
             listOf(
-                controlItem(stringResource(R.string.pref_reset_this_page), stringResource(R.string.pref_reset_this_page_desc)) {
+                controlItem(stringResource(R.string.pref_reset_this_page), stringResource(R.string.pref_reset_this_page_desc), anchor = TutorialAnchor.PREFS_DEVICE_RESET) {
                     PrefTextButton(stringResource(R.string.reset)) { resetPage(s, PrefCategory.DEVICE) }
                 },
                 controlItem(stringResource(R.string.pref_reset_everything_row), stringResource(R.string.pref_reset_everything_desc)) {
@@ -1068,7 +1074,7 @@ private fun syncGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             buildList {
-                add(PrefItem(stringResource(R.string.sync_account), stringResource(R.string.sync_drive)) { AccountRow(sync) })
+                add(PrefItem(stringResource(R.string.sync_account), stringResource(R.string.sync_drive), anchor = TutorialAnchor.PREFS_SYNC_ACCOUNT) { AccountRow(sync) })
                 if (sync.connected) {
                     add(
                         controlItem(stringResource(R.string.pref_drive_folder), stringResource(R.string.pref_drive_folder_desc)) {
@@ -1080,7 +1086,7 @@ private fun syncGroups(s: PrefsState): List<PrefGroup> {
         ),
         PrefGroup(
             listOf(
-                choiceItem(stringResource(R.string.sync_download_label), downloads, p.syncDownloads, info = stringResource(R.string.pref_sync_download_info)) {
+                choiceItem(stringResource(R.string.sync_download_label), downloads, p.syncDownloads, info = stringResource(R.string.pref_sync_download_info), anchor = TutorialAnchor.PREFS_SYNC_DOWNLOAD) {
                     s.updateHome(p.copy(syncDownloads = it))
                     if (it == "auto") SyncEngine.check()
                 },

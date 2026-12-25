@@ -255,6 +255,7 @@ private fun ToolbarItemView(
     onToggleChat: () -> Unit = {},
     activeChat: Boolean = false,
 ) {
+    TutorialToolbarItem(editor, toolbarAnchorFor(entry.item)) {
     when (val item = entry.item) {
         // Canvas-only items; a stored paged layout can never hold one, so nothing is drawn.
         // In a shared split toolbar a format-exclusive item renders disabled instead of vanishing.
@@ -384,6 +385,7 @@ private fun ToolbarItemView(
                 if (switcherIndex == i) ColorSwitcherPopup(editor, i) { setSwitcherIndex(null) }
             }
         }
+    }
     }
 }
 

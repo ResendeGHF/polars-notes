@@ -106,7 +106,9 @@ fun InfiniteToolbar(
     // Pinned outside the scrolling strip so closing a split pane is always one tap away.
     ToolbarFrame(armed = editor.tool, layout = layout, geometry = geometry, trailing = onClosePane?.let { { ClosePaneButton(it) } }) {
         ToolbarSections(layout) { _, section ->
-            ToolbarSectionGrid(section) { entry ->                when (val item = entry.item) {
+            ToolbarSectionGrid(section) { entry ->
+                TutorialToolbarItem(owner, toolbarAnchorFor(entry.item)) {
+                when (val item = entry.item) {
                     ToolbarItem.UNIFIED_PEN -> UnifiedPenLauncher(
                         host = editor, armedTool = editor.tool, ink = editor.inkColor.toComposeColor(),
                         onChooseTool = { editor.armTool(it) }, onSelectColor = { editor.pickColor(it) },
@@ -244,6 +246,7 @@ fun InfiniteToolbar(
 
                     // Everything else belongs to the paged bar; a shared toolbar renders it disabled.
                     else -> UnavailableSharedToolbarItem(item)
+                }
                 }
             }
         }

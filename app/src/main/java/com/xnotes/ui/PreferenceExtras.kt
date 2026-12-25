@@ -535,13 +535,13 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                PrefItem(stringResource(R.string.pref_ocr_handwriting_language)) {
+                PrefItem(stringResource(R.string.pref_ocr_handwriting_language), anchor = TutorialAnchor.PREFS_OCR_LANGUAGE) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_ocr_handwriting_language))
                         HandwritingLanguageControls(p.ocrLanguage) { s.update(p.copy(ocrLanguage = it)) }
                     }
                 },
-                PrefItem(stringResource(R.string.pref_math_ocr_title)) {
+                PrefItem(stringResource(R.string.pref_math_ocr_title), anchor = TutorialAnchor.PREFS_OCR_MATH) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_math_ocr_title))
                         MathAddonControls()
@@ -552,7 +552,7 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
         ),
         PrefGroup(
             listOf(
-                PrefItem(stringResource(R.string.latex_ai_section)) {
+                PrefItem(stringResource(R.string.latex_ai_section), anchor = TutorialAnchor.PREFS_OCR_AI) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrefLabel(stringResource(R.string.latex_ai_section), stringResource(R.string.latex_ai_help))
                         LlmSettingsControls(p, s::update)
@@ -565,7 +565,7 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
             buildList {
                 fun intOptions(base: List<Int>, current: Int, suffix: String = ""): List<Pair<Int, String>> =
                     (base + current).distinct().sorted().map { it to "$it$suffix" }
-                add(switchItem(stringResource(R.string.pref_llm_use_rag), p.llmUseRag, stringResource(R.string.pref_llm_use_rag_desc)) {
+                add(switchItem(stringResource(R.string.pref_llm_use_rag), p.llmUseRag, stringResource(R.string.pref_llm_use_rag_desc), anchor = TutorialAnchor.PREFS_OCR_LLM) {
                     s.update(p.copy(llmUseRag = it))
                 })
                 add(choiceItem(
@@ -654,13 +654,13 @@ internal fun securityGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
-                PrefItem(stringResource(R.string.pref_encryption)) {
+                PrefItem(stringResource(R.string.pref_encryption), anchor = TutorialAnchor.PREFS_SECURITY_OPENPGP) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_encryption))
                         EncryptionSettings(e)
                     }
                 },
-                PrefItem(stringResource(R.string.pref_port)) {
+                PrefItem(stringResource(R.string.pref_port), anchor = TutorialAnchor.PREFS_SECURITY_PORT) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_port))
                         PortSection(e)
@@ -734,6 +734,7 @@ internal fun toolbarForkGroups(s: PrefsState): List<PrefGroup> {
                     stringResource(R.string.toolbar_configure),
                     stringResource(R.string.toolbar_workspace_intro),
                     icon = XnotesIcons.sliders,
+                    anchor = TutorialAnchor.PREFS_TOOLBAR_CONFIGURE,
                 ) { s.open(PrefCategory.TOOLBAR, PrefSub.WORKSPACES) },
                 PrefItem(stringResource(R.string.pref_split_toolbars)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

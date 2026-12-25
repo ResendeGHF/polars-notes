@@ -1461,6 +1461,18 @@ class Editor(
 
     /** Opens Math Studio with a canvas selection's expression; set by the host activity. */
     var onMathStudioRequest: ((MathStudioRequest) -> Unit)? = null
+    /** Closes Math Studio when the tutorial leaves its stops; set by the host activity. */
+    var onCloseMathStudioRequest: (() -> Unit)? = null
+
+    /** Opens Math Studio on [tab] for the tutorial. */
+    internal fun requestTutorialMathStudio(tab: String) {
+        onMathStudioRequest?.invoke(MathStudioRequest(tab, ""))
+    }
+
+    /** Closes Math Studio when the walkthrough leaves its Math steps. */
+    internal fun closeTutorialMathStudio() {
+        onCloseMathStudioRequest?.invoke()
+    }
 
     private var cropBaking = false
 
@@ -6782,6 +6794,11 @@ class Editor(
     var tutorialBackstageRequest by mutableStateOf<BackstageView?>(null)
     /** Note tile URI whose three-dot menu the tutorial has opened, or null. */
     internal var tutorialNoteMenuUri by mutableStateOf<String?>(null)
+    /** Which anchor the walkthrough is currently focused on, scrolled into view in Preferences. */
+    internal var tutorialFocusAnchor by mutableStateOf<TutorialAnchor?>(null)
+    /** Preferences category and subpage driven by the tutorial. */
+    internal var tutorialPrefCategory by mutableStateOf<PrefCategory?>(null)
+    internal var tutorialPrefSub by mutableStateOf<PrefSub?>(null)
     internal val tutorialAnchors = androidx.compose.runtime.mutableStateMapOf<TutorialAnchor, androidx.compose.ui.geometry.Rect>()
     private var tutorialOriginalFingerDraws: Boolean? = null
     private var tutorialPracticeLive = false
@@ -6793,8 +6810,12 @@ class Editor(
         if (!settings.prefs.fingerDraws) applyPreferences(settings.prefs.copy(fingerDraws = true))
         tutorialStep = TutorialStep.WELCOME
         tutorialNoteMenuUri = null
+        tutorialFocusAnchor = null
+        tutorialPrefCategory = null
+        tutorialPrefSub = null
         tutorialPracticeLive = false
         tutorialAnchors.clear()
+        chatOpen = false
         tutorialBackstageRequest = BackstageView.HOME
         tutorialOpen = true
         if (noteOpen) goHome(preserveTutorial = true)
@@ -6810,8 +6831,13 @@ class Editor(
 
     private fun clearTutorialInteractionState() {
         tutorialNoteMenuUri = null
+        tutorialFocusAnchor = null
+        tutorialPrefCategory = null
+        tutorialPrefSub = null
+        chatOpen = false
         tray.preferencesOpen = false
         dismissContextMenu()
+        closeTutorialMathStudio()
     }
 
     /** Send the walkthrough backstage while keeping the tutorial open, closing its practice note. */
@@ -6828,6 +6854,14 @@ class Editor(
         tutorialPracticeLive = false
         newNote()
         selectTool(Tool.PEN)
+        tutorialPracticeLive = true
+    }
+
+    /** Ensure the temporary unsaved practice canvas is open for canvas steps. */
+    fun ensureTutorialPracticeCanvas() {
+        if (noteOpen && canvasOpen && tutorialPracticeLive) return
+        tutorialPracticeLive = false
+        newCanvas()
         tutorialPracticeLive = true
     }
 
@@ -6856,7 +6890,12 @@ class Editor(
         tutorialOpen = false
         tutorialStep = TutorialStep.WELCOME
         tutorialNoteMenuUri = null
+        tutorialFocusAnchor = null
+        tutorialPrefCategory = null
+        tutorialPrefSub = null
         tutorialPracticeLive = false
+        chatOpen = false
+        closeTutorialMathStudio()
         tray.preferencesOpen = false
         dismissContextMenu()
         restoreTutorialPrefs()

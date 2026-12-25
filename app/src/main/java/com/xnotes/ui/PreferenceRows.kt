@@ -85,6 +85,7 @@ internal class PrefItem(
     val title: String,
     val desc: String? = null,
     val searchable: Boolean = true,
+    val anchor: TutorialAnchor? = null,
     val row: @Composable () -> Unit,
 ) {
     fun matches(query: String): Boolean =
@@ -116,11 +117,17 @@ internal fun PrefGroups(groups: List<PrefGroup>) {
 @Composable
 internal fun PrefCard(items: List<PrefItem>, head: (@Composable () -> Unit)? = null) {
     if (items.isEmpty()) return
+    val editor = LocalTutorialEditor.current
     PanelCard(padding = PaddingValues(0.dp)) {
         head?.invoke()
         items.forEachIndexed { i, item ->
             if (i > 0 || head != null) CardDivider()
-            item.row()
+            val anchor = item.anchor
+            if (anchor != null && editor != null && editor.tutorialOpen) {
+                Box(Modifier.fillMaxWidth().tutorialAnchor(editor, anchor)) { item.row() }
+            } else {
+                item.row()
+            }
         }
     }
 }
@@ -359,8 +366,9 @@ internal fun switchItem(
     desc: String? = null,
     info: String? = null,
     enabled: Boolean = true,
+    anchor: TutorialAnchor? = null,
     onChange: (Boolean) -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     PrefRow(onClick = { onChange(!checked) }, role = Role.Switch, enabled = enabled) {
         PrefLabel(title, desc, info, enabled, Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
@@ -374,8 +382,9 @@ internal fun <T> choiceItem(
     selected: T,
     desc: String? = null,
     info: String? = null,
+    anchor: TutorialAnchor? = null,
     onSelect: (T) -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     PrefRow {
         PrefLabel(title, desc, info, modifier = Modifier.weight(1f))
         ChoiceField(options, selected, onSelect = onSelect)
@@ -388,8 +397,9 @@ internal fun checksItem(
     options: List<Pair<String, Boolean>>,
     desc: String? = null,
     info: String? = null,
+    anchor: TutorialAnchor? = null,
     onToggle: (Int) -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     PrefRow {
         PrefLabel(title, desc, info, modifier = Modifier.weight(1f))
         ChecksField(options, onToggle)
@@ -401,8 +411,9 @@ internal fun controlItem(
     title: String,
     desc: String? = null,
     info: String? = null,
+    anchor: TutorialAnchor? = null,
     control: @Composable RowScope.() -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     PrefRow {
         PrefLabel(title, desc, info, modifier = Modifier.weight(1f))
         control()
@@ -436,9 +447,10 @@ internal fun TableHead(first: String, second: String) {
 internal fun pairItem(
     title: String,
     desc: String? = null,
+    anchor: TutorialAnchor? = null,
     first: @Composable () -> Unit,
     second: @Composable () -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     @Composable
     fun fields() = Row(verticalAlignment = Alignment.CenterVertically) {
         first()
@@ -471,8 +483,9 @@ internal fun sliderItem(
     desc: String? = null,
     info: String? = null,
     onChangeFinished: (() -> Unit)? = null,
+    anchor: TutorialAnchor? = null,
     onChange: (Float) -> Unit,
-) = PrefItem(title, desc) {
+) = PrefItem(title, desc, anchor = anchor) {
     val palette = LocalPalette.current
     @Composable
     fun track(modifier: Modifier) = Slider(
@@ -509,8 +522,9 @@ internal fun navItem(
     desc: String? = null,
     icon: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null,
+    anchor: TutorialAnchor? = null,
     onClick: () -> Unit,
-) = PrefItem(title, desc) { PrefNavRow(title, desc, icon, trailing, onClick) }
+) = PrefItem(title, desc, anchor = anchor) { PrefNavRow(title, desc, icon, trailing, onClick) }
 
 @Composable
 internal fun PrefNavRow(title: String, desc: String?, icon: ImageVector?, trailing: (@Composable () -> Unit)?, onClick: () -> Unit) {

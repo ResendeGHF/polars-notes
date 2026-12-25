@@ -51,7 +51,7 @@
 
 ## Help and resets
 
-- **About → Wiki** opens this documentation; **About → Interactive tutorial** launches the hands-on basics tour.
+- **About → Wiki** opens this documentation; **About → Interactive tutorial** launches the guided hands-on tour on temporary practice files.
 - **Preferences → Device** has **Reset everything**; page resets restore only that category's defaults.
 - **About → Tutorial & setup** (via Wiki links) can replay the setup guide; setup only changes settings, never notes.
 - **About → Open-source licenses** lists bundled libraries and licence texts.

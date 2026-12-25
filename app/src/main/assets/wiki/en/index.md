@@ -4,7 +4,7 @@ Welcome to the in-app documentation. Every page here is plain Markdown, linked t
 
 ## Start here
 
-- **[Interactive tutorial](polars://tutorial)** — a short hands-on tour on a temporary practice note. Draw, undo, change colour, use the highlighter, zoom, select, and type text while the app watches and advances.
+- **[Interactive tutorial](polars://tutorial)** — a guided hands-on tour using a temporary practice note and canvas. It highlights real controls for Home and menus, note tools and pen settings, Math Studio, canvas tools, every Preferences page, encrypted folders, OpenPGP sharing, the LLM chat panel, and the Wiki, then discards the practice files and restores preferences.
 - **[Run setup guide](polars://setup)** — choose the notes folder and walk through appearance, writing, imports, updates, and optional services again. It changes settings only, never notes.
 - **[Open Preferences](polars://preferences)** — jump straight to the settings described in this wiki.
 

@@ -4,7 +4,7 @@ Bem-vindo à documentação integrada. Todas as páginas são Markdown simples, 
 
 ## Comece aqui
 
-- **[Tutorial interativo](polars://tutorial)** — um tour prático curto em uma nota temporária. Desenhe, desfaça, troque de cor, use o marcador, dê zoom, selecione e digite texto enquanto o app acompanha e avança.
+- **[Tutorial interativo](polars://tutorial)** — um tour guiado prático usando uma nota e uma tela temporárias. Ele destaca controles reais de Início e menus, ferramentas de nota e ajustes de caneta, Math Studio, ferramentas da tela, todas as páginas de Configurações, pastas criptografadas, compartilhamento OpenPGP, o painel de chat LLM e o Wiki, depois descarta os arquivos de prática e restaura as preferências.
 - **[Executar guia de configuração](polars://setup)** — escolha a pasta de notas e percorra novamente aparência, escrita, importações, atualizações e serviços opcionais. Ele altera apenas configurações, nunca notas.
 - **[Abrir Configurações](polars://preferences)** — vá direto aos ajustes descritos neste wiki.
 
