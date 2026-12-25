@@ -34,6 +34,7 @@ A barra é totalmente configurável em **Configurações → Barra de ferramenta
 - **Math Studio:** abre o espaço matemático completo. **Instância do Math Studio** insere um ícone móvel independente do estúdio numa página ou tela.
 - **Menu Inserir:** tirar/escolher foto, **Digitalizar páginas**, inserir página de imagem, adicionar adesivos, gravar/anexar áudio, criar links de nota e inserir modelos.
 - **Mover:** toque na ferramenta Mover ativa para abrir seu modal: alternâncias **Mover ao longo de** X, Y e Zoom, **Sensibilidade** de 1 a 10 e **Deslize** ligado/desligado, com Redefinir.
+- **Captura de tela:** arraste uma região numa nota paginada; depois de congelada, arraste as oito alças para redimensionar ou arraste por dentro para mover, e use **Copiar como imagem**, **Duplicar** ao lado ou **Compartilhar** na barra flutuante.
 - **Controles do documento:** Desfazer, Refazer, página anterior/próxima ou ir para página, Buscar, Estilos/modelos, Margens, Visualização, Configurações da nota, Zoom +/− e menu de zoom, Ajustar largura/página, Bloquear zoom, Tela cheia, Estojo e amostras de cor de tinta.
 - **Controles do espaço de trabalho:** Início/voltar à biblioteca, título/renomear nota, painel lateral, alternar abas e alternar chat de IA.
 

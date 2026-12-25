@@ -34,6 +34,7 @@ The toolbar is fully configurable in **Preferences → Toolbar** and **Configure
 - **Math Studio:** opens the full maths workspace. **Math Studio instance** inserts an independent movable studio icon onto a page or canvas.
 - **Insert menu:** take/choose a photo, **Scan pages**, insert an image page, add stickers, record/attach audio, create note links, and insert templates.
 - **Pan:** tap the armed Pan tool for its modal: **Pan along** X, Y, and Zoom toggles, **Sensitivity** from 1 to 10, and **Glide** on or off, with Reset.
+- **Screenshot:** drag out a region on a paged note; once frozen, drag its eight handles to resize it or drag inside it to move it, then **Copy as image**, **Duplicate** beside it, or **Share** from the floating bar.
 - **Document controls:** Undo, Redo, previous/next page or page jump, Search, Styles/templates, Margins, View, note Settings, Zoom in/out and zoom menu, Fit width/page, Zoom lock, Fullscreen, Pencilcase, and ink colour swatches.
 - **Workspace controls:** Home/back to library, note title/rename, side panel, tabs toggle, and AI chat toggle.
 

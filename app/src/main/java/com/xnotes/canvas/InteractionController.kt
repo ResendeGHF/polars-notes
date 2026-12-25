@@ -147,7 +147,7 @@ enum class PointerMode {
     IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
     TEXT_DRAG, RULER_MOVE, RULER_TRANSFORM, RULER_ROTATE, PDF_TEXT, VERTEX, POLYGON, CONNECT, JOINT, SLIDE,
     TABLE_LINE, TABLE_GRIP, TABLE_PICK, TABLE_DRAW, CROP, TAPE, ROOM,
-    ROOM_BUTTON, OMIT,
+    ROOM_BUTTON, OMIT, SHOT_RESIZE, SHOT_MOVE,
 }
 
 /** Column/row counts and line width for the next table drawn with the table tool. */
@@ -656,6 +656,11 @@ class InteractionController(
     var screenshotRect: Rect? = null
         private set
     private var screenshotOrigin = Pt.ZERO
+    /** The frozen capture as it was when an adjust started, so a cancel can put it back. */
+    private var shotStart: Rect? = null
+    /** The handle being dragged on the frozen capture, and where the pen grabbed it. */
+    private var shotGrab: HandleId? = null
+    private var shotGrabAt = Pt.ZERO
 
     // ERASE
     private val eraseRemovals = mutableListOf<Pair<Page, CanvasItem>>()
@@ -1253,6 +1258,9 @@ class InteractionController(
             // off the selection it still pans.
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool.fingerPansWhenOff &&
                 fingerHitsSelection(content) -> Tool.SELECT
+            // Likewise a frozen capture: a finger on a handle or inside it adjusts it.
+            toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool == Tool.SCREENSHOT &&
+                fingerHitsCapture(content) -> Tool.SCREENSHOT
             // A finger otherwise pans instead of drawing/selecting/shaping/erasing (text stays usable by finger).
             toolType == MotionEvent.TOOL_TYPE_FINGER && !fingerDraws && tool.fingerPansWhenOff -> Tool.PAN
             else -> tool
@@ -1375,7 +1383,7 @@ class InteractionController(
             }
             effectiveTool == Tool.SELECT -> beginSelect(content)
             effectiveTool == Tool.LASSO -> beginLasso(content)
-            effectiveTool == Tool.SCREENSHOT -> beginScreenshot(content)
+            effectiveTool == Tool.SCREENSHOT -> beginScreenshotGesture(content)
             effectiveTool == Tool.SHAPE && selected -> dismissFirst(content)
             effectiveTool == Tool.SHAPE && shapeConfig.placesCorners -> beginPolygonTap(content)
             effectiveTool == Tool.SHAPE && shapeConfig.connector != null -> beginConnector(content)
@@ -1391,9 +1399,10 @@ class InteractionController(
         }
         // The flow caret owns its own long press (word selection), mid text-drag it is suppressed so
         // a hold-then-drag still sizes a box, and a markup drag held still is just a slow drag; room
-        // held still under the pen is just room opened slowly.
+        // held still under the pen is just room opened slowly, and so is a capture adjusted slowly.
         if (mode != PointerMode.FLOW_TEXT && mode != PointerMode.TEXT_DRAG && mode != PointerMode.PDF_TEXT &&
-            mode != PointerMode.POLYGON && mode != PointerMode.ROOM && mode != PointerMode.OMIT
+            mode != PointerMode.POLYGON && mode != PointerMode.ROOM && mode != PointerMode.OMIT &&
+            mode != PointerMode.SHOT_RESIZE && mode != PointerMode.SHOT_MOVE
         ) {
             armLongPress(Pt(vx, vy), content, isFinger, free)
         }
@@ -1557,6 +1566,8 @@ class InteractionController(
             PointerMode.BAND -> extendBand(content)
             PointerMode.LASSO_DRAW -> extendLasso(content)
             PointerMode.SHOT -> extendScreenshot(content)
+            PointerMode.SHOT_RESIZE -> extendScreenshotResize(content)
+            PointerMode.SHOT_MOVE -> extendScreenshotMove(content)
             PointerMode.MOVE -> extendMove(content)
             PointerMode.RESIZE -> extendResize(content)
             PointerMode.CROP -> extendCrop(content)
@@ -1653,6 +1664,8 @@ class InteractionController(
             PointerMode.BAND -> endBand()
             PointerMode.LASSO_DRAW -> endLasso()
             PointerMode.SHOT -> endScreenshot()
+            PointerMode.SHOT_RESIZE -> endScreenshotAdjust()
+            PointerMode.SHOT_MOVE -> endScreenshotAdjust()
             PointerMode.MOVE -> endMove(content)
             PointerMode.RESIZE -> endResize()
             PointerMode.CROP -> endCrop()
@@ -3266,6 +3279,73 @@ class InteractionController(
     }
 
     // --- SCREENSHOT ---
+
+    /**
+     * A press with the screenshot tool. On a capture that is already frozen, a press on one of its
+     * handles resizes it and a press inside it moves it; anywhere else starts a fresh capture, so a
+     * drag still replaces the old one.
+     */
+    private fun beginScreenshotGesture(content: Pt) {
+        val rect = screenshotRect
+        if (rect != null) {
+            val grab = ResizeMath.hitHandle(ResizeMath.boxHandles(rect), content, HANDLE_HIT / state.zoom)
+            if (grab != null) {
+                shotStart = rect
+                shotGrab = grab
+                onScreenshotMenu(null) // hidden while the pen is down, so it never sits under it
+                mode = PointerMode.SHOT_RESIZE
+                return
+            }
+            if (rect.contains(content)) {
+                shotStart = rect
+                shotGrabAt = content
+                onScreenshotMenu(null)
+                mode = PointerMode.SHOT_MOVE
+                return
+            }
+        }
+        beginScreenshot(content)
+    }
+
+    /** Whether [content] lands on the frozen capture's handles or inside it. */
+    private fun fingerHitsCapture(content: Pt): Boolean {
+        val rect = screenshotRect ?: return false
+        return ResizeMath.hitHandle(ResizeMath.boxHandles(rect), content, HANDLE_HIT / state.zoom) != null || rect.contains(content)
+    }
+
+    /** Drag a handle of the frozen capture: the edge it moves follows the pen, the opposite one stays. */
+    private fun extendScreenshotResize(content: Pt) {
+        val start = shotStart ?: return
+        val grab = shotGrab ?: return
+        screenshotRect = screenshotResizeRect(start, grab, content)
+        requestRender()
+    }
+
+    /** Drag inside the frozen capture: it moves whole, keeping the size it was adjusted to. */
+    private fun extendScreenshotMove(content: Pt) {
+        val start = shotStart ?: return
+        screenshotRect = screenshotMoveRect(start, shotGrabAt, content)
+        requestRender()
+    }
+
+    /** The pen lifted off an adjust: the capture stays where it was left, with its menu on it. */
+    private fun endScreenshotAdjust() {
+        mode = PointerMode.IDLE
+        shotGrab = null
+        shotStart = null
+        refreshScreenshotMenu()
+        requestRender()
+    }
+
+    /** A cut-short adjust: the capture goes back where it was, with its menu on it. */
+    private fun abandonScreenshotAdjust() {
+        val start = shotStart ?: return
+        screenshotRect = start
+        shotGrab = null
+        shotStart = null
+        onScreenshotMenu(screenshotRectViewport(start))
+        requestRender()
+    }
 
     private fun beginScreenshot(content: Pt) {
         clearScreenshot() // drop any previous frozen capture + its menu
@@ -6952,6 +7032,7 @@ class InteractionController(
         bandRect = null
         lassoPoints.clear()
         if (mode == PointerMode.SHOT) clearScreenshot() // a second finger turns the drag into a zoom
+        if (mode == PointerMode.SHOT_RESIZE || mode == PointerMode.SHOT_MOVE) abandonScreenshotAdjust()
         clearOverscroll() // a second finger ends any bottom-pull; the elastic snaps away
         clearFlipPull() // ...and any paginated edge-pull folds back into the scroll
         pinchStartView = state.snapshotView()
@@ -7118,6 +7199,8 @@ class InteractionController(
         textDragRect = null
         // Cancel an in-progress capture drag; a frozen capture (mode IDLE) survives.
         if (mode == PointerMode.SHOT) { screenshotRect = null; onScreenshotMenu(null) }
+        // A cancelled adjust puts the frozen capture back where it was.
+        if (mode == PointerMode.SHOT_RESIZE || mode == PointerMode.SHOT_MOVE) abandonScreenshotAdjust()
         if (mode == PointerMode.PINCH && state.zoomingInProgress) {
             state.zoomingInProgress = false
             state.invalidateCachesForZoom()
@@ -7720,6 +7803,27 @@ class InteractionController(
 
         /** Min capture size (content px, both axes) for the screenshot tool; below it a drag is a tap. */
         const val SHOT_MIN = 6.0
+
+        /** The frozen capture after dragging [grab] to [content]: its edge follows the pen, the opposite stays. */
+        internal fun screenshotResizeRect(start: Rect, grab: HandleId, content: Pt): Rect {
+            var left = start.left
+            var top = start.top
+            var right = start.right
+            var bottom = start.bottom
+            val dir = ResizeMath.handleDirection(grab)
+            // Floored at SHOT_MIN, so a capture can't be dragged across itself into nothing.
+            if (dir.x < 0) left = min(content.x, right - SHOT_MIN)
+            if (dir.x > 0) right = max(content.x, left + SHOT_MIN)
+            if (dir.y < 0) top = min(content.y, bottom - SHOT_MIN)
+            if (dir.y > 0) bottom = max(content.y, top + SHOT_MIN)
+            return Rect(left, top, right - left, bottom - top)
+        }
+
+        /** The frozen capture moved whole from [grabAt] to [content], keeping the size it had. */
+        internal fun screenshotMoveRect(start: Rect, grabAt: Pt, content: Pt): Rect {
+            val d = content - grabAt
+            return Rect(start.left + d.x, start.top + d.y, start.w, start.h)
+        }
 
         /** Min drag (viewport px, either axis) for a text-box gesture to size a box rather than tap-create. */
         const val TEXT_DRAG_SLOP = 14.0
