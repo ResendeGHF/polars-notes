@@ -31,6 +31,53 @@ class ToolbarSectionDistributionTest {
         assertEquals(ToolbarRegion.END, layout.sections.first().region)
     }
 
+    @Test fun crowdedCenterTakesSpaceFromSmallEdgesWithoutScrollingWhenItFits() {
+        val present = booleanArrayOf(true, true, true)
+        val boxes = placeToolbarRegions(1000, intArrayOf(100, 900, 100), present)
+        assertEquals(ToolbarRegionBox(0, 100), boxes[ToolbarRegion.START.ordinal])
+        assertEquals(ToolbarRegionBox(100, 800), boxes[ToolbarRegion.CENTER.ordinal])
+        assertEquals(ToolbarRegionBox(900, 100), boxes[ToolbarRegion.END.ordinal])
+    }
+
+    @Test fun regionsThatFitKeepNaturalSizesAndCenterStaysCentered() {
+        val present = booleanArrayOf(true, true, true)
+        val boxes = placeToolbarRegions(1000, intArrayOf(100, 300, 100), present)
+        assertEquals(ToolbarRegionBox(0, 100), boxes[ToolbarRegion.START.ordinal])
+        assertEquals(ToolbarRegionBox(350, 300), boxes[ToolbarRegion.CENTER.ordinal])
+        assertEquals(ToolbarRegionBox(900, 100), boxes[ToolbarRegion.END.ordinal])
+    }
+
+    @Test fun tinyEdgeGroupsKeepFullSpaceBeforeCrowdedCenterScrolls() {
+        val present = booleanArrayOf(true, true, true)
+        val boxes = placeToolbarRegions(1000, intArrayOf(100, 2000, 100), present)
+        assertEquals(ToolbarRegionBox(0, 100), boxes[ToolbarRegion.START.ordinal])
+        assertEquals(ToolbarRegionBox(100, 800), boxes[ToolbarRegion.CENTER.ordinal])
+        assertEquals(ToolbarRegionBox(900, 100), boxes[ToolbarRegion.END.ordinal])
+    }
+
+    @Test fun allCrowdedRegionsShareAvailableSpaceWithoutOverlap() {
+        val present = booleanArrayOf(true, true, true)
+        val boxes = placeToolbarRegions(1000, intArrayOf(600, 600, 600), present)
+        assertEquals(ToolbarRegionBox(0, 334), boxes[ToolbarRegion.START.ordinal])
+        assertEquals(ToolbarRegionBox(334, 333), boxes[ToolbarRegion.CENTER.ordinal])
+        assertEquals(ToolbarRegionBox(667, 333), boxes[ToolbarRegion.END.ordinal])
+        assertEquals(1000, boxes.sumOf { it.size })
+    }
+
+    @Test fun wideStartPushesCenterWithoutOverlapping() {
+        val present = booleanArrayOf(true, true, true)
+        val boxes = placeToolbarRegions(1000, intArrayOf(400, 500, 10), present)
+        assertEquals(ToolbarRegionBox(0, 400), boxes[ToolbarRegion.START.ordinal])
+        assertEquals(ToolbarRegionBox(400, 500), boxes[ToolbarRegion.CENTER.ordinal])
+        assertEquals(ToolbarRegionBox(990, 10), boxes[ToolbarRegion.END.ordinal])
+    }
+
+    @Test fun loneCenterRegionIsCentered() {
+        val present = booleanArrayOf(false, true, false)
+        val boxes = placeToolbarRegions(1000, intArrayOf(0, 300, 0), present)
+        assertEquals(ToolbarRegionBox(350, 300), boxes[ToolbarRegion.CENTER.ordinal])
+    }
+
     @Test fun onlyFloatingAutoLengthUsesCompactRegions() {
         val regions = ToolbarLayout(listOf(ToolbarSection(listOf(ToolbarEntry(ToolbarItem.PEN)))),
             distribution = ToolbarDistribution.REGIONS)
