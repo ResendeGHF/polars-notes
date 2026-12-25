@@ -1006,7 +1006,18 @@ class Editor(
     var toolbarLayout by mutableStateOf(ToolbarLayout.DEFAULT)
     /** Which actions the selection bar shows and in what order; its 3-dot menu holds the rest. */
     var selectionBarLayout by mutableStateOf(settings.prefs.selectionBarLayout)
-
+    /** Whether typed markdown markers convert; the text tool's config popup toggles it. */
+    var markdownInput by mutableStateOf(settings.prefs.markdownInput)
+        private set
+    /** Whether typed "$...$" turns into an equation; the text tool's config popup toggles it. */
+    var mathInput by mutableStateOf(settings.prefs.mathInput)
+        private set
+    /** Whether "/" opens the command menu; the text tool's config popup toggles it. */
+    var slashCommands by mutableStateOf(settings.prefs.slashCommands)
+        private set
+    /** Whether callout titles follow the app language; the text tool's config popup toggles it. */
+    var translateCallouts by mutableStateOf(settings.prefs.translateCallouts)
+        private set
     /** The infinite canvas's own bar. Its own layout: the two surfaces hold different items. */
     var canvasToolbarLayout by mutableStateOf(ToolbarLayout.CANVAS_DEFAULT)
         private set
@@ -4839,10 +4850,6 @@ class Editor(
         return if (noteOpen && sibling?.noteOpen == true) whole / 2 else whole
     }
 
-    /** Whether typed markdown markers convert; the text tool's config popup toggles it. */
-    var markdownInput by mutableStateOf(settings.prefs.markdownInput)
-        private set
-
     /** Set the Markdown shortcuts preference, applying it to both panes and persisting it. */
     fun setMarkdownInputPref(on: Boolean) {
         settings = settings.copy(prefs = settings.prefs.copy(markdownInput = on))
@@ -4852,10 +4859,6 @@ class Editor(
             editor.flowText.markdownInput = on
         }
     }
-
-    /** Whether typed "$...$" turns into an equation; the text tool's config popup toggles it. */
-    var mathInput by mutableStateOf(settings.prefs.mathInput)
-        private set
 
     /** Set the Math shortcuts preference, applying it to both panes and persisting it. */
     fun setMathInputPref(on: Boolean) {
@@ -4867,10 +4870,6 @@ class Editor(
         }
     }
 
-    /** Whether "/" opens the command menu; the text tool's config popup toggles it. */
-    var slashCommands by mutableStateOf(settings.prefs.slashCommands)
-        private set
-
     /** Set the Slash commands preference, applying it to both panes and persisting it. */
     fun setSlashCommandsPref(on: Boolean) {
         settings = settings.copy(prefs = settings.prefs.copy(slashCommands = on))
@@ -4881,10 +4880,6 @@ class Editor(
             if (!on) editor.slashDismissed = null
         }
     }
-
-    /** Whether callout titles follow the app language; the text tool's config popup toggles it. */
-    var translateCallouts by mutableStateOf(settings.prefs.translateCallouts)
-        private set
 
     /** Set the callout title preference, relaying out both panes and persisting it. */
     fun setTranslateCalloutsPref(on: Boolean) {
