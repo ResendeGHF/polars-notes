@@ -1889,6 +1889,8 @@ private fun EditorScreen(
         LaunchedEffect(editor.openPanes.isEmpty()) {
             if (editor.openPanes.isEmpty()) editor.tray.preferencesOpen = false
         }
+        // Preferences and reader overlays are not the note: keep the last cast frame while they cover it.
+        SideEffect { editor.tray.cast.covered = editor.tray.preferencesOpen || readerStack.isNotEmpty() }
         Scaffold(
             modifier = Modifier.onFocusChanged { editor.focusHeld = it.hasFocus },
             snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))) },

@@ -2462,6 +2462,13 @@ class InteractionController(
     @VisibleForTesting
     fun liveTipSnapshot(): Sample? = liveStroke?.tip
 
+    /** The stroke under the pen and its page, for cast frames; null when nothing is being drawn. */
+    fun liveStrokeForCast(): Pair<Int, Stroke>? {
+        val stroke = liveStroke ?: return null
+        val page = strokePageIndex ?: return null
+        return page to stroke
+    }
+
     /** Paint of the live stroke for external wet layers: argb, width in device px, alpha, multiply blend. */
     data class LiveStrokePaint(val argb: Int, val widthPx: Float, val alpha: Float, val multiply: Boolean)
 

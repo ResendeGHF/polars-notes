@@ -1481,4 +1481,11 @@
     <string name="table_read_cells">读取单元格值</string>
     <string name="pref_selection_and_tab_bar">选择栏和标签栏</string>
     <string name="pref_selection_and_tab_bar_help">选择哪些操作显示在选择工具栏及其三点菜单中，以及哪些工具显示在标签栏中。</string>
+    <string name="tray_cast">投屏</string>
+    <string name="cast_screen">屏幕</string>
+    <string name="cast_note">在同一网络的浏览器中打开此链接。该网络中任何拥有链接的人都可以观看。</string>
+    <string name="cast_watching">观看人数：%1$d</string>
+    <string name="cast_failed">无法开始投屏。请检查 Wi-Fi 是否已开启。</string>
+    <string name="cast_ended">投屏已结束</string>
+    <string name="cast_viewer_hint">双击进入全屏</string>
 </resources>

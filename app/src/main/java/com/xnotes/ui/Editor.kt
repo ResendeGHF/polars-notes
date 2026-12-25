@@ -1635,6 +1635,9 @@ class Editor(
 
     private var infiniteOrNull: InfiniteEditor? = null
 
+    /** The live infinite canvas for Cast/screen capture without creating it when it is unused. */
+    internal val castCanvas: InfiniteEditor? get() = infiniteOrNull
+
     /** The infinite canvas's orchestrator, built on first use. It hangs off this editor rather
      *  than standing beside it so it can never race the temp-directory purge in this constructor,
      *  which would delete an open note's live PDF and image files out from under it. */
@@ -5165,6 +5168,7 @@ class Editor(
      */
     fun retire() {
         secondary?.retire()
+        trayOrNull?.cast?.stop()
         com.xnotes.platform.PdfExports.forget(pdfReplaced)
         RetiredEditors.inProcess.add(background)
     }
@@ -5983,6 +5987,12 @@ class Editor(
                 }
             }
         }
+    }
+
+    /** [page] as it is cast, [longPx] on its long side, rendered off the main thread. */
+    suspend fun castPage(page: Page, longPx: Int): android.graphics.Bitmap? = withContext(Dispatchers.Default) {
+        val scale = longPx / maxOf(state.outerW(page), state.outerH(page))
+        renderThumbnail(page, (state.outerW(page) * scale).roundToInt().coerceAtLeast(1), active = { noteOpen })?.let { rotateForView(it) }
     }
 
     /** Rotate a page-space bitmap by the view rotation, for thumbnails that mirror the canvas. */
@@ -17006,7 +17016,12 @@ class Editor(
     private var trayOrNull: Tray? = null
 
     /** The top bar's tray; one for the app, held by the primary editor. */
-    val tray: Tray get() = app.let { p -> p.trayOrNull ?: Tray(com.xnotes.platform.JsonStore(java.io.File(p.filesDir, "tray.json"))).also { p.trayOrNull = it } }
+    val tray: Tray get() = app.let { p ->
+        p.trayOrNull ?: Tray(
+            com.xnotes.platform.JsonStore(java.io.File(p.filesDir, "tray.json")),
+            com.xnotes.cast.Cast(p.view.context) { p.active },
+        ).also { p.trayOrNull = it }
+    }
 
     /** The name the provider gives the file at [uri]. */
     fun displayNameOf(uri: String): String? =

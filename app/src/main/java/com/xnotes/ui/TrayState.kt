@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.xnotes.cast.Cast
 import com.xnotes.core.tray.Countdown
 import com.xnotes.core.tray.Phase
 import com.xnotes.core.tray.Pomodoro
@@ -18,7 +19,7 @@ import org.json.JSONObject
 
 /** The tray at the right of the top bar: what it holds and where its timers are, one set for the window. */
 @Stable
-class Tray internal constructor(private val store: JsonStore) {
+class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
 
     var items by mutableStateOf<List<TrayItem>>(emptyList())
         private set
@@ -65,6 +66,7 @@ class Tray internal constructor(private val store: JsonStore) {
             TrayItem.TIMER -> timer = timer.reset()
             TrayItem.POMODORO -> pomodoro = pomodoro.reset()
             TrayItem.STOPWATCH -> stopwatch = stopwatch.reset()
+            TrayItem.CAST -> cast.stop()
             TrayItem.HIDE_TOOLBAR -> toolbarHidden = false
             TrayItem.PREFERENCES -> preferencesOpen = false
             TrayItem.CLOCK -> Unit
@@ -128,6 +130,7 @@ class Tray internal constructor(private val store: JsonStore) {
                 JSONObject()
                     .put("items", JSONArray().apply { items.forEach { put(it.id) } })
                     .put("order", JSONArray().apply { ordered.forEach { put(it.id) } })
+                    .put("castWholePage", cast.wholePage)
                     .put("toolbarHidden", toolbarHidden)
                     .put("battery", showBattery)
                     .put("timer", span(timer.span).put("set", timer.setMs))
@@ -158,6 +161,7 @@ class Tray internal constructor(private val store: JsonStore) {
         val stored = o.optJSONArray("order")?.let { a -> (0 until a.length()).mapNotNull { TrayItem.of(a.optString(it)) }.distinct() } ?: items
         reorder(stored)
         toolbarHidden = o.optBoolean("toolbarHidden", false) && has(TrayItem.HIDE_TOOLBAR)
+        cast.wholePage = o.optBoolean("castWholePage", true)
         showBattery = o.optBoolean("battery", true)
         o.optJSONObject("timer")?.let { t ->
             val set = t.optLong("set", Countdown.DEFAULT_MS).coerceIn(Countdown.MIN_MS, Countdown.MAX_MS)

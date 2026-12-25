@@ -2952,4 +2952,11 @@
     <string name="table_read_cells">Read cell values</string>
     <string name="pref_selection_and_tab_bar">Selection and tab bars</string>
     <string name="pref_selection_and_tab_bar_help">Choose which actions appear on the selection bar and in its 3-dot menu, and which tools appear on the tab bar.</string>
+    <string name="tray_cast">Cast</string>
+    <string name="cast_screen">Screen</string>
+    <string name="cast_note">Open the link in a browser on the same network. Anyone on that network who has it can watch.</string>
+    <string name="cast_watching">Watching: %1$d</string>
+    <string name="cast_failed">Could not start casting. Check that Wi-Fi is on.</string>
+    <string name="cast_ended">The cast has ended</string>
+    <string name="cast_viewer_hint">Double-click for full screen</string>
 </resources>

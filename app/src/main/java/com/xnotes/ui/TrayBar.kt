@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.cast.Cast
 import com.xnotes.core.tray.Countdown
 import com.xnotes.core.tray.MINUTE_MS
 import com.xnotes.core.tray.Phase
@@ -107,6 +109,13 @@ internal fun TrayCells(editor: Editor) {
                     TrayItem.TIMER -> TimerCell(tray, open == item, { open = item }, { open = null })
                     TrayItem.POMODORO -> PomodoroCell(tray, open == item, { open = item }, { open = null })
                     TrayItem.STOPWATCH -> StopwatchCell(tray, open == item, { open = item }, { open = null })
+                    TrayItem.CAST -> {
+                        val name = stringResource(R.string.tray_cast)
+                        val on = tray.cast.url != null
+                        Cell(name, lit = on, held = open == item, onClick = { open = item }, popup = {
+                            Popover(open == item, { open = null }) { CastPopover(tray.cast) }
+                        }) { CellIcon(XnotesIcons.cast, lit = on) }
+                    }
                     TrayItem.CLOCK -> ClockCell(tray, open == item, { open = item }, { open = null })
                     TrayItem.HIDE_TOOLBAR -> Cell(stringResource(R.string.tray_hide_toolbar), lit = tray.toolbarHidden, onClick = tray::toggleToolbar) {
                         CellIcon(XnotesIcons.toolbarHide, lit = tray.toolbarHidden)
@@ -358,6 +367,7 @@ internal fun trayLabel(item: TrayItem): String = stringResource(
         TrayItem.TIMER -> R.string.tray_timer
         TrayItem.POMODORO -> R.string.tray_pomodoro
         TrayItem.STOPWATCH -> R.string.tray_stopwatch
+        TrayItem.CAST -> R.string.tray_cast
         TrayItem.CLOCK -> R.string.tray_clock
         TrayItem.HIDE_TOOLBAR -> R.string.tray_hide_toolbar
         TrayItem.PREFERENCES -> R.string.preferences
@@ -368,6 +378,7 @@ internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
     TrayItem.TIMER -> XnotesIcons.hourglass
     TrayItem.POMODORO -> XnotesIcons.pomodoro
     TrayItem.STOPWATCH -> XnotesIcons.stopwatch
+    TrayItem.CAST -> XnotesIcons.cast
     TrayItem.CLOCK -> XnotesIcons.clock
     TrayItem.HIDE_TOOLBAR -> XnotesIcons.toolbarHide
     TrayItem.PREFERENCES -> XnotesIcons.tune
@@ -562,6 +573,50 @@ private fun StepButton(icon: ImageVector, label: String, onClick: () -> Unit) {
         Modifier.size(32.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = null, tint = LocalPalette.current.text.toComposeColor(), modifier = Modifier.size(14.dp)) }
+}
+
+/** Start/stop the local-network cast and choose whole page vs live screen. */
+@Composable
+private fun CastPopover(cast: Cast) {
+    val palette = LocalPalette.current
+    val url = cast.url
+    if (url != null) {
+        Column(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(panelColors().card).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Caption(stringResource(R.string.cast_watching, cast.viewers))
+            SelectionContainer {
+                Text(
+                    url.removePrefix("http://"),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 20.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        PanelSegmented(
+            listOf(stringResource(R.string.caption_page), stringResource(R.string.cast_screen)),
+            if (cast.wholePage) 0 else 1,
+            { cast.wholePage = it == 0 },
+        )
+    }
+    if (url == null) {
+        TallButton(stringResource(R.string.tray_start), Modifier.fillMaxWidth(), main = true) { cast.start() }
+    } else {
+        TallButton(stringResource(R.string.recording_stop), Modifier.fillMaxWidth(), main = true) { cast.stop() }
+    }
+    Text(
+        stringResource(if (cast.failed) R.string.cast_failed else R.string.cast_note),
+        color = palette.textDim.toComposeColor(),
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        modifier = Modifier.padding(horizontal = 2.dp),
+    )
 }
 
 @Composable

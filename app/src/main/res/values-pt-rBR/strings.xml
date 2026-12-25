@@ -2850,4 +2850,11 @@
     <string name="table_read_cells">Ler valores das células</string>
     <string name="pref_selection_and_tab_bar">Barras de seleção e abas</string>
     <string name="pref_selection_and_tab_bar_help">Escolha quais ações aparecem na barra de seleção e no menu de 3 pontos, e quais ferramentas aparecem na barra de abas.</string>
+    <string name="tray_cast">Transmitir</string>
+    <string name="cast_screen">Tela</string>
+    <string name="cast_note">Abra o link em um navegador na mesma rede. Qualquer pessoa nessa rede que tenha o link pode assistir.</string>
+    <string name="cast_watching">Assistindo: %1$d</string>
+    <string name="cast_failed">Não foi possível iniciar a transmissão. Verifique se o Wi-Fi está ligado.</string>
+    <string name="cast_ended">A transmissão terminou</string>
+    <string name="cast_viewer_hint">Clique duas vezes para tela cheia</string>
 </resources>
