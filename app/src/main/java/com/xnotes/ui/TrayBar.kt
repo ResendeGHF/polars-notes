@@ -85,7 +85,7 @@ internal fun toolbarAway(editor: Editor): Boolean {
     return tray.toolbarHidden && tray.has(TrayItem.HIDE_TOOLBAR) && (editor.noteOpen || tray.items.isNotEmpty())
 }
 
-/** The tray at the right of the top bar: the items ticked in its + menu, newest furthest from the +, then the +. */
+/** The tray at the right of the top bar: the items ticked in its + menu, in the configured order, then the +. */
 @Composable
 internal fun TrayCells(editor: Editor) {
     val tray = editor.tray
@@ -337,7 +337,7 @@ private fun PlusCell(tray: Tray, open: Boolean, onToggle: () -> Unit, onDismiss:
     val palette = LocalPalette.current
     Cell(stringResource(R.string.tray_add), held = open, onClick = onToggle, popup = {
         DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
-            for (item in TrayItem.entries) {
+            for (item in tray.ordered) {
                 if (item == TrayItem.HIDE_TOOLBAR) MenuDivider()
                 DropdownMenuItem(
                     text = { Text(trayLabel(item)) },
@@ -353,7 +353,7 @@ private fun PlusCell(tray: Tray, open: Boolean, onToggle: () -> Unit, onDismiss:
 }
 
 @Composable
-private fun trayLabel(item: TrayItem): String = stringResource(
+internal fun trayLabel(item: TrayItem): String = stringResource(
     when (item) {
         TrayItem.TIMER -> R.string.tray_timer
         TrayItem.POMODORO -> R.string.tray_pomodoro
@@ -364,7 +364,7 @@ private fun trayLabel(item: TrayItem): String = stringResource(
     },
 )
 
-private fun trayIcon(item: TrayItem): ImageVector = when (item) {
+internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
     TrayItem.TIMER -> XnotesIcons.hourglass
     TrayItem.POMODORO -> XnotesIcons.pomodoro
     TrayItem.STOPWATCH -> XnotesIcons.stopwatch

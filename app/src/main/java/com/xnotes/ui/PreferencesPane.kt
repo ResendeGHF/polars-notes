@@ -116,7 +116,7 @@ internal val PrefCategory.icon: ImageVector
     }
 
 /** A page a category's row opens, one level under the category's own. */
-internal enum class PrefSub { COLOUR_NAMES, WORKSPACES, APP_ICONS }
+internal enum class PrefSub { COLOUR_NAMES, WORKSPACES, APP_ICONS, SELECTION_TAB_BARS }
 
 /** The preferences being edited, and how a page reaches the editor and the rest of the pane. */
 @Stable

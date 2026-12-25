@@ -80,6 +80,8 @@ import com.xnotes.core.model.FunctionCurve
 import com.xnotes.core.model.FunctionSpec
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.tools.SelectionAction
+import com.xnotes.core.tools.SelectionBarLayout
 import com.xnotes.core.tools.ToolConversions
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -261,8 +263,20 @@ interface SelectionMenuHost : SwatchHost {
     /** True when the lone selection is a shape that can take a typed label. */
     fun canLabelSelection(): Boolean
 
+    /** True when that shape's label already has words. */
+    fun selectionHasLabel(): Boolean = false
+
     /** Open the editor on that shape's label. */
     fun labelSelection()
+
+    /** True when the selection can take a caption under its image or shape, or is an item with its caption. */
+    val selectionCanCaption: Boolean get() = false
+
+    /** True when the selection is an image/shape grouped with its caption. */
+    val selectionHasCaption: Boolean get() = false
+
+    /** Edit the selected item's caption, or open a new caption draft that joins its group once typed. */
+    fun captionSelection() {}
 
     /** True when the lone selection is a connector whose route can be planned afresh. */
     fun canRerouteSelection(): Boolean
@@ -324,14 +338,14 @@ interface SelectionMenuHost : SwatchHost {
 }
 
 /**
- * Floating action bar shown above a settled selection (spec-adjacent): delete,
- * cut, copy, arrange, duplicate, and an overflow menu for the rest.
- * Hidden while moving/resizing. Rotation is not here: everything the bar can be
- * shown over turns by its own grip.
+ * Floating action bar shown above a settled selection (spec-adjacent): the actions arranged on
+ * [layout]'s bar, and the rest in its 3-dot menu. Hidden while moving/resizing. Rotation is not
+ * here: everything the bar can be shown over turns by its own grip.
  */
 @Composable
 fun SelectionMenu(
     host: SelectionMenuHost,
+    layout: SelectionBarLayout = SelectionBarLayout.DEFAULT,
     onSaveAudio: ((com.xnotes.core.model.AudioItem) -> Unit)? = null,
     onShareAudio: ((com.xnotes.core.model.AudioItem) -> Unit)? = null,
     onShareImage: ((java.io.File) -> Unit)? = null,
@@ -340,7 +354,7 @@ fun SelectionMenu(
     val palette = LocalPalette.current
     val density = LocalDensity.current
     var overflowOpen by remember { mutableStateOf(false) }
-    var arrangeOpen by remember { mutableStateOf(false) }
+    var subOpen by remember { mutableStateOf<SelectionAction?>(null) }
     var styleOpen by remember { mutableStateOf(false) }
     var linkDialogOpen by remember { mutableStateOf(false) }
     var functionDialogOpen by remember { mutableStateOf(false) }
@@ -349,12 +363,11 @@ fun SelectionMenu(
     var tableCellsOpen by remember { mutableStateOf(false) }
     var sizeDialogOpen by remember { mutableStateOf(false) }
     var renamingAudio by remember { mutableStateOf<com.xnotes.core.model.AudioItem?>(null) }
-    var mirrorOpen by remember { mutableStateOf(false) }
+    // Grouping changes nothing the bar observes, so each run bumps this to swap Group and Ungroup.
+    var regrouped by remember { mutableStateOf(0) }
 
     val audio = host.selectedAudio()
-    val crops = host.canCropSelection()
     val size = host.selectionSize()
-    val mirrors = host.canMirrorSelection()
     val barHeightPx = with(density) { 48.dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     val centerX = ((rect.left + rect.right) / 2.0).toFloat()
@@ -364,6 +377,104 @@ fun SelectionMenu(
     } else {
         rect.bottom.toFloat() + gap
     }
+
+    fun applies(a: SelectionAction): Boolean = when (a) {
+        SelectionAction.PLAY, SelectionAction.AUDIO_RENAME, SelectionAction.AUDIO_UNLINK -> audio != null
+        SelectionAction.AUDIO_SAVE -> audio != null && onSaveAudio != null
+        SelectionAction.AUDIO_SHARE -> audio != null && onShareAudio != null
+        SelectionAction.CROP -> host.canCropSelection()
+        SelectionAction.SIZE -> size != null
+        SelectionAction.MIRROR -> host.canMirrorSelection()
+        // Nothing selected carries ink, a fill or text colour: an image has nothing to restyle.
+        SelectionAction.CHANGE_STYLE -> host.selectionStyles().isNotEmpty() || host.selectionFills().isNotEmpty() || host.selectedTextBox() != null
+        SelectionAction.EDIT_FUNCTION -> host.selectionFunction != null
+        SelectionAction.EDIT_TEXT -> host.selectionIsText
+        SelectionAction.CONVERT_TEXT -> host.selectionHasInk
+        SelectionAction.CONVERT_MATH -> host.selectionHasInk && host.canConvertToMath
+        SelectionAction.LINK -> host.selectionCanLink
+        SelectionAction.CAPTION -> host.selectionCanCaption
+        SelectionAction.LABEL -> host.canLabelSelection()
+        SelectionAction.REROUTE -> host.canRerouteSelection()
+        SelectionAction.GROUP -> regrouped >= 0 && host.canGroupSelection()
+        SelectionAction.UNGROUP -> regrouped >= 0 && host.canUngroupSelection()
+        SelectionAction.SHARE_IMAGE -> onShareImage != null
+        SelectionAction.SEND_MATH_STUDIO -> host.canSendSelectionToMath
+        SelectionAction.TABLE_CELLS, SelectionAction.TABLE_TO_DATA -> host.singleSelectedTable != null
+        SelectionAction.TABLE_READ_CELLS -> host.canConvertTableHandwriting
+        SelectionAction.STICKY_EDIT, SelectionAction.STICKY_TOGGLE -> host.singleSelectedSticky != null
+        SelectionAction.MATH_INSTANCE_OPEN, SelectionAction.MATH_INSTANCE_EDIT -> host.singleSelectedMathInstance != null
+        else -> true
+    }
+
+    val playing = audio != null && AudioPlayback.session?.let { it.item === audio && it.playing } == true
+    val label: @Composable (SelectionAction) -> String = { a ->
+        when (a) {
+            SelectionAction.PLAY -> stringResource(if (playing) R.string.audio_pause else R.string.audio_play)
+            SelectionAction.LINK -> stringResource(if (host.selectionLink != null) R.string.link_edit else R.string.link_add)
+            SelectionAction.CAPTION -> stringResource(if (host.selectionHasCaption) R.string.canvas_menu_edit_caption else R.string.canvas_menu_add_caption)
+            SelectionAction.LABEL -> stringResource(if (host.selectionHasLabel()) R.string.shape_label_edit else R.string.shape_label_add)
+            SelectionAction.STICKY_TOGGLE -> stringResource(
+                if (host.singleSelectedSticky?.collapsed == true) R.string.sticky_note_expand else R.string.sticky_note_collapse,
+            )
+            else -> stringResource(a.labelRes)
+        }
+    }
+
+    fun run(a: SelectionAction) {
+        when (a) {
+            SelectionAction.DELETE -> host.deleteSelection()
+            SelectionAction.CUT -> host.cutSelection()
+            SelectionAction.COPY -> { host.copySelection(); host.dismissSelectionMenu() }
+            SelectionAction.DUPLICATE -> host.duplicateSelection()
+            SelectionAction.ARRANGE, SelectionAction.MIRROR -> subOpen = a
+            SelectionAction.LOCK -> host.lockSelection()
+            SelectionAction.PLAY -> host.playSelectedAudio()
+            SelectionAction.CROP -> host.startCrop()
+            SelectionAction.SIZE -> sizeDialogOpen = true
+            SelectionAction.AUDIO_RENAME -> renamingAudio = audio
+            SelectionAction.AUDIO_SAVE -> audio?.let { onSaveAudio?.invoke(it) }
+            SelectionAction.AUDIO_SHARE -> audio?.let { onShareAudio?.invoke(it) }
+            SelectionAction.AUDIO_UNLINK -> host.unlinkSelectedAudio()
+            SelectionAction.CHANGE_STYLE -> styleOpen = true
+            SelectionAction.EDIT_FUNCTION -> functionDialogOpen = true
+            // A formula is edited as its LaTeX source, not in the text box editor.
+            SelectionAction.EDIT_TEXT -> if (host.selectionMath != null) mathDialogOpen = true else host.editSelectionText()
+            SelectionAction.CONVERT_TEXT -> host.convertSelectionToText()
+            SelectionAction.CONVERT_MATH -> host.convertSelectionToMath()
+            SelectionAction.LINK -> linkDialogOpen = true
+            SelectionAction.CAPTION -> host.captionSelection()
+            SelectionAction.LABEL -> host.labelSelection()
+            SelectionAction.REROUTE -> host.rerouteSelection()
+            SelectionAction.GROUP -> { host.groupSelection(); regrouped++ }
+            SelectionAction.UNGROUP -> { host.ungroupSelection(); regrouped++ }
+            SelectionAction.COPY_IMAGE -> host.copySelectionAsImage()
+            SelectionAction.SHARE_IMAGE -> onShareImage?.let { share -> host.selectionImageForShare()?.let(share) }
+            SelectionAction.SEND_MATH_STUDIO -> mathSendOpen = true
+            SelectionAction.TABLE_CELLS -> tableCellsOpen = true
+            SelectionAction.TABLE_TO_DATA -> host.sendSelectedTableToData()
+            SelectionAction.TABLE_READ_CELLS -> host.convertTableHandwriting()
+            SelectionAction.STICKY_EDIT -> host.editSelectedSticky()
+            SelectionAction.STICKY_TOGGLE -> host.toggleSelectedStickyCollapsed()
+            SelectionAction.MATH_INSTANCE_OPEN -> host.openSelectedMathInstance()
+            SelectionAction.MATH_INSTANCE_EDIT -> host.editSelectedMathInstance()
+        }
+    }
+
+    /** The rows Arrange and Mirror open: a dropdown on the bar, inline rows in the 3-dot menu. */
+    val subRows: @Composable (SelectionAction) -> List<Pair<String, () -> Unit>>? = { a ->
+        when (a) {
+            SelectionAction.ARRANGE -> ARRANGE_ROWS.map { (how, res) -> stringResource(res) to { host.arrange(how) } }
+            SelectionAction.MIRROR -> listOf(
+                stringResource(R.string.mirror_left_right) to { host.mirrorSelection(upsideDown = false) },
+                stringResource(R.string.mirror_upside_down) to { host.mirrorSelection(upsideDown = true) },
+            )
+            else -> null
+        }
+    }
+
+    val styleOnBar = layout.bar.any { it.action == SelectionAction.CHANGE_STYLE && it.visible }
+    val barActions = layout.bar.filter { it.visible && applies(it.action) }.map { it.action }
+    val moreActions = layout.more.filter { it.visible && applies(it.action) }.map { it.action }
 
     CompositionLocalProvider(LocalTipSide provides tipSideFor(barAbove)) {
         Row(
@@ -379,260 +490,148 @@ fun SelectionMenu(
                 .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium)
                 .horizontalScroll(rememberScrollState()),
         ) {
-            if (audio != null) {
-                val playing = AudioPlayback.session?.let { it.item === audio && it.playing } == true
-                ActionIcon(if (playing) XnotesIcons.pause else XnotesIcons.play, stringResource(if (playing) R.string.audio_pause else R.string.audio_play)) { host.playSelectedAudio() }
-            }
-            if (crops) ActionIcon(XnotesIcons.crop, stringResource(R.string.crop)) { host.startCrop() }
-            ActionIcon(XnotesIcons.trash, stringResource(R.string.delete), shortcut = Keys.DELETE) { host.deleteSelection() }
-            ActionIcon(XnotesIcons.cut, stringResource(R.string.cut)) { host.cutSelection() }
-            ActionIcon(XnotesIcons.copy, stringResource(R.string.copy)) { host.copySelection(); host.dismissSelectionMenu() }
-            Box {
-                ActionIcon(XnotesIcons.front, stringResource(R.string.arrange)) { arrangeOpen = true }
-                DropdownMenu(
-                    expanded = arrangeOpen,
-                    onDismissRequest = { arrangeOpen = false },
-                    properties = PopupProperties(focusable = false),
-                ) {
-                    for ((how, label) in ARRANGE_ROWS) {
-                        DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { arrangeOpen = false; host.arrange(how) })
+            for (a in barActions) Box {
+                ActionIcon(
+                    if (a == SelectionAction.PLAY && playing) XnotesIcons.pause else a.icon,
+                    label(a),
+                    shortcut = if (a == SelectionAction.DELETE) Keys.DELETE else null,
+                    tint = if (a == SelectionAction.DELETE) palette.danger.toComposeColor() else null,
+                ) { run(a) }
+                subRows(a)?.let { rows ->
+                    DropdownMenu(
+                        expanded = subOpen == a,
+                        onDismissRequest = { subOpen = null },
+                        properties = PopupProperties(focusable = false),
+                    ) {
+                        for ((text, onClick) in rows) MenuItem(text, onClick = { subOpen = null; onClick() })
                     }
                 }
-            }
-            ActionIcon(XnotesIcons.duplicate, stringResource(R.string.duplicate)) { host.duplicateSelection() }
-            ActionIcon(XnotesIcons.lock, stringResource(R.string.lock)) { host.lockSelection() }
-            if (size != null) ActionIcon(XnotesIcons.resize, stringResource(R.string.selection_size)) { sizeDialogOpen = true }
-            if (mirrors) Box {
-                ActionIcon(XnotesIcons.mirror, stringResource(R.string.mirror)) { mirrorOpen = true }
-                DropdownMenu(
-                    expanded = mirrorOpen,
-                    onDismissRequest = { mirrorOpen = false },
-                    properties = PopupProperties(focusable = false),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.mirror_left_right)) },
-                        onClick = { mirrorOpen = false; host.mirrorSelection(upsideDown = false) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.mirror_upside_down)) },
-                        onClick = { mirrorOpen = false; host.mirrorSelection(upsideDown = true) },
-                    )
+                if (a == SelectionAction.CHANGE_STYLE && styleOpen) {
+                    // Closing settles any preview the slider left open.
+                    SelectionStylePopup(host) { host.restyleSelection(null, null); styleOpen = false }
                 }
             }
-            Box {
+            if (moreActions.isNotEmpty()) Box {
                 ActionIcon(XnotesIcons.more, stringResource(R.string.more)) { overflowOpen = true }
                 DropdownMenu(
                     expanded = overflowOpen,
                     onDismissRequest = { overflowOpen = false },
                     properties = PopupProperties(focusable = false),
                 ) {
-                    // A lone recording's own actions come first.
-                    if (audio != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.rename)) },
-                            onClick = { overflowOpen = false; renamingAudio = audio },
-                        )
-                        onSaveAudio?.let { save ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.audio_save)) },
-                                onClick = { overflowOpen = false; save(audio) },
-                            )
+                    for (a in moreActions) {
+                        val rows = subRows(a)
+                        if (rows != null) {
+                            for ((text, onClick) in rows) MenuItem(text, onClick = { overflowOpen = false; onClick() })
+                        } else {
+                            MenuItem(label(a), a.icon, danger = a == SelectionAction.DELETE, onClick = {
+                                // Group and Ungroup keep the menu open, so the next action is one tap away.
+                                if (a != SelectionAction.GROUP && a != SelectionAction.UNGROUP) overflowOpen = false
+                                run(a)
+                            })
                         }
-                        onShareAudio?.let { share ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.audio_share)) },
-                                onClick = { overflowOpen = false; share(audio) },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.audio_unlink)) },
-                            onClick = { overflowOpen = false; host.unlinkSelectedAudio() },
-                        )
-                        androidx.compose.material3.HorizontalDivider(color = palette.border.toComposeColor())
-                    }
-                    // Empty when nothing selected carries ink, a fill or a text-box frame.
-                    val styles = host.selectionStyles()
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.change_style)) },
-                        enabled = styles.isNotEmpty() || host.selectionFills().isNotEmpty() || host.selectedTextBox() != null,
-                        onClick = { overflowOpen = false; styleOpen = true },
-                    )
-                    if (host.selectionFunction != null) {
-                        DropdownMenuItem(
-                            text = { Text("Edit function") },
-                            onClick = { overflowOpen = false; functionDialogOpen = true },
-                        )
-                    }
-                    if (host.selectionIsText) {
-                        DropdownMenuItem(
-                            text = { Text("Edit") },
-                            // A formula is edited as its LaTeX source, not in the text box editor.
-                            onClick = { overflowOpen = false; if (host.selectionMath != null) mathDialogOpen = true else host.editSelectionText() },
-                        )
-                    }
-                    if (host.selectionIsImage) {
-                        DropdownMenuItem(
-                            text = { Text("Crop") },
-                            onClick = { overflowOpen = false; host.cropSelection() },
-                        )
-                    }
-                    if (host.selectionHasInk) {
-                        DropdownMenuItem(
-                            text = { Text("Convert to text") },
-                            onClick = { overflowOpen = false; host.convertSelectionToText() },
-                        )
-                        if (host.canConvertToMath) {
-                            DropdownMenuItem(
-                                text = { Text("Convert to math") },
-                                onClick = { overflowOpen = false; host.convertSelectionToMath() },
-                            )
-                        }
-                    }
-                    if (host.canSendSelectionToMath) {
-                        DropdownMenuItem(
-                            text = { Text("Send to Math Studio") },
-                            onClick = { overflowOpen = false; mathSendOpen = true },
-                        )
-                    }
-                    if (host.singleSelectedTable != null) {
-                        DropdownMenuItem(
-                            text = { Text("Edit table cells") },
-                            onClick = { overflowOpen = false; tableCellsOpen = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Send table to Data lab") },
-                            onClick = { overflowOpen = false; host.sendSelectedTableToData() },
-                        )
-                        if (host.canConvertTableHandwriting) {
-                            DropdownMenuItem(
-                                text = { Text("Read cell values") },
-                                onClick = { overflowOpen = false; host.convertTableHandwriting() },
-                            )
-                        }
-                    }
-                    host.singleSelectedSticky?.let { sticky ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.sticky_note_edit)) },
-                            onClick = { overflowOpen = false; host.editSelectedSticky() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(if (sticky.collapsed) R.string.sticky_note_expand else R.string.sticky_note_collapse)) },
-                            onClick = { overflowOpen = false; host.toggleSelectedStickyCollapsed() },
-                        )
-                    }
-                    host.singleSelectedMathInstance?.let { inst ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.math_instance_open)) },
-                            onClick = { overflowOpen = false; host.openSelectedMathInstance() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.math_instance_edit)) },
-                            onClick = { overflowOpen = false; host.editSelectedMathInstance() },
-                        )
-                    }
-                    if (host.selectionCanLink) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(if (host.selectionLink != null) R.string.link_edit else R.string.link_add)) },
-                            onClick = { overflowOpen = false; linkDialogOpen = true },
-                        )
-                    }
-                    if (host.canLabelSelection()) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.shape_label)) },
-                            onClick = { overflowOpen = false; host.labelSelection() },
-                        )
-                    }
-                    if (host.canRerouteSelection()) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.connector_reroute)) },
-                            onClick = { overflowOpen = false; host.rerouteSelection() },
-                        )
-                    }
-                    if (host.canGroupSelection()) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.group)) },
-                            onClick = { overflowOpen = false; host.groupSelection() },
-                        )
-                    }
-                    if (host.canUngroupSelection()) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.ungroup)) },
-                            onClick = { overflowOpen = false; host.ungroupSelection() },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.copy_as_image)) },
-                        onClick = { overflowOpen = false; host.copySelectionAsImage() },
-                    )
-                    onShareImage?.let { share ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.share_as_image)) },
-                            onClick = { overflowOpen = false; host.selectionImageForShare()?.let(share) },
-                        )
                     }
                 }
-                if (styleOpen) {
-                    // Closing settles any preview the slider left open.
+                if (!styleOnBar && styleOpen) {
                     SelectionStylePopup(host) { host.restyleSelection(null, null); styleOpen = false }
                 }
-                val latex = host.selectionMath
-                if (mathDialogOpen && latex != null) {
-                    LatexDialog(
-                        initial = latex,
-                        onConfirm = { if (host.setSelectionMath(it)) mathDialogOpen = false },
-                        onDismiss = { mathDialogOpen = false },
+            }
+            val latex = host.selectionMath
+            if (mathDialogOpen && latex != null) {
+                LatexDialog(
+                    initial = latex,
+                    onConfirm = { if (host.setSelectionMath(it)) mathDialogOpen = false },
+                    onDismiss = { mathDialogOpen = false },
+                )
+            }
+            val function = host.selectionFunction
+            if (functionDialogOpen && function != null) {
+                FunctionDialog(
+                    initial = function,
+                    onConfirm = { if (host.setSelectionFunction(it)) functionDialogOpen = false },
+                    onDismiss = { functionDialogOpen = false },
+                )
+            }
+            if (linkDialogOpen) {
+                ClickableLinkDialog(
+                    initial = host.selectionLink,
+                    canPickPoint = host.selectionCanPickPoint,
+                    onConfirm = { host.setSelectionLink(it); linkDialogOpen = false },
+                    onRemove = { host.setSelectionLink(null); linkDialogOpen = false },
+                    onPickPoint = { linkDialogOpen = false; host.startSelectionLinkPointPick() },
+                    onDismiss = { linkDialogOpen = false },
+                )
+            }
+            if (mathSendOpen) {
+                MathSendDialog(
+                    onPick = { mathSendOpen = false; host.sendSelectionToMathStudio(it) },
+                    onDismiss = { mathSendOpen = false },
+                )
+            }
+            if (sizeDialogOpen && size != null) {
+                SizeDialog(
+                    initial = size,
+                    dpi = host.documentDpi(),
+                    onConfirm = { w, h -> sizeDialogOpen = false; host.resizeSelection(w, h) },
+                    onDismiss = { sizeDialogOpen = false },
+                )
+            }
+            val table = host.singleSelectedTable
+            if (tableCellsOpen && table != null) {
+                key(table) {
+                    TableCellEditor(
+                        table = table,
+                        onConfirm = { host.setSelectedTableCells(it); tableCellsOpen = false },
+                        onSendToData = { host.sendSelectedTableToData(); tableCellsOpen = false },
+                        onDismiss = { tableCellsOpen = false },
                     )
                 }
-                val function = host.selectionFunction
-                if (functionDialogOpen && function != null) {
-                    FunctionDialog(
-                        initial = function,
-                        onConfirm = { if (host.setSelectionFunction(it)) functionDialogOpen = false },
-                        onDismiss = { functionDialogOpen = false },
-                    )
-                }
-                if (linkDialogOpen) {
-                    ClickableLinkDialog(
-                        initial = host.selectionLink,
-                        canPickPoint = host.selectionCanPickPoint,
-                        onConfirm = { host.setSelectionLink(it); linkDialogOpen = false },
-                        onRemove = { host.setSelectionLink(null); linkDialogOpen = false },
-                        onPickPoint = { linkDialogOpen = false; host.startSelectionLinkPointPick() },
-                        onDismiss = { linkDialogOpen = false },
-                    )
-                }
-                if (mathSendOpen) {
-                    MathSendDialog(
-                        onPick = { mathSendOpen = false; host.sendSelectionToMathStudio(it) },
-                        onDismiss = { mathSendOpen = false },
-                    )
-                }
-                if (sizeDialogOpen && size != null) {
-                    SizeDialog(
-                        initial = size,
-                        dpi = host.documentDpi(),
-                        onConfirm = { w, h -> sizeDialogOpen = false; host.resizeSelection(w, h) },
-                        onDismiss = { sizeDialogOpen = false },
-                    )
-                }
-                val table = host.singleSelectedTable
-                if (tableCellsOpen && table != null) {
-                    key(table) {
-                        TableCellEditor(
-                            table = table,
-                            onConfirm = { host.setSelectedTableCells(it); tableCellsOpen = false },
-                            onSendToData = { host.sendSelectedTableToData(); tableCellsOpen = false },
-                            onDismiss = { tableCellsOpen = false },
-                        )
-                    }
-                }
-                renamingAudio?.let { item ->
-                    AudioNameDialog(item.name, onConfirm = { renamingAudio = null; host.renameSelectedAudio(it) }) { renamingAudio = null }
-                }
+            }
+            renamingAudio?.let { item ->
+                AudioNameDialog(item.name, onConfirm = { renamingAudio = null; host.renameSelectedAudio(it) }) { renamingAudio = null }
             }
         }
     }
 }
+
+/** The icon an action shows on the selection bar, in its 3-dot menu, and in the customizer. */
+val SelectionAction.icon: ImageVector
+    get() = when (this) {
+        SelectionAction.DELETE -> XnotesIcons.trash
+        SelectionAction.CUT -> XnotesIcons.cut
+        SelectionAction.COPY -> XnotesIcons.copy
+        SelectionAction.DUPLICATE -> XnotesIcons.duplicate
+        SelectionAction.ARRANGE -> XnotesIcons.front
+        SelectionAction.LOCK -> XnotesIcons.lock
+        SelectionAction.PLAY -> XnotesIcons.play
+        SelectionAction.CROP -> XnotesIcons.crop
+        SelectionAction.SIZE -> XnotesIcons.resize
+        SelectionAction.MIRROR -> XnotesIcons.mirror
+        SelectionAction.AUDIO_RENAME -> XnotesIcons.rename
+        SelectionAction.AUDIO_SAVE -> XnotesIcons.download
+        SelectionAction.AUDIO_SHARE -> XnotesIcons.share
+        SelectionAction.AUDIO_UNLINK -> XnotesIcons.unlink
+        SelectionAction.CHANGE_STYLE -> XnotesIcons.palette
+        SelectionAction.EDIT_FUNCTION -> XnotesIcons.function
+        SelectionAction.EDIT_TEXT -> XnotesIcons.edit
+        SelectionAction.CONVERT_TEXT -> XnotesIcons.convertText
+        SelectionAction.CONVERT_MATH -> XnotesIcons.sigma
+        SelectionAction.LINK -> XnotesIcons.link
+        SelectionAction.CAPTION -> XnotesIcons.caption
+        SelectionAction.LABEL -> XnotesIcons.tag
+        SelectionAction.REROUTE -> XnotesIcons.reroute
+        SelectionAction.GROUP -> XnotesIcons.group
+        SelectionAction.UNGROUP -> XnotesIcons.ungroup
+        SelectionAction.COPY_IMAGE -> XnotesIcons.copyImage
+        SelectionAction.SHARE_IMAGE -> XnotesIcons.share
+        SelectionAction.SEND_MATH_STUDIO -> XnotesIcons.sigma
+        SelectionAction.TABLE_CELLS -> XnotesIcons.tableEdit
+        SelectionAction.TABLE_TO_DATA -> XnotesIcons.graph
+        SelectionAction.TABLE_READ_CELLS -> XnotesIcons.scanText
+        SelectionAction.STICKY_EDIT -> XnotesIcons.edit
+        SelectionAction.STICKY_TOGGLE -> XnotesIcons.chevronDown
+        SelectionAction.MATH_INSTANCE_OPEN -> XnotesIcons.graph
+        SelectionAction.MATH_INSTANCE_EDIT -> XnotesIcons.edit
+    }
 
 /** The Arrange menu's rows, top of the stack first. */
 private val ARRANGE_ROWS = listOf(
@@ -1265,16 +1264,17 @@ fun ScreenshotMenu(editor: Editor, onShare: (java.io.File) -> Unit) {
 }
 
 @Composable
-private fun ActionIcon(icon: ImageVector, desc: String, enabled: Boolean = true, active: Boolean = false, shortcut: String? = null, onClick: () -> Unit) {
+private fun ActionIcon(icon: ImageVector, desc: String, enabled: Boolean = true, active: Boolean = false, shortcut: String? = null, tint: Color? = null, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val tint = when {
+    val resolvedTint = when {
         !enabled -> palette.text.toComposeColor().copy(alpha = 0.35f)
+        tint != null -> tint
         active -> palette.accent.toComposeColor()
         else -> palette.text.toComposeColor()
     }
     Tooltip(desc, shortcut = shortcut) {
         IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(46.dp)) {
-            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = desc, tint = resolvedTint, modifier = Modifier.size(22.dp))
         }
     }
 }

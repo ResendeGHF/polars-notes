@@ -1296,7 +1296,7 @@
     <string name="tutorial_pref_appearance_bullet_2">Colours: use wallpaper colours on Android 12 and newer or pick an accent and surface colour. Material style changes how strongly accents tint surfaces; Contrast makes text and controls easier to distinguish.</string>
     <string name="tutorial_pref_appearance_bullet_3">Shape and glass: choose sharp, rounded, or soft corners. Liquid glass makes toolbars and menus blur the page beneath them on Android 12 and newer; Intensity adjusts tinting. It is experimental and leaves Home and canvases solid.</string>
     <string name="tutorial_pref_toolbar_summary">Controls where the toolbar sits, its size, and which tools appear on it.</string>
-    <string name="tutorial_pref_toolbar_bullet_1">Layout and workspaces: choose docked or floating, snap it to any edge, and pick Compact, Regular, or Comfortable size. Configure toolbars opens saved workspaces and lets you show, hide, and reorder tools and groups.</string>
+    <string name="tutorial_pref_toolbar_bullet_1">Layout and workspaces: choose docked or floating, snap it to any edge, and pick Compact, Regular, or Comfortable size. Configure toolbars opens saved workspaces and lets you show, hide, and reorder tools and groups. Selection and tab bars opens a screen to choose which selection actions sit on the floating bar or in its 3-dot menu, and which tools appear on the tab bar in which order.</string>
     <string name="tutorial_pref_toolbar_bullet_2">Moving tools: long-press a tool to drag it within or across sections; long-press the top of a section to move the whole section. You can also drag the finished toolbar to an edge or away from the edge to float it.</string>
     <string name="tutorial_pref_toolbar_bullet_3">Colours and shapes: choose how many colour swatches show on the toolbar and hide shape or connector chips you never use.</string>
     <string name="tutorial_pref_toolbar_bullet_4">Split toolbars: choose whether notes and canvases share one split toolbar or keep separate layouts, and set which interface style the shared bar uses.</string>
@@ -1396,7 +1396,7 @@
     <string name="tutorial_canvas_zoom_body">Use Zoom Out, Zoom In, and Fit All on the toolbar, or pinch with two fingers. Zoom Lock stops accidental zooming while panning. Per-document zoom limits are set in Preferences → Notes.</string>
     <string name="tutorial_prefs_appearance_title">Preferences: Appearance</string>
     <string name="tutorial_prefs_toolbar_title">Preferences: Toolbar and workspaces</string>
-    <string name="tutorial_prefs_toolbar_body">Configure toolbars opens saved workspaces to show, hide, and reorder groups and tools for notes and canvases, including shapes and connectors. Here you also set Docked or Floating style, Position Top/Bottom/Left/Right, Size Compact/Regular/Comfortable, colour swatch count, split or shared toolbar mode, and hidden shapes. Long-press a tool or section to drag it.</string>
+    <string name="tutorial_prefs_toolbar_body">Configure toolbars opens saved workspaces to show, hide, and reorder groups and tools for notes and canvases, including shapes and connectors. Selection and tab bars opens a screen for arranging the floating selection bar, its 3-dot menu, and the tab bar tools by tapping to show/hide and long-pressing to drag. Here you also set Docked or Floating style, Position Top/Bottom/Left/Right, Size Compact/Regular/Comfortable, colour swatch count, split or shared toolbar mode, and hidden shapes. Long-press a tool or section to drag it.</string>
     <string name="tutorial_prefs_pen_title">Preferences: Pen and stylus</string>
     <string name="tutorial_prefs_pen_body">Side buttons 1 and 2 map what each stylus button holds (Eraser, Pan, Select, None) and what a click runs (Undo, Redo, toggles, Previous page, Tool settings, Hide tabs, Debug, None). Enable work while hovering for Eraser or Pan. Set double-tap action, Snap held strokes to shapes, Snap rotation 90 degrees, and calibrate X/Y stylus offset with the guided crosshair if ink lands beside the nib.</string>
     <string name="tutorial_prefs_touch_title">Preferences: Touch and keys</string>
@@ -2931,4 +2931,25 @@
     <string name="sync_settings_sub_service">When notes move between this device and %1$s</string>
     <string name="sync_synced_sub_service">Notes on this device and on %1$s</string>
     <string name="sync_delete_from_cloud">Delete from cloud</string>
+    <string name="audio_rename">Rename audio</string>
+    <string name="pref_selection_bar">Selection toolbar</string>
+    <string name="pref_selection_bar_help">Tap an action to show or hide it. Long-press to drag it between the bar and the 3-dot menu.</string>
+    <string name="selection_bar_main">Bar</string>
+    <string name="selection_bar_more">3-dot menu</string>
+    <string name="pref_tab_bar_tools">Tab bar tools</string>
+    <string name="pref_tab_bar_tools_help">Tap a tool to show or hide it on the tab bar. Long-press and drag to reorder.</string>
+    <string name="shape_label_add">Add label</string>
+    <string name="shape_label_edit">Edit label</string>
+    <string name="canvas_menu_edit_function">Edit function</string>
+    <string name="canvas_menu_edit">Edit</string>
+    <string name="canvas_menu_convert_to_text">Convert to text</string>
+    <string name="canvas_menu_convert_to_math">Convert to math</string>
+    <string name="canvas_menu_edit_caption">Edit caption</string>
+    <string name="canvas_menu_add_caption">Add caption</string>
+    <string name="canvas_menu_send_math_studio">Send to Math Studio</string>
+    <string name="table_edit_cells">Edit table cells</string>
+    <string name="table_send_data_lab">Send table to Data lab</string>
+    <string name="table_read_cells">Read cell values</string>
+    <string name="pref_selection_and_tab_bar">Selection and tab bars</string>
+    <string name="pref_selection_and_tab_bar_help">Choose which actions appear on the selection bar and in its 3-dot menu, and which tools appear on the tab bar.</string>
 </resources>

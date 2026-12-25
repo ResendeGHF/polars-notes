@@ -101,6 +101,7 @@ internal fun SubPage(s: PrefsState, sub: PrefSub, onBack: () -> Unit) {
         PrefSub.COLOUR_NAMES -> ColourNamesPage(s.editor, onBack)
         PrefSub.WORKSPACES -> ToolbarPreferencesPane(s.editor, onBack)
         PrefSub.APP_ICONS -> AppIconSettingsPage(s.editor, onBack)
+        PrefSub.SELECTION_TAB_BARS -> SelectionTabBarsPane(s.editor, onBack)
     }
 }
 
@@ -126,9 +127,11 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
             s.updateHome(p.copy(
                 toolbarLook = d.toolbarLook,
                 hiddenShapes = d.hiddenShapes,
+                selectionBarLayout = d.selectionBarLayout,
                 sharedSplitToolbars = d.sharedSplitToolbars,
                 mixedSplitToolbar = d.mixedSplitToolbar,
             ))
+            resetTabBarTools(s.editor)
             s.editor.applyToolbarColorCount(Settings().toolbarColorCount)
         }
         PrefCategory.PEN -> s.update(
@@ -267,6 +270,7 @@ private fun resetEverything(s: PrefsState) {
     e.setSlashCommandsPref(d.slashCommands)
     e.setTranslateCalloutsPref(d.translateCallouts)
     s.updateAll(d.copy(codeThemePath = e.preferences.codeThemePath, codeThemeName = e.preferences.codeThemeName))
+    resetTabBarTools(e)
 }
 
 // Appearance

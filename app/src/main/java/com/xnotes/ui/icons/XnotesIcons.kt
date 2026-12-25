@@ -292,6 +292,20 @@ object XnotesIcons {
         "M5.17 11.75l-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71",
         "M8 2v3", "M2 8h3", "M16 19v3", "M19 16h3",
     )
+    val function = icon(roundRect(3.0, 3.0, 18.0, 18.0, 2.0), "M9 17c2 0 2.8-1 2.8-2.8V10c0-2 1-3.3 3.2-3", "M9 11.2h5.7")
+    val convertText = icon("M2 15c1.5-3 2.5-3 3.5 0s2 3 3.5 0", "M11 12h3", "m12.5 10 2 2-2 2", "M16 7h6", "M19 7v10")
+    val scanText = icon("M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M7 8h8", "M7 12h10", "M7 16h6")
+    val sigma = icon("M18 7V4H6l6 8-6 8h12v-3")
+    val caption = icon(roundRect(3.0, 3.0, 18.0, 12.0, 2.0), "M7 20h10")
+    val tag = icon(
+        "M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z",
+        "M7.5 7.5h.01",
+    )
+    val reroute = icon(circle(6.0, 19.0, 3.0), "M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15", circle(18.0, 5.0, 3.0))
+    val copyImage = icon(
+        roundRect(8.0, 8.0, 14.0, 14.0, 2.0), "M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
+        "m22 18-3-3-6 6", circle(12.5, 12.5, 1.0),
+    )
     /** Two panes with a divider down the middle: opening a pair of files side by side. */
     val split = icon(rect(3.0, 3.0, 18.0, 18.0), "M12 3v18")
 

@@ -94,6 +94,7 @@ import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.TextStyle
 import androidx.annotation.VisibleForTesting
 import com.xnotes.core.pal.FontFace
+import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Pen
@@ -860,6 +861,8 @@ class InteractionController(
     private var editingIsNew = false
     private var editingOldText = ""
     private var editingPageIndex = -1
+    /** The image or shape a new draft captions: on commit the two join one group. */
+    private var editingCaptionOf: CanvasItem? = null
     val editingItem: TextItem? get() = editingText
 
     /** True while a text box, a sticky note or a shape's label is open in the overlay. */
@@ -4947,6 +4950,7 @@ class InteractionController(
         editingIsNew = isNew
         editingOldText = item.text
         editingPageIndex = pi
+        editingCaptionOf = null
         // The style bar / next new box follow the box being edited.
         textFace = item.face
         textPointSize = item.pointSize
@@ -5078,6 +5082,7 @@ class InteractionController(
             return
         }
         val item = editingText ?: return
+        val captionOf = editingCaptionOf
         finalText?.let { item.text = it }
         val pi = editingPageIndex
         val page = state.document.pages.getOrNull(pi)
@@ -5086,6 +5091,12 @@ class InteractionController(
             if (!empty && page != null) {
                 page.items.add(item)
                 history.push(AddItem(page, item))
+                // A new caption joins the image or shape it was made for in one group.
+                val target = captionOf?.takeIf { page.items.any { t -> t === it } }
+                if (target != null) {
+                    val id = target.group ?: com.xnotes.core.model.Groups.nextId(state.document.pages.flatMap { it.items })
+                    history.push(Regroup(listOf(target, item), id).also { it.redo() })
+                }
                 state.document.dirty = true
                 onContentChanged()
             }
@@ -5113,6 +5124,7 @@ class InteractionController(
         editingIsNew = false
         editingPageIndex = -1
         editingOldText = ""
+        editingCaptionOf = null
         // Repaint just the box's region in place (it is now unlifted, so it bakes back in) rather
         // than rebuilding the whole page — the same smart path selection uses, so no ink flicker.
         page?.let { repairTextRegion(it, item) }
@@ -5479,14 +5491,17 @@ class InteractionController(
 
     // --- shape labels ---
 
-    /** True when the lone selection is a shape that can take a label. */
-    fun canLabelSelection(): Boolean = (selection.singleOrNull()?.item as? Labelled)?.let { it.takesLabel && !it.locked } == true
+    /** True when the selection is a shape that can take a label; a shape grouped with its caption counts as alone. */
+    fun canLabelSelection(): Boolean = (singleSelectedItem() as? Labelled)?.let { it.takesLabel && !it.locked } == true
 
-    /** Type the lone selected shape's label. */
+    /** True when that shape's label already has words. */
+    fun selectionHasLabel(): Boolean = (singleSelectedItem() as? Labelled)?.label?.text?.isNotBlank() == true
+
+    /** Type the selected shape's label; a shape grouped with its caption counts as selected alone. */
     fun labelSelection() {
-        val sel = selection.singleOrNull() ?: return
-        val shape = sel.item as? Labelled ?: return
-        if (shape.takesLabel && !shape.locked) startLabelEdit(shape, sel.pageIndex)
+        val shape = singleSelectedItem() as? Labelled ?: return
+        val pi = selection.firstOrNull()?.pageIndex ?: return
+        if (shape.takesLabel && !shape.locked) startLabelEdit(shape, pi)
     }
 
     /**
@@ -5803,12 +5818,47 @@ class InteractionController(
     /** The single selected text box, or null (enables the Edit action). */
     fun singleSelectedText(): TextItem? = selection.singleOrNull()?.item as? TextItem
 
-    /** The single selected item of any kind, or null (backs the Add/Edit link action). */
-    fun singleSelectedItem(): CanvasItem? = selection.singleOrNull()?.item
+    /** The single selected item, or the image/shape of a selected captioned pair (backs the Add/Edit link action). */
+    fun singleSelectedItem(): CanvasItem? = selection.singleOrNull()?.item ?: captionedSelection()?.first?.item
+
+    private fun captionable(item: CanvasItem) = (item is ImageItem || item is ShapeItem) && !item.locked
+
+    /** A selected group of exactly one image or shape and one text box: the item and its caption. */
+    private fun captionedSelection(): Pair<Selected, TextItem>? {
+        if (selection.size != 2) return null
+        val (a, b) = selection
+        if (a.pageIndex != b.pageIndex || a.item.group == null || a.item.group != b.item.group) return null
+        val text = (a.item as? TextItem ?: b.item as? TextItem) ?: return null
+        val main = if (text === a.item) b else a
+        return if (captionable(main.item) && !text.locked) main to text else null
+    }
+
+    fun canCaptionSelection(): Boolean = selection.singleOrNull()?.item?.let(::captionable) == true || captionedSelection() != null
+
+    fun selectionHasCaption(): Boolean = captionedSelection() != null
+
+    /** Edit the selected item's caption, or open a centred draft under it that joins the item's group once typed. */
+    fun captionSelection() {
+        captionedSelection()?.let { (sel, text) ->
+            if (state.pageRects.getOrNull(sel.pageIndex) != null) startEditing(text, sel.pageIndex, isNew = false)
+            return
+        }
+        if (!canCaptionSelection()) return
+        val sel = selection.singleOrNull() ?: return
+        if (state.pageRects.getOrNull(sel.pageIndex) == null) return
+        val b = sel.item.bounds()
+        val w = b.w.coerceAtLeast(80.0)
+        val d = boxDefaults
+        val item = TextItem(Pt(b.center.x - w / 2.0, b.bottom + CAPTION_GAP), w, 0.0, "", d.color ?: inkColor, d.sizePt, d.face, measurer = textMeasurer)
+        item.align = HAlign.CENTER
+        item.reflow()
+        startEditing(item, sel.pageIndex, isNew = true)
+        editingCaptionOf = sel.item
+    }
 
     /** Set the single selected item's hyperlink. Not undoable (metadata, not geometry). */
     fun setSelectedLink(url: String?) {
-        val item = selection.singleOrNull()?.item ?: return
+        val item = singleSelectedItem() ?: return
         if (item.link == url) return
         item.link = url
         state.document.dirty = true
@@ -7984,6 +8034,9 @@ class InteractionController(
 
         /** Min drag (viewport px, either axis) for a text-box gesture to size a box rather than tap-create. */
         const val TEXT_DRAG_SLOP = 14.0
+
+        /** Gap in content px between an image/shape and its new caption draft. */
+        const val CAPTION_GAP = 6.0
 
         /** Text point-size clamp for the style bar. */
         const val TEXT_MIN_PT = 6.0

@@ -268,7 +268,7 @@ Preferences → Export & import → Backup writes a portable ZIP containing **ev
 - Shape snapping on held strokes, including circles/squares/upright triangles, waves, parabolas, cubics, exponentials, logarithms, smooth curves, and function graphs.
 - Circles drawn from their centre; rotation, line, and line-end snapping uses the chosen step (Off or 1°, 15°, 30°, 45°, 90°, and 180°).
 - Ruler, whole-stroke/partial-stroke selection, move grip, readable selection contrast, finger-tap selection, and an eyedropper.
-- Image cropping, hyperlinks, sticky notes, and selection/page clipping.
+- Image cropping, hyperlinks, captions grouped with their image/shape, sticky notes, and selection/page clipping.
 - Mixed portrait/landscape pages in one note; page borders, margins, and custom/named page sizes.
 - **Insert space** on pages and infinite canvases, including splitting rooms and pushing content downward/outward. Fork changes match Sponka behaviour: room colour swatches, “Split items in half”, upward-drag opening, dashed room edges, and full-stroke/room/margin colour painting.
 - **Omit** on paged notes: drag a vertical range to collapse it behind a double-line marker and pull following content up; hidden strokes, items, PDF background/text bands, and typed flow stay saved and can be restored by tapping the marker with the Omit tool. The range is saved with the note and undoes/redoes as one step.
@@ -349,6 +349,7 @@ These are Polars-original implementations built for this fork rather than stock 
 - **Built-in launcher icons:** Appearance → App icon offers the Classic polygon bear plus nine built-in atom variants (Blue, Green, Inverse, Orange, Pink, Purple, Red, Solid, Yellow), each backed by a real manifest activity alias. Source favicon packs live under `assets/icons/` and are converted to Android adaptive/legacy layers with `scripts/convert_icon_zips.py` (requires `rsvg-convert`).
 - **Whole-strip Tabs toggle:** the Tabs toolbar button hides or restores the complete tab/tray strip instead of leaving an empty bar.
 - **Configurable workspace toolbars:** dock on any edge, float over content, choose compact/regular/comfortable sizes, share a split toolbar, and customise which items appear. Toolbar configuration lives under **Configure toolbars**; there are no duplicate Tools settings pages.
+- **Configurable selection bar, 3-dot menu, and tab bar:** Preferences → Toolbar → **Selection and tab bars** lets you tap actions/tools to show or hide them and long-press to drag them between the floating selection bar and its 3-dot menu (including audio rename/save/share/unlink, captions, labels, links, grouping, and the other selection actions) or to reorder tab bar tools. The main toolbars keep their separate **Configure toolbars** screen.
 - **Floating sidebar/drawer:** reorganised sidebar with pinned notes, optional sections (Recent, Templates, Colours, Trash, Files, About, Sync, Companion), and a floating sheet on compact layouts. Drag/inset styling follows the Sponka layout.
 - **Compact note menus:** grouped topic submenus in note overflow menus.
 - **Sponka-style Insert sheet:** grouped cards and sliding sub-pages for image, camera, scan, paste, image page, sticky note, Math Studio instance, handwriting, stickers, note links, audio file, and recording.

@@ -736,6 +736,11 @@ internal fun toolbarForkGroups(s: PrefsState): List<PrefGroup> {
                     icon = XnotesIcons.sliders,
                     anchor = TutorialAnchor.PREFS_TOOLBAR_CONFIGURE,
                 ) { s.open(PrefCategory.TOOLBAR, PrefSub.WORKSPACES) },
+                navItem(
+                    stringResource(R.string.pref_selection_and_tab_bar),
+                    stringResource(R.string.pref_selection_and_tab_bar_help),
+                    icon = XnotesIcons.more,
+                ) { s.open(PrefCategory.TOOLBAR, PrefSub.SELECTION_TAB_BARS) },
                 PrefItem(stringResource(R.string.pref_split_toolbars)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_split_toolbars))

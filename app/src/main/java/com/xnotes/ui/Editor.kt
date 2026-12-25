@@ -1004,6 +1004,8 @@ class Editor(
     var toolbarColorCount by mutableStateOf(7)
         private set
     var toolbarLayout by mutableStateOf(ToolbarLayout.DEFAULT)
+    /** Which actions the selection bar shows and in what order; its 3-dot menu holds the rest. */
+    var selectionBarLayout by mutableStateOf(settings.prefs.selectionBarLayout)
 
     /** The infinite canvas's own bar. Its own layout: the two surfaces hold different items. */
     var canvasToolbarLayout by mutableStateOf(ToolbarLayout.CANVAS_DEFAULT)
@@ -1217,6 +1219,10 @@ class Editor(
     override val selectionLink: String? get() = controller.singleSelectedItem()?.link
     override val selectionCanPickPoint: Boolean get() = canPickLinkPoint()
     override fun setSelectionLink(url: String?) = controller.setSelectedLink(url?.trim()?.ifEmpty { null })
+
+    override val selectionCanCaption: Boolean get() = controller.canCaptionSelection()
+    override val selectionHasCaption: Boolean get() = controller.selectionHasCaption()
+    override fun captionSelection() = controller.captionSelection()
 
     override val selectionHasInk: Boolean get() = controller.inkSelection() != null
 
@@ -4642,6 +4648,7 @@ class Editor(
         otherSwatches = settings.toolbarColors(!swatchesDark)
         toolbarColorCount = settings.toolbarColorCount
         toolbarLayout = settings.toolbarLayout
+        selectionBarLayout = settings.prefs.selectionBarLayout
         canvasToolbarLayout = settings.canvasToolbarLayout
         toolbarWorkspaces = settings.effectiveToolbarWorkspaces()
         activeColorIndex = settings.activeColor.coerceIn(0, toolbarColorCount - 1)
@@ -4903,6 +4910,7 @@ class Editor(
         val marginChanged = p.sideMargin != settings.prefs.sideMargin
         settings = settings.copy(prefs = p)
         for (editor in listOfNotNull(this, sibling)) {
+            editor.selectionBarLayout = p.selectionBarLayout
             editor.fullscreen = p.startFullscreen ?: !editor.deviceHasDisplayCutout
             editor.applyPagePrefsToState(p)
             editor.republishFlow(invalidate = true)
@@ -4929,9 +4937,18 @@ class Editor(
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         cornerStyle = p.cornerStyle
         toolbarLook = p.toolbarLook
+        selectionBarLayout = p.selectionBarLayout
         toolbarWorkspaces = settings.effectiveToolbarWorkspaces()
         glassLook = com.xnotes.ui.glass.GlassLook.of(p)
         saveSettingsSoon()
+        prefsVersion++
+    }
+
+    /** Apply an edited selection bar/3-dot layout live and persist. */
+    fun applySelectionBarLayout(layout: com.xnotes.core.tools.SelectionBarLayout) {
+        selectionBarLayout = layout
+        settings = settings.copy(prefs = settings.prefs.copy(selectionBarLayout = layout))
+        settingsRepo.save(settings)
         prefsVersion++
     }
 
@@ -15009,6 +15026,8 @@ class Editor(
     override fun setSelectionCount(n: Int) = controller.setSelectionCount(n)
 
     override fun canLabelSelection() = controller.canLabelSelection()
+
+    override fun selectionHasLabel() = controller.selectionHasLabel()
 
     override fun labelSelection() = controller.labelSelection()
 

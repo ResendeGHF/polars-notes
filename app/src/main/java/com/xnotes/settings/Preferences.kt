@@ -5,7 +5,9 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageSizeChoice
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.tools.SelectionBarLayout
 import com.xnotes.core.util.NameTemplate
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -217,6 +219,8 @@ data class Preferences(
     val pdfHeadingBookmarks: Boolean = true,
     /** Shape chips and picker pages, by key, left out of the shape popup. */
     val hiddenShapes: Set<String> = emptySet(),
+    /** Which actions appear on the selection bar and in its 3-dot menu, in order. */
+    val selectionBarLayout: SelectionBarLayout = SelectionBarLayout.DEFAULT,
     /** Serve notes over encrypted TLS on the LAN for the desktop companion. */
     val shareEnabled: Boolean = false,
     /** The View menu's autoscroll speed in tenths of a paper millimetre per second; autoscroll itself always starts off. */
@@ -376,8 +380,37 @@ data class Preferences(
         .put("autoscroll_speed", autoScrollSpeed)
         .put("automatic_updates", automaticUpdates)
         .apply { if (hiddenShapes.isNotEmpty()) put("hidden_shapes", org.json.JSONArray(hiddenShapes.sorted())) }
+        .apply {
+            if (selectionBarLayout != SelectionBarLayout.DEFAULT) {
+                put(
+                    "selection_bar_layout",
+                    JSONArray().apply {
+                        selectionBarLayout.sections.forEach { section ->
+                            put(
+                                JSONArray().apply {
+                                    section.forEach { e -> put(JSONObject().put("id", e.action.id).put("visible", e.visible)) }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
 
     companion object {
+        private fun selectionBarLayout(arr: JSONArray?): SelectionBarLayout {
+            if (arr == null) return SelectionBarLayout.DEFAULT
+            val raw = (0 until arr.length()).map { i ->
+                val row = arr.optJSONArray(i) ?: return@map emptyList()
+                (0 until row.length()).mapNotNull { j ->
+                    val o = row.optJSONObject(j) ?: return@mapNotNull null
+                    val id = o.optString("id").ifEmpty { return@mapNotNull null }
+                    id to o.optBoolean("visible", true)
+                }
+            }
+            return SelectionBarLayout.fromRaw(raw)
+        }
+
         /** The accent a two-tone setting saved without a seed of its own has always loaded as. */
         val LEGACY_ACCENT = Rgba(0, 230, 118, 255)
         /** The sync intervals offered, in minutes; 0 is manual only. */
@@ -606,6 +639,7 @@ data class Preferences(
                 pdfHeadingBookmarks = o.optBoolean("pdf_heading_bookmarks", true),
                 shareEnabled = o.optBoolean("share_enabled", false),
                 hiddenShapes = o.optJSONArray("hidden_shapes")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } }.toSet() }.orEmpty(),
+                selectionBarLayout = selectionBarLayout(o.optJSONArray("selection_bar_layout")),
                 autoScrollSpeed = o.optInt("autoscroll_speed", AUTOSCROLL_DEFAULT).coerceIn(AUTOSCROLL_MIN, AUTOSCROLL_MAX),
                 automaticUpdates = o.optBoolean("automatic_updates", true),
             )

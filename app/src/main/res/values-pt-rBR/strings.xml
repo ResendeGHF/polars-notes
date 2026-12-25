@@ -1212,7 +1212,7 @@
     <string name="tutorial_pref_appearance_bullet_2">Cores: use as cores do papel de parede no Android 12 ou mais recente ou escolha uma cor de destaque e de superfície. O estilo Material muda o quanto os destaques tingem as superfícies; Contraste facilita distinguir textos e controles.</string>
     <string name="tutorial_pref_appearance_bullet_3">Forma e vidro: escolha cantos retos, arredondados ou suaves. O vidro líquido faz barras de ferramentas e menus desfocarem a página atrás deles no Android 12 ou mais recente; Intensidade ajusta o tingimento. É experimental e mantém Início e telas sólidos.</string>
     <string name="tutorial_pref_toolbar_summary">Controla onde a barra de ferramentas fica, seu tamanho e quais ferramentas aparecem nela.</string>
-    <string name="tutorial_pref_toolbar_bullet_1">Layout e espaços de trabalho: escolha fixa ou flutuante, encaixe em qualquer borda e use tamanho Compacto, Regular ou Confortável. Configurar barras abre espaços salvos e permite mostrar, ocultar e reordenar ferramentas e grupos.</string>
+    <string name="tutorial_pref_toolbar_bullet_1">Layout e espaços de trabalho: escolha fixa ou flutuante, encaixe em qualquer borda e use tamanho Compacto, Regular ou Confortável. Configurar barras abre espaços salvos e permite mostrar, ocultar e reordenar ferramentas e grupos. Barras de seleção e abas abre uma tela para escolher quais ações de seleção ficam na barra flutuante ou no menu de 3 pontos, e quais ferramentas aparecem na barra de abas e em que ordem.</string>
     <string name="tutorial_pref_toolbar_bullet_2">Mover ferramentas: pressione e segure uma ferramenta para arrastá-la dentro de uma seção ou entre seções; pressione e segure o topo de uma seção para mover a seção inteira. Você também pode arrastar a barra pronta até uma borda ou para longe dela para deixá-la flutuante.</string>
     <string name="tutorial_pref_toolbar_bullet_3">Cores e formas: escolha quantas amostras de cor aparecem na barra e oculte chips de formas ou conectores que você nunca usa.</string>
     <string name="tutorial_pref_toolbar_bullet_4">Barras divididas: escolha se notas e telas compartilham uma barra dividida ou mantêm layouts separados, e defina qual estilo de interface a barra compartilhada usa.</string>
@@ -1312,7 +1312,7 @@
     <string name="tutorial_canvas_zoom_body">Use Diminuir zoom, Aumentar zoom e Ajustar tudo na barra, ou pinça com dois dedos. Bloquear zoom evita zoom acidental ao mover. Os limites de zoom por documento ficam em Configurações → Notas.</string>
     <string name="tutorial_prefs_appearance_title">Configurações: Aparência</string>
     <string name="tutorial_prefs_toolbar_title">Configurações: Barra de ferramentas e espaços</string>
-    <string name="tutorial_prefs_toolbar_body">Configurar barras abre espaços salvos para mostrar, ocultar e reordenar grupos e ferramentas de notas e telas, incluindo formas e conectores. Aqui você também define estilo Encaixada ou Flutuante, Posição Topo/Base/Esquerda/Direita, Tamanho Compacto/Regular/Confortável, quantidade de amostras de cor, modo dividido ou compartilhado e formas ocultas. Pressione e segure uma ferramenta ou seção para arrastá-la.</string>
+    <string name="tutorial_prefs_toolbar_body">Configurar barras abre espaços salvos para mostrar, ocultar e reordenar grupos e ferramentas de notas e telas, incluindo formas e conectores. Barras de seleção e abas abre uma tela para organizar a barra de seleção flutuante, seu menu de 3 pontos e as ferramentas da barra de abas, tocando para mostrar/ocultar e mantendo pressionado para arrastar. Aqui você também define estilo Encaixada ou Flutuante, Posição Topo/Base/Esquerda/Direita, Tamanho Compacto/Regular/Confortável, quantidade de amostras de cor, modo dividido ou compartilhado e formas ocultas. Pressione e segure uma ferramenta ou seção para arrastá-la.</string>
     <string name="tutorial_prefs_pen_title">Configurações: Caneta e stylus</string>
     <string name="tutorial_prefs_pen_body">Botões laterais 1 e 2 mapeiam o que cada botão da stylus faz enquanto segura (Borracha, Mover, Selecionar, Nenhum) e o que um clique executa (Desfazer, Refazer, alternâncias, Página anterior, Ajustes da ferramenta, Ocultar abas, Depurar, Nenhum). Ative funcionar ao pairar para Borracha ou Mover. Defina o toque duplo, Encaixar traços segurados em formas, travar rotação em 90 graus, e calibre o deslocamento X/Y da stylus com a mira guiada se a tinta aparecer ao lado da ponta.</string>
     <string name="tutorial_prefs_touch_title">Configurações: Toque e teclas</string>
@@ -2829,4 +2829,25 @@
     <string name="sync_settings_sub_service">Quando as notas se movem entre este dispositivo e %1$s</string>
     <string name="sync_synced_sub_service">Notas neste dispositivo e em %1$s</string>
     <string name="sync_delete_from_cloud">Excluir da nuvem</string>
+    <string name="audio_rename">Renomear áudio</string>
+    <string name="pref_selection_bar">Barra de seleção</string>
+    <string name="pref_selection_bar_help">Toque em uma ação para mostrá-la ou ocultá-la. Mantenha pressionado para arrastá-la entre a barra e o menu de 3 pontos.</string>
+    <string name="selection_bar_main">Barra</string>
+    <string name="selection_bar_more">Menu de 3 pontos</string>
+    <string name="pref_tab_bar_tools">Ferramentas da barra de abas</string>
+    <string name="pref_tab_bar_tools_help">Toque em uma ferramenta para mostrá-la ou ocultá-la na barra de abas. Mantenha pressionado e arraste para reordenar.</string>
+    <string name="shape_label_add">Adicionar rótulo</string>
+    <string name="shape_label_edit">Editar rótulo</string>
+    <string name="canvas_menu_edit_function">Editar função</string>
+    <string name="canvas_menu_edit">Editar</string>
+    <string name="canvas_menu_convert_to_text">Converter em texto</string>
+    <string name="canvas_menu_convert_to_math">Converter em matemática</string>
+    <string name="canvas_menu_edit_caption">Editar legenda</string>
+    <string name="canvas_menu_add_caption">Adicionar legenda</string>
+    <string name="canvas_menu_send_math_studio">Enviar ao Math Studio</string>
+    <string name="table_edit_cells">Editar células da tabela</string>
+    <string name="table_send_data_lab">Enviar tabela para o Data lab</string>
+    <string name="table_read_cells">Ler valores das células</string>
+    <string name="pref_selection_and_tab_bar">Barras de seleção e abas</string>
+    <string name="pref_selection_and_tab_bar_help">Escolha quais ações aparecem na barra de seleção e no menu de 3 pontos, e quais ferramentas aparecem na barra de abas.</string>
 </resources>

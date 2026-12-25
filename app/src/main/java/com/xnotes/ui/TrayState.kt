@@ -23,6 +23,10 @@ class Tray internal constructor(private val store: JsonStore) {
     var items by mutableStateOf<List<TrayItem>>(emptyList())
         private set
 
+    /** Every item in the order the user set, on or off, so ticking one never moves it. */
+    var ordered by mutableStateOf(TrayItem.entries.toList())
+        private set
+
     var timer by mutableStateOf(Countdown())
         private set
 
@@ -55,7 +59,7 @@ class Tray internal constructor(private val store: JsonStore) {
     /** Ticked or unticked in the + menu; an item taken away stops whatever it was doing. */
     fun toggle(item: TrayItem) {
         val leaving = item in items
-        items = TrayItem.toggle(items, item)
+        items = if (leaving) items - item else ordered.filter { it in items || it == item }
         if (!leaving) return
         when (item) {
             TrayItem.TIMER -> timer = timer.reset()
@@ -65,6 +69,12 @@ class Tray internal constructor(private val store: JsonStore) {
             TrayItem.PREFERENCES -> preferencesOpen = false
             TrayItem.CLOCK -> Unit
         }
+    }
+
+    /** Puts every item in [order]; the strip shows the ones in the tray in that order. */
+    fun reorder(order: List<TrayItem>) {
+        ordered = order + TrayItem.entries.filter { it !in order }
+        items = ordered.filter { it in items }
     }
 
     /** Reads the clock, and lets a timer that has run out say so. */
@@ -117,6 +127,7 @@ class Tray internal constructor(private val store: JsonStore) {
             store.write(
                 JSONObject()
                     .put("items", JSONArray().apply { items.forEach { put(it.id) } })
+                    .put("order", JSONArray().apply { ordered.forEach { put(it.id) } })
                     .put("toolbarHidden", toolbarHidden)
                     .put("battery", showBattery)
                     .put("timer", span(timer.span).put("set", timer.setMs))
@@ -143,6 +154,9 @@ class Tray internal constructor(private val store: JsonStore) {
     private fun restore() {
         val o = runCatching { store.read() }.getOrNull() ?: return
         o.optJSONArray("items")?.let { a -> items = (0 until a.length()).mapNotNull { TrayItem.of(a.optString(it)) }.distinct() }
+        // Before the order was kept, the tray's own items came first.
+        val stored = o.optJSONArray("order")?.let { a -> (0 until a.length()).mapNotNull { TrayItem.of(a.optString(it)) }.distinct() } ?: items
+        reorder(stored)
         toolbarHidden = o.optBoolean("toolbarHidden", false) && has(TrayItem.HIDE_TOOLBAR)
         showBattery = o.optBoolean("battery", true)
         o.optJSONObject("timer")?.let { t ->

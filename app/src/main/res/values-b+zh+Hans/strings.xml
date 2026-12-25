@@ -1324,7 +1324,7 @@
     <string name="tutorial_prefs_appearance_title">设置：外观</string>
     <string name="tutorial_prefs_appearance_body">主题、Material 或壁纸配色、强调色和表面色、Material 风格、对比度、圆角以及液态玻璃（Android 12 及以上）。更改会立即生效；底部有“重置此页”。</string>
     <string name="tutorial_prefs_toolbar_title">设置：工具栏与工作区</string>
-    <string name="tutorial_prefs_toolbar_body">配置工具栏会打开已保存的工作区，可为笔记和画布显示、隐藏并重新排列分组和工具，包括形状和连接线。这里还可以设置停靠或悬浮、位置（上/下/左/右）、尺寸（紧凑/常规/舒适）、色块数量、分屏或共享工具栏模式以及隐藏的形状。长按工具或分组可拖动。</string>
+    <string name="tutorial_prefs_toolbar_body">配置工具栏会打开已保存的工作区，可为笔记和画布显示、隐藏并重新排列分组和工具，包括形状和连接线。选择栏和标签栏会打开一个界面，通过点按显示/隐藏并长按拖动来排列浮动选择工具栏、其三点菜单和标签栏工具。这里还可以设置停靠或悬浮、位置（上/下/左/右）、尺寸（紧凑/常规/舒适）、色块数量、分屏或共享工具栏模式以及隐藏的形状。长按工具或分组可拖动。</string>
     <string name="tutorial_prefs_pen_title">设置：触控笔</string>
     <string name="tutorial_prefs_pen_body">侧键 1 和 2 决定按住触控笔按键时执行的操作（橡皮擦、平移、选择、无）以及单击操作（撤销、重做、各种切换、上一页、工具设置、隐藏标签页、调试、无）。为橡皮擦或平移启用悬停操作。可设置双击操作、停笔对齐形状、旋转对齐 90 度，并在墨迹偏离笔尖时用十字准星校准 X/Y 偏移。</string>
     <string name="tutorial_prefs_touch_title">设置：触控与按键</string>
@@ -1460,4 +1460,25 @@
     <string name="sync_settings_sub_service">笔记在此设备与 %1$s 之间移动时</string>
     <string name="sync_synced_sub_service">此设备和 %1$s 上的笔记</string>
     <string name="sync_delete_from_cloud">从云端删除</string>
+    <string name="audio_rename">重命名音频</string>
+    <string name="pref_selection_bar">选择工具栏</string>
+    <string name="pref_selection_bar_help">点按操作以显示或隐藏。长按可在工具栏和三点菜单之间拖动。</string>
+    <string name="selection_bar_main">工具栏</string>
+    <string name="selection_bar_more">三点菜单</string>
+    <string name="pref_tab_bar_tools">标签栏工具</string>
+    <string name="pref_tab_bar_tools_help">点按工具可在标签栏中显示或隐藏它。长按并拖动可调整顺序。</string>
+    <string name="shape_label_add">添加标签</string>
+    <string name="shape_label_edit">编辑标签</string>
+    <string name="canvas_menu_edit_function">编辑函数</string>
+    <string name="canvas_menu_edit">编辑</string>
+    <string name="canvas_menu_convert_to_text">转换为文本</string>
+    <string name="canvas_menu_convert_to_math">转换为公式</string>
+    <string name="canvas_menu_edit_caption">编辑说明文字</string>
+    <string name="canvas_menu_add_caption">添加说明文字</string>
+    <string name="canvas_menu_send_math_studio">发送到 Math Studio</string>
+    <string name="table_edit_cells">编辑表格单元格</string>
+    <string name="table_send_data_lab">将表格发送到 Data lab</string>
+    <string name="table_read_cells">读取单元格值</string>
+    <string name="pref_selection_and_tab_bar">选择栏和标签栏</string>
+    <string name="pref_selection_and_tab_bar_help">选择哪些操作显示在选择工具栏及其三点菜单中，以及哪些工具显示在标签栏中。</string>
 </resources>
