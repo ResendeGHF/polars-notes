@@ -1,10 +1,14 @@
 package com.xnotes.core.model
 
+import com.xnotes.core.FakeRenderer
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.pal.FontFace
+import com.xnotes.core.history.RestyleBox
 import com.xnotes.core.pal.HAlign
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,6 +73,75 @@ class TextBoxTest {
         assertEquals(false, t.bold)
         assertEquals(false, t.underline)
         assertEquals(HAlign.LEFT, t.align)
+    }
+
+    @Test fun aBareBoxPaintsNoFrame() {
+        val r = FakeRenderer()
+        box("x").paint(r)
+        assertFalse(r.ops.contains("fillRect"))
+        assertFalse(r.ops.contains("strokeRect"))
+        assertFalse(r.ops.contains("fillPolygon"))
+        assertFalse(r.ops.contains("strokePolygon"))
+    }
+
+    @Test fun fillAndBorderPaintUnderTheText() {
+        val t = box("x")
+        t.box = BoxStyle(fill = Rgba(255, 255, 0), border = Rgba(0, 0, 0), borderWidth = 2.0)
+        val r = FakeRenderer()
+        t.paint(r)
+        val fill = r.ops.indexOf("fillRect")
+        val stroke = r.ops.indexOf("strokeRect")
+        val text = r.ops.indexOf("drawText")
+        assertTrue(fill in 0 until text)
+        assertTrue(stroke in 0 until text)
+        assertEquals(t.bounds().outset(1.0), t.paintBounds())
+    }
+
+    @Test fun roundedCornersPaintAsAPolygon() {
+        val t = box("x")
+        t.box = BoxStyle(fill = Rgba(255, 255, 0), border = Rgba(0, 0, 0), borderWidth = 1.0, corner = 6.0)
+        val r = FakeRenderer()
+        t.paint(r)
+        assertTrue(r.ops.contains("fillPolygon"))
+        assertTrue(r.ops.contains("strokePolygon"))
+        val ring = TextItem.roundedRect(t.bounds(), 6.0)
+        assertTrue(ring.all { t.bounds().outset(1e-6).contains(it) })
+    }
+
+    @Test fun aBorderWithNoThicknessIsNoBorder() {
+        val t = box("x")
+        t.box = BoxStyle(border = Rgba(0, 0, 0), borderWidth = 0.0)
+        val r = FakeRenderer()
+        t.paint(r)
+        assertFalse(r.ops.contains("strokeRect"))
+        assertEquals(t.bounds(), t.paintBounds())
+    }
+
+    @Test fun aCopyKeepsItsOwnFrame() {
+        val t = box("one")
+        t.box = BoxStyle(fill = Rgba(1, 2, 3), border = Rgba(4, 5, 6), borderWidth = 2.0, corner = 4.0)
+        val c = t.deepCopy(m) as TextItem
+        assertNotSame(t, c)
+        assertEquals(t.box, c.box)
+    }
+
+    @Test fun restylingTheFrameUndoesAndRedoesAsOneStep() {
+        val t = box("x")
+        val framed = BoxStyle(fill = Rgba(1, 2, 3), corner = 4.0)
+        val cmd = RestyleBox(t, t.box, framed)
+        cmd.redo()
+        assertEquals(framed, t.box)
+        cmd.undo()
+        assertEquals(BoxStyle.NONE, t.box)
+        cmd.redo()
+        assertEquals(framed, t.box)
+    }
+
+    @Test fun boxDefaultsAreBareUnlessSet() {
+        val d = BoxDefaults()
+        assertEquals(BoxStyle.NONE, d.box)
+        assertEquals(null, d.color)
+        assertEquals(d.face, d.copy().face)
     }
 
     @Test fun geometryRoundTripKeepsPositionWrapWidthAndReservedHeight() {

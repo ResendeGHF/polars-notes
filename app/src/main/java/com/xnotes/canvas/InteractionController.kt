@@ -40,6 +40,7 @@ import com.xnotes.core.model.arrangeOrder
 import com.xnotes.core.history.RemoveMarkup
 import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ResizeItem
+import com.xnotes.core.history.RestyleBox
 import com.xnotes.core.history.RestyleItems
 import com.xnotes.core.history.RestyleText
 import com.xnotes.core.history.TransferItems
@@ -58,6 +59,8 @@ import com.xnotes.core.history.ReplaceImage
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.EraseRule
 import com.xnotes.core.model.AudioItem
+import com.xnotes.core.model.BoxDefaults
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.StickyNoteItem
@@ -881,6 +884,9 @@ class InteractionController(
     // What was selected as each tap went down: a double tap labels only a shape that was not.
     private var tapDownSelected: Set<CanvasItem> = emptySet()
     private var lastTapSelected: Set<CanvasItem> = emptySet()
+
+    /** What a new text box starts as; the Text box tool's popup, owned by the paged editor. */
+    var boxDefaults: BoxDefaults = BoxDefaults()
 
     /** The style new text boxes are created with; mirrors the active box while one is open. */
     var textFace: FontFace = TextItem.DEFAULT_FACE
@@ -4908,8 +4914,10 @@ class InteractionController(
     private fun defaultTextWidth(pageRight: Double, left: Double): Double =
         (pageRight - left - 14.0).coerceIn(80.0, 300.0)
 
-    private fun newTextItem(pos: Pt, width: Double, height: Double): TextItem =
-        TextItem(pos, width, height, "", inkColor, textPointSize, textFace, measurer = textMeasurer)
+    private fun newTextItem(pos: Pt, width: Double, height: Double): TextItem {
+        val d = boxDefaults
+        return TextItem(pos, width, height, "", d.color ?: inkColor, d.sizePt, d.face, measurer = textMeasurer).also { it.box = d.box }
+    }
 
     /** Open the in-place editor on [item] (a new draft, or an existing box being re-edited). */
     private fun startEditing(item: TextItem, pi: Int, isNew: Boolean) {
@@ -5007,6 +5015,7 @@ class InteractionController(
             rgba = item.rgba,
             text = item.text,
             rotation = state.rotationDeg.toDouble(),
+            fill = item.box.fill,
             bold = item.bold,
             italic = item.italic,
             underline = item.underline,
@@ -5826,7 +5835,8 @@ class InteractionController(
         val pageRight = state.footprint(page).right
         val maxW = (pageRight - sel.bounds.left - 8.0).coerceAtLeast(40.0)
         val width = sel.bounds.w.coerceIn(40.0, maxW)
-        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), width, 0.0, text, inkColor, textPointSize, textFace, measurer = textMeasurer)
+        val d = boxDefaults
+        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), width, 0.0, text, inkColor, d.sizePt, d.face, measurer = textMeasurer).also { it.box = d.box }
         swapInk(page, strokes, box)
     }
 
@@ -6425,6 +6435,27 @@ class InteractionController(
         for ((_, f) in follows) f.follow(Affine.IDENTITY)
         commitPointEdit(shape, before)
         endFollow()
+        refreshSelectionMenu()
+        requestRender()
+    }
+
+    /** Frame held from the first [restyleSelectedBox] preview, so a slider drag undoes in one step. */
+    private var boxStyleWas: BoxStyle? = null
+
+    /**
+     * Give the lone selected text box the frame [style]. A [preview] call skips history; the next
+     * call without it records everything since as one undo step, so a slider drag is one edit.
+     */
+    fun restyleSelectedBox(style: BoxStyle, preview: Boolean = false) {
+        val item = selection.singleOrNull()?.item as? TextItem ?: return
+        val was = boxStyleWas ?: item.box
+        item.box = style
+        boxStyleWas = if (preview) was else null
+        if (!preview && style != was) {
+            history.push(RestyleBox(item, was, style))
+            state.document.dirty = true
+            onContentChanged()
+        }
         refreshSelectionMenu()
         requestRender()
     }

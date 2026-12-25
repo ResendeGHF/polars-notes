@@ -1065,3 +1065,7 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         private const val FIT_STEPS = 200.0
     }
 }
+
+/** The title a callout shows: its translated name when [translate] is on, else its fixed English one. */
+fun calloutTitle(kind: CalloutKind, translate: Boolean, localized: String): String =
+    if (translate) localized else kind.title

@@ -960,6 +960,55 @@ class SettingsTest {
         assertTrue(back.slashCommands)
     }
 
+    @Test fun mathInputDefaultsOnAndRoundTrips() {
+        assertTrue(Preferences().mathInput)
+        assertTrue(Settings.fromJson(JSONObject()).prefs.mathInput)
+        val off = Settings(prefs = Preferences(mathInput = false))
+        assertFalse(Settings.fromJson(off.toJson()).prefs.mathInput)
+    }
+
+    @Test fun translateCalloutsDefaultsOnAndRoundTrips() {
+        assertTrue(Preferences().translateCallouts)
+        assertTrue(Settings.fromJson(JSONObject()).prefs.translateCallouts)
+        val off = Settings(prefs = Preferences(translateCallouts = false))
+        assertFalse(Settings.fromJson(off.toJson()).prefs.translateCallouts)
+    }
+
+    @Test fun mathAndCalloutPreferencesAreIndependent() {
+        val s = Settings(prefs = Preferences(mathInput = false, translateCallouts = false, markdownInput = true))
+        val back = Settings.fromJson(s.toJson()).prefs
+        assertFalse(back.mathInput)
+        assertFalse(back.translateCallouts)
+        assertTrue(back.markdownInput)
+    }
+
+    @Test fun theTextBoxDefaultsRoundTrip() {
+        val box = com.xnotes.core.model.BoxDefaults(
+            face = com.xnotes.core.pal.FontFace.SERIF,
+            sizePt = 18.0,
+            color = com.xnotes.core.model.Rgba(10, 20, 30, 255),
+            box = com.xnotes.core.model.BoxStyle(
+                fill = com.xnotes.core.model.Rgba(255, 241, 150, 255),
+                border = com.xnotes.core.model.Rgba(0, 0, 0, 255),
+                borderWidth = 2.5,
+                corner = 8.0,
+            ),
+        )
+        val back = Settings.fromJson(Settings(textBox = box).toJson())
+        assertEquals(box, back.textBox)
+        // Unset, it stays the factory's and is not written.
+        assertNull(Settings.fromJson(Settings().toJson()).textBox)
+        assertFalse(Settings().toJson().has("text_box"))
+    }
+
+    @Test fun textBoxDefaultsClampOutOfRangeFrameValues() {
+        val json = JSONObject().put("text_box", JSONObject()
+            .put("face", "sans").put("size_pt", 14.0).put("border_width", 99.0).put("corner", -4.0))
+        val back = Settings.fromJson(json).textBox!!
+        assertEquals(com.xnotes.core.model.BoxStyle.MAX_BORDER, back.box.borderWidth, 1e-9)
+        assertEquals(0.0, back.box.corner, 1e-9)
+    }
+
 
     @Test fun theShapeToolsChipFillAndHeadsRoundTrip() {
         val shape = com.xnotes.core.tools.ShapeConfig(

@@ -52,6 +52,8 @@ import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
 import com.xnotes.core.history.RestyleText
 import com.xnotes.core.model.Bookmark
+import com.xnotes.core.model.BoxDefaults
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.FunctionSpec
 import com.xnotes.core.model.TextItem
@@ -1203,6 +1205,11 @@ class Editor(
     override val selectionIsText: Boolean get() = controller.singleSelectedText() != null
     override fun editSelectionText() = controller.editSelectedText()
 
+    override fun selectedTextBox(): TextItem? =
+        if (hasSelection) controller.selectedItems().singleOrNull() as? TextItem else null
+
+    override fun setSelectedBoxStyle(style: BoxStyle, preview: Boolean) = controller.restyleSelectedBox(style, preview)
+
     override val selectionMath: String? get() = controller.singleSelectedText()?.takeIf { it.math }?.text
     override fun setSelectionMath(latex: String): Boolean = controller.setSelectedMath(latex)
 
@@ -1639,6 +1646,7 @@ class Editor(
                 onFailure = { message = appContext.getString(R.string.err_drop_content) },
                 indicatorColor = { palette.accent.toArgb() },
             )
+            it.boxDefaults = { boxDefaults }
             it.onMessage = { m, action -> say(m, action) }
             it.onMathAnimSpec = onMathAnimSpec
             it.tabsHud = { tabsHud() }
@@ -2024,6 +2032,22 @@ class Editor(
         onAddPageAtEnd = { addPageAtEnd() },
         onHaptic = { runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } },
     )
+
+    /** What a new text box starts as before anyone sets it: the note text's own font and size, bare. */
+    val factoryBox: BoxDefaults get() = BoxDefaults(factoryFlow.face, factoryFlow.sizePt)
+
+    /** What a new text box starts as: the Text box tool's popup. App-wide. */
+    var boxDefaults by mutableStateOf(settings.textBox ?: factoryBox)
+        private set
+
+    /** Save (or, passing [factoryBox], forget) what new text boxes start as. */
+    fun saveBoxDefaults(defaults: BoxDefaults) {
+        if (boxDefaults == defaults) return
+        boxDefaults = defaults
+        controller.boxDefaults = defaults
+        settings = settings.copy(textBox = defaults.takeIf { it != factoryBox })
+        settingsRepo.save(settings)
+    }
 
     /** BOOX low-latency pen session for the paged canvas; null off-BOOX or when the SDK fails. */
     private var onyxPen: com.xnotes.canvas.OnyxPenSession? = null
@@ -3795,7 +3819,7 @@ class Editor(
         flowLayout.revealedMath = { revealedMathIn(it) }
         flowLayout.pageBreakLabel = appContext.getString(R.string.page_break)
         val callouts = com.xnotes.core.text.CalloutKind.entries.associateWith { appContext.getString(calloutLabelRes(it)) }
-        flowLayout.calloutLabel = { callouts.getValue(it) }
+        flowLayout.calloutLabel = { com.xnotes.core.text.calloutTitle(it, translateCallouts, callouts.getValue(it)) }
     }
 
     /**
@@ -4620,6 +4644,8 @@ class Editor(
         tabsVisible = settings.tabsVisible
         shapeConfig = settings.shapeConfig
         controller.shapeConfig = settings.shapeConfig
+        boxDefaults = settings.textBox ?: factoryBox
+        controller.boxDefaults = boxDefaults
         controller.tableToolDefaults = { com.xnotes.canvas.TableToolDefaults(tableToolCols, tableToolRows, tableToolWidth) }
         for (t in ToolDefaults.persistedTools) controller.setToolConfig(t, settings.configFor(t))
         controller.inkColor = toolbarColors[activeColorIndex]
@@ -4735,8 +4761,13 @@ class Editor(
         controller.detectShapes = p.detectShapes
         applyGeometryPrefs(p)
         flowText.markdownInput = p.markdownInput
+        flowText.mathInput = p.mathInput
         flowText.slashCommands = p.slashCommands
         flowText.highlight = { toolbarInk() }
+        markdownInput = p.markdownInput
+        mathInput = p.mathInput
+        slashCommands = p.slashCommands
+        translateCallouts = p.translateCallouts
         controller.penButtonTool = penButtonTool(p.penButtonTool, Tool.ERASER)
         controller.penButton2Tool = penButtonTool(p.penButton2Tool, Tool.PAN)
         controller.penButtonHover = p.penButtonHover
@@ -4804,6 +4835,20 @@ class Editor(
         }
     }
 
+    /** Whether typed "$...$" turns into an equation; the text tool's config popup toggles it. */
+    var mathInput by mutableStateOf(settings.prefs.mathInput)
+        private set
+
+    /** Set the Math shortcuts preference, applying it to both panes and persisting it. */
+    fun setMathInputPref(on: Boolean) {
+        settings = settings.copy(prefs = settings.prefs.copy(mathInput = on))
+        settingsRepo.save(settings)
+        for (editor in listOfNotNull(this, sibling)) {
+            editor.mathInput = on
+            editor.flowText.mathInput = on
+        }
+    }
+
     /** Whether "/" opens the command menu; the text tool's config popup toggles it. */
     var slashCommands by mutableStateOf(settings.prefs.slashCommands)
         private set
@@ -4816,6 +4861,20 @@ class Editor(
             editor.slashCommands = on
             editor.flowText.slashCommands = on
             if (!on) editor.slashDismissed = null
+        }
+    }
+
+    /** Whether callout titles follow the app language; the text tool's config popup toggles it. */
+    var translateCallouts by mutableStateOf(settings.prefs.translateCallouts)
+        private set
+
+    /** Set the callout title preference, relaying out both panes and persisting it. */
+    fun setTranslateCalloutsPref(on: Boolean) {
+        settings = settings.copy(prefs = settings.prefs.copy(translateCallouts = on))
+        settingsRepo.save(settings)
+        for (editor in listOfNotNull(this, sibling)) {
+            editor.translateCallouts = on
+            editor.republishFlow(invalidate = true)
         }
     }
 
@@ -15974,7 +16033,9 @@ class Editor(
             editor.applySettings()
             editor.explorerView = next.explorerView
             editor.markdownInput = next.prefs.markdownInput
+            editor.mathInput = next.prefs.mathInput
             editor.slashCommands = next.prefs.slashCommands
+            editor.translateCallouts = next.prefs.translateCallouts
             editor.infiniteOrNull?.let { c ->
                 c.toolbarLayout = next.canvasToolbarLayout
                 c.toolbarColorCount = next.toolbarColorCount

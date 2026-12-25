@@ -53,6 +53,7 @@ Preferences changes apply immediately and save automatically. Use the search fie
 ## Text
 
 - **Markdown shortcuts** (`#`, `-`, `**bold**`) and **Slash commands** at word start.
+- **Detect equations** (`$...$`, `$$...$$`) and **Translate callout titles** (off keeps Note, Tip, Important, Warning, and Caution in English).
 - **Default code language** and imported Helix `.toml` code theme.
 - **Fonts:** import `.ttf`/`.otf` files into font pickers; remove custom fonts. Bundled families plus Sans/Serif/Mono/Hand generic tokens are available.
 

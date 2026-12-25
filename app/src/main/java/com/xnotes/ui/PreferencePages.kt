@@ -185,9 +185,11 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
             ),
         )
         PrefCategory.TEXT -> {
-            // These two keep their own state for the text tool's menu, so they go through their setters.
+            // These keep their own state for the text tool's menu, so they go through their setters.
             s.editor.setMarkdownInputPref(d.markdownInput)
+            s.editor.setMathInputPref(d.mathInput)
             s.editor.setSlashCommandsPref(d.slashCommands)
+            s.editor.setTranslateCalloutsPref(d.translateCallouts)
             s.update(s.editor.preferences.copy(defaultCodeLanguage = d.defaultCodeLanguage))
         }
         PrefCategory.HOME -> s.updateHome(
@@ -260,7 +262,9 @@ private fun resetEverything(s: PrefsState) {
     val e = s.editor
     val d = Preferences()
     e.setMarkdownInputPref(d.markdownInput)
+    e.setMathInputPref(d.mathInput)
     e.setSlashCommandsPref(d.slashCommands)
+    e.setTranslateCalloutsPref(d.translateCallouts)
     s.updateAll(d.copy(codeThemePath = e.preferences.codeThemePath, codeThemeName = e.preferences.codeThemeName))
 }
 
@@ -733,8 +737,16 @@ private fun textGroups(s: PrefsState): List<PrefGroup> {
                         e.setMarkdownInputPref(it)
                         s.prefs = e.preferences
                     },
+                    switchItem(stringResource(R.string.math_shortcuts), e.mathInput) {
+                        e.setMathInputPref(it)
+                        s.prefs = e.preferences
+                    },
                     switchItem(stringResource(R.string.slash_commands), e.slashCommands, stringResource(R.string.pref_slash_desc)) {
                         e.setSlashCommandsPref(it)
+                        s.prefs = e.preferences
+                    },
+                    switchItem(stringResource(R.string.translate_callouts), e.translateCallouts) {
+                        e.setTranslateCalloutsPref(it)
                         s.prefs = e.preferences
                     },
                 ),

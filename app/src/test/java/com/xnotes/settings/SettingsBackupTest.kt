@@ -165,6 +165,8 @@ class SettingsBackupTest {
             autoImportSdocx = true,
             automaticUpdates = false,
             hiddenShapes = setOf("line"),
+            mathInput = false,
+            translateCallouts = false,
         )
         val source = Settings(prefs = prefs)
 
@@ -180,6 +182,19 @@ class SettingsBackupTest {
         val adopted = SettingsBackup.import(ByteArrayInputStream(zip), JSONObject(), to)!!
         val expected = prefs.copy(codeThemePath = File(to, "theme/code.toml").path)
         assertEquals(expected, Settings.fromJson(adopted).prefs)
+    }
+
+    @Test fun textBoxDefaultsTravelThroughBackup() {
+        val box = com.xnotes.core.model.BoxDefaults(
+            face = com.xnotes.core.pal.FontFace.SERIF,
+            sizePt = 20.0,
+            color = Rgba(10, 20, 30, 255),
+            box = com.xnotes.core.model.BoxStyle(Rgba(1, 2, 3, 255), Rgba(4, 5, 6, 255), 2.0, 8.0),
+        )
+        val source = Settings(textBox = box)
+        val portable = SettingsBackup.portable(source.toJson())
+        val viaPortable = Settings.fromJson(SettingsBackup.merged(JSONObject(), portable))
+        assertEquals(box, viaPortable.textBox)
     }
 
     @Test fun aBackupWithoutPreferencesKeepsThem() {

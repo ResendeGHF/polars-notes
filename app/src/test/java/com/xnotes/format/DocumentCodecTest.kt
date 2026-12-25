@@ -211,6 +211,29 @@ class DocumentCodecTest {
         assertFalse(String(out.toByteArray(), Charsets.ISO_8859_1).contains("\"locked\""))
     }
 
+    @Test fun aTextBoxFrameRoundTripsAndPlainBoxesWriteNoFrameFields() {
+        val doc = Document(dpi = 150)
+        val page = Page(1240.0, 1754.0)
+        val plain = TextItem(Pt(10.0, 10.0), width = 120.0, text = "plain", measurer = FakeTextMeasurer())
+        val framed = TextItem(Pt(10.0, 200.0), width = 160.0, text = "card", measurer = FakeTextMeasurer())
+        framed.box = com.xnotes.core.model.BoxStyle(
+            fill = Rgba(255, 240, 150, 255), border = Rgba(0, 0, 0, 128), borderWidth = 2.5, corner = 9.0,
+        )
+        page.items.addAll(listOf(plain, framed))
+        doc.pages.add(page)
+        val out = ByteArrayOutputStream()
+        codec.write(doc, out)
+        val manifest = manifestOf(out.toByteArray())
+        assertTrue(manifest.contains("\"box_fill\":[255,240,150,255]"))
+        assertTrue(manifest.contains("\"box_border\":[0,0,0,128]"))
+        assertTrue(manifest.contains("\"box_border_width\":2.5"))
+        assertTrue(manifest.contains("\"box_corner\":9"))
+        assertEquals(1, Regex("\"box_fill\"").findAll(manifest).count())
+        val back = roundTrip(doc).pages[0].items
+        assertEquals(com.xnotes.core.model.BoxStyle.NONE, (back[0] as TextItem).box)
+        assertEquals(framed.box, (back[1] as TextItem).box)
+    }
+
     @Test fun fullRoundTrip() {
         val doc = Document(dpi = 150)
         val page = Page(1240.0, 1754.0)

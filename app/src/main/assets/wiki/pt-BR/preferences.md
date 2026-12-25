@@ -52,6 +52,7 @@ As alterações em Configurações aplicam-se imediatamente e salvam automaticam
 ## Texto
 
 - **Atalhos Markdown** (`#`, `-`, `**negrito**`) e **Comandos de barra** no início de palavra.
+- **Detectar equações** (`$...$`, `$$...$$`) e **Traduzir títulos de destaques** (desligado mantém Note, Tip, Important, Warning e Caution em inglês).
 - **Idioma padrão de código** e tema Helix `.toml` importado.
 - **Fontes:** importe `.ttf`/`.otf` nos seletores; remova fontes personalizadas. Famílias incluídas e tokens genéricos Sans/Serif/Mono/Hand estão disponíveis.
 

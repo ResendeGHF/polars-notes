@@ -1136,6 +1136,24 @@ class CanvasCodecTest {
     }
 
 
+    @Test fun aCanvasTextBoxFrameRoundTrips() {
+        val doc = InfiniteDocument()
+        val plain = TextItem(Pt(10.0, 20.0), 200.0, 0.0, "plain", Rgba(1, 2, 3, 255), 14.0, FontFace.SANS, FakeTextMeasurer())
+        val framed = TextItem(Pt(30.0, 40.0), 220.0, 0.0, "card", Rgba(1, 2, 3, 255), 14.0, FontFace.SANS, FakeTextMeasurer())
+        framed.box = com.xnotes.core.model.BoxStyle(
+            fill = Rgba(255, 240, 150, 255), border = Rgba(0, 0, 0, 128), borderWidth = 2.5, corner = 9.0,
+        )
+        doc.add(plain)
+        doc.add(framed)
+        val manifest = manifestText(doc)
+        assertEquals(1, Regex("\"box_fill\"").findAll(manifest).count())
+        assertTrue(manifest.contains("\"box_corner\":9"))
+        val back = roundTrip(doc).items.map { it as TextItem }
+        assertEquals(com.xnotes.core.model.BoxStyle.NONE, back[0].box)
+        assertEquals(framed.box, back[1].box)
+        assertNotNull(com.xnotes.core.infinite.ItemMesher.mesh(back[1]))
+    }
+
     @Test fun nativeTextPreservesLockAndGroupAndProducesCanvasGeometry() {
         val doc = InfiniteDocument()
         val item = TextItem(Pt(21.0, 42.0), 240.0, 70.0, "Native text",

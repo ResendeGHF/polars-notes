@@ -20,6 +20,7 @@ import com.xnotes.core.history.Command
 import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.EditLabel
 import com.xnotes.core.history.EditText
+import com.xnotes.core.history.RestyleBox
 import com.xnotes.core.history.RestyleText
 import com.xnotes.core.history.History
 import com.xnotes.core.history.LockItems
@@ -52,6 +53,8 @@ import com.xnotes.core.infinite.textBitmapScale
 import com.xnotes.core.infinite.textRasterZoomTier
 import com.xnotes.core.infinite.shouldRefineTextBitmap
 import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.model.BoxDefaults
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.DrawStyle
@@ -157,6 +160,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             canvas.save()
             canvas.translate(at.x.toFloat(), at.y.toFloat())
             canvas.scale(view.viewport.zoom.toFloat(), view.viewport.zoom.toFloat())
+            drawTextBoxFrame(canvas, text)
             layout.draw(canvas)
             canvas.restore()
         }
@@ -1057,16 +1061,18 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val snapshot = TextItem(
             item.pos, item.width, item.height, item.text, item.rgba,
             item.pointSize, item.face, com.xnotes.platform.AndroidTextMeasurer(),
-        )
+        ).also { it.box = item.box }
         val token = textMeshSeq.incrementAndGet()
         textMeshGen[item] = token
-        if (item.canvasEditingHidden || item.text.isEmpty()) {
+        if (item.canvasEditingHidden || (item.text.isEmpty() && !item.box.visible)) {
             scene.remove(item)
             return
         }
         // Publish an inexpensive visual transform now, before the pointer-up lift clears.
         // The worker replaces it with correctly reflowed glyphs once tessellation finishes.
-        textMeshPreview[item]?.takeIf { nativeTextResize.item !== item && it.text == snapshot.text }?.let { previous ->
+        textMeshPreview[item]?.takeIf {
+            nativeTextResize.item !== item && it.text == snapshot.text && it.rgba == snapshot.rgba && it.box == snapshot.box
+        }?.let { previous ->
             val from = previous.meshed.bounds
             val to = snapshot.bounds()
             // Only move the previous glyph mesh. Scaling it to the new width would stretch
@@ -1082,7 +1088,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 }
                 MeshPart(
                     com.xnotes.core.infinite.MeshData(positions, mesh.offsets, mesh.indices, mesh.colors),
-                    snapshot.rgba, part.pass, part.glow, part.covers,
+                    part.color, part.pass, part.glow, part.covers,
                 )
             }
             scene.upsert(item, parts, to)
@@ -1100,7 +1106,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                     textMeshPreview.remove(item)
                     scene.remove(item)
                 } else {
-                    textMeshPreview[item] = TextMeshPreview(meshed, snapshot.text)
+                    textMeshPreview[item] = TextMeshPreview(meshed, snapshot.text, snapshot.rgba, snapshot.box)
                     scene.upsert(item, meshed.parts, meshed.bounds)
                 }
                 if (nativeTextResize.item === item && liveResizingText !== item) {
@@ -1121,7 +1127,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         }
     }
 
-    private data class TextMeshPreview(val meshed: MeshedItem, val text: String)
+    private data class TextMeshPreview(val meshed: MeshedItem, val text: String, val rgba: Rgba, val box: BoxStyle)
     /** Last fully tessellated geometry per live text item; used for immediate drag previews. */
     private val textMeshPreview = java.util.WeakHashMap<TextItem, TextMeshPreview>()
 
@@ -1435,9 +1441,34 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override val selectionIsImage: Boolean get() = false
     override fun cropSelection() {}
 
-    // Text boxes and convert-to-text are paged-note actions for now; not offered on the infinite canvas.
-    override val selectionIsText: Boolean get() = false
-    override fun editSelectionText() {}
+    override fun selectedTextBox(): TextItem? =
+        (selection.items.singleOrNull() as? TextItem)?.takeUnless { it.locked }
+
+    override fun editSelectionText() {
+        val box = selectedTextBox()?.takeUnless { it.math } ?: return
+        if (tool != Tool.TEXT_BOX) armTool(Tool.TEXT_BOX)
+        startTextItemEdit(box)
+    }
+
+    override val selectionIsText: Boolean get() = selectedTextBox()?.math == false
+
+    private var boxStyleWas: Pair<TextItem, BoxStyle>? = null
+
+    /** Frame the selected box; a [preview] skips history, and the next call records all since as one step. */
+    override fun setSelectedBoxStyle(style: BoxStyle, preview: Boolean) {
+        val box = selectedTextBox() ?: return
+        val was = boxStyleWas?.takeIf { it.first === box }?.second ?: box.box
+        box.box = style
+        boxStyleWas = if (preview) box to was else null
+        document.itemsChanged(listOf(box))
+        selection.refreshBox()
+        if (!preview && style != was) {
+            history.push(OnCanvas(document, RestyleBox(box, was, style), listOf(box)))
+            markDirty()
+        }
+        refresh()
+        publishOverlay()
+    }
 
     override val singleSelectedSticky: com.xnotes.core.model.StickyNoteItem?
         get() = selection.items.singleOrNull() as? com.xnotes.core.model.StickyNoteItem
@@ -1460,8 +1491,25 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override val selectionHasInk: Boolean get() = false
     override fun convertSelectionToText() {}
     override val canConvertToMath: Boolean get() = false
-    override val selectionMath: String? get() = null
-    override fun setSelectionMath(latex: String): Boolean = false
+    override val selectionMath: String? get() = selectedTextBox()?.takeIf { it.math }?.text
+
+    override fun setSelectionMath(latex: String): Boolean {
+        val box = selectedTextBox()?.takeIf { it.math } ?: return false
+        val old = box.text
+        box.text = latex
+        if (box.mathBox() == null) {
+            box.text = old
+            return false
+        }
+        box.mathBox()?.let { box.width = it.width }
+        history.push(OnCanvas(document, EditText(box, old, latex), listOf(box)))
+        document.itemsChanged(listOf(box))
+        selection.refreshBox()
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
+    }
     override fun convertSelectionToMath() {}
     override val canSendSelectionToMath: Boolean get() = false
     override fun sendSelectionToMathStudio(destination: MathStudioDestination) {}
@@ -1793,7 +1841,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private var textFace: FontFace = TextItem.DEFAULT_FACE
     private var textPointSize: Double = TextItem.DEFAULT_POINT_SIZE
 
-    /** The canvas Text Box tool makes the same editable, invisible host as imported text. */
+    /** What a new text box starts as; the Text box tool's popup, owned by the paged editor. */
+    var boxDefaults: () -> BoxDefaults = { BoxDefaults() }
+
+    /** The canvas Text Box tool draws a box, its text wrapping at that width; a tap creates one at the point. */
     private fun createTextBox(from: Pt, to: Pt) {
         val rect = Rect.fromPoints(from, to)
         val horizontalDrag = rect.w * viewport.zoom >= com.xnotes.ui.InfiniteInteraction.TAP_SLOP_PX
@@ -1802,14 +1853,33 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             else (viewport.visibleContentRect().w * 0.35).coerceIn(140.0, 360.0)
         val left = if (horizontalDrag) rect.left else from.x
         val top = if (verticalDrag) rect.top else from.y
-        val label = ShapeLabel("", TextStyle(inkColor, textPointSize, textFace), textMeasurer)
-        val height = if (verticalDrag) rect.h.coerceAtLeast(label.lineHeight)
-            else label.height(width)
-        val host = ShapeItem(ShapeKind.RECTANGLE, Pt(left, top), Pt(left + width, top + height),
-            inkColor.withAlpha(0), strokeWidth = 0.0).also { it.label = label }
-        document.add(host)
-        startLabelEdit(host)
-        newTextBoxDraft = host
+        val d = boxDefaults()
+        val line = textMeasurer.lineHeight(com.xnotes.core.pal.FontSpec(d.sizePt, d.face))
+        val height = if (verticalDrag) rect.h.coerceAtLeast(line) else 0.0
+        val item = TextItem(Pt(left, top), width, height, "", d.color ?: inkColor, d.sizePt, d.face, textMeasurer).also { it.box = d.box }
+        document.add(item)
+        newEditingTextItem = item
+        startTextItemEdit(item)
+    }
+
+    /** Draw a text box's own frame in the native Android fallback view (scaled to content units). */
+    private fun drawTextBoxFrame(canvas: android.graphics.Canvas, text: TextItem) {
+        val s = text.box
+        if (!s.visible) return
+        val b = text.bounds()
+        val corner = s.corner.coerceIn(0.0, minOf(b.w, b.h) / 2.0).toFloat()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        s.fill?.let {
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = android.graphics.Color.argb(it.a, it.r, it.g, it.b)
+            canvas.drawRoundRect(0f, 0f, b.w.toFloat(), b.h.toFloat(), corner, corner, paint)
+        }
+        if (s.outlined) {
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = s.borderWidth.toFloat()
+            paint.color = android.graphics.Color.argb(s.border!!.a, s.border!!.r, s.border!!.g, s.border!!.b)
+            canvas.drawRoundRect(0f, 0f, b.w.toFloat(), b.h.toFloat(), corner, corner, paint)
+        }
     }
 
     /** Open the room an Insert space drag from [from] to [to] marked, as one undo step; connectors glued to what moves follow. */
@@ -1863,6 +1933,19 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private fun editTextBoxAt(at: Pt): Boolean {
         val reach = 8.0 / viewport.zoom
         val near = Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach)
+        val text = document.itemsIn(near).lastOrNull {
+            it is TextItem && !it.locked && it.contains(at)
+        } as? TextItem
+        if (text != null) {
+            if (text.math) {
+                selection.select(listOf(text))
+                publishOverlay()
+            } else {
+                startTextItemEdit(text)
+            }
+            return true
+        }
+        // Old canvases stored a dragged text box as an invisible shape host with a label.
         val shape = document.itemsIn(near).lastOrNull {
             it is ShapeItem && !it.locked &&
                 (it.shape == ShapeKind.RECTANGLE || it.shape == ShapeKind.POLYGON) &&
@@ -1878,7 +1961,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         if (editingLabel != null || editingTextItem != null) return
         val at = viewport.viewportToContent(vp)
         val text = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0)).lastOrNull {
-            it is TextItem && !it.locked && it.contains(at)
+            it is TextItem && !it.locked && !it.math && it.contains(at)
         } as? TextItem
         if (text != null) {
             startTextItemEdit(text)
@@ -1896,16 +1979,17 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         commitText()
         // Re-enter an existing box rather than stacking an empty box over it.
         val existing = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0)).lastOrNull {
-            it is TextItem && !it.locked && it.contains(at)
+            it is TextItem && !it.locked && !it.math && it.contains(at)
         } as? TextItem
         if (existing != null) {
             startTextItemEdit(existing)
             return
         }
+        val d = boxDefaults()
         val item = TextItem(
-            at, TextItem.DEFAULT_WIDTH, 0.0, "", inkColor,
-            textPointSize, textFace, textMeasurer,
-        )
+            at, TextItem.DEFAULT_WIDTH, 0.0, "", d.color ?: inkColor,
+            d.sizePt, d.face, textMeasurer,
+        ).also { it.box = d.box }
         document.add(item)
         newEditingTextItem = item
         startTextItemEdit(item)
@@ -2083,7 +2167,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 x = topLeft.x, y = topLeft.y, width = item.width, height = item.bounds().h,
                 fontPx = item.pointSize * com.xnotes.platform.AndroidText.POINTS_TO_PX,
                 zoom = viewport.zoom, face = item.face, rgba = item.rgba,
-                text = item.text, centred = false,
+                text = item.text, centred = false, fill = item.box.fill,
             )
             editingField = f
             textBar = com.xnotes.canvas.TextBar(f.screenBounds(), item.face, item.pointSize, item.rgba, editing = true)

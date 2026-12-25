@@ -1,6 +1,7 @@
 package com.xnotes.core.history
 
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.DrawStyle
@@ -258,6 +259,23 @@ class RestyleText(
 ) : Command {
     override fun redo() = newStyle.applyTo(item)
     override fun undo() = oldStyle.applyTo(item)
+
+    override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(listOf(item), locate)
+}
+
+/** Change a text box's own frame: its fill, border and corners. */
+class RestyleBox(
+    private val item: TextItem,
+    private val old: BoxStyle,
+    private val new: BoxStyle,
+) : Command {
+    override fun redo() {
+        item.box = new
+    }
+
+    override fun undo() {
+        item.box = old
+    }
 
     override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(listOf(item), locate)
 }

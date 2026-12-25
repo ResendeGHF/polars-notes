@@ -168,8 +168,12 @@ data class Preferences(
     val lastCodeLanguage: String = "",
     /** Whether typed markdown markers (# - ** `) convert the text as you write. */
     val markdownInput: Boolean = true,
+    /** Whether typing "$...$", "$$...$$", "\\(...\\)" or "\\[...\\]" turns it into an equation. */
+    val mathInput: Boolean = true,
     /** Whether typing "/" at a word start opens the command menu. */
     val slashCommands: Boolean = true,
+    /** Whether callout titles follow the app language; off keeps them in English. */
+    val translateCallouts: Boolean = true,
     /** Layouts the explorer header's switcher offers, in switcher order. */
     val switcherLayouts: List<ExplorerLayout> = ExplorerLayout.entries,
     val sidebarRecent: Boolean = true,
@@ -337,7 +341,9 @@ data class Preferences(
             put("default_code_language", defaultCodeLanguage)
             lastCodeLanguage.takeIf { it.isNotEmpty() }?.let { put("last_code_language", it) }
             put("markdown_input", markdownInput)
+            put("math_input", mathInput)
             put("slash_commands", slashCommands)
+            put("translate_callouts", translateCallouts)
         }
         .put("switcher_layouts", org.json.JSONArray().apply { switcherLayouts.forEach { put(it.id) } })
         .put("sidebar_recent", sidebarRecent)
@@ -563,7 +569,9 @@ data class Preferences(
                     .lowercase().trim().ifEmpty { "cpp" },
                 lastCodeLanguage = o.optString("last_code_language").lowercase().trim(),
                 markdownInput = o.optBoolean("markdown_input", true),
+                mathInput = o.optBoolean("math_input", true),
                 slashCommands = o.optBoolean("slash_commands", true),
+                translateCallouts = o.optBoolean("translate_callouts", true),
                 switcherLayouts = o.optJSONArray("switcher_layouts")?.let { a ->
                     (0 until a.length()).mapNotNull { ExplorerLayout.fromId(a.optString(it)) }.distinct()
                 } ?: ExplorerLayout.entries,

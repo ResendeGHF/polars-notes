@@ -8,6 +8,7 @@ import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.infinite.Waypoint
 import com.xnotes.core.model.AudioData
 import com.xnotes.core.model.AudioItem
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorEnd
 import com.xnotes.core.model.ConnectorItem
@@ -210,6 +211,10 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (item.strike) j.name("strike").value(true)
         if (item.align != HAlign.LEFT) j.name("align").value(item.align.name.lowercase())
         if (item.math) j.name("math").value(true)
+        item.box.fill?.let { j.name("box_fill"); writeRgba(j, it) }
+        item.box.border?.let { j.name("box_border"); writeRgba(j, it) }
+        if (item.box.borderWidth != 0.0) j.name("box_border_width").value(item.box.borderWidth)
+        if (item.box.corner != 0.0) j.name("box_corner").value(item.box.corner)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
@@ -917,6 +922,10 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var textStrike = false
         var textAlign = "left"
         var textMath = false
+        var boxFill: Rgba? = null
+        var boxBorder: Rgba? = null
+        var boxBorderWidth = 0.0
+        var boxCorner = 0.0
         var link: String? = null
         var id: Int? = null
         var connector: ConnectorScratch? = null
@@ -1024,6 +1033,10 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "strike" -> s.textStrike = boolOr(p, false)
                 "align" -> s.textAlign = stringOr(p, "left")
                 "math" -> s.textMath = boolOr(p, false)
+                "box_fill" -> s.boxFill = rgbaOrNull(p)
+                "box_border" -> s.boxBorder = rgbaOrNull(p)
+                "box_border_width" -> s.boxBorderWidth = doubleOr(p, 0.0)
+                "box_corner" -> s.boxCorner = doubleOr(p, 0.0)
                 "link" -> s.link = stringOr(p, "").ifEmpty { null }
                 "id" -> s.id = intOrNull(p)
                 "connector" -> s.connector = parseConnector(p)
@@ -1139,6 +1152,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                             else -> HAlign.LEFT
                         },
                         math = s.textMath).also { t ->
+                        t.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
                         t.uid = s.uid ?: ""
                         s.link?.let { t.link = it }
                     })

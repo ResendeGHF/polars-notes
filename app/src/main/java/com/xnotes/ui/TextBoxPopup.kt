@@ -13,69 +13,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.Rgba
-import com.xnotes.core.model.TextItem
-import com.xnotes.core.pal.FontFace
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
-import java.util.WeakHashMap
-
-/*
- * Compatibility shims: this fork's TextItem is the old plain-text box, with no BoxStyle or
- * BoxDefaults and no editor API for them. The controls and their live previews stay exactly as
- * upstream; the values they edit are held locally per editor/box so the popup still works.
- */
-
-/** A text box's own frame, matching the upstream model this fork does not carry. */
-private data class BoxStyle(
-    val fill: Rgba? = null,
-    val border: Rgba? = null,
-    val borderWidth: Double = 0.0,
-    val corner: Double = 0.0,
-) {
-    val outlined: Boolean get() = border != null && borderWidth > 0.0
-    val visible: Boolean get() = fill != null || outlined
-
-    companion object {
-        val NONE = BoxStyle()
-        const val MAX_BORDER = 12.0
-        const val MAX_CORNER = 48.0
-    }
-}
-
-/** What a new text box starts as: the Text box tool's defaults. A null [color] follows the theme. */
-private data class CompatBoxDefaults(
-    val face: FontFace,
-    val sizePt: Double,
-    val color: Rgba? = null,
-    val box: BoxStyle = BoxStyle.NONE,
-)
-
-private class BoxDefaultsState(editor: Editor) {
-    var value by mutableStateOf(CompatBoxDefaults(editor.factoryFlow.face, editor.factoryFlow.sizePt))
-}
-
-private val boxDefaultsStates = WeakHashMap<Editor, BoxDefaultsState>()
-private val Editor.boxDefaults: CompatBoxDefaults get() = boxDefaultsStates.getOrPut(this) { BoxDefaultsState(this) }.value
-private val Editor.factoryBox: CompatBoxDefaults get() = CompatBoxDefaults(factoryFlow.face, factoryFlow.sizePt)
-private fun Editor.saveBoxDefaults(defaults: CompatBoxDefaults) {
-    boxDefaultsStates.getOrPut(this) { BoxDefaultsState(this) }.value = defaults
-}
-
-/** With no frame field on the fork's [TextItem], keep the edited frame beside the selected box. */
-private class SelectedBoxStyleState {
-    var style: BoxStyle = BoxStyle.NONE
-}
-
-private val selectedBoxStyles = WeakHashMap<TextItem, SelectedBoxStyleState>()
-private fun SelectionMenuHost.selectedTextBox(): TextItem? =
-    (this as? Editor)?.takeIf { it.hasSelection }?.controller?.selectedItems()?.singleOrNull() as? TextItem
-
-private fun SelectionMenuHost.setSelectedBoxStyle(style: BoxStyle, preview: Boolean) {
-    selectedTextBox()?.let { selectedBoxStyles.getOrPut(it) { SelectedBoxStyleState() }.style = style }
-}
-
-private fun TextItem.selectedBoxStyle(): BoxStyle = selectedBoxStyles[this]?.style ?: BoxStyle.NONE
 
 /** The fill a box takes when one is first turned on: a sticky note's yellow. */
 private val FIRST_FILL = Rgba(255, 241, 150, 255)
@@ -91,7 +32,7 @@ private val CORNER_PRESETS = listOf(0.0, 8.0, 16.0)
  * corner roundness. [onChange] hears every move; its flag is true while a slider is still dragged.
  */
 @Composable
-private fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxStyle, Boolean) -> Unit) {
+internal fun BoxStyleCard(style: BoxStyle, recents: List<Rgba>, onChange: (BoxStyle, Boolean) -> Unit) {
     val ink = LocalPalette.current.text
     val none = stringResource(R.string.none)
     // A +/- tap or a typed value drags then settles before a recompose, so settle must send what was just dragged.
@@ -179,7 +120,7 @@ internal fun TextBoxConfigPopup(editor: Editor, onDismiss: () -> Unit) {
 @Composable
 internal fun BoxStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) {
     val box = host.selectedTextBox() ?: return
-    var style by remember(box) { mutableStateOf(box.selectedBoxStyle()) }
+    var style by remember(box) { mutableStateOf(box.box) }
     // Closing settles whatever a slider left as a preview.
     val close = {
         host.setSelectedBoxStyle(style, preview = false)

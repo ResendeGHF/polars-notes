@@ -1461,7 +1461,9 @@
     <string name="auto">Automático</string>
     <string name="margins_mm">Margens (mm)</string>
     <string name="markdown_shortcuts">Atalhos de Markdown</string>
+    <string name="math_shortcuts">Detectar equações ($...$)</string>
     <string name="slash_commands">Comandos com barra</string>
+    <string name="translate_callouts">Traduzir títulos de destaques</string>
     <string name="equation">Equação</string>
     <string name="insert_date">Data</string>
     <string name="insert_time">Hora</string>

@@ -8,9 +8,41 @@ import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.MathBox
 import com.xnotes.core.pal.MathTypesetter
+import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
 import com.xnotes.core.pal.TextMeasurer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** A text box's own frame: what is painted behind and around its text. All off by default. */
+data class BoxStyle(
+    val fill: Rgba? = null,
+    val border: Rgba? = null,
+    val borderWidth: Double = 0.0,
+    val corner: Double = 0.0,
+) {
+    /** Whether the frame draws an outline of its own. */
+    val outlined: Boolean get() = border != null && borderWidth > 0.0
+
+    /** Whether there is anything to see of the frame at all. */
+    val visible: Boolean get() = fill != null || outlined
+
+    companion object {
+        val NONE = BoxStyle()
+        const val MAX_BORDER = 12.0
+        const val MAX_CORNER = 48.0
+    }
+}
+
+/** What a new text box starts as: the Text box tool's defaults. A null [color] follows the theme. */
+data class BoxDefaults(
+    val face: FontFace = FontFace.SANS,
+    val sizePt: Double = com.xnotes.core.text.TextFlow.DEFAULT_SIZE_PT,
+    val color: Rgba? = null,
+    val box: BoxStyle = BoxStyle.NONE,
+)
 
 /**
  * A wrapped plain-text box (spec 02 §5.3). [width] is the wrap width; the box
@@ -49,6 +81,9 @@ class TextItem(
     override var sync: SyncMark? = null
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""
+
+    /** The box's own frame: fill, border, corner radius. Off by default. */
+    var box: BoxStyle = BoxStyle.NONE
 
     val font get() = FontSpec(pointSize, face, bold, italic)
 
@@ -97,13 +132,32 @@ class TextItem(
         return Rect(pos.x, pos.y, width, maxOf(height, contentHeight()))
     }
 
+    override fun paintBounds(): Rect = if (box.outlined) bounds().outset(box.borderWidth / 2.0) else bounds()
+
     override fun paint(r: Renderer) {
-        if (text.isEmpty()) return
         mathBox()?.let {
             r.drawMath(text, pos.x, pos.y + it.ascent, pointSize, rgba, display = true)
             return
         }
+        paintFrame(r)
+        if (text.isEmpty()) return
         r.drawText(text, bounds(), font, rgba, flags())
+    }
+
+    /** Paint the frame behind and around the text: a fill, an outline, and rounded corners when set. */
+    private fun paintFrame(r: Renderer) {
+        val s = box
+        if (!s.visible) return
+        val b = bounds()
+        val corner = s.corner.coerceIn(0.0, minOf(b.w, b.h) / 2.0)
+        if (corner <= 0.0) {
+            s.fill?.let { r.fillRect(b, it) }
+            if (s.outlined) r.strokeRect(b, Pen(s.border!!, s.borderWidth, cosmetic = false))
+            return
+        }
+        val ring = roundedRect(b, corner)
+        s.fill?.let { r.fillPolygon(ring, it) }
+        if (s.outlined) r.strokePolygon(ring, Pen(s.border!!, s.borderWidth, cosmetic = false))
     }
 
     override fun translate(dx: Double, dy: Double) {
@@ -161,6 +215,23 @@ class TextItem(
         const val DEFAULT_POINT_SIZE = 13.0
         val DEFAULT_FACE = FontFace.MONO
         val DEFAULT_COLOR = Rgba(236, 236, 236, 255)
+        private const val CORNER_STEPS = 6
+
+        /** [b] with its corners rounded to [radius], as a closed ring. */
+        internal fun roundedRect(b: Rect, radius: Double): List<Pt> {
+            val out = ArrayList<Pt>(4 * (CORNER_STEPS + 1))
+            fun arc(cx: Double, cy: Double, from: Double) {
+                for (k in 0..CORNER_STEPS) {
+                    val a = from + (PI / 2.0) * k / CORNER_STEPS
+                    out += Pt(cx + radius * cos(a), cy + radius * sin(a))
+                }
+            }
+            arc(b.right - radius, b.top + radius, -PI / 2.0)
+            arc(b.right - radius, b.bottom - radius, 0.0)
+            arc(b.left + radius, b.bottom - radius, PI / 2.0)
+            arc(b.left + radius, b.top + radius, PI)
+            return out
+        }
     }
 }
 

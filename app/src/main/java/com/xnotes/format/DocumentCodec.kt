@@ -6,6 +6,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.AudioData
 import com.xnotes.core.model.AudioItem
 import com.xnotes.core.model.Bookmark
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorEnd
 import com.xnotes.core.model.ConnectorItem
@@ -538,6 +539,10 @@ class DocumentCodec(
         if (t.strike) j.name("strike").value(true)
         if (t.align != com.xnotes.core.pal.HAlign.LEFT) j.name("align").value(t.align.name.lowercase())
         if (t.math) j.name("math").value(true)
+        t.box.fill?.let { j.name("box_fill"); writeRgba(j, it) }
+        t.box.border?.let { j.name("box_border"); writeRgba(j, it) }
+        if (t.box.borderWidth != 0.0) j.name("box_border_width").value(t.box.borderWidth)
+        if (t.box.corner != 0.0) j.name("box_corner").value(t.box.corner)
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.sync?.let { writeSync(j, it) }
         if (t.locked) j.name("locked").value(true)
@@ -1361,6 +1366,10 @@ class DocumentCodec(
         var textUnderline = false
         var textStrike = false
         var textAlign = "left"
+        var boxFill: Rgba? = null
+        var boxBorder: Rgba? = null
+        var boxBorderWidth = 0.0
+        var boxCorner = 0.0
         var shape: String? = null
         var geom: String? = null
         var flipGeom: String? = null
@@ -1472,6 +1481,10 @@ class DocumentCodec(
                 "underline" -> s.textUnderline = boolOr(p, false)
                 "strike" -> s.textStrike = boolOr(p, false)
                 "align" -> s.textAlign = stringOr(p, "left")
+                "box_fill" -> s.boxFill = rgbaOrNull(p)
+                "box_border" -> s.boxBorder = rgbaOrNull(p)
+                "box_border_width" -> s.boxBorderWidth = doubleOr(p, 0.0)
+                "box_corner" -> s.boxCorner = doubleOr(p, 0.0)
                 "shape" -> s.shape = stringOr(p, "")
                 "geom" -> s.geom = stringOrNull(p)
                 "flip_geom" -> s.flipGeom = stringOrNull(p)
@@ -1574,6 +1587,7 @@ class DocumentCodec(
                     measurer = textMeasurer,
                     math = s.textMath,
                 ).also { t ->
+                    t.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
                     t.uid = s.uid?.takeIf { it.isNotEmpty() } ?: legacyUid("text", t, items.size)
                 },
             )

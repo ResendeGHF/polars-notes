@@ -1,10 +1,14 @@
 package com.xnotes.core.infinite
 
+import com.xnotes.core.FakeTextMeasurer
+import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.TextItem
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
@@ -65,6 +69,38 @@ class ItemMesherTest {
         val m = ItemMesher.mesh(s)!!
         assertTrue("the highlighter must arrive translucent", m.parts[0].color.a < 255)
         assertEquals(InkPass.MULTIPLY, m.parts[0].pass)
+    }
+
+    @Test fun aTextBoxFrameMeshesBeforeItsGlyphsAsFillThenOutline() {
+        val t = TextItem(Pt(10.0, 20.0), 120.0, 0.0, "x", Rgba(1, 2, 3, 255), 14.0, com.xnotes.core.pal.FontFace.SANS, FakeTextMeasurer())
+        val fill = Rgba(255, 240, 150, 255)
+        val border = Rgba(0, 0, 0, 255)
+        t.box = BoxStyle(fill = fill, border = border, borderWidth = 2.0, corner = 6.0)
+        val m = ItemMesher.mesh(t)!!
+        assertEquals(3, m.parts.size)
+        assertEquals(fill, m.parts[0].color)
+        assertEquals(border, m.parts[1].color)
+        assertEquals(Rgba(1, 2, 3, 255), m.parts[2].color)
+        assertEquals(t.paintBounds(), m.bounds)
+    }
+
+    @Test fun changingTheBoxInvalidatesTheCachedTextMesh() {
+        val t = TextItem(Pt(10.0, 20.0), 120.0, 0.0, "x", Rgba(1, 2, 3, 255), 14.0, com.xnotes.core.pal.FontFace.SANS, FakeTextMeasurer())
+        val bare = ItemMesher.mesh(t)!!
+        assertEquals(1, bare.parts.size)
+        t.box = BoxStyle(fill = Rgba(255, 0, 0, 255))
+        val filled = ItemMesher.mesh(t)!!
+        assertEquals(2, filled.parts.size)
+        assertEquals(t.bounds(), filled.bounds)
+    }
+
+    @Test fun anEmptyTextBoxStillMeshesItsVisibleFrame() {
+        val t = TextItem(Pt(0.0, 0.0), 80.0, 0.0, "", Rgba(1, 2, 3, 255), 14.0, com.xnotes.core.pal.FontFace.SANS, FakeTextMeasurer())
+        assertNull(ItemMesher.mesh(t))
+        t.box = BoxStyle(fill = Rgba(255, 240, 150, 255), border = Rgba(0, 0, 0, 255), borderWidth = 1.5)
+        val m = ItemMesher.mesh(t)!!
+        assertEquals(2, m.parts.size)
+        assertEquals(t.paintBounds(), m.bounds)
     }
 
     @Test fun aShapeMeshesAsFillThenOutline() {

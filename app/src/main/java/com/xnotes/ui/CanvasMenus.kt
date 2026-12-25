@@ -147,6 +147,15 @@ interface SelectionMenuHost : SwatchHost {
     /** Reopen the text editor on the selected text box. */
     fun editSelectionText()
 
+    /** The single selected text box, or null when the selection is not one. */
+    fun selectedTextBox(): com.xnotes.core.model.TextItem? = null
+
+    /**
+     * Give the selected text box's frame [style]. A [preview] call skips history, and the next
+     * call without it records everything since as one undo step, so a slider drag is one edit.
+     */
+    fun setSelectedBoxStyle(style: com.xnotes.core.model.BoxStyle, preview: Boolean = false) {}
+
     /** The LaTeX of the lone selected formula box, or null when the selection is not one. */
     val selectionMath: String?
 
@@ -413,12 +422,11 @@ fun SelectionMenu(
                         )
                         androidx.compose.material3.HorizontalDivider(color = palette.border.toComposeColor())
                     }
-                    // Empty when nothing selected carries ink or a fill: an image or a text box has
-                    // no colour-and-width pair to restyle.
+                    // Empty when nothing selected carries ink, a fill or a text-box frame.
                     val styles = host.selectionStyles()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.change_style)) },
-                        enabled = styles.isNotEmpty() || host.selectionFills().isNotEmpty(),
+                        enabled = styles.isNotEmpty() || host.selectionFills().isNotEmpty() || host.selectedTextBox() != null,
                         onClick = { overflowOpen = false; styleOpen = true },
                     )
                     if (host.selectionFunction != null) {
@@ -867,13 +875,25 @@ private fun SelectionStylePopup(host: SelectionMenuHost, onDismiss: () -> Unit) 
     var color by remember { mutableStateOf(shared ?: first?.color ?: Rgba(0, 0, 0)) }
     var width by remember { mutableStateOf((first?.width ?: 1.0).toFloat()) }
     val fills = remember { host.selectionFills() }
+    val textBox = remember { host.selectedTextBox() }
     // Only dropped colours selected: they have a fill and nothing else to restyle.
     val fillsOnly = first == null
-    if (fillsOnly && fills.isEmpty()) return
+    if (fillsOnly && fills.isEmpty() && textBox == null) return
+    var boxStyle by remember { mutableStateOf(textBox?.box) }
+    val close = {
+        boxStyle?.let { host.setSelectedBoxStyle(it, preview = false) }
+        onDismiss()
+    }
 
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss, properties = PopupProperties(focusable = false)) {
+    DropdownMenu(expanded = true, onDismissRequest = close, properties = PopupProperties(focusable = false)) {
         Column(Modifier.width(250.dp).padding(horizontal = 14.dp, vertical = 8.dp)) {
             PopupTitle(stringResource(R.string.title_change_style))
+            boxStyle?.let { style ->
+                BoxStyleCard(style, host.hostRecentColors) { next, preview ->
+                    boxStyle = next
+                    host.setSelectedBoxStyle(next, preview)
+                }
+            }
             if (!fillsOnly) StyleCaption(stringResource(R.string.caption_colour))
             if (!fillsOnly) FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

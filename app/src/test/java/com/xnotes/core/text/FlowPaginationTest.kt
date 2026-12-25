@@ -412,6 +412,19 @@ class FlowPaginationTest {
     }
 
     @Test
+    fun calloutTitlesFollowTheTranslatePreference() {
+        assertEquals("Note", calloutTitle(CalloutKind.NOTE, translate = false, localized = "Nota"))
+        assertEquals("Nota", calloutTitle(CalloutKind.NOTE, translate = true, localized = "Nota"))
+        assertEquals("Warning", calloutTitle(CalloutKind.WARNING, translate = false, localized = "Aviso"))
+        val tone = FlowLayout(FakeTextMeasurer()).apply {
+            calloutLabel = { calloutTitle(it, translate = false, localized = "Aviso") }
+        }
+        val flow = flowOf("body")
+        flow.paragraphs[0].quote = FlowQuote(CalloutKind.WARNING)
+        assertEquals("Warning", tone.layout(flow, pages(1), 150).pages[0].callouts.single().label)
+    }
+
+    @Test
     fun twoNeighbouringQuotesAreTwo() {
         val flow = flowOf("a", "b")
         flow.paragraphs[0].quote = FlowQuote()

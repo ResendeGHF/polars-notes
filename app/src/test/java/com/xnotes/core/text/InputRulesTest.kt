@@ -10,12 +10,18 @@ import org.junit.Test
 class InputRulesTest {
 
     /** Type [text] a character at a time, firing rules exactly as a caret session does. */
-    private fun type(flow: TextFlow, text: String, from: FlowPos = FlowPos.START): FlowPos {
+    private fun type(
+        flow: TextFlow,
+        text: String,
+        from: FlowPos = FlowPos.START,
+        markdown: Boolean = true,
+        math: Boolean = true,
+    ): FlowPos {
         var pos = from
         var pending: CharStyle? = null
         for (ch in text) {
             val s = ch.toString()
-            val enter = if (s == "\n") InputRules.forEnter(flow, pos) else null
+            val enter = if (s == "\n") InputRules.forEnter(flow, pos, markdown) else null
             if (enter != null) {
                 val r = InputRules.apply(flow, pos, enter)
                 pos = r.caret
@@ -25,7 +31,7 @@ class InputRulesTest {
             val (_, caret) = FlowEditor(flow).replaceRange(FlowRange.caret(pos), s, pending)
             pending = null
             pos = caret
-            InputRules.forTyped(flow, pos, s)?.let { rule ->
+            if (markdown || math) InputRules.forTyped(flow, pos, s, markdown, math)?.let { rule ->
                 val r = InputRules.apply(flow, pos, rule)
                 pos = r.caret
                 pending = r.pending
@@ -387,6 +393,38 @@ class InputRulesTest {
     fun markdownOffStillStripsBlocksOnBackspace() {
         val flow = TextFlow().apply { paragraphs.add(para("a").apply { list = ListKind.BULLET }) }
         assertNotNull(InputRules.forBackspace(flow, FlowPos(0, 0)))
+    }
+
+    @Test
+    fun markdownOffLeavesInlineMarkersAsPlainText() {
+        val flow = TextFlow()
+        type(flow, "**bold** and `code`", markdown = false)
+        assertEquals("**bold** and `code`", flow.paragraphs[0].plainText())
+        assertTrue(flow.paragraphs[0].runs.none { it.style.bold || it.style.code })
+    }
+
+    @Test
+    fun mathOffLeavesFormulaMarkersAsPlainText() {
+        val flow = TextFlow()
+        type(flow, "mass is \$E=mc^2\$", math = false)
+        assertEquals("mass is \$E=mc^2\$", flow.paragraphs[0].plainText())
+        assertTrue(flow.paragraphs[0].runs.none { it.style.math })
+    }
+
+    @Test
+    fun mathStaysOnWhenMarkdownIsOff() {
+        val flow = TextFlow()
+        type(flow, "mass is \$E=mc^2\$", markdown = false)
+        assertEquals("mass is E=mc^2", flow.paragraphs[0].plainText())
+        assertTrue(flow.paragraphs[0].runs.any { it.style.math })
+    }
+
+    @Test
+    fun bothTogglesOffLeaveEveryMarkerLiteral() {
+        val flow = TextFlow()
+        type(flow, "**bold** \$x^2\$", markdown = false, math = false)
+        assertEquals("**bold** \$x^2\$", flow.paragraphs[0].plainText())
+        assertTrue(flow.paragraphs[0].runs.none { it.style.bold || it.style.math })
     }
 
     // --- inline math ---
