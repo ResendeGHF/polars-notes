@@ -5769,8 +5769,10 @@ class InteractionController(
     /** Set the single selected item's hyperlink. Not undoable (metadata, not geometry). */
     fun setSelectedLink(url: String?) {
         val item = selection.singleOrNull()?.item ?: return
+        if (item.link == url) return
         item.link = url
         state.document.dirty = true
+        onContentChanged()
         requestRender()
     }
 

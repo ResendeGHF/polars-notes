@@ -243,6 +243,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onCreateText = { createTextItem(it) },
         onNativeTextResizeStart = { startNativeTextResize(it) },
         onNativeTextResizeEnd = { finishNativeTextResize(it) },
+        onItemLinkTap = { at -> tapItemLink(at) },
         onAudioTap = { tapAudio(it) },
         onMathAnimTap = { tapMathAnim(it) },
         onPeelTape = { peelTape(it) },
@@ -1483,10 +1484,51 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         toggleStickyCollapsed(item)
     }
 
-    // Hyperlinks on items are a paged-note action for now; not offered on the infinite canvas.
-    override val selectionCanLink: Boolean get() = false
-    override val selectionLink: String? get() = null
-    override fun setSelectionLink(url: String?) {}
+    /** A lone selected item can carry a clickable link, as on a paged note. */
+    override val selectionCanLink: Boolean get() = selection.items.size == 1
+
+    /** The selected item's hyperlink, or null when none / not a single item. */
+    override val selectionLink: String? get() = selection.items.singleOrNull()?.link
+
+    /** Set (or clear, when null) the selected item's hyperlink, and mark the canvas for save. */
+    override fun setSelectionLink(url: String?) {
+        val item = selection.items.singleOrNull() ?: return
+        val next = url?.trim()?.ifEmpty { null }
+        if (item.link == next) return
+        item.link = next
+        markDirty()
+        view.publish()
+    }
+
+    /** A finger/pan tap on an item's clickable link: opens a website or mail link, true when one took it. */
+    fun tapItemLink(at: Pt): Boolean {
+        val item = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0))
+            .lastOrNull { it.link != null && it.contains(at) } ?: return false
+        openLink(item.link)
+        return true
+    }
+
+    /** Open a link stored on a canvas item. A paged location has no meaning on the infinite canvas. */
+    private fun openLink(url: String?) {
+        val target = com.xnotes.core.links.DocLink.parse(url) ?: return
+        when (target) {
+            is com.xnotes.core.links.LinkTarget.Point ->
+                onMessage?.invoke(appContext.getString(R.string.link_location_missing), null)
+            is com.xnotes.core.links.LinkTarget.Url -> {
+                val u = target.url.trim()
+                val ok = u.startsWith("http://", ignoreCase = true) ||
+                    u.startsWith("https://", ignoreCase = true) ||
+                    u.startsWith("mailto:", ignoreCase = true)
+                if (!ok) return
+                runCatching {
+                    appContext.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+        }
+    }
 
     override val selectionHasInk: Boolean get() = false
     override fun convertSelectionToText() {}

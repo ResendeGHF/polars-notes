@@ -1022,4 +1022,19 @@ class HostEngineTest {
         assertTrue(reassemble(second).contentEquals(note))
         assertEquals("a repeat fetch must not touch the disk again", readsAfterFirst, f.files.reads)
     }
+
+    @Test fun strokeAndShapeLinksSurviveTheSyncWire() {
+        val web = "https://example.com"
+        val point = com.xnotes.core.links.DocLink.point(2, 12.5, 34.5)
+        val stroke = stroke().apply { link = web }
+        assertEquals(web, SyncWire.toNative(SyncWire.toWire(stroke))!!.link)
+        val shape = com.xnotes.core.model.ShapeItem(
+            com.xnotes.core.shapes.ShapeKind.RECTANGLE,
+            com.xnotes.core.geometry.Pt(1.0, 2.0), com.xnotes.core.geometry.Pt(30.0, 20.0),
+            Rgba(1, 2, 3, 255), 2.0,
+        ).apply { uid = "shape-1"; link = point }
+        val shapeBack = SyncWire.toNativeShape(SyncWire.toWireShape(shape))!!
+        assertEquals("shape-1", shapeBack.uid)
+        assertEquals(point, shapeBack.link)
+    }
 }

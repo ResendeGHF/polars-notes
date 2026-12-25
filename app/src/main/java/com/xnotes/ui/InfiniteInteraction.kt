@@ -163,6 +163,8 @@ class InfiniteInteraction(
     /** Use the paged editor's native text layout as a fast overlay while resizing (PR428). */
     private val onNativeTextResizeStart: (TextItem) -> Unit = {},
     private val onNativeTextResizeEnd: (TextItem) -> Unit = {},
+    /** A pan that ended as a tap, at this content point, on an item's clickable link; true when it opened one. */
+    private val onItemLinkTap: (Pt) -> Boolean = { false },
     /** A pan that ended as a tap, at this content point, which an audio pill there may take. */
     private val onAudioTap: (Pt) -> Boolean = { false },
     /** A pan that ended as a tap on a Math Studio animation badge, which reopens the animation. */
@@ -871,17 +873,19 @@ class InfiniteInteraction(
             (mode == CanvasPointerMode.PINCH && pinchGate.engaged && pinchPanAllowed())
         // A pan that never moved is a tap, and a tap on a pill plays it, as a finger opens links on a note.
         val panTap = mode == CanvasPointerMode.PAN && !panFromPenButton && panWasTap(uv.x, uv.y)
-        val mathInstanceTapped = panTap && mathInstanceTapAt(viewport.viewportToContent(Pt(uv.x, uv.y)))
+        val content = viewport.viewportToContent(Pt(uv.x, uv.y))
+        val mathInstanceTapped = panTap && mathInstanceTapAt(content)
         // A tape lies over whatever else the tap could reach, so it takes the tap first.
-        val tapeTapped = !mathInstanceTapped && panTap && peelTapeAt(viewport.viewportToContent(Pt(uv.x, uv.y)))
-        val animTapped = !tapeTapped && !mathInstanceTapped && panTap && onMathAnimTap(viewport.viewportToContent(Pt(uv.x, uv.y)))
-        val audioTapped = !tapeTapped && !animTapped && !mathInstanceTapped && panTap && onAudioTap(viewport.viewportToContent(Pt(uv.x, uv.y)))
+        val tapeTapped = !mathInstanceTapped && panTap && peelTapeAt(content)
+        val linkTapped = !mathInstanceTapped && !tapeTapped && panTap && onItemLinkTap(content)
+        val animTapped = !tapeTapped && !mathInstanceTapped && !linkTapped && panTap && onMathAnimTap(content)
+        val audioTapped = !tapeTapped && !animTapped && !mathInstanceTapped && !linkTapped && panTap && onAudioTap(content)
         // A finger tap off the selection puts it away; a tap is the only way to say so with a
         // finger, since a drag there is a pan.
-        if (!mathInstanceTapped && !audioTapped && !animTapped && !tapeTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
+        if (!mathInstanceTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
             panWasTap(uv.x, uv.y)
         ) {
-            val picked = tool == Tool.SELECT && tapSelect(viewport.viewportToContent(Pt(uv.x, uv.y)))
+            val picked = tool == Tool.SELECT && tapSelect(content)
             if (!picked) clearSelection()
         }
         panMayDismiss = false

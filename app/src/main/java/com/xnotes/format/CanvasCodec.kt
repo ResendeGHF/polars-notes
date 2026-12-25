@@ -320,6 +320,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         }
         s.sync?.let { writeSync(j, it) }
         if (s.locked) j.name("locked").value(true)
+        s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
         j.endObject()
     }
@@ -339,6 +340,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         item.part?.let { j.name("part").beginArray().value(it.x).value(it.y).value(it.w).value(it.h).endArray() }
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
         j.endObject()
     }
@@ -441,6 +443,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         }
         s.sync?.let { writeSync(j, it) }
         if (s.locked) j.name("locked").value(true)
+        s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
         j.endObject()
     }
@@ -506,6 +509,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             j.endArray()
         }
         if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
         j.endObject()
     }
@@ -622,6 +626,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         }
         c.sync?.let { writeSync(j, it) }
         if (c.locked) j.name("locked").value(true)
+        c.link?.let { j.name("link").value(it) }
         c.group?.let { j.name("group").value(it) }
         j.endObject()
     }
@@ -800,6 +805,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val sync: SyncMark?,
         val group: Int? = null,
         val part: Rect? = null,
+        val link: String? = null,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1117,7 +1123,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                     pending.add(
                         PendingImage(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
-                            s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, sync, s.group, s.part,
+                            s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, sync, s.group, s.part, s.link,
                         ),
                     )
                 }
@@ -1154,7 +1160,6 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         math = s.textMath).also { t ->
                         t.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
                         t.uid = s.uid ?: ""
-                        s.link?.let { t.link = it }
                     })
                 }
             }
@@ -1163,6 +1168,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (items.size > before) glue.named(items[before], s.id)
         // Absent on every canvas written before locking existed, which reads back as unlocked.
         if (s.locked && items.size > before) items[before].locked = true
+        // Links are additive; images carry theirs on PendingImage because they materialize later.
+        if (s.link != null && items.size > before) items[before].link = s.link
         if (s.group != null && items.size > before) items[before].group = s.group
         if (sync != null && items.size > before) items[before].sync = sync
     }
@@ -1574,6 +1581,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         return ImageItem(ImageData(file, w, h), rect, spec.orientation, spec.angle, spec.flip, spec.part)
             .also {
                 it.locked = spec.locked
+                it.link = spec.link
                 it.sync = spec.sync
                 it.group = spec.group
             }

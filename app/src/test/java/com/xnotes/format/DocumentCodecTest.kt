@@ -1377,4 +1377,30 @@ class DocumentCodecTest {
         assertEquals(TapePattern.SOLID, back[1].pattern)
         assertEquals(3, back[1].group)
     }
+
+    @Test fun itemLinksRoundTripForStrokesShapesConnectorsTextTablesStickyMathAndImages() {
+        val web = "https://example.com/path?q=1"
+        val point = com.xnotes.core.links.DocLink.point(1, 50.25, 90.5)
+        val doc = Document(dpi = 150)
+        val page = Page(1240.0, 1754.0)
+        val stroke = Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), mutableListOf(Sample(1.0, 2.0, 1.0))).apply { link = web }
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(30.0, 20.0), Rgba(1, 2, 3, 255)).apply { link = point }
+        val connector = ConnectorItem(
+            Routing.STRAIGHT, ConnectorEnd(Pt(1.0, 1.0)), ConnectorEnd(Pt(40.0, 20.0)), Rgba(0, 0, 0, 255),
+        ).apply { link = point }
+        val text = TextItem(Pt(5.0, 6.0), 120.0, 0.0, "link", Rgba(0, 0, 0, 255), 14.0, FontFace.SANS, FakeTextMeasurer()).apply { link = web }
+        val table = com.xnotes.core.model.TableItem(
+            Rect(10.0, 20.0, 200.0, 80.0), listOf(0.5, 0.5), listOf(1.0),
+            Rgba(0, 0, 0, 255), cells = listOf(listOf("a", "b")),
+        ).apply { link = point }
+        val sticky = com.xnotes.core.model.StickyNoteItem(Rect(10.0, 20.0, 100.0, 100.0), measurer = FakeTextMeasurer()).apply { link = point }
+        val math = com.xnotes.core.model.MathStudioInstanceItem(Rect(30.0, 40.0, 48.0, 48.0)).apply { link = web }
+        val image = ImageItem(ImageData(imageFile(), 20, 10), Rect(0.0, 0.0, 20.0, 10.0)).apply { link = web }
+        page.items.addAll(listOf(stroke, shape, connector, text, table, sticky, math, image))
+        doc.pages.add(page)
+
+        val back = roundTrip(doc).pages.single().items
+        assertEquals(listOf(web, point, point, web, point, point, web, web), back.map { it.link })
+        assertEquals(point, (back[2] as ConnectorItem).link)
+    }
 }

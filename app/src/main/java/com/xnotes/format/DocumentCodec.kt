@@ -877,6 +877,7 @@ class DocumentCodec(
         }
         c.sync?.let { writeSync(j, it) }
         if (c.locked) j.name("locked").value(true)
+        c.link?.let { j.name("link").value(it) }
         c.group?.let { j.name("group").value(it) }
         j.endObject()
     }

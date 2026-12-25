@@ -2252,6 +2252,7 @@ class Editor(
         startPointPick { link ->
             item.link = link
             state.document.dirty = true
+            refreshContent()
             view.requestRender()
         }
     }

@@ -1167,4 +1167,43 @@ class CanvasCodecTest {
         assertNotNull(com.xnotes.core.infinite.ItemMesher.mesh(back))
     }
 
+
+    @Test fun itemLinksRoundTripForStrokesShapesImagesTextStickyMathAndConnectors() {
+        val doc = InfiniteDocument()
+        val web = "https://example.com/path?q=1"
+        val mail = "mailto:someone@example.com"
+        val point = com.xnotes.core.links.DocLink.point(2, 123.45, 67.89)
+        val stroke = Stroke(
+            Tool.PEN, ToolDefaults.configFor(Tool.PEN),
+            mutableListOf(Sample(1.0, 2.0, 1.0), Sample(3.0, 4.0, 1.0)),
+        ).apply { link = web }
+        val shape = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(50.0, 30.0), Rgba(1, 2, 3, 255)).apply { link = point }
+        val image = ImageItem(ImageData(imageFile(), 20, 10), Rect(0.0, 0.0, 20.0, 10.0)).apply { link = mail }
+        val text = TextItem(Pt(5.0, 6.0), 120.0, 0.0, "link", Rgba(0, 0, 0, 255), 14.0, FontFace.SANS, FakeTextMeasurer()).apply { link = web }
+        val sticky = com.xnotes.core.model.StickyNoteItem(Rect(10.0, 20.0, 100.0, 100.0), measurer = FakeTextMeasurer()).apply { link = point }
+        val math = com.xnotes.core.model.MathStudioInstanceItem(Rect(30.0, 40.0, 48.0, 48.0)).apply { link = mail }
+        val connector = ConnectorItem(
+            Routing.STRAIGHT, ConnectorEnd(Pt(1.0, 1.0)), ConnectorEnd(Pt(40.0, 20.0)), Rgba(0, 0, 0, 255),
+        ).apply { link = point }
+        for (item in listOf(stroke, shape, image, text, sticky, math, connector)) doc.add(item)
+
+        val manifest = manifestText(doc)
+        assertEquals(7, Regex("\"link\":").findAll(manifest).count())
+
+        val back = roundTrip(doc).items
+        assertEquals(7, back.size)
+        assertEquals(listOf(web, point, mail, web, point, mail, point), back.map { it.link })
+        assertEquals(web, (back[0] as Stroke).link)
+        assertEquals(point, (back[1] as ShapeItem).link)
+        assertEquals(mail, (back[2] as ImageItem).link)
+        assertEquals(web, (back[3] as TextItem).link)
+        assertEquals(point, (back[4] as com.xnotes.core.model.StickyNoteItem).link)
+        assertEquals(mail, (back[5] as com.xnotes.core.model.MathStudioInstanceItem).link)
+        assertEquals(point, (back[6] as ConnectorItem).link)
+
+        val plain = InfiniteDocument().apply {
+            add(Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), mutableListOf(Sample(1.0, 2.0, 1.0))))
+        }
+        assertFalse("an unlinked canvas writes no link field", manifestText(plain).contains("\"link\""))
+    }
 }

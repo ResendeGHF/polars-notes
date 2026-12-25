@@ -36,6 +36,7 @@ object SyncWire {
             .put("samples", samples)
             .put("style", toWireStyle(stroke.tool, stroke.config))
         stroke.sync?.let { o.put("sync", JSONObject().put("rid", it.rid).put("ms", it.ms)) }
+        stroke.link?.takeIf { it.isNotEmpty() }?.let { o.put("link", it) }
         return o
     }
 
@@ -108,7 +109,10 @@ object SyncWire {
             samples += Sample(t.optDouble(0), t.optDouble(1), if (t.length() > 2) t.optDouble(2) else 1.0)
         }
         if (samples.isEmpty()) return null
-        return Stroke(tool, cfg, samples).also { it.sync = sync }
+        return Stroke(tool, cfg, samples).also {
+            it.sync = sync
+            it.link = o.optString("link").ifEmpty { null }
+        }
     }
 
     fun hexColor(c: Rgba): String =
@@ -348,6 +352,7 @@ object SyncWire {
             o.put("label", lo)
         }
         if (item.locked) o.put("locked", true)
+        item.link?.takeIf { it.isNotEmpty() }?.let { o.put("link", it) }
         if (liveId.isNotEmpty()) o.put("live_id", liveId)
         return o
     }
@@ -415,6 +420,7 @@ object SyncWire {
             }
         }
         item.locked = o.optBoolean("locked", false)
+        item.link = o.optString("link").ifEmpty { null }
         return item
     }
 
