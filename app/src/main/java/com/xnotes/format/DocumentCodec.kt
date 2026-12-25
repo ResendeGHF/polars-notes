@@ -395,6 +395,7 @@ class DocumentCodec(
             if (r.sideways) j.name("sideways").value(true)
             if (r.omitted > 0.0) j.name("omitted").value(r.omitted)
             if (r.omissionId != 0) j.name("omission_id").value(r.omissionId)
+            if (r.revealed) j.name("revealed").value(true)
             j.endObject()
         }
         j.endArray()
@@ -2348,6 +2349,7 @@ class DocumentCodec(
             var sideways = false
             var omitted = 0.0
             var omissionId = 0
+            var revealed = false
             p.beginObject()
             while (p.hasNext()) {
                 when (p.nextName()) {
@@ -2356,6 +2358,7 @@ class DocumentCodec(
                     "sideways" -> sideways = boolOr(p, false)
                     "omitted" -> omitted = doubleOr(p, 0.0)
                     "omission_id" -> omissionId = intOr(p, 0)
+                    "revealed" -> revealed = boolOr(p, false)
                     else -> p.skipValue()
                 }
             }
@@ -2363,7 +2366,11 @@ class DocumentCodec(
             if (at != null && size != null && at.isFinite() && size.isFinite() && size > 0.0) {
                 val hide = omitted.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
                 if (hide > 0.0 && (omissionId <= 0 || hide <= size)) continue
-                out += Room(at, size, sideways, omitted = hide, omissionId = if (hide > 0.0) omissionId else 0)
+                out += Room(
+                    at, size, sideways, omitted = hide,
+                    omissionId = if (hide > 0.0) omissionId else 0,
+                    revealed = hide > 0.0 && revealed,
+                )
             }
         }
         p.endArray()

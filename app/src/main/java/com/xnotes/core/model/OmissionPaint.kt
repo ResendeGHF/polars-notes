@@ -15,14 +15,18 @@ object OmissionPaint {
         for (room in marked) {
             val width = max(1.0, room.size * 0.12)
             val pen = Pen(color, width, cosmetic = false)
-            val a = room.at + room.size * 0.32
-            val b = room.at + room.size * 0.68
-            if (room.sideways) {
-                r.strokePolyline(listOf(Pt(a, 0.0), Pt(a, page.height)), pen)
-                r.strokePolyline(listOf(Pt(b, 0.0), Pt(b, page.height)), pen)
+            val marks = if (room.revealed) {
+                // Expanded: mark the top and bottom of the revealed band so it can be found and collapsed again.
+                listOf(room.at, room.at + room.omitted)
             } else {
-                r.strokePolyline(listOf(Pt(0.0, a), Pt(page.width, a)), pen)
-                r.strokePolyline(listOf(Pt(0.0, b), Pt(page.width, b)), pen)
+                listOf(room.at + room.size * 0.32, room.at + room.size * 0.68)
+            }
+            for (at in marks) {
+                if (room.sideways) {
+                    r.strokePolyline(listOf(Pt(at, 0.0), Pt(at, page.height)), pen)
+                } else {
+                    r.strokePolyline(listOf(Pt(0.0, at), Pt(page.width, at)), pen)
+                }
             }
         }
     }

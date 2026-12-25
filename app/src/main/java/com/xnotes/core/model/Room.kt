@@ -14,7 +14,9 @@ import com.xnotes.core.pal.Renderer
  * An omission (the Omit tool) is the same kind of band with [omitted] > 0: it is a marker of
  * display thickness [size] hiding [omitted] content px of the page behind it, identified by
  * [omissionId]. Its hidden items stay in the page list tagged with that id, so they persist,
- * transform and restore with the page while painting, searching and hit-testing skip them.
+ * transform and restore with the page while painting, searching and hit-testing skip them. When
+ * [revealed] its content shows in place (expanded back to [omitted] px) while the marker remains
+ * available to collapse it again; hidden items are untagged in that state.
  */
 data class Room(
     val at: Double,
@@ -23,12 +25,15 @@ data class Room(
     val color: Rgba? = null,
     val omitted: Double = 0.0,
     val omissionId: Int = 0,
+    val revealed: Boolean = false,
 ) {
-    val end: Double get() = at + size
+    /** Display extent along the axis: marker thickness collapsed, hidden content size revealed. */
+    val extent: Double get() = if (revealed && isOmission) omitted else size
+    val end: Double get() = at + extent
     /** True when this band collapses hidden content rather than inserting blank room. */
     val isOmission: Boolean get() = omitted > 0.0
     /** How much this band changes the page's displayed length along its axis. */
-    val delta: Double get() = size - omitted
+    val delta: Double get() = if (revealed) 0.0 else size - omitted
 }
 
 /**
@@ -92,7 +97,7 @@ object Rooms {
     fun toSource(rooms: List<Room>, along: Double, sideways: Boolean): Double {
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways) continue
+            if (r.sideways != sideways || r.revealed) continue
             if (along >= r.end) shift += r.delta else if (along > r.at) return r.at - shift else break
         }
         return along - shift
@@ -102,7 +107,7 @@ object Rooms {
     fun toDisplay(rooms: List<Room>, along: Double, sideways: Boolean): Double {
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways) continue
+            if (r.sideways != sideways || r.revealed) continue
             val cut = r.at - shift
             if (along <= cut) break
             if (r.isOmission) {
@@ -125,7 +130,7 @@ object Rooms {
         var from = 0.0
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways) continue
+            if (r.sideways != sideways || r.revealed) continue
             val cut = r.at - shift
             if (cut >= length - EPS) {
                 if (length - from > EPS) out += Band(maxOf(from, 0.0), length, shift)
@@ -154,7 +159,7 @@ object Rooms {
         var a = from
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways) continue
+            if (r.sideways != sideways || r.revealed) continue
             val cut = r.at - shift
             if (cut >= to) break
             if (r.isOmission) {
@@ -284,7 +289,7 @@ object Rooms {
  */
 fun Page.sourcePoint(p: Pt, clamp: Boolean = false): Pt? {
     if (rooms.isEmpty()) return p
-    if (!clamp && rooms.any { r -> val v = if (r.sideways) p.x else p.y; v > r.at && v < r.end }) return null
+    if (!clamp && rooms.any { r -> !r.revealed && (if (r.sideways) p.x else p.y).let { v -> v > r.at && v < r.end } }) return null
     return Pt(Rooms.toSource(rooms, p.x, true), Rooms.toSource(rooms, p.y, false))
 }
 
@@ -336,7 +341,7 @@ fun Page.flowOmissions(): List<FlowOmission> {
     val out = ArrayList<FlowOmission>()
     var shift = 0.0
     for (r in rooms) {
-        if (r.sideways) continue
+        if (r.sideways || r.revealed) continue
         if (r.isOmission) {
             val cut = r.at - shift
             out += FlowOmission(cut, cut + r.omitted, r.delta)

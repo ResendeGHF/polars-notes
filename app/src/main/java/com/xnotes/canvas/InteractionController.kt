@@ -156,7 +156,7 @@ enum class PointerMode {
     IDLE, DRAW, ERASE, BAND, LASSO_DRAW, SHOT, SHAPE, MOVE, RESIZE, TRANSFORM, PAN, PINCH, FLOW_TEXT,
     TEXT_DRAG, RULER_MOVE, RULER_TRANSFORM, RULER_ROTATE, PDF_TEXT, VERTEX, POLYGON, CONNECT, JOINT, SLIDE,
     TABLE_LINE, TABLE_GRIP, TABLE_PICK, TABLE_DRAW, CROP, TAPE, ROOM,
-    ROOM_BUTTON, OMIT, SHOT_RESIZE, SHOT_MOVE,
+    ROOM_BUTTON, OMIT, OMIT_BUTTON, SHOT_RESIZE, SHOT_MOVE,
 }
 
 /** Column/row counts, look and line colour for the next table drawn with the table tool. */
@@ -700,6 +700,9 @@ class InteractionController(
             g.onLocalCommit = { onRoomCommitted?.invoke(it) }
             g.onLocalPreviewDone = { onRoomPreviewDone?.invoke() }
         }
+    /** Show/hide and remove buttons on the Omit tool's markers. */
+    private val omissionControls = OmissionControls(state)
+
     /** Whether the live erase is finger-driven (vs the stylus eraser tip / side button): a finger
      *  erase yields to a two-finger pinch, a stylus erase ignores incidental finger/palm contact. */
     private var erasingWithFinger = false
@@ -1309,6 +1312,16 @@ class InteractionController(
             }
         }
 
+        // An omission marker's show/hide or × button likewise acts on lift.
+        if (tool == Tool.OMIT && toolType != MotionEvent.TOOL_TYPE_ERASER) {
+            omissionControls.buttonAt(Pt(vx, vy))?.let { button ->
+                omitButton = button
+                omitButtonAt = Pt(vx, vy)
+                mode = PointerMode.OMIT_BUTTON
+                return
+            }
+        }
+
         // Touching the ruler grabs it before the normal tool dispatch — for the stylus too, so a
         // pen-down ON the body moves it. A pen-down OFF the body falls through to drawing, where the
         // magnet snaps the in-progress stroke to the edge. Its buttons toggle; its body moves it.
@@ -1445,6 +1458,8 @@ class InteractionController(
     private var omitStart = Pt.ZERO
     private var omitPen = Pt.ZERO
     private var omitMarker = 0.0
+    private var omitButton: OmissionControls.Button? = null
+    private var omitButtonAt = Pt.ZERO
 
     private fun omitMarkerPx(): Double = OMIT_MARKER_MM * state.document.dpi / 25.4
 
@@ -1487,17 +1502,37 @@ class InteractionController(
         } else {
             OmitCut.omit(page, press.y, pen.y, omitMarker)
         }
-        if (command != null) {
-            history.push(command)
-            state.document.dirty = true
-            state.invalidatePage(page)
-            state.invalidateBackground(page)
-            state.invalidatePageGeometry()
-            state.relayout()
-            state.clampScroll()
-            onHaptic()
-            onContentChanged()
-        }
+        if (command != null) applyOmitCommand(page, command)
+        requestRender()
+    }
+
+    /** Push an Omit reveal, collapse or restore edit and refresh the page caches and layout. */
+    private fun applyOmitCommand(page: Page, command: Command) {
+        history.push(command)
+        state.document.dirty = true
+        state.invalidatePage(page)
+        state.invalidateBackground(page)
+        state.invalidatePageGeometry()
+        state.relayout()
+        state.clampScroll()
+        onHaptic()
+        onContentChanged()
+    }
+
+    /** A press on an omission marker's button lifted at viewport [up]: act if still on it. */
+    private fun endOmitButton(up: Pt) {
+        mode = PointerMode.IDLE
+        val button = omitButton ?: return
+        omitButton = null
+        if (up.distanceTo(omitButtonAt) > TAP_SLOP) return
+        val page = state.document.pages.getOrNull(button.page) ?: return
+        val room = page.rooms.firstOrNull { it.isOmission && it.omissionId == button.room.omissionId } ?: return
+        val command = when (button.action) {
+            OmissionControls.Action.TOGGLE_REVEAL ->
+                if (room.revealed) OmitCut.collapse(page, room) else OmitCut.reveal(page, room)
+            OmissionControls.Action.RESTORE -> OmitCut.restore(page, room)
+        } ?: return
+        applyOmitCommand(page, command)
         requestRender()
     }
 
@@ -1545,6 +1580,10 @@ class InteractionController(
         if (mode == PointerMode.OMIT) {
             if (drawingIsStylus) return
             omitPage = -1
+            mode = PointerMode.IDLE
+        }
+        if (mode == PointerMode.OMIT_BUTTON) {
+            omitButton = null
             mode = PointerMode.IDLE
         }
         // A pinch begun on a room's button is a pinch, and the room stays.
@@ -1596,6 +1635,7 @@ class InteractionController(
             PointerMode.TAPE -> extendTape(content)
             PointerMode.ROOM -> insertSpace.drag(content, Pt(vx, vy))
             PointerMode.OMIT -> extendOmit(content)
+            PointerMode.OMIT_BUTTON -> if (Pt(vx, vy).distanceTo(omitButtonAt) > TAP_SLOP) { omitButton = null; mode = PointerMode.IDLE }
             PointerMode.ROOM_BUTTON -> if (Pt(vx, vy).distanceTo(roomButtonAt) > TAP_SLOP) { roomButton = null; mode = PointerMode.IDLE }
             PointerMode.CONNECT -> extendConnector(content)
             PointerMode.JOINT -> extendJoint(content)
@@ -1693,6 +1733,7 @@ class InteractionController(
             PointerMode.TAPE -> endTape()
             PointerMode.ROOM -> endInsertSpace()
             PointerMode.OMIT -> endOmit()
+            PointerMode.OMIT_BUTTON -> endOmitButton(Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
             PointerMode.ROOM_BUTTON -> endRoomButton(Pt(e.getX(idx).toDouble(), e.getY(idx).toDouble()))
             PointerMode.CONNECT -> endConnector()
             PointerMode.JOINT -> endJoint(e.eventTime)
@@ -7390,6 +7431,7 @@ class InteractionController(
         if (mode == PointerMode.ROOM) insertSpace.abort()
         if (mode == PointerMode.OMIT) omitPage = -1
         roomButton = null
+        omitButton = null
         if (mode == PointerMode.MOVE) { moveOffset = Pt.ZERO; snapGuides = emptyList() }
         if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.VERTEX || mode == PointerMode.JOINT) {
             for ((_, f) in follows) f.restore()
@@ -7629,6 +7671,8 @@ class InteractionController(
 
         // Each room's close button while Insert space is armed, and the room's height beside the pen while it drags.
         if (tool == Tool.INSERT_SPACE || insertSpace.active) insertSpace.drawViewport(r)
+        // Each omission marker's show/hide and remove buttons while Omit is armed (hidden during a drag).
+        if (tool == Tool.OMIT && mode != PointerMode.OMIT) omissionControls.draw(r)
 
         // Eraser cursor (viewport space, after the transform is restored).
         eraserCursor?.let {

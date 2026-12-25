@@ -127,6 +127,17 @@ object RoomCut {
                 if (r.at >= h - EPS) {
                     movedRooms += r.copy(at = r.at - h)
                     movedHiddenIds += r.omissionId
+                } else if (r.revealed && r.end > h + EPS) {
+                    // An expanded omission crossing the split is cut into two expanded bands so
+                    // its marker stays aligned with the content on both pages.
+                    val freshId = (page.rooms.maxOfOrNull { it.omissionId } ?: 0) + 1
+                    val top = h - r.at
+                    val bottom = r.end - h
+                    keptRooms += r.copy(omitted = top, size = minOf(r.size, top * 0.5))
+                    movedRooms += r.copy(
+                        at = 0.0, omitted = bottom, size = minOf(r.size, bottom * 0.5),
+                        omissionId = freshId,
+                    )
                 } else {
                     keptRooms += r
                 }

@@ -166,4 +166,120 @@ class OmitCutTest {
         assertEquals(220.0, band.to, 1e-6)
         assertEquals(-90.0, band.delta, 1e-6)
     }
+
+    @Test fun revealShowsHiddenRangeAndCollapseHidesItAgain() {
+        val page = page()
+        val hidden = page.items[1] as Stroke
+        val below = page.items[2] as Stroke
+        OmitCut.omit(page, 120.0, 220.0, marker = 10.0)!!
+        val reveal = OmitCut.reveal(page, page.rooms.single())
+        assertNotNull(reveal)
+        assertEquals(400.0, page.height, 1e-6)
+        assertTrue(page.rooms.single().revealed)
+        assertEquals(0, hidden.omittedBy)
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(300.0, below.yAt(0), 1e-6)
+        assertTrue(page.flowOmissions().isEmpty())
+        assertEquals(1, Rooms.bands(page.rooms, page.sourceHeight, false).size)
+        assertEquals(170.0, Rooms.toSource(page.rooms, 170.0, false), 1e-6)
+        assertEquals(170.0, Rooms.toDisplay(page.rooms, 170.0, false), 1e-6)
+        assertEquals(Rect(0.0, 120.0, 200.0, 100.0), Rooms.sourceOf(Rect(0.0, 120.0, 200.0, 100.0), page.rooms, 200.0, 400.0))
+
+        val collapse = OmitCut.collapse(page, page.rooms.single())
+        assertNotNull(collapse)
+        assertEquals(310.0, page.height, 1e-6)
+        assertTrue(!page.rooms.single().revealed)
+        assertEquals(1, hidden.omittedBy)
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(210.0, below.yAt(0), 1e-6)
+
+        collapse!!.undo()
+        assertEquals(400.0, page.height, 1e-6)
+        assertTrue(page.rooms.single().revealed)
+        assertEquals(0, hidden.omittedBy)
+        assertEquals(300.0, below.yAt(0), 1e-6)
+        reveal!!.redo()
+        assertTrue(page.rooms.single().revealed)
+        reveal.undo()
+        assertEquals(310.0, page.height, 1e-6)
+        assertEquals(1, hidden.omittedBy)
+    }
+
+    @Test fun restoreRemovesRevealedOmissionWithoutMovingPage() {
+        val page = page()
+        val hidden = page.items[1] as Stroke
+        val below = page.items[2] as Stroke
+        OmitCut.omit(page, 120.0, 220.0, marker = 10.0)!!
+        OmitCut.reveal(page, page.rooms.single())!!
+        val restore = OmitCut.restore(page, page.rooms.single())
+        assertNotNull(restore)
+        assertEquals(400.0, page.height, 1e-6)
+        assertTrue(page.rooms.isEmpty())
+        assertEquals(0, hidden.omittedBy)
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(300.0, below.yAt(0), 1e-6)
+        restore!!.undo()
+        assertEquals(400.0, page.height, 1e-6)
+        assertTrue(page.rooms.single().revealed)
+        assertEquals(0, hidden.omittedBy)
+    }
+
+    @Test fun revealedOmissionSurvivesSaveAndReopen() {
+        val doc = Document()
+        val page = page()
+        doc.pages += page
+        OmitCut.omit(page, 120.0, 220.0, marker = 10.0)!!
+        OmitCut.reveal(page, page.rooms.single())!!
+        val codec = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
+        val bytes = ByteArrayOutputStream().also { codec.write(doc, it) }.toByteArray()
+        val back = codec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("omit-img").toFile()).pages.single()
+        assertEquals(page.height, back.height, 1e-6)
+        assertEquals(page.rooms, back.rooms)
+        assertTrue(back.rooms.single().revealed)
+        assertEquals(listOf(0, 0, 0), back.items.map { it.omittedBy })
+        assertEquals(170.0, (back.items[1] as Stroke).yAt(0), 1e-6)
+        assertEquals(300.0, (back.items[2] as Stroke).yAt(0), 1e-6)
+        assertNotNull(OmitCut.collapse(back, back.rooms.single()))
+        assertEquals(310.0, back.height, 1e-6)
+        assertEquals(listOf(0, 1, 0), back.items.map { it.omittedBy })
+    }
+
+    @Test fun revealedOmissionTurnsExpandedAndCollapsesSideways() {
+        val page = page()
+        val hidden = page.items[1] as Stroke
+        val below = page.items[2] as Stroke
+        OmitCut.omit(page, 120.0, 220.0, marker = 10.0)!!
+        OmitCut.reveal(page, page.rooms.single())!!
+        PageTurn.turn(page, Document(), 1)
+        assertEquals(400.0, page.width, 1e-6)
+        assertEquals(200.0, page.height, 1e-6)
+        val turned = page.rooms.single()
+        assertTrue(turned.revealed)
+        assertTrue(turned.sideways)
+        assertEquals(180.0, turned.at, 1e-6)
+        assertEquals(350.0, (page.items[0] as Stroke).xAt(0), 1e-6)
+        assertEquals(230.0, hidden.xAt(0), 1e-6)
+        assertNotNull(OmitCut.collapse(page, turned))
+        assertEquals(310.0, page.width, 1e-6)
+        assertEquals(200.0, page.height, 1e-6)
+        assertEquals(1, hidden.omittedBy)
+        assertEquals(230.0, hidden.xAt(0), 1e-6)
+        assertEquals(260.0, (page.items[0] as Stroke).xAt(0), 1e-6)
+        assertEquals(100.0, below.xAt(0), 1e-6)
+    }
+
+    @Test fun revealAndCollapseKeepNextOmissionAligned() {
+        val page = page()
+        OmitCut.omit(page, 120.0, 220.0, marker = 10.0)!!
+        OmitCut.omit(page, 240.0, 280.0, marker = 10.0)!!
+        assertEquals(280.0, page.height, 1e-6)
+        val first = page.rooms.first { it.omissionId == 1 }
+        OmitCut.reveal(page, first)!!
+        assertEquals(370.0, page.height, 1e-6)
+        val secondAfter = page.rooms.first { it.omissionId == 2 }
+        assertEquals(330.0, secondAfter.at, 1e-6)
+        OmitCut.collapse(page, page.rooms.first { it.omissionId == 1 })!!
+        assertEquals(280.0, page.height, 1e-6)
+        assertEquals(240.0, page.rooms.first { it.omissionId == 2 }.at, 1e-6)
+    }
 }
