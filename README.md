@@ -206,6 +206,8 @@ Without that file, the release APK is built unsigned for local inspection. With 
 
 For a minor fix, bump only `versionCode` while keeping `versionName` unchanged. A push to `main` touching `app/build.gradle.kts` (or a manual **Release** workflow dispatch) refreshes the existing `v<versionName>` release asset without moving its tag or creating a new release; its title becomes `Polars <versionName> (<versionCode>)` and its body records `Version code: <versionCode>`. Installed builds see the higher `versionCode` in the automatic update check and offer the replacement APK.
 
+Local release helpers: `python3 scripts/bump_version.py --help` updates `versionName`/`versionCode` and the README version line, while `python3 scripts/release.py --help` validates the committed version/changelog, pushes the matching `v<versionName>` tag for a new automated build, or pushes a `versionCode`-only refresh (with optional `gh workflow run` dispatch). Both support `--dry-run`; commit changes with a signed commit before tagging.
+
 ---
 
 ## File format and storage model
