@@ -13,8 +13,13 @@ import android.database.sqlite.SQLiteOpenHelper
  *
  * Each row is one outgoing link: the [sourceUri] file's page [sourcePage] links
  * [targetPages] of [targetUri]. [colorArgb] packs the button color as 0xAARRGGBB.
- * [scanMtimes] remembers each scanned file's `modified` time so the graph only
- * re-reads files that changed since its last scan.
+ * `files.mtime` remembers each scanned file's `modified` time so the graph only
+ * re-reads files that changed since its last scan, and so opened notes can skip
+ * a redundant reread.
+ *
+ * This database is a rebuildable cache, deliberately excluded from Android backup
+ * and device transfer: notes own their links, and the cache self-heals on note open
+ * (`Editor.indexOpenedNote`) and on the Graph screen's incremental rescan.
  */
 class NoteLinkIndex(context: Context) : SQLiteOpenHelper(context, "note_links.db", null, 2) {
 

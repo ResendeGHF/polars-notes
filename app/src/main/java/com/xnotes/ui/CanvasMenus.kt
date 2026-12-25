@@ -162,6 +162,12 @@ interface SelectionMenuHost : SwatchHost {
     /** Set (or clear, when null) the selected item's hyperlink. */
     fun setSelectionLink(url: String?)
 
+    /** True when a selected item can link to a coordinate in this paged note. */
+    val selectionCanPickPoint: Boolean get() = false
+
+    /** Start the interactive coordinate picker for the selected item's link. */
+    fun startSelectionLinkPointPick() {}
+
     /** True when the selection contains handwriting (shows the Convert to text action). */
     val selectionHasInk: Boolean
 
@@ -490,7 +496,7 @@ fun SelectionMenu(
                     }
                     if (host.selectionCanLink) {
                         DropdownMenuItem(
-                            text = { Text(if (host.selectionLink != null) "Edit link" else "Add link") },
+                            text = { Text(stringResource(if (host.selectionLink != null) R.string.link_edit else R.string.link_add)) },
                             onClick = { overflowOpen = false; linkDialogOpen = true },
                         )
                     }
@@ -550,10 +556,12 @@ fun SelectionMenu(
                     )
                 }
                 if (linkDialogOpen) {
-                    LinkDialog(
-                        initial = host.selectionLink ?: "",
+                    ClickableLinkDialog(
+                        initial = host.selectionLink,
+                        canPickPoint = host.selectionCanPickPoint,
                         onConfirm = { host.setSelectionLink(it); linkDialogOpen = false },
                         onRemove = { host.setSelectionLink(null); linkDialogOpen = false },
+                        onPickPoint = { linkDialogOpen = false; host.startSelectionLinkPointPick() },
                         onDismiss = { linkDialogOpen = false },
                     )
                 }
@@ -841,38 +849,6 @@ private fun formatBound(v: Double): String {
         }
     }
     return v.toString().removeSuffix(".0")
-}
-
-/**
- * Add/edit a hyperlink on the selected item. A blank field with Save clears the link; the Remove
- * button (shown only when one exists) does the same. Only http/https/mailto actually open on tap
- * (the opener rejects the rest), so no scheme validation is forced here.
- */
-@Composable
-private fun LinkDialog(initial: String, onConfirm: (String) -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Link") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                placeholder = { Text("https://example.com") },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(text.trim()) }) { Text("Save") }
-        },
-        dismissButton = {
-            if (initial.isNotEmpty()) {
-                TextButton(onClick = onRemove) { Text("Remove") }
-            } else {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-    )
 }
 
 /**
@@ -1311,9 +1287,11 @@ fun PdfSelectionMenu(editor: Editor) {
     val density = LocalDensity.current
     val actions = remember { editor.pdfTextActions() }
     var overflowOpen by remember { mutableStateOf(false) }
+    var linkDialogOpen by remember { mutableStateOf(false) }
 
     val barHeightPx = with(density) { 48.dp.toPx() }
-    val barWidthPx = with(density) { ((1 + PDF_MARKS.size + (if (editor.onPickLinkTarget != null) 1 else 0) + if (actions.isEmpty()) 0 else 1) * 46).dp.toPx() }
+    val extraLinks = (if (editor.onPickLinkTarget != null) 1 else 0) + 1
+    val barWidthPx = with(density) { ((1 + PDF_MARKS.size + extraLinks + if (actions.isEmpty()) 0 else 1) * 46).dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
     val margin = with(density) { 8.dp.toPx() }
     // When pushed below the selection, also clear the teardrop handles hanging there.
@@ -1340,8 +1318,10 @@ fun PdfSelectionMenu(editor: Editor) {
                 ActionIcon(icon, stringResource(label)) { editor.markPdfSelection(type) }
             }
             if (editor.onPickLinkTarget != null) {
-                ActionIcon(XnotesIcons.link, stringResource(R.string.note_link)) { editor.onPickLinkTarget?.invoke() }
+                ActionIcon(XnotesIcons.note, stringResource(R.string.note_link)) { editor.onPickLinkTarget?.invoke() }
             }
+            // Clickable link: a website or a coordinate in this note (unlike the note link above).
+            ActionIcon(XnotesIcons.link, stringResource(R.string.clickable_link)) { linkDialogOpen = true }
             if (actions.isNotEmpty()) {
                 Box {
                     ActionIcon(XnotesIcons.more, stringResource(R.string.more)) { overflowOpen = true }
@@ -1360,6 +1340,16 @@ fun PdfSelectionMenu(editor: Editor) {
                 }
             }
         }
+    }
+    if (linkDialogOpen) {
+        ClickableLinkDialog(
+            initial = null,
+            canPickPoint = editor.canPickLinkPoint(),
+            onConfirm = { linkDialogOpen = false; editor.markPdfSelection(com.xnotes.core.model.MarkupType.LINK, it) },
+            onRemove = null,
+            onPickPoint = { linkDialogOpen = false; editor.startPdfLinkPointPick() },
+            onDismiss = { linkDialogOpen = false },
+        )
     }
 }
 

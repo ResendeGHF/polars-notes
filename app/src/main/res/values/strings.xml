@@ -2213,6 +2213,31 @@
     <string name="note_link_unreadable">The linked note could not be opened.</string>
     <string name="note_link_bad_pages">Enter at least one page (e.g. 1, 3-5).</string>
     <string name="note_link_needs_target">Choose a linked note or link within this note.</string>
+    <string name="note_link_intro">Creates a button that jumps to another note or to pages of this note; links to another note add an edge to the Graph. To make selected text or an element open a website or a spot in this note, use Clickable link instead.</string>
+    <string name="note_link_another_note">Another note</string>
+    <string name="note_link_browse_notes_help">Pick a note in app storage.</string>
+    <string name="note_link_choose_file_help">Link to a note file at another location.</string>
+
+    <string name="clickable_link">Clickable link</string>
+    <string name="clickable_link_intro">Opens a website or jumps to a location in this note. To link to another note and add it to the Graph, use Insert → Insert note link.</string>
+    <string name="link_tab_website">Website</string>
+    <string name="link_tab_location">Location in note</string>
+    <string name="link_website_label">Website address</string>
+    <string name="link_website_placeholder">https://example.com</string>
+    <string name="link_website_error">Enter a web address, e.g. example.com</string>
+    <string name="link_location_help">Pick a spot on any page. You can pan, zoom or scroll while choosing.</string>
+    <string name="link_location_pick">Choose location on page</string>
+    <string name="link_location_change">Change location</string>
+    <string name="link_location_none">No location selected yet.</string>
+    <string name="link_location_selected">Page %1$d</string>
+    <string name="link_location_missing">That linked location is no longer in this note.</string>
+    <string name="link_remove">Remove link</string>
+    <string name="link_add">Add link</string>
+    <string name="link_edit">Edit link</string>
+    <string name="point_pick_hint">Tap a page to place the link target. Drag, zoom or scroll to navigate.</string>
+    <string name="point_pick_selected">Target on page %1$d. Tap another spot to move it.</string>
+    <string name="point_pick_cancel">Cancel location picker</string>
+    <string name="point_pick_confirm">Use this location</string>
     <string name="export_with_links">Export with links</string>
     <string name="export_with_links_hint">Inline linked pages below their link as a self-contained document</string>
 

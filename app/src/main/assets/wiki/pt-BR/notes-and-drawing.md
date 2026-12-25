@@ -13,7 +13,7 @@ Os dois usam as mesmas ferramentas de tinta, edição, seleção e Math Studio. 
 2. Crie uma **nota** ou uma **tela** pela tela Início. Mantenha vários documentos abertos em **abas**, se quiser.
 3. Escreva com stylus, ou ative **Desenhar com o dedo** em Configurações → Toque e teclas. Use pinça para zoom e arraste para mover.
 4. Abra as configurações da **Barra de ferramentas** para escolher quais ferramentas aparecem e onde a barra fica.
-5. Use o menu **Inserir** para câmeras, imagens, digitalizações, adesivos, áudio, modelos e links entre notas.
+5. Use o menu **Inserir** para câmeras, imagens, digitalizações, adesivos, áudio, modelos e links de nota. Links clicáveis (sites ou locais na nota) ficam em textos e itens selecionados.
 
 ## A barra de ferramentas
 
@@ -44,6 +44,13 @@ A barra é totalmente configurável em **Configurações → Barra de ferramenta
 - **Calibração da stylus** corrige tinta que aparece ao lado da ponta: Configurações → Caneta e stylus → Calibração da stylus, ou ajuste fino X/Y manual.
 - **Desfazer e Refazer** cobrem toda edição, inclusive páginas e formatação; há atalhos na barra e teclado (`Ctrl+Z`, `Ctrl+Y`/`Ctrl+Shift+Z`). Botões laterais, teclas de volume, toques de dedo e botões da stylus podem ser mapeados em Configurações.
 - **Abas:** abra arquivos em abas persistentes estilo navegador, opcionalmente uma aba por arquivo, com orçamento de memória e visualização dividida em dois painéis independentes.
+
+## Links
+
+O Polars tem dois tipos de link deliberadamente separados:
+
+- **Links de nota:** use **Inserir → Inserir link da nota…** para colocar um cartão de botão que abre outra nota, uma tela ou páginas desta nota. Tocar no cartão salta para a página de destino em nova aba ou no painel dividido. O link fica salvo dentro da nota e, quando aponta para outra nota, contribui com uma ligação para o **Grafo**; o banco do grafo no app é só um cache reconstruível, repovoado a partir dos arquivos das notas ao abri-las e ao atualizar o Grafo.
+- **Links clicáveis:** selecione texto em fluxo na barra de texto, selecione um item e use **Adicionar/Editar link**, ou selecione texto de PDF e escolha a ação de link clicável. Um link clicável abre um **site** (ou endereço `mailto:`) ou salta para um **local desta nota**. No diálogo de link escolha **Site** ou **Local na nota**; para um local, toque numa página para colocar o marcador e depois arraste, amplie, role ou use o índice para navegar até outro ponto e toque de novo para movê-lo. O X vermelho cancela e o visto verde confirma. Na barra de seleção de texto do PDF, o ícone de nota cria um link de nota e o ícone de elo cria um link clicável.
 
 ## Páginas, PDFs e leitura
 

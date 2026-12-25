@@ -6,26 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -36,10 +25,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Rgba
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -82,144 +75,174 @@ class NoteLinkFormState {
 
 /**
  * Dialog for creating a note link: a label, a target (this note, an app note or a
- * file), 1-based pages, the shared swatch picker for color and a button shape.
+ * file), 1-based pages, the shared colour picker and a button shape.
  * [targetName] is the picked file's display name ("" = none yet).
+ *
+ * A note link is the button-and-graph link family. Clickable text/element links
+ * (websites or a location in this note) use [ClickableLinkDialog] instead.
  */
 @Composable
 fun NoteLinkDialog(
     form: NoteLinkFormState,
     initialTargetName: String = "",
     targetName: String = "",
+    recents: List<Rgba> = emptyList(),
     onPickFile: () -> Unit,
     onPickInternal: () -> Unit = {},
     onConfirm: (NoteLinkForm) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var colorMenuOpen by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val palette = LocalPalette.current
+    var colorPickerOpen by remember { mutableStateOf(false) }
+    var targetError by remember { mutableStateOf<String?>(null) }
+    var pagesError by remember { mutableStateOf<String?>(null) }
     val badPages = stringResource(R.string.note_link_bad_pages)
     val needsTarget = stringResource(R.string.note_link_needs_target)
     val shown = if (form.self) initialTargetName else targetName
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.note_link)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = form.displayName,
-                    onValueChange = { form.displayName = it },
-                    label = { Text(stringResource(R.string.note_link_display_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+    fun submit() {
+        targetError = null
+        pagesError = null
+        if (!form.self && targetName.isEmpty()) {
+            targetError = needsTarget
+            return
+        }
+        val f = form.toForm()
+        if (f == null) {
+            pagesError = badPages
+            return
+        }
+        onConfirm(f)
+    }
+
+    SheetDialog(
+        title = stringResource(R.string.note_link),
+        text = stringResource(R.string.note_link_intro),
+        onDismiss = onDismiss,
+        width = 360.dp,
+        gap = 10.dp,
+        foot = {
+            DialogButtons {
+                DialogButton(stringResource(R.string.cancel), onClick = onDismiss)
+                DialogButton(stringResource(R.string.save), kind = ButtonKind.CONFIRM, onClick = ::submit)
+            }
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DialogField(
+                form.displayName,
+                { form.displayName = it },
+                label = stringResource(R.string.note_link_display_name),
+                onEscape = onDismiss,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldLabel(stringResource(R.string.note_link_target))
+                PanelSegmented(
+                    listOf(stringResource(R.string.note_link_this_note), stringResource(R.string.note_link_another_note)),
+                    if (form.self) 0 else 1,
+                    { targetError = null; form.self = it == 0 },
+                    sunken = false,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = form.self, onCheckedChange = { form.self = it })
-                    Text(
-                        stringResource(R.string.note_link_this_note),
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .clickable { form.self = !form.self },
+                targetError?.let { ErrorText(it) }
+            }
+            if (!form.self) {
+                PanelCard(padding = PaddingValues(0.dp)) {
+                    DialogChoice(
+                        title = if (shown.isEmpty()) stringResource(R.string.note_link_browse_notes) else shown,
+                        detail = stringResource(R.string.note_link_browse_notes_help),
+                        onClick = { targetError = null; onPickInternal() },
+                    )
+                    CardDivider(16.dp)
+                    DialogChoice(
+                        title = stringResource(R.string.note_link_choose_file),
+                        detail = stringResource(R.string.note_link_choose_file_help),
+                        onClick = { targetError = null; onPickFile() },
                     )
                 }
-                if (!form.self) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onPickInternal, modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (shown.isEmpty()) stringResource(R.string.note_link_browse_notes)
-                                else shown,
-                            )
-                        }
-                        TextButton(onClick = onPickFile) {
-                            Text(stringResource(R.string.note_link_choose_file))
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = form.spec,
-                    onValueChange = { form.spec = it },
-                    label = { Text(stringResource(R.string.note_link_pages)) },
-                    placeholder = { Text(stringResource(R.string.note_link_pages_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(stringResource(R.string.note_link_color), style = MaterialTheme.typography.labelLarge)
-                // Compact preview: the shared swatches open only once pressed.
+            }
+            DialogField(
+                form.spec,
+                { form.spec = it; pagesError = null },
+                label = stringResource(R.string.note_link_pages),
+                placeholder = stringResource(R.string.note_link_pages_hint),
+                error = pagesError,
+                onEscape = onDismiss,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldLabel(stringResource(R.string.note_link_color))
                 Box {
+                    val shape = MaterialTheme.shapes.medium
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, LocalPalette.current.border.toComposeColor(), RoundedCornerShape(8.dp))
-                            .clickable { colorMenuOpen = true }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .clip(shape)
+                            .background(panelColors().card)
+                            .border(1.dp, palette.border.toComposeColor(), shape)
+                            .clickable(role = Role.Button) { colorPickerOpen = true }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(form.color.toComposeColor())
-                                .border(1.dp, LocalPalette.current.border.toComposeColor(), CircleShape),
+                                .border(1.dp, palette.border.toComposeColor(), CircleShape),
                         )
                         Text(
                             Rgba.toHex(form.color).uppercase(),
-                            color = LocalPalette.current.text.toComposeColor(),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 14.sp,
                             modifier = Modifier.weight(1f),
                         )
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = LocalPalette.current.textDim.toComposeColor())
+                        Icon(
+                            XnotesIcons.next,
+                            contentDescription = null,
+                            tint = palette.textDim.toComposeColor(),
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
-                    DropdownMenu(
-                        expanded = colorMenuOpen,
-                        onDismissRequest = { colorMenuOpen = false },
-                        modifier = Modifier.width(292.dp),
-                    ) {
-                        Column(
-                            Modifier
-                                .heightIn(max = 248.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                        ) {
-                            FullSwatchGrid {
-                                form.color = it
-                                colorMenuOpen = false
-                            }
-                        }
+                    if (colorPickerOpen) {
+                        ColorPickerPopup(
+                            initial = form.color,
+                            recents = recents,
+                            onDismiss = { colorPickerOpen = false },
+                            onPick = { form.color = it },
+                        )
                     }
                 }
-                Text(stringResource(R.string.note_link_shape), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !form.rounded,
-                        onClick = { form.rounded = false },
-                        label = { Text(stringResource(R.string.note_link_shape_rect)) },
-                    )
-                    FilterChip(
-                        selected = form.rounded,
-                        onClick = { form.rounded = true },
-                        label = { Text(stringResource(R.string.note_link_shape_rounded)) },
-                    )
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (!form.self && targetName.isEmpty()) {
-                    error = needsTarget
-                    return@TextButton
-                }
-                val f = form.toForm()
-                if (f == null) {
-                    error = badPages
-                    return@TextButton
-                }
-                onConfirm(f)
-            }) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldLabel(stringResource(R.string.note_link_shape))
+                PanelSegmented(
+                    listOf(stringResource(R.string.note_link_shape_rect), stringResource(R.string.note_link_shape_rounded)),
+                    if (form.rounded) 1 else 0,
+                    { form.rounded = it == 1 },
+                    sunken = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text,
+        color = LocalPalette.current.textDim.toComposeColor(),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(horizontal = 10.dp),
+    )
+}
+
+@Composable
+private fun ErrorText(text: String) {
+    Text(
+        text,
+        color = LocalPalette.current.danger.toComposeColor(),
+        fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 10.dp),
     )
 }

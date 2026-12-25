@@ -425,7 +425,7 @@ Polars has no first-party backend and no Polars-operated telemetry. Its security
 - `pgp/` — passphrase-wrapped OpenPGP secret keys
 - `share/` and companion preferences — TLS identity/token, pairing pins, companion grants database, addresses, and nicknames
 - `note_thumbs/`, `session/`, `session-b/`, `session_*`, `tab-sessions/`, and `pdfsrc*`/`noteimg*`/`savetmp*`/`batchpdf*`/`port*`/`pdfexport`/`pdfcommit`/`recordings` — thumbnails, sessions, and plaintext working/export files
-- `llm_rag.db`, `note_links.db` — local plaintext retrieval/link indexes
+- `llm_rag.db`, `note_links.db` — local plaintext retrieval/link indexes (the link graph is a rebuildable cache, self-healed from note files on open and Graph refresh)
 - `addons/` and ML Kit-managed models — downloadable model files
 - `latex_ai.xml`, `note_tabs_workspace.xml`, and the app-owned Internal storage notes folder (`getExternalFilesDir(null)/Notes`)
 - `cacheDir/` (including update APKs) and `noBackupFilesDir/sync/` (Drive tokens, records, logs, covers) — excluded by Android's backup rules/no-backup storage

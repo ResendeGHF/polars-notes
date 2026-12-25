@@ -13,7 +13,7 @@ Both use the same ink, editing, selection, and Math Studio tools. A note manages
 2. Create a **note** or a **canvas** from Home. Keep several documents open in **tabs** if you like.
 3. Write with a stylus, or enable **Draw with finger** in Preferences → Touch and keys. Pinch to zoom and drag to pan.
 4. Open **Toolbar** settings to choose which tools appear and where the bar sits.
-5. Use the **Insert** menu for cameras, images, scans, stickers, audio, templates, and note links.
+5. Use the **Insert** menu for cameras, images, scans, stickers, audio, templates, and note links. Clickable links (websites or in-note locations) live on selected text and items.
 
 ## The toolbar
 
@@ -44,6 +44,13 @@ The toolbar is fully configurable in **Preferences → Toolbar** and **Configure
 - **Stylus calibration** fixes ink that appears beside the nib: Preferences → Pen and stylus → Stylus calibration, or fine-tune X/Y offsets manually.
 - **Undo and Redo** cover every edit, including pages and formatting; shortcuts are available on the toolbar and keyboard (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`). Back/forward buttons, volume keys, finger taps, and stylus buttons can be mapped in Preferences.
 - **Tabs:** open files in persistent browser-style tabs, optionally give every file its own tab, set a tab memory budget, and use split view with two independent panes.
+
+## Links
+
+Polars has two deliberately separate link kinds:
+
+- **Note links:** use **Insert → Insert note link…** to place a button card that opens another note, a canvas, or pages of this note. Tapping the card jumps to the target page in a new tab or the split pane. The link is saved inside the note and, when it points at another note, contributes an edge to the **Graph**; the app's graph database is only a rebuildable cache, repopulated from note files when notes are opened and when the Graph refreshes.
+- **Clickable links:** select flow text in the text toolbar, select an item and use **Add/Edit link**, or select PDF text and choose the clickable-link action. A clickable link opens a **website** (or `mailto:` address) or jumps to a **location in this note**. In the link dialog choose **Website** or **Location in note**; for a location, tap a page to place the marker, then pan, zoom, scroll, or use outlines to navigate to another spot and tap again to move it. The red X cancels and the green check confirms. On the PDF text selection bar the note icon makes a note link, while the chain icon makes a clickable link.
 
 ## Pages, PDFs, and reading
 

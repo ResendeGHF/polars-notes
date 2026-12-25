@@ -1217,6 +1217,13 @@ class InteractionController(
         drawingIsCalibrated = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
             toolType == MotionEvent.TOOL_TYPE_ERASER
 
+        // Coordinate-link picking: every single-pointer gesture pans (or becomes a tap on lift),
+        // never draws or grabs a selection handle; multi-pointer pinches still zoom.
+        if (pointPick != null) {
+            beginPan(vx, vy)
+            return
+        }
+
         // Cropping an image is modal: a press adjusts the crop rect (handle drag or move), never ink.
         if (mode == PointerMode.CROP) { beginCropDrag(content); return }
 
@@ -1227,7 +1234,7 @@ class InteractionController(
         val button = if (readOnly) 0 else stylusButtons.buttonFor(e)
         val buttonHeld = button != 0
         val buttonTool = penButtonToolFor(button)
-        val effectiveTool: Tool = when {
+        val effectiveTool: Tool = if (pointPick != null) Tool.PAN else when {
             readOnly -> Tool.PAN
             toolType == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
             buttonTool != null -> buttonTool
@@ -1602,8 +1609,12 @@ class InteractionController(
                 mode = PointerMode.IDLE
                 val upViewport = up
                 val tap = !downStoppedFling && upViewport.distanceTo(panDownViewport) <= TAP_SLOP
-                val putAway = tap && onTap?.invoke(upViewport) == true
-                if (panMayCommitText) {
+                val putAway = pointPick == null && tap && onTap?.invoke(upViewport) == true
+                if (tap && pointPick != null) {
+                    pointPick?.invoke(upViewport)
+                    mode = PointerMode.IDLE
+                    panMayCommitText = false
+                } else if (panMayCommitText) {
                     // Press off the box while editing: only a tap commits (and re-arms the prior tool);
                     // a drag just scrolled with the edit kept live. Either way settle any elastic/glide.
                     panMayCommitText = false
@@ -5407,7 +5418,7 @@ class InteractionController(
         // Long press (grab an item, select PDF text, or the paste menu on empty space) is a finger
         // gesture. A stylus or mouse only has it when free, under the PAN tool, where it mirrors the
         // finger; otherwise it draws, so resting it never grabs or pops a menu.
-        if (!isFinger && !free) return
+        if (pointPick != null || (!isFinger && !free)) return
         // The item hit test (a full page scan that builds ribbon geometry) is deferred to
         // trigger time: a pan cancels before firing, so starting one never scans the page.
         // Only a press that actually holds still pays for it. Warm the PDF text during the
@@ -5565,12 +5576,20 @@ class InteractionController(
     /** The single selected item of any kind, or null (backs the Add/Edit link action). */
     fun singleSelectedItem(): CanvasItem? = selection.singleOrNull()?.item
 
-    /** Set or clear the single selected item's hyperlink. Not undoable (metadata, not geometry). */
+    /** Set the single selected item's hyperlink. Not undoable (metadata, not geometry). */
     fun setSelectedLink(url: String?) {
         val item = selection.singleOrNull()?.item ?: return
         item.link = url
         state.document.dirty = true
+        requestRender()
     }
+
+    /** During coordinate-link picking this intercepts a tap (after drags pan normally). */
+    var pointPick: ((Pt) -> Unit)? = null
+
+    /** Page whose chosen coordinate is previewed while picking (viewport-space marker in drawOverlay). */
+    var pointPickMarkerPage: Int = -1
+    var pointPickMarkerLocal: Pt = Pt.ZERO
 
     /** Retype the selected formula box's LaTeX as one undoable edit; false (unchanged) when it will not set. */
     fun setSelectedMath(latex: String): Boolean {
@@ -7195,6 +7214,24 @@ class InteractionController(
         noteIcons?.draw(r)
 
         drawBookmarkRibbons(r)
+
+        // Coordinate-link marker, in viewport space so it stays one size while panning/zooming.
+        if (pointPick != null && pointPickMarkerPage in state.pageRects.indices) {
+            val at = state.contentToViewport(state.fromPageSpace(pointPickMarkerPage, pointPickMarkerLocal))
+            val accent = state.palette.accent
+            val ring = 13.0 * state.devicePxPerDp
+            val pen = Pen(accent, 2.0, cosmetic = true)
+            r.strokeEllipse(at, ring, ring, pen)
+            r.fillCircle(at, 4.0 * state.devicePxPerDp, accent)
+            for (seg in listOf(
+                Pt(at.x - ring * 1.45, at.y) to Pt(at.x - ring - 2.0, at.y),
+                Pt(at.x + ring + 2.0, at.y) to Pt(at.x + ring * 1.45, at.y),
+                Pt(at.x, at.y - ring * 1.45) to Pt(at.x, at.y - ring - 2.0),
+                Pt(at.x, at.y + ring + 2.0) to Pt(at.x, at.y + ring * 1.45),
+            )) {
+                r.strokePolyline(listOf(seg.first, seg.second), pen)
+            }
+        }
 
         // Each room's close button while Insert space is armed, and the room's height beside the pen while it drags.
         if (tool == Tool.INSERT_SPACE || insertSpace.active) insertSpace.drawViewport(r)

@@ -1206,6 +1206,7 @@ class Editor(
 
     override val selectionCanLink: Boolean get() = controller.singleSelectedItem() != null
     override val selectionLink: String? get() = controller.singleSelectedItem()?.link
+    override val selectionCanPickPoint: Boolean get() = canPickLinkPoint()
     override fun setSelectionLink(url: String?) = controller.setSelectedLink(url?.trim()?.ifEmpty { null })
 
     override val selectionHasInk: Boolean get() = controller.inkSelection() != null
@@ -2152,15 +2153,15 @@ class Editor(
     }
 
     /** Marks the PDF text selection as [type]: the selection bar's mark buttons. */
-    fun markPdfSelection(type: MarkupType) {
-        pdfText.selection?.let { markSelection(it, type) }
+    fun markPdfSelection(type: MarkupType, link: String? = null) {
+        pdfText.selection?.let { markSelection(it, type, link) }
     }
 
     /** Marks [sel] as [type] in the active ink colour, a markup on each page it covers, as one undo step. */
     fun markSelection(sel: com.xnotes.core.pdf.TextSelection, type: MarkupType, link: String? = null) {
         val intensity = controller.configFor(Tool.MARKUP).markupIntensity
-        // Note links always draw link-blue; other marks use the active ink colour.
-        val color = if (type == MarkupType.NOTE_LINK) Rgba(64, 156, 255, 255) else controller.inkColor
+        // Link marks draw link-blue; other marks use the active ink colour.
+        val color = if (type == MarkupType.NOTE_LINK || type == MarkupType.LINK) Rgba(64, 156, 255, 255) else controller.inkColor
         readPdfTexts(sel.start.page..sel.end.page) { texts ->
             pdfText.clear()
             val made = com.xnotes.core.pdf.Markups.of(sel, { texts[it] }, type, color, intensity, System.currentTimeMillis(), link)
@@ -2173,6 +2174,87 @@ class Editor(
 
     /** Set when the host screen can pick a note-link target (shared files + recents). */
     var onPickLinkTarget: (() -> Unit)? = null
+
+    /** A coordinate chosen while picking a clickable link's target, in page-space content px. */
+    class PointPickSelection(val page: Int, val x: Double, val y: Double)
+
+    /** True while the coordinate picker is active (tap a page, pan/scroll, confirm or cancel). */
+    var pointPickActive by mutableStateOf(false)
+        private set
+
+    /** The coordinate the picker has placed so far, or null until the user taps a page. */
+    var pointPickPending by mutableStateOf<PointPickSelection?>(null)
+        private set
+
+    private var pointPickOnConfirm: ((String) -> Unit)? = null
+
+    /** True when a clickable link can target a coordinate in this document (paged notes only). */
+    fun canPickLinkPoint(): Boolean = !canvasOpen && state.document.pages.isNotEmpty()
+
+    /**
+     * Enter coordinate-picking mode for a clickable link. The canvas switches to pan for the
+     * picker, so the selection, flow session and armed tool are preserved while the user
+     * scrolls or zooms; a tap places or moves the marker and [confirmPointPick] applies it.
+     */
+    private fun startPointPick(onConfirm: (String) -> Unit) {
+        if (!canPickLinkPoint()) return
+        pointPickOnConfirm = onConfirm
+        pointPickPending = null
+        pointPickActive = true
+        controller.pointPickMarkerPage = -1
+        controller.pointPick = pick@{ viewport ->
+            val content = state.viewportToContent(viewport)
+            val pi = state.pageIndexAtContent(content) ?: return@pick
+            val page = state.document.pages.getOrNull(pi) ?: return@pick
+            val local = state.toPageSpace(pi, content)
+            val sel = PointPickSelection(pi, local.x.coerceIn(0.0, page.width), local.y.coerceIn(0.0, page.height))
+            pointPickPending = sel
+            controller.pointPickMarkerPage = pi
+            controller.pointPickMarkerLocal = Pt(sel.x, sel.y)
+            view.requestRender()
+        }
+        view.requestRender()
+    }
+
+    fun startFlowLinkPointPick() {
+        if (!flowText.active) return
+        startPointPick { link -> flowSetCharLink(link) }
+    }
+
+    override fun startSelectionLinkPointPick() {
+        val item = controller.singleSelectedItem() ?: return
+        startPointPick { link ->
+            item.link = link
+            state.document.dirty = true
+            view.requestRender()
+        }
+    }
+
+    fun startPdfLinkPointPick() {
+        val sel = pdfText.selection ?: return
+        startPointPick { link -> markSelection(sel, MarkupType.LINK, link) }
+    }
+
+    fun cancelPointPick() {
+        if (!pointPickActive) return
+        endPointPick()
+    }
+
+    fun confirmPointPick() {
+        val sel = pointPickPending ?: return
+        val apply = pointPickOnConfirm ?: return
+        endPointPick()
+        apply(com.xnotes.core.links.DocLink.point(sel.page, sel.x, sel.y))
+    }
+
+    private fun endPointPick() {
+        pointPickOnConfirm = null
+        pointPickActive = false
+        pointPickPending = null
+        controller.pointPick = null
+        controller.pointPickMarkerPage = -1
+        view.requestRender()
+    }
 
     /** A markup's tap menu: the markup on note page [page], where it shows in the viewport, and the link under the tap. */
     class MarkupMenu(val page: Int, val markup: TextMarkup, val anchor: Rect, val openLink: (() -> Unit)?)
@@ -2333,9 +2415,13 @@ class Editor(
      */
     private fun tapMarkup(at: Pt, withLink: Boolean): Boolean {
         val hit = markupHit(at) ?: return false
-        // A note link jumps instead of opening the markup menu.
+        // A note link jumps to its note; a clickable link opens its website or document spot.
         if (hit.markup.type == com.xnotes.core.model.MarkupType.NOTE_LINK && hit.markup.link != null) {
             openNoteLink(hit.markup.link!!)
+            return true
+        }
+        if (hit.markup.type == com.xnotes.core.model.MarkupType.LINK && hit.markup.link != null) {
+            openUrl(hit.markup.link!!)
             return true
         }
         val anchor = markupAnchor(hit.page, hit.markup) ?: return false
@@ -3859,9 +3945,14 @@ class Editor(
         return pf.frame.linkAt(idx, pageLocal, AUTO_LINK_SLOP_DP * state.devicePxPerDp / state.zoom)
     }
 
-    /** Open an external web/mail URL in the system handler. Restricted to safe schemes; never throws. */
+    /** Open a clickable link: a coordinate inside this document, or an external web/mail URL. */
     private fun openUrl(url: String) {
-        val u = url.trim()
+        val target = com.xnotes.core.links.DocLink.parse(url)
+        if (target is com.xnotes.core.links.LinkTarget.Point) {
+            jumpToPoint(target)
+            return
+        }
+        val u = (target as? com.xnotes.core.links.LinkTarget.Url)?.url ?: url.trim()
         val ok = u.startsWith("http://", ignoreCase = true) ||
             u.startsWith("https://", ignoreCase = true) ||
             u.startsWith("mailto:", ignoreCase = true)
@@ -3872,6 +3963,19 @@ class Editor(
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
+    }
+
+    /** Jump to a page-space coordinate within this document, keeping the current zoom. */
+    private fun jumpToPoint(point: com.xnotes.core.links.LinkTarget.Point) {
+        if (point.page !in state.document.pages.indices) {
+            say(appContext.getString(R.string.link_location_missing))
+            return
+        }
+        state.goToPage(point.page)
+        val content = state.fromPageSpace(point.page, Pt(point.x, point.y))
+        state.centerOnContent(content)
+        refreshView()
+        view.requestRender()
     }
 
     /** Capture the document and paper under a drop before asynchronously copying its data. */
@@ -5881,6 +5985,7 @@ class Editor(
                 replaceDocument(cached, saveTabUi = !wasCanvas)
                 maybeBindAutosave(uri)
                 noteOpen = true
+                indexOpenedNote(uri, cached, name)
                 rememberOpened(uri, name)
                 state.lastOpenReadMs = 0L
                 state.lastOpenTotalMs = 0L
@@ -5920,6 +6025,7 @@ class Editor(
             state.lastSaveBytes = fileBytes // the on-disk size, until the first autosave rewrites it
             maybeBindAutosave(uri) // resume autosaving if this note lives in the granted folder
             noteOpen = true // push the editor on top of backstage (only on a successful open)
+            indexOpenedNote(uri, doc, name)
             rememberOpened(uri, name)
         } catch (e: XNoteFormatException) {
             if (isCurrentOpen(request)) message = appContext.getString(R.string.err_not_xnotes)
@@ -9781,6 +9887,27 @@ class Editor(
         com.xnotes.core.util.copyOver(file, copyBuffer) {
             appContext.contentResolver.openOutputStream(android.net.Uri.parse(uri), "wt")
         }
+
+    /**
+     * Refresh the graph index for a note when it is opened, straight from the document already
+     * in memory. This self-heals the rebuildable cache after a reinstall, backup restore or
+     * migrated device (note_links.db is deliberately excluded from backups) without rereading
+     * the file. Vault contents stay out of the index. Best-effort, never throws.
+     */
+    private fun indexOpenedNote(uri: String, doc: Document, name: String? = null) {
+        if (openVaultId != null) return
+        runCatching {
+            val display = name ?: doc.displayName ?: doc.title
+            val links = com.xnotes.core.links.NoteLinkScan.of(doc).filterNot { isVaultLinkTarget(it.targetUri) }
+            noteLinkIndex.setLinks(uri, display, links)
+            // A clean open matches the file on disk, so the next graph pass can trust its mtime
+            // instead of rereading it. A cached document with unsaved edits stays dirty for the
+            // next scan/save so the index is not overwritten by the older file.
+            val stamp = if (!doc.dirty) runCatching { stampOf(uri) }.getOrNull() else null
+            if (stamp != null && stamp.modified >= 0) noteLinkIndex.setScanMtime(uri, stamp.modified)
+            else noteLinkIndex.markDirty(uri)
+        }
+    }
 
     /**
      * Refresh the graph index for a note just saved: its outgoing links, in page

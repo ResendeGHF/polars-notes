@@ -2353,6 +2353,7 @@ private fun EditorScreen(
                 form = noteLinkForm,
                 initialTargetName = req.editor.title,
                 targetName = noteLinkTargetName,
+                recents = req.editor.recentColors,
                 onPickFile = { noteLinkFileLauncher.launch(arrayOf("*/*")) },
                 onPickInternal = { noteLinkPicking = true },
                 onConfirm = { form ->
@@ -3260,6 +3261,7 @@ private fun EditorPane(
                             )
                         }
                         PdfLinkBackButtons(editor)
+                        com.xnotes.ui.PointPickOverlay(editor)
                         CanvasToastPill(editor)
                     }
                     if (editor.sidebarVisible) {
@@ -3402,6 +3404,7 @@ private fun EditorPane(
                                 )
                             }
                             PdfLinkBackButtons(editor)
+                            com.xnotes.ui.PointPickOverlay(editor)
                             CanvasToastPill(editor)
                         }
                         if (editor.sidebarVisible) {

@@ -42,7 +42,8 @@ As seções podem ser ocultadas em Configurações → Início e arquivos. O In�
 - **Digitalizar páginas:** digitalização multipágina com corte automático ou quatro cantos arrastáveis, filtros Original/Cinza/Tinta/Melhorado, rotação, brilho/contraste, reordenar/excluir e inserção em cascata em páginas ou telas. Rastrear da câmera pode salvar uma digitalização filtrada ou enviar para Digitalizar traço em traços.
 - **Página de imagem:** distribui imagens em páginas; insira adesivos da biblioteca.
 - **Áudio:** grave ou anexe arquivos de áudio; transcrições/links podem ir para páginas.
-- **Links de notas:** crie links de um ponto da página para outras notas/telas; abrem em nova aba ou visualização dividida.
+- **Links de notas:** crie cartões de botão de um ponto da página para outras notas/telas ou páginas desta nota; abrem em nova aba ou visualização dividida e aparecem no Grafo. Os links ficam na nota, e o cache do grafo se reconstrói a partir das notas abertas e das atualizações do Grafo após reinstalação ou restauração de backup.
+- **Links clicáveis:** vincule texto em fluxo, caixas/itens ou texto de PDF a um site ou a um local da nota paginada atual; links de coordenada usam o seletor com marcador na página, navegação por arrastar/zoom/rolagem, X vermelho para cancelar e visto verde para confirmar.
 - **Notas adesivas:** insira post-its móveis com texto digitado e tinta livre recortada ao papel; recolha em ícone, recoloque, redimensione e edite.
 - **Texto para manuscrito:** converta texto digitado, caixa selecionada, arquivos TXT/Markdown/LaTeX ou páginas PDF em traços/objetos manuscritos editáveis em novas páginas.
 - **Instância do Math Studio:** insira um ícone independente de espaço matemático numa página ou tela.

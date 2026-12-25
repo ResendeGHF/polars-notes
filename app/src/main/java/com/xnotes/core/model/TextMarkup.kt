@@ -10,7 +10,10 @@ enum class MarkupType(val id: String) {
     STRIKEOUT("strikeout"),
     SQUIGGLY("squiggly"),
     /** A tap target jumping to another note; [TextMarkup.link] names it. */
-    NOTE_LINK("note_link");
+    NOTE_LINK("note_link"),
+
+    /** A clickable text link to a website or a coordinate in the same note; [link] stores it. */
+    LINK("link");
 
     companion object {
         fun fromId(id: String?): MarkupType? = entries.firstOrNull { it.id == id }
@@ -40,8 +43,8 @@ class TextMarkup(
     val created: Long,
     val modified: Long,
     /**
-     * Note-link target (a stable file id on the hosting device) when
-     * [type] is [MarkupType.NOTE_LINK]; null otherwise.
+     * Link target when [type] is [MarkupType.NOTE_LINK] or [MarkupType.LINK]: a note URI,
+     * a website/mail address, or an internal document-coordinate URI; null otherwise.
      */
     val link: String? = null,
 ) {

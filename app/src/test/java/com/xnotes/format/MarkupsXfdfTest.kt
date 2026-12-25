@@ -19,7 +19,8 @@ class MarkupsXfdfTest {
         text: String = "marked",
         note: String? = null,
         intensity: Double = 0.5,
-    ) = TextMarkup(TextMarkup.newId(), type, Rgba(255, 92, 92), intensity, quads.toList(), text, note, 1_759_320_000_000L, 1_759_320_065_000L)
+        link: String? = null,
+    ) = TextMarkup(TextMarkup.newId(), type, Rgba(255, 92, 92), intensity, quads.toList(), text, note, 1_759_320_000_000L, 1_759_320_065_000L, link)
 
     private val upright = TextQuad(100f, 200f, 240.5f, 214.25f, 0)
     private val turned = TextQuad(300f, 100f, 314f, 240f, 1)
@@ -41,6 +42,22 @@ class MarkupsXfdfTest {
         assertEquals(a.note, b.note)
         assertEquals(a.created, b.created)
         assertEquals(a.modified, b.modified)
+        assertEquals(a.link, b.link)
+    }
+
+    @Test
+    fun linkMarkupsKeepTheirTargets() {
+        val src = pages(2)
+        src[0].markups = listOf(
+            markup(MarkupType.NOTE_LINK, upright, link = "content://notes/target"),
+            markup(MarkupType.LINK, turned, link = "xnotes-doc://point?page=1&x=42&y=77"),
+        )
+        val xml = String(MarkupsXfdf.write(src) { PdfPageGeometry.flipped(842.0) }, Charsets.UTF_8)
+        assertTrue(xml.contains("""xnotes:link="content://notes/target""""))
+        assertTrue(xml.contains("""xnotes:link="xnotes-doc://point?page=1&amp;x=42&amp;y=77""""))
+        val back = roundTrip(src)
+        assertSameMarkup(src[0].markups[0], back[0].markups[0])
+        assertSameMarkup(src[0].markups[1], back[0].markups[1])
     }
 
     @Test

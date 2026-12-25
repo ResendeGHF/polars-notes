@@ -42,7 +42,8 @@ Sidebar sections can be hidden in Preferences → Home and files. Home can open 
 - **Scan pages:** multi-page document scanning with automatic or draggable four-corner crop, Original/Grey/Ink/Enhanced filters, rotation, brightness/contrast, reorder/delete, and cascading insertion into pages or canvases. Trace from camera can save a filtered scan or hand it to Trace scan into strokes.
 - **Image page:** place images across pages; insert stickers from your sticker library.
 - **Audio:** record or attach audio files; transcriptions/links can be inserted on pages.
-- **Note links:** create links from a page point to other notes/canvases; links open in a new tab or split pane.
+- **Note links:** create button cards from a page point to other notes/canvases or pages of this note; links open in a new tab or split pane and appear in the Graph. Links stay in the note, and the graph cache self-heals from opened notes and Graph rescans after reinstall or backup restore.
+- **Clickable links:** link selected flow text, text boxes/items, or PDF text to a website or to a location in the current paged note; coordinate links use the page marker picker with pan/zoom/scroll navigation, red X cancel, and green check confirm.
 - **Sticky notes:** insert movable post-it notes with typed text and freehand ink clipped to the paper; collapse to an icon, recolour, resize, and edit.
 - **Text to handwriting:** convert typed text, a selected text box, TXT/Markdown/LaTeX files, or PDF pages into editable handwritten strokes/objects on fresh pages.
 - **Math Studio instance:** insert a movable independent math workspace icon onto a page or canvas.

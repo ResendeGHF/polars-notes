@@ -30,7 +30,7 @@
 
 - Sem contas Polars, anúncios, analytics ou telemetria.
 - Notas ficam no dispositivo a menos que você ative sincronização/companheiro ou exporte.
-- Backup do Android e backup de configurações incluem apenas ajustes e ativos de aparência permitidos; notas, pastas criptografadas e segredos/credenciais não entram.
+- Backup do Android e backup de configurações incluem apenas ajustes e ativos de aparência permitidos; notas, pastas criptografadas e segredos/credenciais não entram. Índices locais em texto puro, como o grafo de links, também ficam fora; o grafo é reconstruído a partir dos arquivos das notas ao abri-las e ao atualizar o Grafo.
 - Chaves de API ficam em cofre privado e nunca entram nos backups.
 
 ## Backups de configurações

@@ -319,35 +319,19 @@ private fun CodeBlockButton(editor: Editor, lang: String?, enabled: Boolean) {
     }
 }
 
-/** Hyperlink: applies a URL to the selection, or edits/removes the link the caret sits on.
- *  With no selection and no existing link it inserts the URL itself as linked text. */
+/** Clickable link: a website or a coordinate in this note. Note links live in the Insert menu. */
 @Composable
 private fun LinkButton(editor: Editor, current: String?) {
     var open by remember { mutableStateOf(false) }
-    BarIcon(Icons.Filled.Link, "Link", active = current != null) { open = true }
+    BarIcon(Icons.Filled.Link, stringResource(R.string.clickable_link), active = current != null) { open = true }
     if (open) {
-        var text by remember { mutableStateOf(current ?: "") }
-        AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text("Link") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    placeholder = { Text("https://example.com") },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { editor.flowSetCharLink(text.trim()); open = false }) { Text("Save") }
-            },
-            dismissButton = {
-                if (current != null) {
-                    TextButton(onClick = { editor.flowSetCharLink(null); open = false }) { Text("Remove") }
-                } else {
-                    TextButton(onClick = { open = false }) { Text("Cancel") }
-                }
-            },
+        ClickableLinkDialog(
+            initial = current,
+            canPickPoint = editor.canPickLinkPoint(),
+            onConfirm = { editor.flowSetCharLink(it); open = false },
+            onRemove = { editor.flowSetCharLink(null); open = false },
+            onPickPoint = { open = false; editor.startFlowLinkPointPick() },
+            onDismiss = { open = false },
         )
     }
 }

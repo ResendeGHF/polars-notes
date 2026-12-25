@@ -1326,4 +1326,29 @@
     <string name="wiki_title">Polars Wiki</string>
     <string name="onboarding_done_text">之后可以在“设置”中更改所有选项。接下来会启动互动教程，而“关于” → Wiki 中有完整指南并可重新运行初始设置。</string>
 
+    <string name="note_link_intro">创建跳转到另一篇笔记或本笔记页面的按钮；链接到另一篇笔记会向图谱添加连接。若要为选中的文字或元素添加网站或本笔记内位置的链接，请使用“可点击链接”。</string>
+    <string name="note_link_another_note">另一篇笔记</string>
+    <string name="note_link_browse_notes_help">选择应用存储中的笔记。</string>
+    <string name="note_link_choose_file_help">链接到其他位置的笔记文件。</string>
+    <string name="clickable_link">可点击链接</string>
+    <string name="clickable_link_intro">打开网站或跳转到本笔记中的位置。若要链接另一篇笔记并加入图谱，请使用“插入 → 插入笔记链接”。</string>
+    <string name="link_tab_website">网站</string>
+    <string name="link_tab_location">本笔记位置</string>
+    <string name="link_website_label">网址</string>
+    <string name="link_website_placeholder">https://example.com</string>
+    <string name="link_website_error">请输入网址，例如 example.com</string>
+    <string name="link_location_help">在任意页面上选择一个位置。选择时可以拖动、缩放或滚动浏览。</string>
+    <string name="link_location_pick">在页面上选择位置</string>
+    <string name="link_location_change">更改位置</string>
+    <string name="link_location_none">尚未选择位置。</string>
+    <string name="link_location_selected">第 %1$d 页</string>
+    <string name="link_location_missing">链接的位置已不在此笔记中。</string>
+    <string name="link_remove">移除链接</string>
+    <string name="link_add">添加链接</string>
+    <string name="link_edit">编辑链接</string>
+    <string name="point_pick_hint">点击页面以放置链接目标。拖动、缩放或滚动可浏览。</string>
+    <string name="point_pick_selected">目标位于第 %1$d 页。点击其他位置可移动它。</string>
+    <string name="point_pick_cancel">取消位置选择</string>
+    <string name="point_pick_confirm">使用此位置</string>
+
 </resources>

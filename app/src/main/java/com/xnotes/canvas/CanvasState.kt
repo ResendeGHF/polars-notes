@@ -914,6 +914,13 @@ class CanvasState(
         if (dx != 0.0 || dy != 0.0) scrollBy(dx, dy)
     }
 
+    /** Center the viewport on content point [p], clamped to the current scroll range. */
+    fun centerOnContent(p: Pt) {
+        scrollX = p.x * zoom - clearCenter().x
+        scrollY = p.y * zoom - clearCenter().y
+        clampScroll()
+    }
+
     // --- pages & navigation ---
 
     // --- page style resolution (current page -> document "all pages" -> global default) ---
