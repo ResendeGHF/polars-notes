@@ -9,6 +9,7 @@ import com.xnotes.core.history.EditStickyText
 import com.xnotes.core.history.RecolorSticky
 import com.xnotes.core.history.SetStickyCollapsed
 import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.infinite.InkPass
 import com.xnotes.core.infinite.ItemMesher
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
@@ -85,6 +86,17 @@ class StickyNoteTest {
         assertEquals(0.0, box.y, 1e-9)
         assertEquals(StickyNoteItem.ICON_SIZE, box.w, 1e-9)
         assertEquals(StickyNoteItem.ICON_SIZE, box.h, 1e-9)
+    }
+
+    @Test fun expandedCardOutlineIsARoundedClippedSilhouette() {
+        val box = Rect(10.0, 20.0, 300.0, 300.0)
+        val outline = StickyNoteItem.paperOutline(box)
+        assertTrue(outline.size > 16)
+        val bound = Rect.bounding(outline)
+        assertEquals(box.x, bound.x, 1e-9)
+        assertEquals(box.y, bound.y, 1e-9)
+        assertEquals(box.right, bound.right, 1e-9)
+        assertEquals(box.bottom, bound.bottom, 1e-9)
     }
 
     @Test fun moveKeepsNoteLocalInk() {
@@ -167,10 +179,13 @@ class StickyNoteTest {
         assertEquals(item.paintBounds(), meshed.bounds)
         // Paper + border + fold + text + one ink stroke: more than the paper alone.
         assertTrue(meshed.parts.size >= 4)
+        // Layered shadows and raised control chips keep their transparency on the GL canvas.
+        assertTrue(meshed.parts.count { it.pass == InkPass.TRANSLUCENT } >= 3)
         val collapsed = sticky(collapsed = true)
         val iconMeshed = ItemMesher.mesh(collapsed)!!
         assertFalse(iconMeshed.isEmpty)
         assertEquals(collapsed.paintBounds(), iconMeshed.bounds)
+        assertTrue(iconMeshed.parts.any { it.pass == InkPass.TRANSLUCENT })
     }
 
     // --- document codec ---

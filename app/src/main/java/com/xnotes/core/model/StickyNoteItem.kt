@@ -48,7 +48,7 @@ class StickyNoteItem(
 
     override fun bounds(): Rect = if (collapsed) iconRect() else rect
 
-    override fun paintBounds(): Rect = bounds().outset(3.0)
+    override fun paintBounds(): Rect = bounds().outset(if (collapsed) 5.0 else 10.0)
 
     /** Collapse-button hit box (top-left of the expanded paper). */
     fun collapseHit(): Rect = Rect(rect.x, rect.y, CONTROL_HIT, CONTROL_HIT)
@@ -78,6 +78,12 @@ class StickyNoteItem(
 
     fun borderColor(): Rgba = shade(color, BORDER_SHADE)
 
+    fun highlightColor(): Rgba = lighten(paperColor(), 0.45)
+
+    fun bottomEdgeColor(): Rgba = shade(color, 0.10)
+
+    fun headerRuleColor(): Rgba = shade(color, 0.22)
+
     fun textColor(): Rgba = if (color.luminance() > 0.45) INK_ON_LIGHT else INK_ON_DARK
 
     private fun shade(c: Rgba, toBlack: Double): Rgba {
@@ -98,18 +104,21 @@ class StickyNoteItem(
         paintPaper(r)
     }
 
-    /** Small rounded post-it glyph: solid paper, folded corner, two ruled lines. */
+    /** Small rounded post-it glyph: soft shadow, solid paper, folded corner, two ruled lines. */
     private fun paintIcon(r: Renderer) {
         val b = iconRect()
         val edge = edgeColor()
         val body = iconOutline(b)
+        r.fillPolygon(iconOutline(Rect(b.x + 1.5, b.y + 2.5, b.w, b.h)), Rgba(0, 0, 0, 42))
         r.fillPolygon(body, edge)
         r.strokePolygon(body, Pen(edge, ICON_EDGE_WIDTH, cosmetic = false))
+        r.strokePolygon(body, Pen(borderColor().withAlpha(70), 1.1, cosmetic = false))
         // Folded corner in a deeper shade of the paper.
         val f = ICON_FOLD
-        r.fillPolygon(
-            listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f), Pt(b.right - f, b.top + f)),
-            foldColor(),
+        r.fillPolygon(foldPoints(b, f), foldColor())
+        r.strokePolyline(
+            listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f)),
+            Pen(detailColor(), 1.1, cosmetic = false),
         )
         // Two minimalist ruled lines.
         val linePen = Pen(detailColor(), 1.8, cosmetic = false)
@@ -124,35 +133,55 @@ class StickyNoteItem(
     private fun paintPaper(r: Renderer) {
         val b = rect
         val paper = paperColor()
-        r.fillPolygon(
-            listOf(b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom)),
-            paper,
+        val outline = paperOutline(b)
+        // Two soft translucent offset cards give the paper a gentle lifted edge on the page.
+        r.fillPolygon(paperOutline(Rect(b.x + 2.5, b.y + 5.0, b.w, b.h)), Rgba(0, 0, 0, 20))
+        r.fillPolygon(paperOutline(Rect(b.x + 1.0, b.y + 2.5, b.w, b.h)), Rgba(0, 0, 0, 28))
+        r.fillPolygon(outline, paper)
+        r.strokePolygon(outline, Pen(borderColor(), BORDER_WIDTH, cosmetic = false))
+        // Soft edge highlight and bottom shade give the flat paper card some depth.
+        val radius = cardRadius(b)
+        val f = FOLD
+        r.strokePolyline(
+            listOf(Pt(b.left + radius * 0.55, b.top + 1.5), Pt(b.right - f * 0.7, b.top + 1.5)),
+            Pen(highlightColor().withAlpha(110), 1.2, cosmetic = false),
         )
-        r.strokePolygon(
-            listOf(b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom)),
-            Pen(borderColor(), BORDER_WIDTH, cosmetic = false),
+        r.strokePolyline(
+            listOf(Pt(b.left + radius * 0.4, b.bottom - 2.0), Pt(b.right - radius * 0.4, b.bottom - 2.0)),
+            Pen(bottomEdgeColor().withAlpha(55), 1.2, cosmetic = false),
         )
         // Folded top-right corner.
-        val f = FOLD
-        r.fillPolygon(
-            listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f), Pt(b.right - f, b.top + f)),
-            foldColor(),
-        )
+        r.fillPolygon(foldPoints(b, f), foldColor())
         r.strokePolyline(
             listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f)),
             Pen(detailColor(), 1.5, cosmetic = false),
         )
-        // Collapse ×, top-left.
+        // Subtle header rule below the controls.
+        val headerY = b.top + TOP_BAR - 0.5
+        r.strokePolyline(
+            listOf(Pt(b.left + PAD, headerY), Pt(b.right - PAD, headerY)),
+            Pen(headerRuleColor().withAlpha(55), 1.0, cosmetic = false),
+        )
+        // Collapse and paper-colour buttons: raised circular chips with clear glyphs.
         val fg = textColor()
-        val c = Pt(b.x + CONTROL_HIT / 2.0, b.y + CONTROL_HIT / 2.0)
-        val h = 5.0
-        val pen = Pen(fg.withAlpha(190), 2.0, cosmetic = false)
-        r.strokePolyline(listOf(Pt(c.x - h, c.y - h), Pt(c.x + h, c.y + h)), pen)
-        r.strokePolyline(listOf(Pt(c.x - h, c.y + h), Pt(c.x + h, c.y - h)), pen)
-        // Color dot beside it: paper fill ringed in the text color.
-        val d = Pt(b.x + CONTROL_HIT + CONTROL_HIT / 2.0, b.y + CONTROL_HIT / 2.0)
+        val shadow = Rgba(0, 0, 0, 30)
+        val chip = fg.withAlpha(24)
+        val ring = fg.withAlpha(92)
+        val c = collapseCenter(b)
+        r.fillCircle(Pt(c.x, c.y + 1.5), CONTROL_RADIUS + 0.5, shadow)
+        r.fillCircle(c, CONTROL_RADIUS, chip)
+        r.strokePolygon(circleOutline(c, CONTROL_RADIUS), Pen(ring, 1.4, cosmetic = false))
+        val h = 4.4
+        val pen = Pen(fg.withAlpha(235), 2.2, cosmetic = false)
+        r.strokePolyline(listOf(Pt(c.x - h, c.y), Pt(c.x + h, c.y)), pen)
+
+        val d = colorCenter(b)
+        r.fillCircle(Pt(d.x, d.y + 1.5), CONTROL_RADIUS + 0.5, shadow)
+        r.fillCircle(d, CONTROL_RADIUS, chip)
+        r.strokePolygon(circleOutline(d, CONTROL_RADIUS), Pen(ring, 1.4, cosmetic = false))
         r.fillCircle(d, DOT_RADIUS, paper)
-        r.strokePolygon(circleOutline(d, DOT_RADIUS), Pen(fg.withAlpha(190), 1.8, cosmetic = false))
+        r.strokePolygon(circleOutline(d, DOT_RADIUS), Pen(fg.withAlpha(170), 1.6, cosmetic = false))
+        r.fillCircle(Pt(d.x - DOT_RADIUS * 0.35, d.y - DOT_RADIUS * 0.35), 1.8, lighten(paper, 0.60).withAlpha(150))
 
         // Typed text under the control row.
         if (text.isNotEmpty()) {
@@ -167,10 +196,10 @@ class StickyNoteItem(
                 r.restore()
             }
         }
-        // Freehand ink, clipped to the paper.
+        // Freehand ink, clipped to the rounded paper.
         if (ink.isNotEmpty()) {
             r.save()
-            r.clipRect(b)
+            r.clipPolygon(outline)
             r.translate(b.x, b.y)
             for (s in ink) s.paint(r)
             r.restore()
@@ -267,15 +296,62 @@ class StickyNoteItem(
         const val ICON_FOLD = 8.0
         const val ICON_EDGE_WIDTH = 2.0
 
-        const val FOLD = 18.0
+        const val FOLD = 20.0
+        const val CARD_RADIUS = 10.0
         const val BORDER_WIDTH = 2.0
         const val BORDER_SHADE = 0.28
         const val PAD = 12.0
-        const val TOP_BAR = 30.0
+        const val TOP_BAR = 32.0
         /** Each top control (×, color dot) hit box, in page px. */
         const val CONTROL_HIT = 28.0
-        const val DOT_RADIUS = 7.0
+        const val CONTROL_RADIUS = 11.0
+        const val DOT_RADIUS = 7.2
         const val TEXT_SIZE = 13.0
+
+        /** The expanded card silhouette: rounded card with the top-right corner cut for the fold. */
+        fun paperOutline(b: Rect): List<Pt> {
+            val r = cardRadius(b)
+            val f = FOLD.coerceAtMost(minOf(b.w, b.h) / 3.0)
+            val seg = 6
+            val out = ArrayList<Pt>(3 * (seg + 1) + 4)
+            out.add(Pt(b.left + r, b.top))
+            out.add(Pt(b.right - f, b.top))
+            out.add(Pt(b.right, b.top + f))
+            out.add(Pt(b.right, b.bottom - r))
+            fun arc(cx: Double, cy: Double, from: Double, to: Double) {
+                for (i in 0..seg) {
+                    val a = from + (to - from) * i / seg
+                    out.add(Pt(cx + r * kotlin.math.cos(a), cy + r * kotlin.math.sin(a)))
+                }
+            }
+            arc(b.right - r, b.bottom - r, 0.0, Math.PI / 2.0)
+            arc(b.left + r, b.bottom - r, Math.PI / 2.0, Math.PI)
+            arc(b.left + r, b.top + r, Math.PI, 3.0 * Math.PI / 2.0)
+            return out
+        }
+
+        fun cardRadius(b: Rect): Double = CARD_RADIUS.coerceAtMost(minOf(b.w, b.h) / 4.0)
+
+        fun foldPoints(b: Rect, fold: Double = FOLD): List<Pt> {
+            val f = fold.coerceAtMost(minOf(b.w, b.h) / 3.0)
+            return listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f), Pt(b.right - f, b.top + f))
+        }
+
+        fun collapseCenter(b: Rect): Pt =
+            Pt(b.x + CONTROL_HIT / 2.0, b.y + CONTROL_HIT / 2.0)
+
+        fun colorCenter(b: Rect): Pt =
+            Pt(b.x + CONTROL_HIT + CONTROL_HIT / 2.0, b.y + CONTROL_HIT / 2.0)
+
+        fun lighten(c: Rgba, toWhite: Double): Rgba {
+            val t = toWhite.coerceIn(0.0, 1.0)
+            return Rgba(
+                (c.r + (255 - c.r) * t).roundToInt().coerceIn(0, 255),
+                (c.g + (255 - c.g) * t).roundToInt().coerceIn(0, 255),
+                (c.b + (255 - c.b) * t).roundToInt().coerceIn(0, 255),
+                255,
+            )
+        }
 
         val INK_ON_LIGHT = Rgba(35, 35, 35, 255)
         val INK_ON_DARK = Rgba(245, 245, 245, 255)
