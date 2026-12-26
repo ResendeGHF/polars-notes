@@ -220,14 +220,10 @@ object ItemMesher {
         }
         val b = item.rect
         val outline = StickyNoteItem.paperOutline(b)
-        // Soft layered card shadows.
+        // One quiet layered shadow under the paper.
         MeshBuilder().also { shadow ->
-            shadow.polygon(StickyNoteItem.paperOutline(Rect(b.x + 2.5, b.y + 5.0, b.w, b.h)))
-            add(shadow, Rgba(0, 0, 0, 20))
-        }
-        MeshBuilder().also { shadow ->
-            shadow.polygon(StickyNoteItem.paperOutline(Rect(b.x + 1.0, b.y + 2.5, b.w, b.h)))
-            add(shadow, Rgba(0, 0, 0, 28))
+            shadow.polygon(StickyNoteItem.paperOutline(Rect(b.x + 1.0, b.y + 2.0, b.w, b.h)))
+            add(shadow, Rgba(0, 0, 0, 24))
         }
         MeshBuilder().also { body ->
             body.polygon(outline)
@@ -237,80 +233,27 @@ object ItemMesher {
             border.polylineRibbon(outline, StickyNoteItem.BORDER_WIDTH / 2.0, true, tolerance)
             add(border, item.borderColor())
         }
-        val radius = StickyNoteItem.cardRadius(b)
         val f = StickyNoteItem.FOLD
-        MeshBuilder().also { shine ->
-            shine.polylineRibbon(
-                listOf(Pt(b.left + radius * 0.55, b.top + 1.5), Pt(b.right - f * 0.7, b.top + 1.5)),
-                0.6, false, tolerance,
-            )
-            add(shine, item.highlightColor().withAlpha(110))
-        }
-        MeshBuilder().also { shade ->
-            shade.polylineRibbon(
-                listOf(Pt(b.left + radius * 0.4, b.bottom - 2.0), Pt(b.right - radius * 0.4, b.bottom - 2.0)),
-                0.6, false, tolerance,
-            )
-            add(shade, item.bottomEdgeColor().withAlpha(55))
-        }
         MeshBuilder().also { fold ->
             fold.polygon(StickyNoteItem.foldPoints(b, f))
             add(fold, item.foldColor())
         }
-        MeshBuilder().also { crease ->
-            crease.polylineRibbon(listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f)), 0.75, false, tolerance)
-            add(crease, item.detailColor())
-        }
-        val headerY = b.top + StickyNoteItem.TOP_BAR - 0.5
-        MeshBuilder().also { rule ->
-            rule.polylineRibbon(listOf(Pt(b.left + StickyNoteItem.PAD, headerY), Pt(b.right - StickyNoteItem.PAD, headerY)), 0.5, false, tolerance)
-            add(rule, item.headerRuleColor().withAlpha(55))
-        }
-        // Raised circular controls: collapse × and the paper-colour swatch.
+        // Minimalist header controls: a thin minus and a small colour swatch ring.
         val fg = item.textColor()
-        val chip = fg.withAlpha(24)
-        val ring = fg.withAlpha(92)
         val c = StickyNoteItem.collapseCenter(b)
-        MeshBuilder().also { shadow ->
-            shadow.circle(c.x, c.y + 1.5, StickyNoteItem.CONTROL_RADIUS + 0.5, tolerance)
-            add(shadow, Rgba(0, 0, 0, 30))
-        }
-        MeshBuilder().also { back ->
-            back.circle(c.x, c.y, StickyNoteItem.CONTROL_RADIUS, tolerance)
-            add(back, chip)
-        }
-        MeshBuilder().also { outlineRing ->
-            circleStroke(outlineRing, c, StickyNoteItem.CONTROL_RADIUS, 0.7)
-            add(outlineRing, ring)
-        }
         MeshBuilder().also { minimize ->
-            val h = 4.4
-            minimize.polylineRibbon(listOf(Pt(c.x - h, c.y), Pt(c.x + h, c.y)), 1.1, false, tolerance)
-            add(minimize, fg.withAlpha(235))
+            val h = StickyNoteItem.COLLAPSE_HALF
+            minimize.polylineRibbon(listOf(Pt(c.x - h, c.y), Pt(c.x + h, c.y)), 0.85, false, tolerance)
+            add(minimize, fg.withAlpha(150))
         }
         val d = StickyNoteItem.colorCenter(b)
-        MeshBuilder().also { shadow ->
-            shadow.circle(d.x, d.y + 1.5, StickyNoteItem.CONTROL_RADIUS + 0.5, tolerance)
-        }.also { add(it, Rgba(0, 0, 0, 30)) }
-        MeshBuilder().also { back ->
-            back.circle(d.x, d.y, StickyNoteItem.CONTROL_RADIUS, tolerance)
-            add(back, chip)
-        }
-        MeshBuilder().also { outlineRing ->
-            circleStroke(outlineRing, d, StickyNoteItem.CONTROL_RADIUS, 0.7)
-            add(outlineRing, ring)
-        }
-        MeshBuilder().also { dot ->
-            dot.circle(d.x, d.y, StickyNoteItem.DOT_RADIUS, tolerance)
-            add(dot, item.paperColor())
+        MeshBuilder().also { swatch ->
+            swatch.polygon(StickyNoteItem.circleOutline(d, StickyNoteItem.DOT_RADIUS))
+            add(swatch, StickyNoteItem.lighten(item.paperColor(), 0.24))
         }
         MeshBuilder().also { ring ->
-            circleStroke(ring, d, StickyNoteItem.DOT_RADIUS, 0.8)
-            add(ring, fg.withAlpha(170))
-        }
-        MeshBuilder().also { glint ->
-            glint.circle(d.x - StickyNoteItem.DOT_RADIUS * 0.35, d.y - StickyNoteItem.DOT_RADIUS * 0.35, 1.8, tolerance)
-            add(glint, StickyNoteItem.lighten(item.paperColor(), 0.60).withAlpha(150))
+            circleStroke(ring, d, StickyNoteItem.DOT_RADIUS, 0.75)
+            add(ring, fg.withAlpha(150))
         }
         // Typed text as glyph triangles, laid out exactly like the paged painter.
         if (item.text.isNotEmpty()) {
