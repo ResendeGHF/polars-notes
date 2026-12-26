@@ -165,6 +165,8 @@ internal fun FloatingChatPane(
             var startLeft = 0f
             var startTop = 0f
             var startRight = 0f
+            var totalX = 0f
+            var totalY = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
@@ -172,11 +174,15 @@ internal fun FloatingChatPane(
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
                     startRight = startLeft + startW
+                    totalX = 0f
+                    totalY = 0f
                 },
                 onDrag = { change, drag ->
                     change.consume()
+                    totalX += drag.x
+                    totalY += drag.y
                     val maxW = (startRight - marginPx).coerceAtLeast(minWPx)
-                    val newW = (startW - drag.x).coerceIn(minWPx, maxW)
+                    val newW = (startW - totalX).coerceIn(minWPx, maxW)
                     updateGeometry(newW, startH, startRight - newW, startTop)
                 },
                 onDragEnd = { persistGeometry() },
@@ -190,6 +196,8 @@ internal fun FloatingChatPane(
             var startLeft = 0f
             var startTop = 0f
             var startRight = 0f
+            var totalX = 0f
+            var totalY = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
@@ -197,14 +205,18 @@ internal fun FloatingChatPane(
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
                     startRight = startLeft + startW
+                    totalX = 0f
+                    totalY = 0f
                 },
                 onDrag = { change, drag ->
                     change.consume()
+                    totalX += drag.x
+                    totalY += drag.y
                     val rightBound = marginPx + availWPx
-                    val proposed = startW + drag.x
+                    val proposed = startW + totalX
                     val newW: Float
                     val newLeft: Float
-                    if (drag.x > 0f && startRight >= rightBound - 0.5f) {
+                    if (totalX > 0f && startRight >= rightBound - 0.5f) {
                         // The pane already meets the right edge: dragging outward grows it leftward.
                         newW = proposed.coerceIn(minWPx, availWPx)
                         newLeft = startRight - newW
@@ -225,17 +237,23 @@ internal fun FloatingChatPane(
             var startH = 0f
             var startLeft = 0f
             var startTop = 0f
+            var totalX = 0f
+            var totalY = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
                     startH = heightNow
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
+                    totalX = 0f
+                    totalY = 0f
                 },
                 onDrag = { change, drag ->
                     change.consume()
+                    totalX += drag.x
+                    totalY += drag.y
                     val maxH = (availHPx - (startTop - marginPx)).coerceAtLeast(minHPx)
-                    val newH = (startH + drag.y).coerceIn(minHPx, maxH)
+                    val newH = (startH + totalY).coerceIn(minHPx, maxH)
                     updateGeometry(startW, newH, startLeft, startTop)
                 },
                 onDragEnd = { persistGeometry() },
@@ -249,6 +267,8 @@ internal fun FloatingChatPane(
             var startLeft = 0f
             var startTop = 0f
             var startRight = 0f
+            var totalX = 0f
+            var totalY = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
@@ -256,13 +276,17 @@ internal fun FloatingChatPane(
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
                     startRight = startLeft + startW
+                    totalX = 0f
+                    totalY = 0f
                 },
                 onDrag = { change, drag ->
                     change.consume()
+                    totalX += drag.x
+                    totalY += drag.y
                     val maxW = (startRight - marginPx).coerceAtLeast(minWPx)
-                    val newW = (startW - drag.x).coerceIn(minWPx, maxW)
+                    val newW = (startW - totalX).coerceIn(minWPx, maxW)
                     val maxH = (availHPx - (startTop - marginPx)).coerceAtLeast(minHPx)
-                    val newH = (startH + drag.y).coerceIn(minHPx, maxH)
+                    val newH = (startH + totalY).coerceIn(minHPx, maxH)
                     updateGeometry(newW, newH, startRight - newW, startTop)
                 },
                 onDragEnd = { persistGeometry() },
@@ -276,6 +300,8 @@ internal fun FloatingChatPane(
             var startLeft = 0f
             var startTop = 0f
             var startRight = 0f
+            var totalX = 0f
+            var totalY = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
@@ -283,14 +309,18 @@ internal fun FloatingChatPane(
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
                     startRight = startLeft + startW
+                    totalX = 0f
+                    totalY = 0f
                 },
                 onDrag = { change, drag ->
                     change.consume()
+                    totalX += drag.x
+                    totalY += drag.y
                     val rightBound = marginPx + availWPx
-                    val proposed = startW + drag.x
+                    val proposed = startW + totalX
                     val newW: Float
                     val newLeft: Float
-                    if (drag.x > 0f && startRight >= rightBound - 0.5f) {
+                    if (totalX > 0f && startRight >= rightBound - 0.5f) {
                         newW = proposed.coerceIn(minWPx, availWPx)
                         newLeft = startRight - newW
                     } else {
@@ -299,7 +329,7 @@ internal fun FloatingChatPane(
                         newLeft = startLeft
                     }
                     val maxH = (availHPx - (startTop - marginPx)).coerceAtLeast(minHPx)
-                    val newH = (startH + drag.y).coerceIn(minHPx, maxH)
+                    val newH = (startH + totalY).coerceIn(minHPx, maxH)
                     updateGeometry(newW, newH, newLeft, startTop)
                 },
                 onDragEnd = { persistGeometry() },
