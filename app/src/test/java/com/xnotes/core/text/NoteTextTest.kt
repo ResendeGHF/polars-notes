@@ -18,8 +18,8 @@ class NoteTextTest {
         val doc = Document()
         doc.flow.paragraphs.add(com.xnotes.core.text.Paragraph(mutableListOf(com.xnotes.core.text.Run("Flow paragraph"))))
         val page = Page(100.0, 100.0)
-        page.items.add(TextItem(Pt(1.0, 1.0), 50.0, 0.0, "text box", measurer = FakeTextMeasurer()))
-        page.items.add(TextItem(Pt(1.0, 20.0), 50.0, 0.0, "x^2", measurer = FakeTextMeasurer(), math = true))
+        page.items.add(TextItem(Pt(1.0, 1.0), 50.0, text = "text box", measurer = FakeTextMeasurer()))
+        page.items.add(TextItem(Pt(1.0, 20.0), 50.0, text = "x^2", measurer = FakeTextMeasurer(), math = true))
         page.items.add(StickyNoteItem(com.xnotes.core.geometry.Rect(0.0, 0.0, 80.0, 80.0), text = "sticky words", measurer = FakeTextMeasurer()))
         doc.pages.add(page)
         val text = NoteText.fromDocument(doc)
@@ -31,7 +31,7 @@ class NoteTextTest {
 
     @Test fun extractsCanvasText() {
         val doc = InfiniteDocument()
-        val item = TextItem(Pt(1.0, 1.0), 50.0, 0.0, "canvas label", measurer = FakeTextMeasurer())
+        val item = TextItem(Pt(1.0, 1.0), 50.0, text = "canvas label", measurer = FakeTextMeasurer())
         doc.add(item)
         assertTrue(NoteText.fromInfinite(doc).contains("canvas label"))
         assertFalse(NoteText.fromDocument(Document()).isNotBlank())

@@ -868,8 +868,16 @@ object SdocxExport {
         val align: HAlign,
     )
 
-    private fun textExportOf(t: TextItem): TextExport =
-        TextExport(t.bounds(), t.text, t.rgba, t.pointSize, t.bold, t.italic, t.underline, t.strike, t.align)
+    private fun textExportOf(t: TextItem): TextExport {
+        val para = t.flow.paragraphs.firstOrNull()
+        val run = para?.runs?.firstOrNull()?.style ?: com.xnotes.core.text.CharStyle.DEFAULT
+        val align = when (para?.align) {
+            com.xnotes.core.text.ParaAlign.CENTER -> HAlign.CENTER
+            com.xnotes.core.text.ParaAlign.RIGHT -> HAlign.RIGHT
+            else -> HAlign.LEFT
+        }
+        return TextExport(t.bounds(), t.text, t.rgba, t.pointSize, run.bold, run.italic, run.underline, run.strike, align)
+    }
 
     /** A shape's label as a text box on the page, or null when it has no words. */
     private fun labelExportOf(s: ShapeItem): TextExport? {

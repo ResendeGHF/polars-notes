@@ -224,21 +224,59 @@ class TransformItems(
     override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(items, locate)
 }
 
+/** An edit of the text in a box: [edit] on its flow, after which the box sets its text again. */
+class BoxEdit(val item: TextItem, private val edit: Command) : Command {
+    override fun redo() {
+        edit.redo()
+        item.retype()
+    }
+
+    override fun undo() {
+        edit.undo()
+        item.retype()
+    }
+
+    override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(listOf(item), locate)
+}
+
 /** Change the text of an existing text box. */
 class EditText(
     private val item: TextItem,
     private val oldText: String,
     private val newText: String,
+    /** Told each time the text flips, (from, to); a recognized formula relearns its corrections here. */
+    private val onSwap: ((String, String) -> Unit)? = null,
 ) : Command {
     override fun redo() {
         item.text = newText
+        onSwap?.invoke(oldText, newText)
     }
 
     override fun undo() {
         item.text = oldText
+        onSwap?.invoke(newText, oldText)
     }
 
     override fun touched(locate: (CanvasItem) -> Page?) = pagedItems(listOf(item), locate)
+}
+
+/** A text box's base style: what its text takes where a run says nothing of its own. A null [color] follows the theme. */
+data class BoxBase(val color: Rgba?, val sizePt: Double, val face: com.xnotes.core.pal.FontFace) {
+    companion object {
+        fun of(t: TextItem) = BoxBase(t.color, t.pointSize, t.face)
+    }
+}
+
+/** Change a text box's base style. Wrap it in a [BoxEdit], which sets the text again. */
+class RebaseBox(private val item: TextItem, private val old: BoxBase, private val new: BoxBase) : Command {
+    private fun put(b: BoxBase) {
+        item.flow.defaultColor = b.color
+        item.flow.defaultSizePt = b.sizePt
+        item.flow.defaultFace = b.face
+    }
+
+    override fun redo() = put(new)
+    override fun undo() = put(old)
 }
 
 /** Replace a table's cell grid (rows × cols of text) as one undoable edit. */

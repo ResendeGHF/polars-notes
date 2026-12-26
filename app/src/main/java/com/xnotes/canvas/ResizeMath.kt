@@ -48,16 +48,13 @@ object ResizeMath {
             val r = b.right + pageTopLeft.x
             val t = b.top + pageTopLeft.y
             val bot = b.bottom + pageTopLeft.y
-            val cx = b.centerX + pageTopLeft.x
             val cy = b.centerY + pageTopLeft.y
-            // Eight handles: four corners + four side midpoints.
+            // Six handles: the corners scale it, the two sides set its width. Its text sets its height.
             listOf(
                 ResizeHandle(HandleId.TL, Pt(l, t)),
-                ResizeHandle(HandleId.T, Pt(cx, t)),
                 ResizeHandle(HandleId.TR, Pt(r, t)),
                 ResizeHandle(HandleId.R, Pt(r, cy)),
                 ResizeHandle(HandleId.BR, Pt(r, bot)),
-                ResizeHandle(HandleId.B, Pt(cx, bot)),
                 ResizeHandle(HandleId.BL, Pt(l, bot)),
                 ResizeHandle(HandleId.L, Pt(l, cy)),
             )

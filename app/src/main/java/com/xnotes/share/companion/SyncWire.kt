@@ -258,16 +258,33 @@ object SyncWire {
     }
 
     /** Wire form of a text box, for add_text ops. */
-    fun toWireText(t: com.xnotes.core.model.TextItem): JSONObject =
-        JSONObject()
+    fun toWireText(t: com.xnotes.core.model.TextItem): JSONObject {
+        val para = t.flow.paragraphs.firstOrNull()
+        val run = para?.runs?.firstOrNull()?.style ?: com.xnotes.core.text.CharStyle.DEFAULT
+        val align = when (para?.align) {
+            com.xnotes.core.text.ParaAlign.CENTER -> "center"
+            com.xnotes.core.text.ParaAlign.RIGHT -> "right"
+            else -> "left"
+        }
+        val o = JSONObject()
             .put("uid", t.uid).put("x", t.pos.x).put("y", t.pos.y)
-            .put("width", t.width).put("height", t.height).put("text", t.text)
+            .put("width", if (t.autoWidth) t.content.w else t.width)
+            .put("height", t.bounds().h).put("text", t.text)
             .put("color", hexAlpha(t.rgba)).put("point_size", t.pointSize)
             .put("face", t.face.id)
-            .put("bold", t.bold).put("italic", t.italic)
-            .put("underline", t.underline).put("strike", t.strike)
-            .put("align", t.align.name.lowercase()).put("math", t.math)
+            .put("bold", run.bold).put("italic", run.italic)
+            .put("underline", run.underline).put("strike", run.strike)
+            .put("align", align).put("math", t.math)
             .put("link", t.link ?: "")
+            .put("auto_width", t.autoWidth)
+            .put("auto_color", t.color == null)
+            .put("flow", String(com.xnotes.format.FlowXml.write(t.flow), Charsets.UTF_8))
+        t.box.fill?.let { o.put("box_fill", hexAlpha(it)) }
+        t.box.border?.let { o.put("box_border", hexAlpha(it)) }
+        if (t.box.borderWidth != 0.0) o.put("box_border_width", t.box.borderWidth)
+        if (t.box.corner != 0.0) o.put("box_corner", t.box.corner)
+        return o
+    }
 
     /** Wire form of a table, for add_table ops. */
     fun toWireTable(t: com.xnotes.core.model.TableItem): JSONObject {

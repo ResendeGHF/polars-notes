@@ -543,8 +543,7 @@ class CanvasCodecTest {
         val doc = readManifest(
             """{"format":"xcanvas","items":[
                {"kind":"hologram","fancy":true},
-               {"kind":"stroke","tool":"pen","samples":[[1,2,1]]},
-               {"kind":"text","text":"nope"}
+               {"kind":"stroke","tool":"pen","samples":[[1,2,1]]}
             ]}""",
         )
         assertEquals(1, doc.itemCount)
@@ -1122,24 +1121,22 @@ class CanvasCodecTest {
     }
     @Test fun nativeTextItemRoundTripsOnTheCanvas() {
         val doc = InfiniteDocument()
-        doc.add(TextItem(Pt(21.0, 42.0), 240.0, 70.0, "A long editable paragraph",
-            Rgba(10, 20, 30, 255), 18.0, FontFace.SANS, FakeTextMeasurer()))
+        doc.add(TextItem(Pt(21.0, 42.0), 240.0, text = "A long editable paragraph",
+            rgba = Rgba(10, 20, 30, 255), pointSize = 18.0, face = FontFace.SANS, measurer = FakeTextMeasurer()))
         val manifest = manifestText(doc)
         assertTrue(manifest.contains("\"kind\":\"text\""))
         val back = roundTrip(doc).items.single() as TextItem
         assertEquals("A long editable paragraph", back.text)
         assertEquals(Pt(21.0, 42.0), back.pos)
         assertEquals(240.0, back.width, 1e-9)
-        assertEquals(70.0, back.height, 1e-9)
         assertEquals(18.0, back.pointSize, 1e-9)
         assertEquals(FontFace.SANS, back.face)
     }
 
-
     @Test fun aCanvasTextBoxFrameRoundTrips() {
         val doc = InfiniteDocument()
-        val plain = TextItem(Pt(10.0, 20.0), 200.0, 0.0, "plain", Rgba(1, 2, 3, 255), 14.0, FontFace.SANS, FakeTextMeasurer())
-        val framed = TextItem(Pt(30.0, 40.0), 220.0, 0.0, "card", Rgba(1, 2, 3, 255), 14.0, FontFace.SANS, FakeTextMeasurer())
+        val plain = TextItem(Pt(10.0, 20.0), 200.0, text = "plain", rgba = Rgba(1, 2, 3, 255), pointSize = 14.0, face = FontFace.SANS, measurer = FakeTextMeasurer())
+        val framed = TextItem(Pt(30.0, 40.0), 220.0, text = "card", rgba = Rgba(1, 2, 3, 255), pointSize = 14.0, face = FontFace.SANS, measurer = FakeTextMeasurer())
         framed.box = com.xnotes.core.model.BoxStyle(
             fill = Rgba(255, 240, 150, 255), border = Rgba(0, 0, 0, 128), borderWidth = 2.5, corner = 9.0,
         )
@@ -1151,22 +1148,45 @@ class CanvasCodecTest {
         val back = roundTrip(doc).items.map { it as TextItem }
         assertEquals(com.xnotes.core.model.BoxStyle.NONE, back[0].box)
         assertEquals(framed.box, back[1].box)
-        assertNotNull(com.xnotes.core.infinite.ItemMesher.mesh(back[1]))
     }
 
-    @Test fun nativeTextPreservesLockAndGroupAndProducesCanvasGeometry() {
+    @Test fun nativeTextPreservesLockAndGroup() {
         val doc = InfiniteDocument()
-        val item = TextItem(Pt(21.0, 42.0), 240.0, 70.0, "Native text",
-            Rgba(10, 20, 30, 255), 18.0, FontFace.SANS, FakeTextMeasurer())
+        val item = TextItem(Pt(21.0, 42.0), 240.0, text = "Native text",
+            rgba = Rgba(10, 20, 30, 255), pointSize = 18.0, face = FontFace.SANS, measurer = FakeTextMeasurer())
         item.locked = true
         item.group = 7
         doc.add(item)
         val back = roundTrip(doc).items.single() as TextItem
         assertTrue(back.locked)
         assertEquals(7, back.group)
-        assertNotNull(com.xnotes.core.infinite.ItemMesher.mesh(back))
     }
 
+    @Test fun richTextBoxRoundTripsOnTheCanvas() {
+        val doc = InfiniteDocument()
+        val plain = TextItem(Pt(-3000.0, 25.0), text = "hi \uD83D\uDE00 there", rgba = Rgba(200, 40, 40, 255), pointSize = 20.0, face = FontFace.SERIF, measurer = FakeTextMeasurer(), autoWidth = true)
+        plain.box = com.xnotes.core.model.BoxStyle(fill = Rgba(1, 2, 3, 255), border = Rgba(4, 5, 6, 255), borderWidth = 2.0, corner = 6.0)
+        val rich = TextItem(Pt(10.0, 900.0), width = 240.0, text = "bold words", measurer = FakeTextMeasurer())
+        rich.flow.paragraphs[0].runs[0].style = com.xnotes.core.text.CharStyle(bold = true)
+        rich.reflow()
+        doc.add(plain)
+        doc.add(rich)
+        doc.add(TextItem(Pt(0.0, 0.0), text = "  ", measurer = FakeTextMeasurer()))
+        val back = roundTrip(doc).items.map { it as TextItem }
+        assertEquals("an empty box is dropped", 2, back.size)
+        val (p, r) = back
+        assertEquals(plain.text, p.text)
+        assertEquals(plain.pos, p.pos)
+        assertEquals(Rgba(200, 40, 40, 255), p.rgba)
+        assertEquals(20.0, p.pointSize, 0.0)
+        assertEquals(FontFace.SERIF, p.face)
+        assertTrue(p.autoWidth)
+        assertEquals(plain.box, p.box)
+        assertEquals("bold words", r.text)
+        assertEquals(240.0, r.width, 0.0)
+        assertFalse(r.autoWidth)
+        assertTrue(r.flow.paragraphs[0].runs.all { it.style.bold })
+    }
 
     @Test fun itemLinksRoundTripForStrokesShapesImagesTextStickyMathAndConnectors() {
         val doc = InfiniteDocument()
@@ -1179,7 +1199,7 @@ class CanvasCodecTest {
         ).apply { link = web }
         val shape = ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(50.0, 30.0), Rgba(1, 2, 3, 255)).apply { link = point }
         val image = ImageItem(ImageData(imageFile(), 20, 10), Rect(0.0, 0.0, 20.0, 10.0)).apply { link = mail }
-        val text = TextItem(Pt(5.0, 6.0), 120.0, 0.0, "link", Rgba(0, 0, 0, 255), 14.0, FontFace.SANS, FakeTextMeasurer()).apply { link = web }
+        val text = TextItem(Pt(5.0, 6.0), 120.0, text = "link", rgba = Rgba(0, 0, 0, 255), pointSize = 14.0, face = FontFace.SANS, measurer = FakeTextMeasurer()).apply { link = web }
         val sticky = com.xnotes.core.model.StickyNoteItem(Rect(10.0, 20.0, 100.0, 100.0), measurer = FakeTextMeasurer()).apply { link = point }
         val math = com.xnotes.core.model.MathStudioInstanceItem(Rect(30.0, 40.0, 48.0, 48.0)).apply { link = mail }
         val connector = ConnectorItem(

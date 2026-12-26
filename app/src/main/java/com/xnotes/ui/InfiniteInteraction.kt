@@ -237,6 +237,8 @@ class InfiniteInteraction(
     // A text box uses the same tap-or-drag gesture as the paged editor.
     private var textBoxStart = Pt.ZERO
     private var textBoxEnd = Pt.ZERO
+    private var textBoxTapArmed = false
+    private var textTapAt: Pt? = null
 
     // The press a canvas Insert space drag opens room from.
     private var insertSpaceStart = Pt.ZERO
@@ -599,6 +601,8 @@ class InfiniteInteraction(
         mode = CanvasPointerMode.IDLE
         dismissPressAt = null
         panVel = Pt.ZERO
+        textBoxTapArmed = false
+        textTapAt = null
         liveStroke = null
         stickyLiveTarget = null
         moveLift = emptyList()
@@ -614,6 +618,8 @@ class InfiniteInteraction(
         stopFling() // a new touch halts any in-progress glide
         panMayCommit = false
         dismissPressAt = null
+        // A tap that ends an edit only ends it, rather than starting another box.
+        textBoxTapArmed = tool == Tool.TEXT_BOX && !isEditingText()
         // The minimap sits over the canvas, so a press on it navigates rather than draws.
         if (onMinimapPress(e.getX(0).toDouble(), e.getY(0).toDouble())) {
             mode = CanvasPointerMode.IDLE
@@ -622,7 +628,7 @@ class InfiniteInteraction(
         // A press off an open label: a finger's tap ends the edit and its drag scrolls with it kept
         // open, as on a note; anything else ends it and goes on as usual.
         if (isEditingText()) {
-            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && tool != Tool.TEXT_BOX) {
+            if (e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
                 drawingPointerId = e.getPointerId(0)
                 drawingIsStylus = false
                 drawingIsCalibrated = false
@@ -653,9 +659,20 @@ class InfiniteInteraction(
             else -> null
         }
         val at = viewport.viewportToContent(Pt(vx, vy))
-        // TEXT_BOX uses the drag flow (beginTextBox/endTextBox): a drag creates a Shape
-        // text box via onCreateTextBox, a tap creates a native TextItem via onCreateText
-        // in endTextBox. No early return here so the drag preview can run.
+        // Tapping an expanded sticky with the Text box tool edits its text instead of starting a box.
+        if (tool == Tool.TEXT_BOX && toolType != MotionEvent.TOOL_TYPE_ERASER && buttonTool == null) {
+            stickyAt(at)?.takeIf { !it.collapsed }?.let {
+                when {
+                    it.isCollapseHit(at) -> stickyToggleAt(at)
+                    it.isColorHit(at) -> stickyColorTapAt(at)
+                    else -> onStickyEditText(it)
+                }
+                mode = CanvasPointerMode.IDLE
+                return
+            }
+        }
+        // TEXT_BOX uses the drag flow (beginTextBox/endTextBox): a drag creates a TextItem
+        // via onCreateTextBox, a tap creates one via onCreateText in endTextBox.
         val drawing = (tool.isStroke || tool == Tool.SHAPE || tool == Tool.TAPE) && toolType != MotionEvent.TOOL_TYPE_FINGER
         // Taken before a draft is finished below, since that selects its polygon.
         val selected = hasSelection()
@@ -670,9 +687,16 @@ class InfiniteInteraction(
         }
         // A drawing tool grabs a lone shape only by the shape itself; a finger grabs the whole box.
         val onSelection = if (drawing) drawingGrabsSelection(at) else hitsSelection(at)
+        // The Text box tool, as on a note: the selection and any box are grabbed, and a tap on the selected box opens it.
+        val textGrab = tool == Tool.TEXT_BOX && toolType != MotionEvent.TOOL_TYPE_ERASER && buttonTool == null &&
+            (onSelection || grabbableAt(at) is TextItem)
+        textTapAt = Pt(vx, vy).takeIf { textGrab && onSelection && (selection()?.items?.singleOrNull() as? TextItem)?.math == false }
+        // Off every box, a press with something selected only puts it away.
+        if (textGrab || selected) textBoxTapArmed = false
         val effective: Tool = when {
             toolType == MotionEvent.TOOL_TYPE_ERASER -> Tool.ERASER
             buttonTool != null -> buttonTool
+            textGrab -> Tool.SELECT
             // While something is selected, a press on it grabs it rather than inking through it,
             // and a finger may grab it even with finger-draw off. Both are the paged canvas's
             // rules; without them a selection could only be handled by a stylus.
@@ -707,7 +731,7 @@ class InfiniteInteraction(
             placing -> beginPolygonTap(vx, vy)
             effective == Tool.SHAPE && shapeConfig().connector != null -> beginConnector(vx, vy)
             effective == Tool.SHAPE -> beginShape(vx, vy)
-            effective == Tool.TEXT_BOX -> beginTextBox(vx, vy)
+            effective == Tool.TEXT_BOX && (toolType != MotionEvent.TOOL_TYPE_FINGER || fingerDraws) -> if (!selected) beginTextBox(vx, vy)
             effective == Tool.SELECT -> beginSelect(vx, vy)
             effective == Tool.LASSO -> beginLasso(vx, vy)
             effective == Tool.TAPE -> beginTape(vx, vy)
@@ -733,7 +757,7 @@ class InfiniteInteraction(
         // alone. Everything else hands it over, which is what makes a held finger pick something up
         // without having to reach for the selection tool first.
         val grabbable = tool.isStroke || tool == Tool.PAN || tool == Tool.SELECT ||
-            tool == Tool.LASSO || tool == Tool.SHAPE
+            tool == Tool.LASSO || tool == Tool.SHAPE || tool == Tool.TEXT_BOX
         // A locked item cannot be picked up, so a held finger offers to release it instead. That is
         // the only way back: it is out of reach of the band, the lasso and every tap. The offer
         // stands whatever tool is armed, since no tool can do anything else with one.
@@ -880,6 +904,8 @@ class InfiniteInteraction(
         val linkTapped = !mathInstanceTapped && !tapeTapped && panTap && onItemLinkTap(content)
         val animTapped = !tapeTapped && !mathInstanceTapped && !linkTapped && panTap && onMathAnimTap(content)
         val audioTapped = !tapeTapped && !animTapped && !mathInstanceTapped && !linkTapped && panTap && onAudioTap(content)
+        if (textBoxTapArmed && panTap && !tapeTapped && !audioTapped && !mathInstanceTapped) onCreateText(content)
+        textBoxTapArmed = false
         // A finger tap off the selection puts it away; a tap is the only way to say so with a
         // finger, since a drag there is a pan.
         if (!mathInstanceTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
@@ -904,7 +930,13 @@ class InfiniteInteraction(
         when (mode) {
             CanvasPointerMode.BAND -> endBand()
             CanvasPointerMode.LASSO -> endLasso()
-            CanvasPointerMode.MOVE -> endMove()
+            CanvasPointerMode.MOVE -> {
+                endMove()
+                val tapAt = textTapAt
+                if (tapAt != null && kotlin.math.hypot(uv.x - tapAt.x, uv.y - tapAt.y) <= TAP_SLOP_PX) {
+                    onEditTextBoxAt(viewport.viewportToContent(tapAt))
+                }
+            }
             CanvasPointerMode.RESIZE, CanvasPointerMode.ROTATE -> endTransform()
             CanvasPointerMode.VERTEX -> endVertex(e.eventTime)
             CanvasPointerMode.JOINT -> endJoint(e.eventTime)
@@ -1920,18 +1952,6 @@ class InfiniteInteraction(
 
     private fun beginTextBox(vx: Double, vy: Double) {
         val at = viewport.viewportToContent(Pt(vx, vy))
-        // Tapping an expanded sticky edits its text instead of starting a box.
-        stickyAt(at)?.takeIf { !it.collapsed }?.let {
-            if (it.isCollapseHit(at)) stickyToggleAt(at)
-            else if (it.isColorHit(at)) stickyColorTapAt(at)
-            else onStickyEditText(it)
-            mode = CanvasPointerMode.IDLE
-            return
-        }
-        if (onEditTextBoxAt(at)) {
-            mode = CanvasPointerMode.IDLE
-            return
-        }
         textBoxStart = at
         textBoxEnd = at
         mode = CanvasPointerMode.TEXT_BOX

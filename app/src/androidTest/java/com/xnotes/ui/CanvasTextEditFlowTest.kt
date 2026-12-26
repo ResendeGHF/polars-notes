@@ -66,7 +66,9 @@ class CanvasTextEditFlowTest : InstrumentationTestCase() {
             assertEquals("One text box with words", first.text)
             assertEquals(before, first.pos)
             assertEquals("Independent text", boxes.last().text)
-            assertEquals(Pt(600.0, 150.0), boxes.last().pos)
+            assertEquals(600.0, boxes.last().pos.x, 0.001)
+            // A tap-created box centres its first line on the tap.
+            assertEquals(150.0, boxes.last().bounds().centerY, 0.001)
         }
     }
 

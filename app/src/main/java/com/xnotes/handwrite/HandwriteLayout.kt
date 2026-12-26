@@ -132,7 +132,7 @@ private fun mathRows(
 /** A probe math box with a usable size, shrinking once to fit [wrap]. */
 private fun probeMath(latex: String, measurer: TextMeasurer, ink: Rgba, size: Double, wrap: Double): TextItem? {
     fun probe(s: Double): TextItem? {
-        val box = TextItem(Pt(0.0, 0.0), wrap, 0.0, latex, ink, s, FontFace.HAND, measurer, math = true)
+        val box = TextItem(Pt(0.0, 0.0), wrap, text = latex, rgba = ink, pointSize = s, face = FontFace.HAND, measurer = measurer, math = true)
         val mb = box.mathBox() ?: return null
         if (mb.width <= 0.0 || mb.height <= 0.0) return null
         return box

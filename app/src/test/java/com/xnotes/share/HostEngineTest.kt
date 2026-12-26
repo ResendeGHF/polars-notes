@@ -155,7 +155,7 @@ class HostEngineTest {
         val policy = SharePolicy.of(File(d, "share"))
         val versions = File(d, "versions.json")
         val files = FakeFiles(backend.files)
-        val e = HostEngine(backend, files, FakeGrants(policy), versions, host, "Pixel 8")
+        val e = HostEngine(backend, files, FakeGrants(policy), versions, host, "Pixel 8", textMeasurer = fakeMeasurer)
         return Fixture(e, host, backend, policy, files)
     }
 
@@ -636,9 +636,9 @@ class HostEngineTest {
 
     private fun textBox(text: String, uid: String): com.xnotes.core.model.TextItem =
         com.xnotes.core.model.TextItem(
-            com.xnotes.core.geometry.Pt(10.0, 20.0), 200.0, 0.0, text,
-            com.xnotes.core.model.Rgba(10, 20, 30, 255), 14.0,
-            com.xnotes.core.pal.FontFace.MONO, fakeMeasurer,
+            com.xnotes.core.geometry.Pt(10.0, 20.0), 200.0,
+            text = text, rgba = com.xnotes.core.model.Rgba(10, 20, 30, 255), pointSize = 14.0,
+            face = com.xnotes.core.pal.FontFace.MONO, measurer = fakeMeasurer,
         ).also { it.uid = uid }
 
     private fun tableBox(uid: String, cell: String): com.xnotes.core.model.TableItem =
@@ -669,6 +669,42 @@ class HostEngineTest {
         fa.engine.submitLocalTextRemove("u1", 0, listOf("t1"), "tx3")
         fb.engine.onMessage(fa.host.lastOfType("op"))
         assertTrue(docB.pages[0].items.filterIsInstance<com.xnotes.core.model.TextItem>().isEmpty())
+    }
+
+    @Test fun richTextBoxKeepsFlowAndFrameThroughSync() {
+        val fa = engine()
+        val fb = engine()
+        for (f in listOf(fa, fb)) {
+            f.backend.addFile("u1", "n.pnote", bytes = ByteArray(100))
+            f.policy.setShared("u1", true)
+            f.engine.onMessage(JSONObject().put("t", "index_subscribe").put("seq", 0))
+        }
+        val docB = Document(mutableListOf(Page(595.0, 842.0)))
+        fb.host.docs["u1"] = docB
+        val item = com.xnotes.core.model.TextItem(
+            com.xnotes.core.geometry.Pt(12.0, 34.0), width = 180.0,
+            text = "bold words", rgba = null, pointSize = 16.0,
+            face = com.xnotes.core.pal.FontFace.SERIF, measurer = fakeMeasurer,
+        ).also { it.uid = "rich1" }
+        com.xnotes.core.text.FlowEditor(item.flow)
+            .setCharStyle(com.xnotes.core.text.FlowRange(com.xnotes.core.text.FlowPos(0, 0), com.xnotes.core.text.FlowPos(0, 4))) {
+                it.copy(bold = true, color = com.xnotes.core.model.Rgba(200, 0, 0, 255))
+            }
+        item.box = com.xnotes.core.model.BoxStyle(
+            fill = com.xnotes.core.model.Rgba(255, 241, 150, 255),
+            border = com.xnotes.core.model.Rgba(0, 0, 0, 255), borderWidth = 2.0, corner = 8.0,
+        )
+        item.reflow()
+        fa.engine.submitLocalText("u1", 0, item, "rich1")
+        fb.engine.onMessage(fa.host.lastOfType("op"))
+        val back = docB.pages[0].items.filterIsInstance<com.xnotes.core.model.TextItem>().single()
+        assertEquals("bold words", back.text)
+        assertEquals(null, back.color)
+        assertEquals(16.0, back.pointSize, 0.0)
+        assertEquals(com.xnotes.core.pal.FontFace.SERIF, back.face)
+        assertTrue(back.flow.paragraphs[0].runs[0].style.bold)
+        assertEquals(com.xnotes.core.model.Rgba(200, 0, 0, 255), back.flow.paragraphs[0].runs[0].style.color)
+        assertEquals(item.box, back.box)
     }
 
     @Test fun tableAddAndRemove() {

@@ -16,6 +16,13 @@ adb shell am instrument -w -e class com.xnotes.perf.NativeTextBenchmarkTest com.
 adb logcat -d -s XNOTES_BENCH:I
 ```
 
+## Rich flow text note
+
+`TextItem` was later refactored to the rich flow text layout used by note text, with editable
+infinite-canvas boxes rasterised as bitmap quads instead of meshed glyph triangles. The benchmark's
+native path now measures flow reflow/line output, while the table below records the earlier
+outlined-glyph-vs-native-mesh experiment as historical data.
+
 ## Measurements
 
 - **cold-mesh:** distinct item instances, each tessellated once. Item construction is outside the timed region.

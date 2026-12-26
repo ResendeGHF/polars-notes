@@ -54,6 +54,8 @@ class HostEngine(
      * connection serving this device's files sees one monotonic version.
      */
     private val store: SyncVersions = SyncVersions(versionsFile),
+    /** Lays out text boxes and decodes notes; production uses Android, tests pass a fake. */
+    private val textMeasurer: com.xnotes.core.pal.TextMeasurer = com.xnotes.platform.AndroidTextMeasurer(),
 ) {
     interface HostEngineHost {
         fun send(msg: JSONObject)
@@ -1312,28 +1314,71 @@ class HostEngine(
     private fun nativeText(t: JSONObject): com.xnotes.core.model.TextItem? {
         val uid = t.optString("uid")
         if (uid.isEmpty()) return null
-        return com.xnotes.core.model.TextItem(
-            pos = com.xnotes.core.geometry.Pt(t.optDouble("x"), t.optDouble("y")),
-            width = t.optDouble("width", com.xnotes.core.model.TextItem.DEFAULT_WIDTH),
-            height = t.optDouble("height", 0.0),
-            text = t.optString("text"),
-            rgba = com.xnotes.canvas.RemoteLiveStrokes.parseColor(t.optString("color"))
-                ?: com.xnotes.core.model.Rgba(20, 20, 20, 255),
-            pointSize = t.optDouble("point_size", com.xnotes.core.model.TextItem.DEFAULT_POINT_SIZE),
-            face = com.xnotes.core.pal.FontFace.fromId(t.optString("face")),
-            measurer = com.xnotes.platform.AndroidTextMeasurer(),
-            bold = t.optBoolean("bold", false), italic = t.optBoolean("italic", false),
-            underline = t.optBoolean("underline", false), strike = t.optBoolean("strike", false),
-            align = when (t.optString("align")) {
-                "center" -> com.xnotes.core.pal.HAlign.CENTER
-                "right" -> com.xnotes.core.pal.HAlign.RIGHT
-                else -> com.xnotes.core.pal.HAlign.LEFT
-            },
-            math = t.optBoolean("math", false),
-        ).also {
-            it.uid = uid
-            it.link = t.optString("link").ifEmpty { null }
+        val pos = com.xnotes.core.geometry.Pt(t.optDouble("x"), t.optDouble("y"))
+        val width = t.optDouble("width", com.xnotes.core.model.TextItem.DEFAULT_WIDTH)
+        val color: com.xnotes.core.model.Rgba? = if (t.optBoolean("auto_color", false)) null
+            else com.xnotes.canvas.RemoteLiveStrokes.parseColor(t.optString("color"))
+                ?: com.xnotes.core.model.Rgba(20, 20, 20, 255)
+        val pointSize = t.optDouble("point_size", com.xnotes.core.model.TextItem.DEFAULT_POINT_SIZE)
+        val face = com.xnotes.core.pal.FontFace.fromId(t.optString("face"))
+        val flow = t.optString("flow").takeIf { it.isNotEmpty() }?.let { xml ->
+            com.xnotes.core.model.TextItem.boxFlow(color, pointSize, face).also { f ->
+                com.xnotes.format.FlowXml.readInto(f, xml.toByteArray(Charsets.UTF_8))
+                f.margins = com.xnotes.core.text.FlowMargins(0.0, 0.0, 0.0, 0.0)
+                f.defaultColor = color
+                f.defaultSizePt = pointSize
+                f.defaultFace = face
+            }
         }
+        val item = if (flow != null) {
+            com.xnotes.core.model.TextItem(pos, width, t.optBoolean("auto_width", false), flow, textMeasurer)
+        } else {
+            com.xnotes.core.model.TextItem(
+                pos = pos,
+                width = width,
+                text = t.optString("text"),
+                rgba = color,
+                pointSize = pointSize,
+                face = face,
+                measurer = textMeasurer,
+                math = t.optBoolean("math", false),
+            )
+        }
+        if (flow == null) {
+            val style = com.xnotes.core.text.CharStyle(
+                bold = t.optBoolean("bold", false),
+                italic = t.optBoolean("italic", false),
+                underline = t.optBoolean("underline", false),
+                strike = t.optBoolean("strike", false),
+            )
+            val paraAlign = when (t.optString("align")) {
+                "center" -> com.xnotes.core.text.ParaAlign.CENTER
+                "right" -> com.xnotes.core.text.ParaAlign.RIGHT
+                else -> com.xnotes.core.text.ParaAlign.LEFT
+            }
+            for (para in item.flow.paragraphs) {
+                for (run in para.runs) run.style = style
+                para.align = paraAlign
+                para.touch()
+            }
+            item.reflow()
+        }
+        item.math = t.optBoolean("math", false)
+        item.uid = uid
+        item.link = t.optString("link").ifEmpty { null }
+        fun colorOrNull(key: String) = t.optString(key).ifEmpty { null }?.let { c -> com.xnotes.canvas.RemoteLiveStrokes.parseColor(c) }
+        val fill = colorOrNull("box_fill")
+        val border = colorOrNull("box_border")
+        val borderWidth = t.optDouble("box_border_width", 0.0)
+        val corner = t.optDouble("box_corner", 0.0)
+        if (fill != null || border != null || borderWidth != 0.0 || corner != 0.0) {
+            item.box = com.xnotes.core.model.BoxStyle(
+                fill, border,
+                borderWidth.coerceIn(0.0, com.xnotes.core.model.BoxStyle.MAX_BORDER),
+                corner.coerceIn(0.0, com.xnotes.core.model.BoxStyle.MAX_CORNER),
+            )
+        }
+        return item
     }
 
     private fun nativeTable(t: JSONObject): com.xnotes.core.model.TableItem? {
@@ -1790,7 +1835,7 @@ class HostEngine(
             com.xnotes.core.geometry.Rect(audio.optDouble("x"), audio.optDouble("y"), audio.optDouble("w"), audio.optDouble("h")),
             audio.optString("name").ifEmpty { "audio" },
             rid,
-            com.xnotes.platform.AndroidTextMeasurer(),
+            textMeasurer,
         )
         item.uid = uid
         host.openDocument(file)?.let { doc ->
@@ -1955,7 +2000,7 @@ class HostEngine(
     }
 
     private val codec by lazy {
-        DocumentCodec(com.xnotes.platform.AndroidImageCodec(), com.xnotes.platform.AndroidTextMeasurer())
+        DocumentCodec(com.xnotes.platform.AndroidImageCodec(), textMeasurer)
     }
 
     /** Read-modify-write a closed file through the codec. */

@@ -232,9 +232,15 @@ class SdocxTest {
                 Rgba(0, 0, 255, 255), 3.0, dashed = true))
             page.items.add(TableItem.create(Rect(100.0, 500.0, 400.0, 300.0), 2, 3,
                 Rgba(0, 0, 0, 255), 2.0))
-            page.items.add(TextItem(Pt(100.0, 900.0), 600.0, 0.0, "Hello Samsung",
-                Rgba(10, 20, 30, 255), 16.0, com.xnotes.core.pal.FontFace.SANS, fakeMeasurer,
-                bold = true, align = HAlign.CENTER))
+            val heading = TextItem(Pt(100.0, 900.0), 600.0, text = "Hello Samsung",
+                rgba = Rgba(10, 20, 30, 255), pointSize = 16.0, face = com.xnotes.core.pal.FontFace.SANS, measurer = fakeMeasurer)
+            heading.flow.paragraphs.forEach { para ->
+                para.runs.forEach { it.style = com.xnotes.core.text.CharStyle(bold = true) }
+                para.align = com.xnotes.core.text.ParaAlign.CENTER
+                para.touch()
+            }
+            heading.reflow()
+            page.items.add(heading)
             doc.pages.add(page)
 
             val out = ByteArrayOutputStream()
@@ -262,8 +268,8 @@ class SdocxTest {
             val texts = items.filterIsInstance<TextItem>()
             assertEquals(1, texts.size)
             assertEquals("Hello Samsung", texts[0].text)
-            assertTrue(texts[0].bold)
-            assertEquals(HAlign.CENTER, texts[0].align)
+            assertTrue(texts[0].flow.paragraphs.all { para -> para.runs.all { it.style.bold } })
+            assertEquals(com.xnotes.core.text.ParaAlign.CENTER, texts[0].flow.paragraphs[0].align)
         } finally {
             tmp.deleteRecursively()
         }

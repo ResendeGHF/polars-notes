@@ -22,7 +22,6 @@ import com.xnotes.core.model.GlueFollow
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TapeMode
-import com.xnotes.core.model.TextHandle
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tape.TapeGeometry
@@ -132,14 +131,14 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         loneTapeStrip?.let { t -> return listOf(ResizeHandle(HandleId.START, t.shape.points[0]), ResizeHandle(HandleId.END, t.shape.points[1])) }
         val all = chromeBox(screenMargin)?.let { ResizeMath.obbHandles(it) } ?: return emptyList()
         // A pill scales by its corners and lengthens by its sides; nothing stretches it upright.
-        if (items.all { it is AudioItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
+        if (items.all { it is AudioItem } || items.all { it is TextItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
         val square = (items.singleOrNull() as? ShapeItem)?.shape?.keepsAspect == true
         return if (square || loneTapeBox != null) all.filter { it.id in CORNERS } else all
     }
 
     /** The rotate grip's centre, [arm] content pixels past the box's top edge. */
     fun rotateGrip(arm: Double, screenMargin: Double = 0.0): Pt? =
-        if (items.any { it is AudioItem } || loneTapeStrip != null) null else chromeBox(screenMargin)?.let { ResizeMath.obbRotateGrip(it, arm) }
+        if (items.any { it is AudioItem || it is TextItem } || loneTapeStrip != null) null else chromeBox(screenMargin)?.let { ResizeMath.obbRotateGrip(it, arm) }
 
     /** The move grip under a selection too small to grab by its body, seen at [zoom], or null. */
     fun moveGrip(zoom: Double, arm: Double, screenMargin: Double = 0.0): Pt? =
@@ -306,16 +305,6 @@ class CanvasSelection(private val doc: InfiniteDocument) {
 
     fun resizeLive(handle: HandleId, pointer: Pt, margin: Double = 0.0) {
         if (handle == HandleId.START || handle == HandleId.END) return dragTapeEnd(handle, pointer)
-        // Match XNote's TextItem resize: change the box width/height directly, then
-        // let the text layout reflow. A generic affine transform also scales glyphs
-        // and leaves the selection box unrelated to the actual wrapped text bounds.
-        (items.singleOrNull() as? TextItem)?.let { text ->
-            val (pos, width, height) = ResizeMath.resizeText(text.pos, text.width, text.bounds().h, handle, pointer)
-            text.setGeometry(TextHandle(pos, width, height))
-            box = boxOf(items)
-            doc.itemsChanged(items)
-            return
-        }
         val from = startBox ?: return
         val result = boundedTextResize(handle, pointer, margin) ?: return
         box = result.obb
@@ -324,8 +313,8 @@ class CanvasSelection(private val doc: InfiniteDocument) {
         val textScale = if (handle in CORNERS && from.halfW > 0.0)
             result.obb.halfW / from.halfW else null
         applyLive(result.transform, textScale)
-        // A pill stops at its smallest by itself, so its box is read back from it.
-        if (items.all { it is AudioItem }) box = boxOf(items)
+        // A pill stops at its smallest by itself, and a text box is as tall as its text sets, so the box is read back.
+        if (items.all { it is AudioItem } || items.all { it is TextItem }) box = boxOf(items)
     }
 
     /**

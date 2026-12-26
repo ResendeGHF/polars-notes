@@ -57,8 +57,9 @@ class DropPlacementTest {
     }
 
     @Test fun infiniteCanvasKeepsNegativeCoordinatesOutsideVisibleArea() {
-        val item = place(listOf(DroppedContent.Text("text")), Pt(-600.0, -900.0), constrained = false).single()
-        assertEquals(Pt(-600.0, -900.0), item.bounds().topLeft)
+        val item = place(listOf(DroppedContent.Text("text")), Pt(-600.0, -900.0), constrained = false).single() as TextItem
+        assertEquals(Pt(-600.0, -900.0), item.pos)
+        assertEquals(Pt(-600.0 - TextItem.PAD_X, -900.0 - TextItem.PAD_Y), item.bounds().topLeft)
     }
 
     @Test fun mixedDropIsOneUndoStepAndRedoRestoresTheSameItems() {

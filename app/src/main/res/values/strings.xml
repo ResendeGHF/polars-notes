@@ -1558,6 +1558,7 @@
     <string name="slash_commands">Slash commands</string>
     <string name="translate_callouts">Translate callout titles</string>
     <string name="equation">Equation</string>
+    <string name="equation_display">Display equation</string>
     <string name="insert_date">Date</string>
     <string name="insert_time">Time</string>
     <string name="page_break">Page break</string>

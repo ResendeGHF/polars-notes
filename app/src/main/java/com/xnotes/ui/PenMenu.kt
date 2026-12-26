@@ -69,7 +69,7 @@ interface PenMenuHost : ToolPopupHost {
 /** Whether [this] tool has a settings popup on the toolbar: the ones the pen menu can open. */
 internal val Tool.hasSettings: Boolean
     get() = isStroke || this == Tool.SHAPE || this == Tool.ERASER || this == Tool.SELECT ||
-        this == Tool.LASSO || this == Tool.TEXT || this == Tool.TABLE || this == Tool.MARKUP || this == Tool.TAPE ||
+        this == Tool.LASSO || this == Tool.TEXT || this == Tool.TEXT_BOX || this == Tool.TABLE || this == Tool.MARKUP || this == Tool.TAPE ||
         this == Tool.PAN
 
 /** The armed tool's settings at the pen, the same popups as the toolbar's. */
@@ -99,6 +99,7 @@ fun PenMenu(host: PenMenuHost) {
                 }, close)
                 tool == Tool.MARKUP -> MarkupToolPopup(host, close)
                 tool == Tool.TEXT -> (host as? Editor)?.let { TextToolConfigPopup(it, close) }
+                tool == Tool.TEXT_BOX -> (host as? Editor)?.let { TextBoxConfigPopup(it, close) }
                 else -> ToolConfigPopup(host, tool, close)
             }
         }

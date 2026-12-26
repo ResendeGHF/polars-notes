@@ -33,28 +33,6 @@ class TextPalFakesTest {
     }
 
     @Test
-    fun cornerScalingKeepsAutoHeightAndShrinksWithContent() {
-        val item = TextItem(Pt(20.0, 30.0), width = 150.0, text = "A long paragraph of text that wraps across multiple lines", pointSize = 20.0, measurer = measurer)
-        val originalHeight = item.bounds().h
-        item.applyTransform(Affine.scaleAbout(Pt.ZERO, 0.5, 0.5))
-        assertEquals(0.0, item.height, 1e-9)
-        assertEquals(10.0, item.pointSize, 1e-9)
-        assertEquals(75.0, item.width, 1e-9)
-        assertEquals(originalHeight * 0.5, item.bounds().h, 1e-6)
-        item.applyTransform(Affine.scaleAbout(Pt.ZERO, 2.0, 2.0))
-        assertEquals(0.0, item.height, 1e-9)
-        assertEquals(originalHeight, item.bounds().h, 1e-6)
-    }
-
-    @Test
-    fun verticalEdgeResizeStillReservesHeight() {
-        val item = TextItem(Pt.ZERO, width = 150.0, text = "Hello", pointSize = 20.0, measurer = measurer)
-        val contentHeight = item.contentHeight()
-        item.applyTransform(Affine.scaleAbout(Pt.ZERO, 1.0, 2.0))
-        assertEquals(contentHeight * 2.0, item.height, 1e-6)
-    }
-
-    @Test
     fun rendererRecordsTextRuns() {
         val r = FakeRenderer()
         r.drawTextRun("hi", 4.0, 12.0, font, com.xnotes.core.model.Rgba(0, 0, 0, 255))

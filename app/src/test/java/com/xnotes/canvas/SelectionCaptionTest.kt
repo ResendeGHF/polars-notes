@@ -28,7 +28,16 @@ class SelectionCaptionTest {
             viewportH = 1000
             relayout()
         }
-        return state to InteractionController(state, History(), FakeTextMeasurer(), requestRender = {})
+        val history = History()
+        val controller = InteractionController(state, history, FakeTextMeasurer(), requestRender = {})
+        controller.flowText = FlowTextController(
+            state, history,
+            flow = { state.document.flow },
+            frame = { null },
+            slotHeight = { 10.0 },
+            onChanged = {}, onFlushed = {}, onSessionChanged = {}, onViewChanged = {}, requestRender = {},
+        )
+        return state to controller
     }
 
     private fun shape(): ShapeItem =
@@ -44,14 +53,14 @@ class SelectionCaptionTest {
 
         controller.captionSelection()
         assertTrue(controller.isEditingText)
-        controller.updateEditingText("Figure 1")
+        controller.flowText!!.applyReplace(controller.flowText!!.selection, "Figure 1")
         controller.commitTextEdit()
 
         val caption = page.items.filterIsInstance<TextItem>().single()
         assertEquals("Figure 1", caption.text)
         assertNotNull("caption joins the item's group", box.group)
         assertEquals(box.group, caption.group)
-        assertEquals(com.xnotes.core.pal.HAlign.CENTER, caption.align)
+        assertEquals(com.xnotes.core.text.ParaAlign.CENTER, caption.flow.paragraphs.first().align)
 
         // Selecting the page selects both members; they act as one item for caption, link and label.
         controller.selectAll()
@@ -70,13 +79,14 @@ class SelectionCaptionTest {
         val page = state.document.pages[0]
         controller.selectSingle(0, box)
         controller.captionSelection()
-        controller.updateEditingText("First")
+        controller.flowText!!.applyReplace(controller.flowText!!.selection, "First")
         controller.commitTextEdit()
         controller.selectAll()
 
         controller.captionSelection()
         assertTrue(controller.isEditingText)
-        controller.updateEditingText("Second")
+        controller.flowText!!.selectAll()
+        controller.flowText!!.applyReplace(controller.flowText!!.selection, "Second")
         controller.commitTextEdit()
 
         val caption = page.items.filterIsInstance<TextItem>().single()

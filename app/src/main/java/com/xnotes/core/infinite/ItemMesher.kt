@@ -5,7 +5,6 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.AudioItem
 import com.xnotes.core.model.AudioLook
-import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.Rgba
@@ -14,7 +13,6 @@ import com.xnotes.core.model.MathStudioInstanceItem
 import com.xnotes.core.model.StickyNoteItem
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
-import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TapePattern
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
@@ -137,7 +135,6 @@ object ItemMesher {
             is TapeItem -> meshTape(item, tolerance)
             is StickyNoteItem -> meshSticky(item, tolerance)
             is MathStudioInstanceItem -> meshMathInstance(item, tolerance)
-            is TextItem -> meshText(item, tolerance)
             else -> null // images carry a texture rather than a colour, and take their own path
         }
 
@@ -606,58 +603,6 @@ object ItemMesher {
         var min = Double.MAX_VALUE
         for (w in widths) if (w > 0f && w < min) min = w.toDouble()
         return if (min == Double.MAX_VALUE) 0.0 else min
-    }
-
-    /**
-     * A text item's GL geometry is expensive to outline and triangulate. Reuse it while its
-     * visual properties are unchanged; selection, redraw and viewport changes need no new mesh.
-     * Weak keys ensure removed items do not keep their glyph geometry alive.
-     */
-    private data class TextMeshKey(
-        val text: String,
-        val pos: Pt,
-        val width: Double,
-        val height: Double,
-        val rgba: Rgba,
-        val pointSize: Double,
-        val face: com.xnotes.core.pal.FontFace,
-        val box: BoxStyle,
-    )
-
-    private val textMeshes = java.util.WeakHashMap<TextItem, Pair<TextMeshKey, MeshedItem?>>()
-
-    private fun meshText(item: TextItem, tolerance: Double): MeshedItem? {
-        if (item.canvasEditingHidden) return null
-        val key = TextMeshKey(item.text, item.pos, item.width, item.height, item.rgba, item.pointSize, item.face, item.box)
-        synchronized(textMeshes) {
-            textMeshes[item]?.let { (cachedKey, cachedMesh) ->
-                if (cachedKey == key) return cachedMesh
-            }
-        }
-        val parts = ArrayList<MeshPart>(3)
-        val b = item.bounds()
-        val s = item.box
-        if (s.visible) {
-            val corner = s.corner.coerceIn(0.0, minOf(b.w, b.h) / 2.0)
-            val ring = if (corner > 0.0) TextItem.roundedRect(b, corner)
-                else listOf(Pt(b.left, b.top), Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom))
-            s.fill?.let { color ->
-                val fill = MeshBuilder()
-                fill.polygon(ring)
-                if (!fill.isEmpty) parts.add(MeshPart(fill.build(), color, InkPass.OPAQUE))
-            }
-            if (s.outlined) {
-                val border = MeshBuilder()
-                border.polylineRibbon(ring, s.borderWidth / 2.0, true, tolerance)
-                if (!border.isEmpty) parts.add(MeshPart(border.build(), s.border!!, InkPass.OPAQUE))
-            }
-        }
-        if (item.text.isNotEmpty()) {
-            ShapeTessellator.textPart(item.glyphContours(), item.rgba) { it + item.pos }?.let { parts.add(it) }
-        }
-        val result = if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds(), 0.0)
-        synchronized(textMeshes) { textMeshes[item] = key to result }
-        return result
     }
 
     private fun meshShape(shape: ShapeItem, tolerance: Double): MeshedItem? {

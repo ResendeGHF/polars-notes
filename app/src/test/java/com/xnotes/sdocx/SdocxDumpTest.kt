@@ -60,9 +60,15 @@ class SdocxDumpTest {
         page.items.add(stroke(Tool.PEN, Rgba(20, 20, 20, 255), 3.0, 100.0, 100.0, 200.0, 200.0, 300.0, 150.0))
         page.items.add(stroke(Tool.HIGHLIGHTER, Rgba(255, 235, 59, 200), 16.0, 50.0, 500.0, 400.0, 520.0))
         page.items.add(ImageItem(ImageData(imgFile, 1, 1), Rect(100.0, 100.0, 300.0, 300.0)))
-        page.items.add(TextItem(Pt(100.0, 900.0), 600.0, 0.0, "Hello Samsung",
-            Rgba(10, 20, 30, 255), 16.0, FontFace.SANS, fakeMeasurer,
-            bold = true, align = HAlign.CENTER))
+        val heading = TextItem(Pt(100.0, 900.0), 600.0, text = "Hello Samsung",
+            rgba = Rgba(10, 20, 30, 255), pointSize = 16.0, face = FontFace.SANS, measurer = fakeMeasurer)
+        heading.flow.paragraphs.forEach { para ->
+            para.runs.forEach { it.style = com.xnotes.core.text.CharStyle(bold = true) }
+            para.align = com.xnotes.core.text.ParaAlign.CENTER
+            para.touch()
+        }
+        heading.reflow()
+        page.items.add(heading)
         val table = TableItem.create(Rect(100.0, 500.0, 400.0, 300.0), 2, 3, Rgba(0, 0, 0, 255), 2.0)
         table.setCell(0, 0, "A1")
         table.setCell(1, 2, "B3")

@@ -45,6 +45,8 @@ import com.xnotes.core.model.keepBorrowedTemplateSettings
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.core.text.CharStyle
+import com.xnotes.core.text.TextFlow
 import com.xnotes.core.pdf.PdfPageGeometry
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.StrokeEngine
@@ -524,30 +526,39 @@ class DocumentCodec(
         j.name("rec_ms").value(m.ms)
     }
 
+    /**
+     * The first fields are a plain box as every version reads it: where its text starts, what it
+     * wraps at, its words and one style. What only a rich box has follows, each field only when set.
+     */
     private fun writeText(j: JsonWrite, t: TextItem, id: Int?) {
+        // Published whole, so a keystroke landing mid-write cannot tear it.
+        val c = t.content
+        val flow = c.frozen
+        val box = t.box
         j.beginObject()
         j.name("kind").value(TextItem.KIND)
         id?.let { j.name("id").value(it) }
         j.name("pos").beginArray().value(t.pos.x).value(t.pos.y).endArray()
-        j.name("width").value(t.width)
-        j.name("text").value(t.text)
+        j.name("width").value(if (t.autoWidth) c.w else t.width)
+        j.name("text").value(c.plain)
         j.name("rgba")
-        writeRgba(j, t.rgba)
-        j.name("point_size").value(t.pointSize)
-        // Additive fields: written only when set, so older readers stay compatible
-        // and notes that use neither serialize exactly as before.
-        if (t.height > 0.0) j.name("height").value(t.height)
-        if (t.face != TextItem.DEFAULT_FACE) j.name("font_face").value(t.face.id)
-        if (t.bold) j.name("bold").value(true)
-        if (t.italic) j.name("italic").value(true)
-        if (t.underline) j.name("underline").value(true)
-        if (t.strike) j.name("strike").value(true)
-        if (t.align != com.xnotes.core.pal.HAlign.LEFT) j.name("align").value(t.align.name.lowercase())
+        writeRgba(j, c.frame.defaultColor)
+        j.name("point_size").value(flow.defaultSizePt)
+        if (flow.defaultFace != TextItem.DEFAULT_FACE) j.name("font_face").value(flow.defaultFace.id)
+        if (flow.defaultColor == null) j.name("auto_color").value(true)
+        if (t.autoWidth) j.name("auto_width").value(true)
+        if (isRich(flow)) j.name("flow").value(String(FlowXml.write(flow), Charsets.UTF_8))
+        box.fill?.let {
+            j.name("box_fill")
+            writeRgba(j, it)
+        }
+        box.border?.let {
+            j.name("box_border")
+            writeRgba(j, it)
+        }
+        if (box.borderWidth != 0.0) j.name("box_border_width").value(box.borderWidth)
+        if (box.corner != 0.0) j.name("box_corner").value(box.corner)
         if (t.math) j.name("math").value(true)
-        t.box.fill?.let { j.name("box_fill"); writeRgba(j, it) }
-        t.box.border?.let { j.name("box_border"); writeRgba(j, it) }
-        if (t.box.borderWidth != 0.0) j.name("box_border_width").value(t.box.borderWidth)
-        if (t.box.corner != 0.0) j.name("box_corner").value(t.box.corner)
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.sync?.let { writeSync(j, it) }
         if (t.locked) j.name("locked").value(true)
@@ -556,6 +567,10 @@ class DocumentCodec(
         if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         j.endObject()
     }
+
+    /** Whether [flow] holds anything its plain text and the box's one style do not say. */
+    private fun isRich(flow: TextFlow): Boolean =
+        flow.paragraphs.any { p -> !p.isDefaultStyle() || p.runs.any { it.style != CharStyle.DEFAULT } }
 
     private fun writeShape(j: JsonWrite, s: ShapeItem, id: Int?) {
         // A shape older readers cannot draw goes down as the polygon they can, its real geometry after.
@@ -1392,6 +1407,9 @@ class DocumentCodec(
         var rgba: Rgba? = null
         var pointSize = TextItem.DEFAULT_POINT_SIZE
         var fontFace = ""
+        var autoColor = false
+        var autoWidth = false
+        var flowXml: String? = null
         var textBold = false
         var textItalic = false
         var textMath = false
@@ -1508,6 +1526,9 @@ class DocumentCodec(
                 "rgba" -> s.rgba = rgbaOrNull(p)
                 "point_size" -> s.pointSize = doubleOr(p, TextItem.DEFAULT_POINT_SIZE)
                 "font_face" -> s.fontFace = stringOr(p, "")
+                "auto_color" -> s.autoColor = boolOr(p, false)
+                "auto_width" -> s.autoWidth = boolOr(p, false)
+                "flow" -> s.flowXml = stringOrNull(p)
                 "bold" -> s.textBold = boolOr(p, false)
                 "italic" -> s.textItalic = boolOr(p, false)
                 "math" -> s.textMath = boolOr(p, false)
@@ -1604,27 +1625,7 @@ class DocumentCodec(
                 }
             }
             TextItem.KIND -> items.add(
-                TextItem(
-                    pos = s.pos ?: Pt.ZERO,
-                    width = s.width,
-                    height = s.height,
-                    text = s.text,
-                    rgba = s.rgba ?: TextItem.DEFAULT_COLOR,
-                    pointSize = s.pointSize,
-                    face = FontFace.fromId(s.fontFace),
-                    bold = s.textBold,
-                    italic = s.textItalic,
-                    underline = s.textUnderline,
-                    strike = s.textStrike,
-                    align = when (s.textAlign) {
-                        "center" -> com.xnotes.core.pal.HAlign.CENTER
-                        "right" -> com.xnotes.core.pal.HAlign.RIGHT
-                        else -> com.xnotes.core.pal.HAlign.LEFT
-                    },
-                    measurer = textMeasurer,
-                    math = s.textMath,
-                ).also { t ->
-                    t.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
+                buildText(s).also { t ->
                     t.uid = s.uid?.takeIf { it.isNotEmpty() } ?: legacyUid("text", t, items.size)
                 },
             )
@@ -2275,6 +2276,64 @@ class DocumentCodec(
             p.skipValue()
             null
         }
+    }
+
+    /**
+     * A box's own fields say its place, base style and frame; its rich text, when it has any, is
+     * the flow beside them, read for its paragraphs alone. Without one, or with one that will not
+     * parse, the plain words stand.
+     */
+    private fun buildText(s: ItemScratch): TextItem {
+        val color = if (s.autoColor) null else s.rgba ?: TextItem.DEFAULT_COLOR
+        val face = FontFace.fromId(s.fontFace)
+        val rich = s.flowXml?.let { xml ->
+            TextItem.boxFlow(color, s.pointSize, face).also { flow ->
+                FlowXml.readInto(flow, xml.toByteArray(Charsets.UTF_8))
+                TextItem.boxFlow(color, s.pointSize, face).let {
+                    flow.margins = it.margins
+                    flow.defaultColor = it.defaultColor
+                    flow.defaultSizePt = it.defaultSizePt
+                    flow.defaultFace = it.defaultFace
+                }
+            }.takeIf { it.paragraphs.isNotEmpty() }
+        }
+        val item = if (rich != null) {
+            TextItem(s.pos ?: Pt.ZERO, s.width, s.autoWidth, rich, textMeasurer)
+        } else {
+            TextItem(s.pos ?: Pt.ZERO, s.width, s.text, color, s.pointSize, face, textMeasurer, s.autoWidth)
+        }
+        item.math = s.textMath
+        if (rich == null) applyOldBoxStyle(item, s)
+        if (s.boxFill != null || s.boxBorder != null || s.boxBorderWidth != 0.0 || s.boxCorner != 0.0) {
+            item.box = BoxStyle(
+                s.boxFill, s.boxBorder,
+                s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER),
+            )
+        }
+        return item
+    }
+
+    /** Older fork notes styled a whole box with flags; carry them onto every run and paragraph of its flow. */
+    private fun applyOldBoxStyle(item: TextItem, s: ItemScratch) {
+        val align = when (s.textAlign) {
+            "center" -> com.xnotes.core.text.ParaAlign.CENTER
+            "right" -> com.xnotes.core.text.ParaAlign.RIGHT
+            else -> null
+        }
+        if (!s.textBold && !s.textItalic && !s.textUnderline && !s.textStrike && align == null) return
+        for (para in item.flow.paragraphs) {
+            for (run in para.runs) {
+                run.style = run.style.copy(
+                    bold = run.style.bold || s.textBold,
+                    italic = run.style.italic || s.textItalic,
+                    underline = run.style.underline || s.textUnderline,
+                    strike = run.style.strike || s.textStrike,
+                )
+            }
+            if (align != null) para.align = align
+            para.touch()
+        }
+        item.reflow()
     }
 
     private fun boolOr(p: JsonPull, def: Boolean): Boolean = boolOrNull(p) ?: def

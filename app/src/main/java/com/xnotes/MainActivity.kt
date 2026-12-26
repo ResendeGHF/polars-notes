@@ -2019,8 +2019,11 @@ private fun EditorScreen(
                         BackHandler(enabled = focused.editingField != null) { focused.commitText() }
                         // A live flow caret session ends first (flushing its typing burst).
                         BackHandler(enabled = focused.flowEditingActive) { focused.flowText.endSession() }
+                        // A canvas text box or label being typed in is committed, as on a note.
+                        val canvasTyping = focused.canvasOpen && focused.infiniteOrNullForTabs?.editingField != null
+                        BackHandler(enabled = canvasTyping) { focused.infinite.commitText(null) }
                         // Otherwise Back closes that pane (guarded for unsaved edits); the other one stays.
-                        BackHandler(enabled = focused.editingField == null && !focused.flowEditingActive) {
+                        BackHandler(enabled = focused.editingField == null && !focused.flowEditingActive && !canvasTyping) {
                             guarded(focused) { focused.goHome() }
                         }
                         // Reader mode is left before the note is.
@@ -3490,7 +3493,6 @@ private fun EditorPane(
             // bars only for per-pane mode to avoid duplication.
             if (sharedOcclusion == null) com.xnotes.ui.TextFormatBar(editor)
             com.xnotes.ui.MathKeyboardPanel(editor)
-            com.xnotes.ui.TextBoxFormatBar(editor)
         }
     }
     }

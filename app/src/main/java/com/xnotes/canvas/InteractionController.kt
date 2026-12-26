@@ -8,6 +8,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.text.FlowLayout
+import com.xnotes.core.text.FlowPos
+import com.xnotes.core.text.FlowRange
 import com.xnotes.core.text.PageBox
 import com.xnotes.core.geometry.Geometry
 import com.xnotes.core.geometry.Obb
@@ -42,7 +44,6 @@ import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ResizeItem
 import com.xnotes.core.history.RestyleBox
 import com.xnotes.core.history.RestyleItems
-import com.xnotes.core.history.RestyleText
 import com.xnotes.core.history.TransferItems
 import com.xnotes.core.history.TransformItems
 import com.xnotes.core.model.CanvasItem
@@ -862,13 +863,27 @@ class InteractionController(
     // TEXT EDITING
     private var editingText: TextItem? = null
     private var editingIsNew = false
-    private var editingOldText = ""
     private var editingPageIndex = -1
     /** The image or shape a new draft captions: on commit the two join one group. */
     private var editingCaptionOf: CanvasItem? = null
+    private var editingSurface: BoxSurface? = null
+    /** The step that put a box typed for the first time on its page, dropped again if it ends empty. */
+    private var editingAdd: Command? = null
+    /** What the box being typed in painted over when the typing began. */
+    private var editingWas: Rect? = null
     val editingItem: TextItem? get() = editingText
 
-    /** True while a text box, a sticky note or a shape's label is open in the overlay. */
+    /** Told when typing in a text box begins and ends. */
+    var onBoxTyping: (Boolean) -> Unit = {}
+
+    /** Which formula of a paragraph shows its source under the caret, for the box being typed in. */
+    var boxReveal: (com.xnotes.core.text.Paragraph) -> Int = { -1 }
+
+    /** A press on the selected text box: lifted where it went down, it opens the box for typing. */
+    private var textTapEdits = false
+    private var textTapAt = Pt.ZERO
+
+    /** True while a text box, a sticky note or a shape's label is being typed in. */
     val isEditingText: Boolean get() = editingText != null || editingLabel != null || editingSticky != null
 
     /** True while a shape's label is open in the overlay. */
@@ -1303,13 +1318,20 @@ class InteractionController(
         // branch). A stylus / side-button / eraser press commits now and proceeds as usual. A Text
         // press never spawns a new box on the same gesture (that double-create was a bug).
         if (editingText != null || editingLabel != null || editingSticky != null) {
-            if (toolType == MotionEvent.TOOL_TYPE_FINGER && (effectiveTool == Tool.TEXT_BOX || editingLabel != null)) {
+            // On the box being typed in the press is the caret's: a tap places it, a hold selects.
+            if (editingText != null && pressTypes(content, Pt(vx, vy))) {
+                mode = PointerMode.FLOW_TEXT
+                flowText?.pressAt(content, Pt(vx, vy))
+                return
+            }
+            if (toolType == MotionEvent.TOOL_TYPE_FINGER && (effectiveTool == Tool.TEXT_BOX || editingLabel != null || editingSticky != null)) {
                 panMayCommitText = true
                 beginPan(vx, vy)
                 return
             }
-            commitTextEdit(restoreTool = true)
-            if (effectiveTool == Tool.TEXT_BOX) {
+            val typedBox = editingText != null
+            commitTextEdit(restoreTool = true, select = true)
+            if (typedBox || effectiveTool == Tool.TEXT_BOX) {
                 mode = PointerMode.IDLE
                 return
             }
@@ -1442,7 +1464,9 @@ class InteractionController(
         // held still under the pen is just room opened slowly, and so is a capture adjusted slowly.
         if (mode != PointerMode.FLOW_TEXT && mode != PointerMode.TEXT_DRAG && mode != PointerMode.PDF_TEXT &&
             mode != PointerMode.POLYGON && mode != PointerMode.ROOM && mode != PointerMode.OMIT &&
-            mode != PointerMode.SHOT_RESIZE && mode != PointerMode.SHOT_MOVE
+            mode != PointerMode.SHOT_RESIZE && mode != PointerMode.SHOT_MOVE &&
+            // The Text box tool already holds the box it pressed: a hold there is a slow drag, not a grab.
+            !(effectiveTool == Tool.TEXT_BOX && (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM))
         ) {
             armLongPress(Pt(vx, vy), content, isFinger, free)
         }
@@ -1711,7 +1735,7 @@ class InteractionController(
                     // a drag just scrolled with the edit kept live. Either way settle any elastic/glide.
                     panMayCommitText = false
                     when {
-                        tap -> commitTextEdit(restoreTool = true)
+                        tap -> commitTextEdit(restoreTool = true, select = true)
                         state.overscrollY > 0.0 -> releaseOverscroll()
                         !state.verticalScroll -> endPanPaginated()
                         else -> startPanFling()
@@ -2430,7 +2454,7 @@ class InteractionController(
         }
         // A press off an open edit commits it first, exactly like the touch path.
         if (editingText != null || editingLabel != null || editingSticky != null) {
-            commitTextEdit(restoreTool = true)
+            commitTextEdit(restoreTool = true, select = true)
             val t = tool
             if (!t.isStroke && t != Tool.ERASER) return false
         }
@@ -3109,7 +3133,8 @@ class InteractionController(
         if (endpoint != null) return endpointHandles(endpoint)
         val all = selectionChromeBox()?.let { ResizeMath.obbHandles(it) } ?: return emptyList()
         // A pill scales by its corners and lengthens by its sides; nothing stretches it upright.
-        if (selection.all { it.item is AudioItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
+        // Nor does a text box have a height to drag: its text decides that.
+        if (selection.all { it.item is AudioItem } || selection.all { it.item is TextItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
         val square = (selection.singleOrNull()?.item as? ShapeItem)?.shape?.keepsAspect == true
         return if (square || loneTapeBox() != null) all.filter { it.id in CORNER_HANDLES } else all
     }
@@ -3144,6 +3169,15 @@ class InteractionController(
 
     /** The box the chrome draws and grabs by: [selObb] pushed out by [selectionChromeMargin]. */
     private fun selectionChromeBox(): Obb? = if (loneConnector() != null) null else selObb?.grow(selectionChromeMargin())
+
+    /** The four corners of [b], rounded when a corner radius is given, as a closed outline. */
+    private fun boxFrame(b: Rect, corner: Double = 0.0): List<Pt> {
+        val radius = corner.coerceIn(0.0, minOf(b.w, b.h) / 2.0)
+        return if (radius <= 0.0) listOf(Pt(b.left, b.top), Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom))
+        else TextItem.roundedRect(b, radius)
+    }
+
+    private fun boxFramePen(): Pen = chromePen(1.3)
 
     /** A line/arrow's or a strip of tape's two end handles, mapped from page space into content space. */
     private fun endpointHandles(sel: Selected): List<ResizeHandle> {
@@ -3481,6 +3515,7 @@ class InteractionController(
     // --- MOVE ---
 
     private fun beginMove(content: Pt) {
+        textTapEdits = false
         mode = PointerMode.MOVE
         moveOrigin = content
         moveOffset = Pt.ZERO
@@ -3571,6 +3606,13 @@ class InteractionController(
         looseBefore = null
         endFollow()
         mode = PointerMode.IDLE
+        val opens = textTapEdits && !moved
+        textTapEdits = false
+        val lone = selection.singleOrNull()
+        if (opens && lone != null && lone.item is TextItem) {
+            startEditing(lone.item, lone.pageIndex, isNew = false, at = textTapAt)
+            return
+        }
         refreshSelectionMenu()
         requestRender()
         if (moved) maybeSwitchBackAfterSelect()
@@ -3613,11 +3655,6 @@ class InteractionController(
                     r.h.coerceAtLeast(StickyNoteItem.MIN_HEIGHT),
                 )
                 item.setGeometry(RectHandle(r))
-            }
-            is TextItem -> {
-                // Resize against the displayed bounds (grown-to-fit height) so handles track the box.
-                val (pos, w, h) = ResizeMath.resizeText(item.pos, item.width, item.bounds().h, handle, local)
-                item.setGeometry(TextHandle(pos, w, h))
             }
             is TapeItem -> {
                 val s = item.shape
@@ -4265,8 +4302,8 @@ class InteractionController(
             if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
             sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), mixed)
         }
-        // A pill stops at its smallest by itself, so its box is read back from it.
-        if (txItems.isNotEmpty() && txItems.all { it.item is AudioItem }) selObb = selectionBox()
+        // A pill stops at its smallest by itself, and a text box is as tall as its text sets, so the box is read back.
+        if (txItems.isNotEmpty() && (txItems.all { it.item is AudioItem } || txItems.all { it.item is TextItem })) selObb = selectionBox()
         for ((pi, f) in follows) {
             if (state.pageRects.getOrNull(pi) == null) continue
             f.follow(state.affineToPageSpace(pi, world))
@@ -4938,36 +4975,47 @@ class InteractionController(
     }
 
     /**
-     * A press with the Text box tool (and no edit already open). Tapping an existing box
-     * edits it; otherwise this begins a tap-or-drag to create a new one ([endTextDrag]
-     * decides which).
+     * A press with the Text box tool while nothing is being typed. The selected box's handles and
+     * body come first: a handle resizes, a drag on it moves it, a tap on it opens it for typing.
+     * Another box is selected and moves with the drag. Off every box a press only puts a selection
+     * away, and with none it begins a tap-or-drag for a new box ([endTextDrag] decides which).
      */
     private fun beginTextBoxGesture(content: Pt) {
-        val pi = state.pageIndexAtContent(content) ?: return
-        val local = state.toPageSpace(pi, content)
-        // Tapping an expanded sticky types into the sticky instead of starting a box.
-        stickyAt(pi, local)?.takeIf { !it.collapsed }?.let {
-            when {
-                it.isCollapseHit(local) -> stickyToggleAt(pi, local)
-                it.isColorHit(local) -> stickyColorTapAt(pi, local)
-                else -> startStickyEdit(it, pi)
-            }
-            mode = PointerMode.IDLE
-            return
-        }
-        val page = state.document.pages[pi]
-        val existing = page.items.lastOrNull { it.omittedBy == 0 && it is TextItem && it.contains(local) } as? TextItem
-        if (existing != null) {
-            // A formula is edited as LaTeX from its selection menu, so a tap selects it instead.
-            if (existing.math) {
-                selectSingle(pi, existing)
+        if (tryGrabSelectionHandle(content)) return
+        val stickyPage = state.pageIndexAtContent(content)
+        if (stickyPage != null) {
+            val local = state.toPageSpace(stickyPage, content)
+            stickyAt(stickyPage, local)?.takeIf { !it.collapsed }?.let {
+                when {
+                    it.isCollapseHit(local) -> stickyToggleAt(stickyPage, local)
+                    it.isColorHit(local) -> stickyColorTapAt(stickyPage, local)
+                    else -> startStickyEdit(it, stickyPage)
+                }
                 mode = PointerMode.IDLE
                 return
             }
-            startEditing(existing, pi, isNew = false)
+        }
+        if (selectionChromeBox()?.contains(content) == true) {
+            // A formula is edited as LaTeX from its selection menu, so a tap on it only moves it.
+            val opens = (selection.singleOrNull()?.item as? TextItem)?.math == false
+            beginMove(content)
+            textTapEdits = opens
+            textTapAt = content
             return
         }
-        clearSelection()
+        val pi = state.pageIndexAtContent(content)
+        val hit = pi?.let { textBoxAt(it, state.toPageSpace(it, content)) }
+        if (pi != null && hit != null) {
+            setSelection(listOf(Selected(pi, hit)))
+            beginMove(content)
+            return
+        }
+        if (selection.isNotEmpty()) {
+            clearSelection()
+            mode = PointerMode.IDLE
+            return
+        }
+        pi ?: return
         mode = PointerMode.TEXT_DRAG
         textDragPageIndex = pi
         textDragStart = content
@@ -4975,60 +5023,88 @@ class InteractionController(
         requestRender()
     }
 
+    /** The topmost text box at page point [local] that can be picked up. */
+    private fun textBoxAt(pi: Int, local: Pt): TextItem? =
+        state.document.pages.getOrNull(pi)?.items?.lastOrNull {
+            it.omittedBy == 0 && it is TextItem && !it.locked && it.contains(local)
+        } as? TextItem
+
     private fun extendTextDrag(content: Pt) {
         textDragRect = Rect.fromPoints(textDragStart, content)
         requestRender()
     }
 
-    /** Finish a tap-or-drag: a real drag (either axis) sizes the box; a tap makes a default one. */
+    /**
+     * Finish a tap-or-drag. A tap starts a box that hugs its text, its first line where the tap
+     * landed. A drag across draws the box itself: its text wraps at that width from then on.
+     */
     private fun endTextDrag(content: Pt) {
         val pi = textDragPageIndex
         textDragRect = null
         mode = PointerMode.IDLE
         if (state.pageRects.getOrNull(pi) == null) return
-        val page = state.document.pages[pi]
+        val d = boxDefaults
         val startLocal = state.toPageSpace(pi, textDragStart)
         val rect = Rect.fromPoints(startLocal, state.toPageSpace(pi, content))
-        val draggedX = rect.w * state.zoom >= TEXT_DRAG_SLOP
-        val draggedY = rect.h * state.zoom >= TEXT_DRAG_SLOP
-        // Measured to the paper's right edge, margins included: a box may be dropped in one.
-        val pageRight = state.footprint(page).right
-        val item = if (draggedX || draggedY) {
-            // Use the drawn rectangle for whichever axis was actually dragged.
-            val left = if (draggedX) rect.left else startLocal.x
-            val maxW = (pageRight - left - 8.0).coerceAtLeast(40.0)
-            val w = if (draggedX) rect.w.coerceIn(40.0, maxW) else defaultTextWidth(pageRight, left)
-            val h = if (draggedY) rect.h else 0.0
-            newTextItem(Pt(left, rect.top), w, h)
+        val item = if (rect.w * state.zoom >= TEXT_DRAG_SLOP) {
+            val w = (rect.w - 2 * TextItem.PAD_X).coerceAtLeast(MIN_BOX_TEXT_WIDTH)
+            TextItem(Pt(rect.left + TextItem.PAD_X, rect.top + TextItem.PAD_Y), w, "", d.color, d.sizePt, d.face, textMeasurer)
         } else {
-            newTextItem(startLocal, defaultTextWidth(pageRight, startLocal.x), 0.0)
+            val line = textMeasurer.lineHeight(FontSpec(d.sizePt, d.face))
+            TextItem(Pt(startLocal.x, startLocal.y - line / 2.0), text = "", rgba = d.color, pointSize = d.sizePt, face = d.face, measurer = textMeasurer, autoWidth = true)
         }
-        startEditing(item, pi, isNew = true)
+        item.box = d.box
+        startEditing(item, pi, isNew = true, at = null)
     }
 
-    private fun defaultTextWidth(pageRight: Double, left: Double): Double =
-        (pageRight - left - 14.0).coerceIn(80.0, 300.0)
-
-    private fun newTextItem(pos: Pt, width: Double, height: Double): TextItem {
-        val d = boxDefaults
-        return TextItem(pos, width, height, "", d.color ?: inkColor, d.sizePt, d.face, measurer = textMeasurer).also { it.box = d.box }
-    }
-
-    /** Open the in-place editor on [item] (a new draft, or an existing box being re-edited). */
-    private fun startEditing(item: TextItem, pi: Int, isNew: Boolean) {
+    /**
+     * Begin typing in [item]: the caret goes to content point [at], or to the end of the text. A
+     * new box goes on its page now, so each stretch of typing in it is a step undo can take back.
+     */
+    internal fun startEditing(item: TextItem, pi: Int, isNew: Boolean, at: Pt? = null) {
+        val ft = flowText ?: return
+        val page = state.document.pages.getOrNull(pi) ?: return
+        commitTextEdit()
+        ft.endSession() // the note's own text, if its caret was open
+        val wasSelected = selection.any { it.item === item }
         editingText = item
         editingIsNew = isNew
-        editingOldText = item.text
         editingPageIndex = pi
+        editingWas = item.paintBounds()
+        editingAdd = null
         editingCaptionOf = null
+        if (isNew) {
+            page.items.add(item)
+            editingAdd = AddItem(page, item).also { history.push(it) }
+            state.document.dirty = true
+        }
+        val surface = BoxSurface(state, item, pi) { onBoxEdited() }
+        editingSurface = surface
+        item.revealedMath = boxReveal
         // The style bar / next new box follow the box being edited.
         textFace = item.face
         textPointSize = item.pointSize
-        // An existing box is lifted out of the cache (isLiftedItem) while edited, so only the field
-        // shows it. Repair just its region in place — a full invalidatePage flickered the ink layer.
-        if (!isNew) repairTextRegion(state.document.pages[pi], item)
-        onTextEditStart(editingField())
+        // Typing shows no selection: the box is lifted as the one being typed in instead.
+        clearSelection()
+        if (!isNew && !wasSelected) repairTextRegion(page, item)
+        ft.retarget(surface)
+        if (at != null) ft.tapAt(at) else ft.startSession(FlowRange.caret(item.flow.endPos()))
+        onBoxTyping(true)
         requestRender()
+    }
+
+    /** An edit landed in the box being typed in, which has set its text again. */
+    private fun onBoxEdited() {
+        state.document.dirty = true
+        requestRender()
+    }
+
+    /** Whether a press at [content] belongs to the caret of the box being typed in: on the box, or on a handle of its selection. */
+    private fun pressTypes(content: Pt, viewport: Pt): Boolean {
+        val item = editingText ?: return false
+        if (flowText?.grabsHandle(viewport) == true) return true
+        if (state.pageIndexAtContent(content) != editingPageIndex) return false
+        return item.bounds().contains(state.toPageSpace(editingPageIndex, content))
     }
 
     /** Open the in-place editor on [item]'s text (the paper stays cached under an opaque field). */
@@ -5046,7 +5122,7 @@ class InteractionController(
         if (!state.repairRegion(page, item.paintBounds().outset(REPAIR_PAD))) state.invalidatePage(page)
     }
 
-    /** Keep the model in sync with the live editor field (for auto-grow / commit). */
+    /** Keep the model in sync with the live editor field of a label or sticky (for auto-grow / commit). */
     fun updateEditingText(text: String) {
         editingLabel?.let { shape ->
             shape.label = shape.label?.withText(text)
@@ -5058,17 +5134,16 @@ class InteractionController(
             it.text = text
             return
         }
-        editingText?.text = text
     }
 
     /**
-     * Pan the document while a text edit stays open: a one-finger drag over the editor scrolls the
-     * page (the overlay re-tracks the box through [editingField]) instead of scrolling the field's
-     * own text. [dxFinger]/[dyFinger] are viewport-space finger deltas; the content follows the
-     * finger, as in [extendPan]. A plain drag with no fling/overscroll.
+     * Pan the document while a label or sticky edit stays open: a one-finger drag over the editor
+     * scrolls the page (the overlay re-tracks the field through [editingField]) instead of scrolling
+     * the field's own text. [dxFinger]/[dyFinger] are viewport-space finger deltas; the content
+     * follows the finger, as in [extendPan]. A plain drag with no fling/overscroll.
      */
     fun panWhileEditing(dxFinger: Double, dyFinger: Double) {
-        if (editingText == null && editingLabel == null && editingSticky == null) return
+        if (editingLabel == null && editingSticky == null) return
         state.scrollBy(-dxFinger, -dyFinger)
         onViewChanged()
         requestRender()
@@ -5088,45 +5163,23 @@ class InteractionController(
                 height = box.h,
                 fontPx = StickyNoteItem.TEXT_SIZE * com.xnotes.platform.AndroidText.POINTS_TO_PX,
                 zoom = state.zoom,
-                face = com.xnotes.core.pal.FontFace.SANS,
+                face = FontFace.SANS,
                 rgba = sticky.textColor(),
                 text = sticky.text,
                 rotation = state.rotationDeg.toDouble(),
                 fill = sticky.paperColor(),
             )
         }
-        val item = editingText ?: return null
-        if (state.pageRects.getOrNull(editingPageIndex) == null) return null
-        // Anchor at the box's page-space top-left corner; a rotated view spins the overlay
-        // around that anchor (EditingField.rotation) so it stays glued to the baked text.
-        val topLeft = state.contentToViewport(state.fromPageSpace(editingPageIndex, item.pos))
-        return EditingField(
-            x = topLeft.x,
-            y = topLeft.y,
-            width = item.width,
-            height = item.bounds().h,
-            fontPx = item.pointSize * com.xnotes.platform.AndroidText.POINTS_TO_PX,
-            zoom = state.zoom,
-            face = item.face,
-            rgba = item.rgba,
-            text = item.text,
-            rotation = state.rotationDeg.toDouble(),
-            fill = item.box.fill,
-            bold = item.bold,
-            italic = item.italic,
-            underline = item.underline,
-            strike = item.strike,
-            align = item.align,
-        )
+        return null
     }
 
     /**
-     * Commit (tap outside / Escape / done / tool switch) using the model's current text.
-     * An empty box is *deleted* (a new draft is simply dropped; an existing box is removed);
-     * a box with content is kept and its change recorded. The single source of truth for
-     * ending an edit — the field no longer commits itself, so there is no double-commit.
+     * End the typing (a press off the box, Back, a tool switch) with the text as it stands. A box
+     * left empty is dropped: a new one as if it had never been, one that held text in a single
+     * step that undo puts back with its words. With [select] the box is left selected, so it can
+     * be moved or resized at once. The single source of truth for ending an edit.
      */
-    fun commitTextEdit(finalText: String? = null, restoreTool: Boolean = false) {
+    fun commitTextEdit(finalText: String? = null, restoreTool: Boolean = false, select: Boolean = false) {
         if (editingLabel != null) return commitLabelEdit(finalText)
         editingSticky?.let { sticky ->
             finalText?.let { sticky.text = it }
@@ -5152,53 +5205,57 @@ class InteractionController(
             return
         }
         val item = editingText ?: return
-        val captionOf = editingCaptionOf
-        finalText?.let { item.text = it }
+        val surface = editingSurface
+        val add = editingAdd
+        val was = editingWas
         val pi = editingPageIndex
-        val page = state.document.pages.getOrNull(pi)
-        val empty = item.text.trim().isEmpty()
-        if (editingIsNew) {
-            if (!empty && page != null) {
-                page.items.add(item)
-                history.push(AddItem(page, item))
-                // A new caption joins the image or shape it was made for in one group.
-                val target = captionOf?.takeIf { page.items.any { t -> t === it } }
-                if (target != null) {
-                    val id = target.group ?: com.xnotes.core.model.Groups.nextId(state.document.pages.flatMap { it.items })
-                    history.push(Regroup(listOf(target, item), id).also { it.redo() })
-                }
-                state.document.dirty = true
-                onContentChanged()
-            }
-        } else if (page != null) {
-            if (empty) {
-                page.items.remove(item)
-                history.push(EraseItems(listOf(page to item)))
-                state.document.dirty = true
-                onContentChanged()
-            } else if (item.text != editingOldText) {
-                // A box that grew or shrank takes the connectors glued to it along.
-                val present = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CanvasItem, Boolean>()).apply { addAll(page.items) }
-                val follow = GlueFollow.of(listOf(item), page.items, { it in present }, rigid = false, pin = false)
-                val was = follow.items.map { it.paintBounds() }
-                follow.follow(Affine.IDENTITY)
-                val joined = if (follow.isEmpty) null else TransformItems(follow.items, follow.startSnapshots, follow.items.map { it.snapshotGeometry() })
-                val cmds = listOfNotNull(EditText(item, editingOldText, item.text), joined)
-                history.push(cmds.singleOrNull() ?: CompositeCommand(cmds))
-                for ((i, c) in follow.items.withIndex()) repairRegion(page, was[i].union(c.paintBounds()))
-                state.document.dirty = true
-                onContentChanged()
-            }
-        }
+        val isNew = editingIsNew
+        val captionOf = editingCaptionOf
+        // Let go first: ending the session reports back, and must find nothing left to end.
         editingText = null
         editingIsNew = false
-        editingPageIndex = -1
-        editingOldText = ""
         editingCaptionOf = null
-        // Repaint just the box's region in place (it is now unlifted, so it bakes back in) rather
-        // than rebuilding the whole page — the same smart path selection uses, so no ink flicker.
-        page?.let { repairTextRegion(it, item) }
-        onTextEditEnd()
+        editingPageIndex = -1
+        editingSurface = null
+        editingAdd = null
+        editingWas = null
+        // Ends the session, which records the typing still open as its last step.
+        flowText?.retarget(null)
+        // With the caret gone every formula closes over its source again.
+        item.revealedMath = { -1 }
+        if (finalText != null) item.text = finalText
+        item.reflow()
+        val page = state.document.pages.getOrNull(pi)
+        val onPage = page != null && page.items.any { it === item }
+        var selected = false
+        if (page != null && onPage) {
+            if (item.text.isBlank()) {
+                val steps = history.takeLastWhile { it === add || (surface != null && it in surface.recorded) }
+                page.items.removeAll { it === item }
+                if (!isNew) history.push(CompositeCommand(steps + EraseItems(listOf(page to item))))
+            } else {
+                followTyped(page, item, was)
+                // A new caption joins the image or shape it was made for in one group.
+                val target = captionOf?.takeIf { isNew && page.items.any { t -> t === it } }
+                if (target != null) {
+                    val id = target.group ?: com.xnotes.core.model.Groups.nextId(state.document.pages.flatMap { p -> p.items })
+                    history.push(Regroup(listOf(target, item), id).also { it.redo() })
+                }
+                selected = select
+            }
+            state.document.dirty = true
+            onContentChanged()
+        }
+        // It is unlifted now, so it bakes back in where it stands and off where it stood.
+        page?.let {
+            val region = (was?.union(item.paintBounds()) ?: item.paintBounds()).outset(REPAIR_PAD)
+            if (!state.repairRegion(it, region)) state.invalidatePage(it)
+        }
+        onBoxTyping(false)
+        if (selected) {
+            setSelection(listOf(Selected(pi, item)))
+            refreshSelectionMenu()
+        }
         requestRender()
         // Finishing an edit (tap outside / Escape / Back) re-arms whatever tool the text tool replaced,
         // so the pen/highlighter/pan is back without a manual switch. Skipped when the commit is itself
@@ -5208,6 +5265,36 @@ class InteractionController(
             toolBeforeText = null
             if (back != null && back != Tool.TEXT_BOX && tool == Tool.TEXT_BOX) setTool(back)
         }
+    }
+
+    /** A box that grew or shrank as it was typed in takes the connectors glued to it along. */
+    private fun followTyped(page: Page, item: TextItem, was: Rect?) {
+        if (was == null || was == item.paintBounds()) return
+        val present = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CanvasItem, Boolean>()).apply { addAll(page.items) }
+        val follow = GlueFollow.of(listOf(item), page.items, { it in present }, rigid = false, pin = false)
+        if (follow.isEmpty) return
+        val before = follow.items.map { it.paintBounds() }
+        follow.follow(Affine.IDENTITY)
+        history.push(TransformItems(follow.items, follow.startSnapshots, follow.items.map { it.snapshotGeometry() }))
+        for ((i, c) in follow.items.withIndex()) repairRegion(page, before[i].union(c.paintBounds()))
+    }
+
+    /** Typing was cut short by undo taking the box itself away: let go of it without a trace. */
+    fun dropTypingIfGone() {
+        val item = editingText ?: return
+        val page = state.document.pages.getOrNull(editingPageIndex)
+        if (page != null && page.items.any { it === item }) return
+        editingText = null
+        editingIsNew = false
+        editingPageIndex = -1
+        editingSurface = null
+        editingAdd = null
+        editingWas = null
+        flowText?.retarget(null)
+        item.revealedMath = { -1 }
+        item.reflow()
+        onBoxTyping(false)
+        requestRender()
     }
 
     /**
@@ -5220,68 +5307,58 @@ class InteractionController(
         if (!state.repairRegion(page, box.paintBounds().outset(REPAIR_PAD))) state.invalidatePage(page)
     }
 
-    // --- text styling (driven by the floating style bar + the toolbar colour swatches) ---
+    // --- text boxes and labels: what the style controls act on ---
 
-    /** The text box currently being edited, or the lone selected one — what the style bar targets. */
+    /** The text box being typed in, or the lone selected one: what the format strip styles. */
     fun activeTextItem(): TextItem? = editingText ?: (selection.singleOrNull()?.item as? TextItem)
 
-    /** Where to anchor the style bar and the box's current style, or null when no box is active. */
+    /** The page [activeTextItem] is on. */
+    fun activeTextPage(): Int = if (editingText != null) editingPageIndex else selection.singleOrNull()?.pageIndex ?: -1
+
+    /** Whether the selection is one text box, which the pencil opens. */
+    fun canEditSelectedText(): Boolean = (selection.singleOrNull()?.item as? TextItem)?.locked == false
+
+    /** Where to anchor a label's style bar and the label's current style, or null when none is being typed. */
     fun computeTextBar(): TextBar? {
-        editingLabel?.let { shape ->
-            val f = editingField() ?: return null
-            val l = shape.label ?: return null
-            return TextBar(f.screenBounds(), l.style.face, l.style.pointSize, l.style.rgba, editing = true)
-        }
-        val editing = editingText
-        if (editing != null) {
-            val f = editingField() ?: return null
-            return TextBar(
-                Rect(f.x, f.y, f.width * f.zoom, f.height * f.zoom), editing.face, editing.pointSize, editing.rgba,
-                editing = true, bold = editing.bold, italic = editing.italic,
-                underline = editing.underline, strike = editing.strike, align = editing.align,
-            )
-        }
-        if (mode != PointerMode.IDLE) return null
-        val sel = selection.singleOrNull()?.item as? TextItem ?: return null
-        val rect = selectionBoundsViewport() ?: return null
-        return TextBar(
-            rect, sel.face, sel.pointSize, sel.rgba, editing = false,
-            bold = sel.bold, italic = sel.italic, underline = sel.underline, strike = sel.strike, align = sel.align,
-        )
-    }
-
-    fun toggleTextBold() = restyleActive { it.bold = !it.bold }
-    fun toggleTextItalic() = restyleActive { it.italic = !it.italic }
-    fun toggleTextUnderline() = restyleActive { it.underline = !it.underline }
-    fun toggleTextStrike() = restyleActive { it.strike = !it.strike }
-
-    /** Cycle a box's alignment left -> center -> right -> left. */
-    fun cycleTextAlign() = restyleActive {
-        it.align = when (it.align) {
-            com.xnotes.core.pal.HAlign.LEFT -> com.xnotes.core.pal.HAlign.CENTER
-            com.xnotes.core.pal.HAlign.CENTER -> com.xnotes.core.pal.HAlign.RIGHT
-            com.xnotes.core.pal.HAlign.RIGHT -> com.xnotes.core.pal.HAlign.LEFT
-        }
+        val shape = editingLabel ?: return null
+        val f = editingField() ?: return null
+        val l = shape.label ?: return null
+        return TextBar(f.screenBounds(), l.style.face, l.style.pointSize, l.style.rgba, editing = true)
     }
 
     fun setTextFace(face: FontFace) {
         textFace = face
-        if (restyleLabel { it.copy(face = face) }) return
-        restyleActive { it.face = face }
+        restyleLabel { it.copy(face = face) }
     }
 
     fun setTextPointSize(size: Double) {
         val s = size.coerceIn(TEXT_MIN_PT, TEXT_MAX_PT)
         textPointSize = s
-        if (restyleLabel { it.copy(pointSize = s) }) return
-        restyleActive { it.pointSize = s }
+        restyleLabel { it.copy(pointSize = s) }
     }
 
-    /** Set the ink colour (for new strokes/boxes) and recolour the active text box or label, if any. */
+    /** Set the ink colour (for new strokes) and recolour the label being typed, if any. */
     fun pickInk(c: Rgba) {
         inkColor = c
-        if (restyleLabel { it.copy(rgba = c) }) return
-        restyleActive { it.rgba = c }
+        restyleLabel { it.copy(rgba = c) }
+    }
+
+    /**
+     * Record [edit], already applied to [item]'s text or frame from outside a typing session (the
+     * format strip on a selected box, its Style menu), and repaint where the box was and is.
+     */
+    fun recordBoxChange(item: TextItem, pageIndex: Int, was: Rect, edit: Command) {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return
+        history.push(edit)
+        state.document.dirty = true
+        if (selection.any { it.item === item }) {
+            selObb = selectionBox()
+            refreshSelectionMenu()
+        } else {
+            repairRegion(page, was.union(item.paintBounds()).outset(REPAIR_PAD))
+        }
+        onContentChanged()
+        requestRender()
     }
 
     /** Restyle the label being typed, false when none is; the whole edit is one undo step, taken at commit. */
@@ -5691,7 +5768,7 @@ class InteractionController(
         if (tool != Tool.SHAPE && tool != Tool.SELECT && !fingerPans) return
         // The free polygon's own double tap closes its outline.
         if (tool == Tool.SHAPE && shapeConfig.placesCorners) return
-        if (editingText != null || editingLabel != null) return
+        if (editingText != null || editingLabel != null || editingSticky != null) return
         val content = state.viewportToContent(viewport)
         val pi = state.pageIndexAtContent(content) ?: return
         val local = state.toPageSpace(pi, content)
@@ -5699,29 +5776,6 @@ class InteractionController(
         val shape = state.document.pages[pi].items.lastOrNull { !it.locked && labelTargetHit(it, local, reach) } as? Labelled ?: return
         if (shape in selectedBefore) return
         startLabelEdit(shape, pi)
-    }
-
-    /**
-     * Apply a style change to the active text box. A *new draft* mutates directly (its final
-     * style is captured by the AddItem on commit); a committed/selected box records a [RestyleText]
-     * so it is undoable. Both editing and selected boxes are lifted, so a render shows the change.
-     */
-    private inline fun restyleActive(mutate: (TextItem) -> Unit) {
-        val item = activeTextItem() ?: return
-        val isDraft = item === editingText && editingIsNew
-        val old = TextStyle.of(item)
-        mutate(item)
-        if (!isDraft && TextStyle.of(item) != old) {
-            history.push(RestyleText(item, old, TextStyle.of(item)))
-            state.document.dirty = true
-            onContentChanged()
-        }
-        if (item === editingText) {
-            onTextEditStart(editingField()) // refresh the live field's metrics/colour
-        } else {
-            refreshSelectionMenu() // a size change moved the box; re-anchor its menu
-        }
-        requestRender()
     }
 
     // --- LONG-PRESS GRAB ---
@@ -5919,8 +5973,8 @@ class InteractionController(
         val b = sel.item.bounds()
         val w = b.w.coerceAtLeast(80.0)
         val d = boxDefaults
-        val item = TextItem(Pt(b.center.x - w / 2.0, b.bottom + CAPTION_GAP), w, 0.0, "", d.color ?: inkColor, d.sizePt, d.face, measurer = textMeasurer)
-        item.align = HAlign.CENTER
+        val item = TextItem(Pt(b.center.x - w / 2.0, b.bottom + CAPTION_GAP), w, "", d.color, d.sizePt, d.face, textMeasurer)
+        item.flow.paragraphs.first().align = com.xnotes.core.text.ParaAlign.CENTER
         item.reflow()
         startEditing(item, sel.pageIndex, isNew = true)
         editingCaptionOf = sel.item
@@ -5983,12 +6037,13 @@ class InteractionController(
         requestRender()
     }
 
-    /** Reopen the editor on the single selected text box (from the selection menu Edit action). */
+    /** Open the lone selected text box for typing, arming the Text box tool: the selection menu's pencil. */
     fun editSelectedText() {
         val sel = selection.singleOrNull() ?: return
         val item = sel.item as? TextItem ?: return
-        if (state.pageRects.getOrNull(sel.pageIndex) == null) return
-        startEditing(item, sel.pageIndex, isNew = false)
+        if (item.locked) return
+        setTool(Tool.TEXT_BOX)
+        startEditing(item, sel.pageIndex, isNew = false, at = null)
     }
 
     /** The selected handwriting on one page, captured for an async convert-to-text. */
@@ -6019,7 +6074,7 @@ class InteractionController(
         val maxW = (pageRight - sel.bounds.left - 8.0).coerceAtLeast(40.0)
         val width = sel.bounds.w.coerceIn(40.0, maxW)
         val d = boxDefaults
-        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), width, 0.0, text, inkColor, d.sizePt, d.face, measurer = textMeasurer).also { it.box = d.box }
+        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), width, text = text, rgba = inkColor, pointSize = d.sizePt, face = d.face, measurer = textMeasurer).also { it.box = d.box }
         swapInk(page, strokes, box)
     }
 
@@ -6028,7 +6083,7 @@ class InteractionController(
         val page = state.document.pages.getOrNull(sel.pageIndex) ?: return
         val strokes = sel.strokes.filter { s -> page.items.any { it === s } }
         if (strokes.isEmpty()) return
-        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), sel.bounds.w, 0.0, latex, inkColor, textPointSize, textFace, measurer = textMeasurer, math = true)
+        val box = TextItem(Pt(sel.bounds.left, sel.bounds.top), sel.bounds.w, text = latex, rgba = inkColor, pointSize = textPointSize, face = textFace, measurer = textMeasurer, math = true)
         box.mathBox()?.let { m ->
             if (m.height > 0.0) box.pointSize = (textPointSize * sel.bounds.h / m.height).coerceIn(textPointSize, textPointSize * 6.0)
         }
@@ -7551,6 +7606,20 @@ class InteractionController(
                 }
             }
 
+            // The text box being typed in, out of the cache and drawn here as it changes.
+            editingText?.let { box ->
+                val pr = state.pageRects.getOrNull(editingPageIndex)
+                if (pr != null) {
+                    r.withSave {
+                        r.translate(pr.left, pr.top)
+                        state.applyPageTransform(r, state.document.pages[editingPageIndex])
+                        paintPageInverted(r, editingPageIndex) { rr -> state.paintItem(box, rr) }
+                    }
+                    // Only a box with a width of its own shows where its lines will wrap.
+                    if (!box.autoWidth) r.strokePolygon(boxFrame(state.fromPageSpaceRect(editingPageIndex, box.bounds())), boxFramePen())
+                }
+            }
+
             // A shape whose label is being typed, out of the cache and drawn here without its words.
             editingLabel?.let { shape ->
                 val pr = state.pageRects.getOrNull(labelPageIndex)
@@ -8116,6 +8185,9 @@ class InteractionController(
 
         /** Min drag (viewport px, either axis) for a text-box gesture to size a box rather than tap-create. */
         const val TEXT_DRAG_SLOP = 14.0
+
+        /** The narrowest text a box drawn with the Text box tool holds. */
+        const val MIN_BOX_TEXT_WIDTH = 40.0
 
         /** Gap in content px between an image/shape and its new caption draft. */
         const val CAPTION_GAP = 6.0

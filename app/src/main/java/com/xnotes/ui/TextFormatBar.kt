@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -92,10 +93,11 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun TextFormatBar(editor: Editor) {
-    if (editor.tool != Tool.TEXT || editor.editingField != null) return
-    val palette = LocalPalette.current
     editor.flowSelTick // recompose whenever the caret, selection or pending style moves
     editor.contentVersion
+    val box = editor.boxBar
+    if ((editor.tool != Tool.TEXT && !box) || editor.editingField != null) return
+    val palette = LocalPalette.current
     val style = editor.flowCaretStyle()
     val para = editor.flowCaretParagraph()
     val inCell = para?.table != null
@@ -139,15 +141,22 @@ fun TextFormatBar(editor: Editor) {
             BarIcon(Icons.AutoMirrored.Filled.FormatListBulleted, stringResource(R.string.bullet_list), active = para?.list == ListKind.BULLET, enabled = !inCell) {
                 editor.flowToggleList(ListKind.BULLET)
             }
-            CodeBlockButton(editor, para?.codeLang, enabled = !inCell)
+            if (!box) CodeBlockButton(editor, para?.codeLang, enabled = !inCell)
             BarIcon(Icons.Filled.Functions, stringResource(R.string.equation), active = style.math, enabled = editor.flowEditingActive) {
                 editor.flowToggleMath()
+            }
+            if (style.math) {
+                BarIcon(Icons.Filled.OpenInFull, stringResource(R.string.equation_display), active = style.mathDisplay, enabled = editor.flowEditingActive) {
+                    editor.flowToggleMathDisplay()
+                }
             }
             BarIcon(XnotesIcons.graph, "Send to Math Studio", enabled = editor.flowEditingActive && editor.canSendFlowSelectionToMath()) {
                 mathSendOpen = true
             }
-            BarIcon(Icons.Outlined.TableChart, stringResource(R.string.insert_table), enabled = editor.flowEditingActive && !inCell) {
-                tableDialog = true
+            if (!box) {
+                BarIcon(Icons.Outlined.TableChart, stringResource(R.string.insert_table), enabled = editor.flowEditingActive && !inCell) {
+                    tableDialog = true
+                }
             }
             BarDivider()
             BarIcon(alignIcon(para?.align ?: ParaAlign.LEFT), stringResource(R.string.alignment), active = para != null && para.align != ParaAlign.LEFT) {

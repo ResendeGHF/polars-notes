@@ -31,10 +31,15 @@ class NativeTextBenchmarkTest : TestCase() {
         (0 until count).map { n ->
             val text = message + "item $n"
             val pos = Pt((n % 5) * 350.0, (n / 5) * 180.0)
-            if (native) TextItem(pos, 320.0, 0.0, text, style.rgba, style.pointSize, style.face, measurer)
+            if (native) TextItem(pos, 320.0, text = text, rgba = style.rgba, pointSize = style.pointSize, face = style.face, measurer = measurer)
             else ShapeLabel(text, style, measurer)
                 .asGlyphs(Rect(pos.x, pos.y, 320.0, 160.0), { it }, 0.0) ?: error("No glyphs")
         }
+
+    /** Outline meshes have no vertex count for a rich flow box, so count its laid-out lines instead. */
+    private fun meshWeight(item: CanvasItem): Long =
+        if (item is TextItem) item.content.frame.pages.sumOf { it.lines.size.toLong() }
+        else ItemMesher.mesh(item)?.parts?.sumOf { it.mesh.indices.size.toLong() } ?: 0L
 
     private fun sample(name: String, runs: Int = 9, block: () -> Long) {
         repeat(2) { sink += block() }
@@ -56,10 +61,10 @@ class NativeTextBenchmarkTest : TestCase() {
             var coldIndex = 0
             sample("$kind/$count cold-mesh", 7) {
                 val batch = coldBatches[coldIndex++]
-                batch.sumOf { item -> ItemMesher.mesh(item)?.parts?.sumOf { it.mesh.indices.size.toLong() } ?: 0L }
+                batch.sumOf { meshWeight(it) }
             }
             sample("$kind/$count hot-mesh") {
-                collection.sumOf { item -> ItemMesher.mesh(item)?.parts?.sumOf { it.mesh.indices.size.toLong() } ?: 0L }
+                collection.sumOf { meshWeight(it) }
             }
             val doc = InfiniteDocument()
             collection.forEach(doc::add)
@@ -75,7 +80,8 @@ class NativeTextBenchmarkTest : TestCase() {
         val text = items(true, 1).single() as TextItem
         sample("native/1 width-reflow-and-mesh", 35) {
             text.width = if (text.width == 320.0) 240.0 else 320.0
-            ItemMesher.mesh(text)?.parts?.sumOf { it.mesh.indices.size.toLong() } ?: 0L
+            text.reflow()
+            text.content.frame.pages.sumOf { it.lines.size.toLong() }
         }
         val glyph = items(false, 1).single()
         sample("outlined/1 mesh-existing-geometry", 35) {

@@ -57,7 +57,7 @@ class TextBoxStyleControllerTest {
     @Test fun restyleSelectedBoxPreviewsThenCommitsOneUndoStep() {
         val f = setup()
         val page = f.state.document.pages[0]
-        val item = TextItem(com.xnotes.core.geometry.Pt(10.0, 20.0), 180.0, 0.0, "box", Rgba(0, 0, 0, 255), 14.0, FontFace.SANS, FakeTextMeasurer())
+        val item = TextItem(com.xnotes.core.geometry.Pt(10.0, 20.0), 180.0, text = "box", rgba = Rgba(0, 0, 0, 255), pointSize = 14.0, face = FontFace.SANS, measurer = FakeTextMeasurer())
         page.items.add(item)
         f.controller.selectSingle(0, item)
         val first = BoxStyle(fill = Rgba(255, 241, 150, 255))

@@ -1471,6 +1471,7 @@
     <string name="slash_commands">Comandos com barra</string>
     <string name="translate_callouts">Traduzir títulos de destaques</string>
     <string name="equation">Equação</string>
+    <string name="equation_display">Equação em destaque</string>
     <string name="insert_date">Data</string>
     <string name="insert_time">Hora</string>
     <string name="page_break">Quebra de página</string>

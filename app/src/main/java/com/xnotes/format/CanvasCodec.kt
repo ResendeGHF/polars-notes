@@ -38,6 +38,8 @@ import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
+import com.xnotes.core.text.CharStyle
+import com.xnotes.core.text.TextFlow
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.StrokeEngine
 import com.xnotes.core.shapes.Axis
@@ -193,35 +195,47 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         }
     }
 
-    private fun writeText(j: JsonWrite, item: TextItem, id: Int?) {
+    /** A text box, written as `.pnote` writes one, without its document link, which a canvas has no use for. */
+    private fun writeText(j: JsonWrite, t: TextItem, id: Int?) {
+        // Published whole, so a keystroke landing mid-write cannot tear it.
+        val c = t.content
+        val flow = c.frozen
+        val box = t.box
         j.beginObject()
         j.name("kind").value(TextItem.KIND)
         id?.let { j.name("id").value(it) }
-        j.name("pos").beginArray().value(item.pos.x).value(item.pos.y).endArray()
-        j.name("width").value(item.width)
-        j.name("text").value(item.text)
+        j.name("pos").beginArray().value(t.pos.x).value(t.pos.y).endArray()
+        j.name("width").value(if (t.autoWidth) c.w else t.width)
+        j.name("text").value(c.plain)
         j.name("rgba")
-        writeRgba(j, item.rgba)
-        j.name("point_size").value(item.pointSize)
-        if (item.height > 0.0) j.name("height").value(item.height)
-        if (item.face != TextItem.DEFAULT_FACE) j.name("font_face").value(item.face.id)
-        if (item.bold) j.name("bold").value(true)
-        if (item.italic) j.name("italic").value(true)
-        if (item.underline) j.name("underline").value(true)
-        if (item.strike) j.name("strike").value(true)
-        if (item.align != HAlign.LEFT) j.name("align").value(item.align.name.lowercase())
-        if (item.math) j.name("math").value(true)
-        item.box.fill?.let { j.name("box_fill"); writeRgba(j, it) }
-        item.box.border?.let { j.name("box_border"); writeRgba(j, it) }
-        if (item.box.borderWidth != 0.0) j.name("box_border_width").value(item.box.borderWidth)
-        if (item.box.corner != 0.0) j.name("box_corner").value(item.box.corner)
-        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
-        item.sync?.let { writeSync(j, it) }
-        if (item.locked) j.name("locked").value(true)
-        item.link?.let { j.name("link").value(it) }
-        item.group?.let { j.name("group").value(it) }
+        writeRgba(j, c.frame.defaultColor)
+        j.name("point_size").value(flow.defaultSizePt)
+        if (flow.defaultFace != TextItem.DEFAULT_FACE) j.name("font_face").value(flow.defaultFace.id)
+        if (flow.defaultColor == null) j.name("auto_color").value(true)
+        if (t.autoWidth) j.name("auto_width").value(true)
+        if (isRich(flow)) j.name("flow").value(String(FlowXml.write(flow), Charsets.UTF_8))
+        box.fill?.let {
+            j.name("box_fill")
+            writeRgba(j, it)
+        }
+        box.border?.let {
+            j.name("box_border")
+            writeRgba(j, it)
+        }
+        if (box.borderWidth != 0.0) j.name("box_border_width").value(box.borderWidth)
+        if (box.corner != 0.0) j.name("box_corner").value(box.corner)
+        if (t.math) j.name("math").value(true)
+        if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
+        t.sync?.let { writeSync(j, it) }
+        if (t.locked) j.name("locked").value(true)
+        t.link?.let { j.name("link").value(it) }
+        t.group?.let { j.name("group").value(it) }
         j.endObject()
     }
+
+    /** Whether [flow] holds anything its plain text and the box's one style do not say. */
+    private fun isRich(flow: TextFlow): Boolean =
+        flow.paragraphs.any { p -> !p.isDefaultStyle() || p.runs.any { it.style != CharStyle.DEFAULT } }
 
     /**
      * The background ruling. Written in full rather than as a sparse override set: unlike a page,
@@ -922,6 +936,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var text = ""
         var pointSize = TextItem.DEFAULT_POINT_SIZE
         var fontFace = TextItem.DEFAULT_FACE.id
+        var autoColor = false
+        var autoWidth = false
+        var flowXml: String? = null
         var textBold = false
         var textItalic = false
         var textUnderline = false
@@ -1033,6 +1050,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "text" -> s.text = stringOr(p, "")
                 "point_size" -> s.pointSize = doubleOr(p, TextItem.DEFAULT_POINT_SIZE)
                 "font_face" -> s.fontFace = stringOr(p, TextItem.DEFAULT_FACE.id)
+                "auto_color" -> s.autoColor = boolOr(p, false)
+                "auto_width" -> s.autoWidth = boolOr(p, false)
+                "flow" -> s.flowXml = stringOrNull(p)
                 "bold" -> s.textBold = boolOr(p, false)
                 "italic" -> s.textItalic = boolOr(p, false)
                 "underline" -> s.textUnderline = boolOr(p, false)
@@ -1142,27 +1162,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             NoteLinkItem.KIND -> buildNoteLink(s)?.let { items.add(it) }
             StickyNoteItem.KIND -> buildSticky(s)?.let { items.add(it) }
             com.xnotes.core.model.MathStudioInstanceItem.KIND -> buildMathInstance(s)?.let { items.add(it) }
-            TextItem.KIND -> {
-                val pos = s.pos
-                if (pos != null && s.height.isFinite() && s.width.isFinite() && s.width > 0.0 && s.pointSize.isFinite() && s.pointSize > 0.0) {
-                    items.add(TextItem(pos, s.width, s.height.coerceAtLeast(0.0), s.text,
-                        s.rgba ?: TextItem.DEFAULT_COLOR, s.pointSize,
-                        FontFace.fromId(s.fontFace), textMeasurer,
-                        bold = s.textBold,
-                        italic = s.textItalic,
-                        underline = s.textUnderline,
-                        strike = s.textStrike,
-                        align = when (s.textAlign) {
-                            "center" -> HAlign.CENTER
-                            "right" -> HAlign.RIGHT
-                            else -> HAlign.LEFT
-                        },
-                        math = s.textMath).also { t ->
-                        t.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
-                        t.uid = s.uid ?: ""
-                    })
-                }
-            }
+            TextItem.KIND -> buildText(s)?.also { it.uid = s.uid ?: "" }?.takeIf { it.text.isNotBlank() }?.let { items.add(it) }
             else -> {} // unrecognized kinds are skipped (forgiving)
         }
         if (items.size > before) glue.named(items[before], s.id)
@@ -1175,6 +1175,61 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
     }
 
     /** A tape, or null without the points it runs along. A strip or a rectangle keeps its axis's two ends. */
+    private fun buildText(s: ItemScratch): TextItem? {
+        if (!s.width.isFinite() || s.width <= 0.0 || !s.pointSize.isFinite() || s.pointSize <= 0.0) return null
+        val color = if (s.autoColor) null else s.rgba ?: TextItem.DEFAULT_COLOR
+        val face = FontFace.fromId(s.fontFace)
+        val width = s.tapeWidth ?: s.width
+        val rich = s.flowXml?.let { xml ->
+            TextItem.boxFlow(color, s.pointSize, face).also { flow ->
+                FlowXml.readInto(flow, xml.toByteArray(Charsets.UTF_8))
+                TextItem.boxFlow(color, s.pointSize, face).let {
+                    flow.margins = it.margins
+                    flow.defaultColor = it.defaultColor
+                    flow.defaultSizePt = it.defaultSizePt
+                    flow.defaultFace = it.defaultFace
+                }
+            }.takeIf { it.paragraphs.isNotEmpty() }
+        }
+        val item = if (rich != null) {
+            TextItem(s.pos ?: Pt.ZERO, width, s.autoWidth, rich, textMeasurer)
+        } else {
+            TextItem(s.pos ?: Pt.ZERO, width, s.text, color, s.pointSize, face, textMeasurer, s.autoWidth)
+        }
+        item.math = s.textMath
+        if (rich == null) applyOldBoxStyle(item, s)
+        if (s.boxFill != null || s.boxBorder != null || s.boxBorderWidth != 0.0 || s.boxCorner != 0.0) {
+            item.box = BoxStyle(
+                s.boxFill, s.boxBorder,
+                s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER),
+            )
+        }
+        return item
+    }
+
+    /** Older fork canvases styled a whole box with flags; carry them onto every run and paragraph of its flow. */
+    private fun applyOldBoxStyle(item: TextItem, s: ItemScratch) {
+        val align = when (s.textAlign) {
+            "center" -> com.xnotes.core.text.ParaAlign.CENTER
+            "right" -> com.xnotes.core.text.ParaAlign.RIGHT
+            else -> null
+        }
+        if (!s.textBold && !s.textItalic && !s.textUnderline && !s.textStrike && align == null) return
+        for (para in item.flow.paragraphs) {
+            for (run in para.runs) {
+                run.style = run.style.copy(
+                    bold = run.style.bold || s.textBold,
+                    italic = run.style.italic || s.textItalic,
+                    underline = run.style.underline || s.textUnderline,
+                    strike = run.style.strike || s.textStrike,
+                )
+            }
+            if (align != null) para.align = align
+            para.touch()
+        }
+        item.reflow()
+    }
+
     private fun buildTape(s: ItemScratch): TapeItem? {
         val mode = TapeMode.fromId(s.mode)
         val points = s.points ?: return null

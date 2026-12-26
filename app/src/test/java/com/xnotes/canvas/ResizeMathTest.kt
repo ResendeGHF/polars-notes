@@ -132,12 +132,12 @@ class ResizeMathTest {
         assertTrue(handles.any { it.id == HandleId.BR && it.content == Pt(148.0, 98.0) })
     }
 
-    @Test fun textHandlesAreEightAroundTheBox() {
-        val t = TextItem(Pt(0.0, 0.0), width = 100.0, height = 50.0, text = "x", measurer = FakeTextMeasurer())
+    @Test fun textHandlesAreCornersAndSides() {
+        val t = TextItem(Pt(0.0, 0.0), width = 100.0, text = "x", measurer = FakeTextMeasurer())
         val handles = ResizeMath.handles(t, Pt(0.0, 0.0))
-        assertEquals(8, handles.size)
-        val ids = handles.map { it.id }.toSet()
-        assertEquals(setOf(HandleId.TL, HandleId.T, HandleId.TR, HandleId.R, HandleId.BR, HandleId.B, HandleId.BL, HandleId.L), ids)
+        // Height follows the text, so there is no top or bottom to drag.
+        assertEquals(setOf(HandleId.TL, HandleId.TR, HandleId.R, HandleId.BR, HandleId.BL, HandleId.L), handles.map { it.id }.toSet())
+        assertEquals(6, handles.size)
     }
 
     @Test fun boxHandlesAreEightAroundTheBox() {

@@ -993,21 +993,33 @@ object SdocxImport {
                 ?: TextItem.DEFAULT_POINT_SIZE
             // No font-name mapping: Samsung's names are device fonts, so
             // imported body text uses the neutral sans face.
-            return TextItem(
+            val item = TextItem(
                 Pt(t.bbox.left, t.bbox.top),
                 w,
-                0.0,
-                t.text,
-                t.colorArgb?.let { Rgba.fromArgb(it) } ?: Rgba(20, 20, 20, 255),
-                size,
-                FontFace.SANS,
-                measurer,
+                text = t.text,
+                rgba = t.colorArgb?.let { Rgba.fromArgb(it) } ?: Rgba(20, 20, 20, 255),
+                pointSize = size,
+                face = FontFace.SANS,
+                measurer = measurer,
+            )
+            val charStyle = com.xnotes.core.text.CharStyle(
                 bold = t.bold,
                 italic = t.italic,
                 underline = t.underline,
                 strike = t.strike,
-                align = SdocxMapping.samsungAlignToHAlign(t.align),
             )
+            val paraAlign = when (SdocxMapping.samsungAlignToHAlign(t.align)) {
+                com.xnotes.core.pal.HAlign.CENTER -> com.xnotes.core.text.ParaAlign.CENTER
+                com.xnotes.core.pal.HAlign.RIGHT -> com.xnotes.core.text.ParaAlign.RIGHT
+                else -> com.xnotes.core.text.ParaAlign.LEFT
+            }
+            for (para in item.flow.paragraphs) {
+                for (run in para.runs) run.style = charStyle
+                para.align = paraAlign
+                para.touch()
+            }
+            item.reflow()
+            return item
         } catch (_: Exception) {
             return null
         }

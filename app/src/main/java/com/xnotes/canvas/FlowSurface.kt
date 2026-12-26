@@ -2,23 +2,16 @@ package com.xnotes.canvas
 
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.history.BoxEdit
 import com.xnotes.core.history.Command
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.text.FlowFrame
 import com.xnotes.core.text.TextFlow
 
-/**
- * Where the text being typed lives: flowing across the note's pages, or inside one text box.
- *
- * The fork keeps its plain-text boxes, so a rich [flow] is optional here. Page flow supplies one
- * when the upstream flow engine is driving the note; a box surface reports none and simply asks
- * its owner to refresh after an edit.
- */
+/** Where the text being typed lives: flowing across the note's pages, or inside one text box. */
 interface FlowSurface {
-    val flow: TextFlow?
-        get() = null
+    val flow: TextFlow
     val frame: FlowFrame?
-        get() = null
 
     /** A content point as a page of the frame and a point on it, or null off every page. */
     fun localAt(content: Pt): Pair<Int, Pt>?
@@ -32,8 +25,8 @@ interface FlowSurface {
     /** An edit landed and the text is to be set afresh; [live] while a session is open. */
     fun changed(live: Boolean)
 
-    /** Whatever the edit just made needed to hold it, already applied, as undo steps. */
-    fun grow(): List<Command> = emptyList()
+    /** Whatever the edit just made needed to hold it and the caret in paragraph [caretPara], already applied, as undo steps. */
+    fun grow(caretPara: Int): List<Command> = emptyList()
 
     /** [cmd] as an edit of this surface is recorded. */
     fun record(cmd: Command): Command = cmd
@@ -43,8 +36,8 @@ interface FlowSurface {
 }
 
 /**
- * One text box as a surface. A fork text box owns plain text rather than a [TextFlow], so this
- * surface maps coordinates into the page and leaves the text refresh to [onChanged].
+ * One text box as a surface: its flow, laid out as a single page whose origin is the box's text.
+ * [onChanged] follows every edit, once the box has set its text again.
  */
 class BoxSurface(
     private val state: CanvasState,
@@ -52,8 +45,11 @@ class BoxSurface(
     val pageIndex: Int,
     private val onChanged: () -> Unit,
 ) : FlowSurface {
-    override val flow: TextFlow? get() = null
-    override val frame: FlowFrame? get() = null
+    /** Every edit recorded through here, so the session that made them can be told from the rest. */
+    val recorded: MutableSet<Command> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    override val flow: TextFlow get() = item.flow
+    override val frame: FlowFrame get() = item.content.frame
 
     override fun localAt(content: Pt): Pair<Int, Pt>? {
         if (state.pageRects.getOrNull(pageIndex) == null) return null
@@ -67,6 +63,9 @@ class BoxSurface(
     }
 
     override fun changed(live: Boolean) {
+        item.retype()
         onChanged()
     }
+
+    override fun record(cmd: Command): Command = BoxEdit(item, cmd).also { recorded += it }
 }
