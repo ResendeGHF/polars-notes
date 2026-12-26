@@ -109,6 +109,13 @@ internal fun ToolbarPreferencesPane(editor: Editor, onBack: () -> Unit) {
         editor.applyHomePreferences(p)
     }
     LaunchedEffect(editor.prefsVersion) { prefs = editor.preferences }
+    val notePageWidth = editor.newNotePageMm(prefs.defaultPageOrientation).first
+    val noteSurface = remember(editor.newNoteStyle, prefs, palette, notePageWidth) {
+        toolbarPreviewNoteSurface(editor.newNoteStyle, prefs, palette, notePageWidth)
+    }
+    val canvasSurface = remember(editor.newCanvasBackground, prefs, palette) {
+        toolbarPreviewCanvasSurface(editor.newCanvasBackground, prefs, palette)
+    }
 
     val paneScroll = rememberScrollState()
     val previewScroll = rememberScrollState()
@@ -305,6 +312,7 @@ internal fun ToolbarPreferencesPane(editor: Editor, onBack: () -> Unit) {
             colors = editor.toolbarColors.take(editor.toolbarColorCount),
             activeColorIndex = editor.activeColorIndex,
             sharedCanvasWillDisable = targetCanvas && profiles.shared,
+            surface = if (targetCanvas) canvasSurface else noteSurface,
             onCopy = {
                 val changed = destination.addBar(draft.bar)
                 editor.applyToolbarWorkspaces(
@@ -326,6 +334,7 @@ internal fun ToolbarPreferencesPane(editor: Editor, onBack: () -> Unit) {
         onSave = { editor.saveToolbarWorkspacePreset(it) },
         onDelete = { editor.deleteToolbarWorkspacePreset(it) },
         onImport = { editor.importToolbarWorkspacePresets(it) },
+        surfaceFor = { canvas -> if (canvas) canvasSurface else noteSurface },
         onApply = { preset, targetContext ->
             editor.applyToolbarWorkspacePreset(preset, targetContext)
             prefs = editor.preferences
@@ -376,6 +385,7 @@ internal fun ToolbarPreferencesPane(editor: Editor, onBack: () -> Unit) {
                         pageCount = editor.pageCount,
                         zoomLabel = "${editor.zoomPercent}%",
                         titleLabel = editor.title,
+                        surface = if (canvasTab) canvasSurface else noteSurface,
                         maxPreviewHeight = if (wide) null else 300.dp,
                         onSelectBar = { id ->
                             showBar(id)
@@ -642,6 +652,7 @@ private fun ToolbarPreviewCard(
     pageCount: Int,
     zoomLabel: String,
     titleLabel: String,
+    surface: ToolbarPreviewSurface,
     maxPreviewHeight: androidx.compose.ui.unit.Dp?,
     onSelectBar: (String) -> Unit,
     onSelectEntry: (String, Int, Int) -> Unit,
@@ -685,6 +696,7 @@ private fun ToolbarPreviewCard(
                 onSelectBar = onSelectBar,
                 onSelectEntry = onSelectEntry,
                 onMoveBar = onMoveBar,
+                surface = surface,
                 heightLimit = maxPreviewHeight,
             )
             Text(

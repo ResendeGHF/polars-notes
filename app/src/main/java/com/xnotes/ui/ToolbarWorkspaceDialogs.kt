@@ -54,6 +54,7 @@ internal fun ToolbarCopyDialog(
     look: ToolbarLook,
     colors: List<Rgba>,
     activeColorIndex: Int,
+    surface: ToolbarPreviewSurface,
     sharedCanvasWillDisable: Boolean,
     onCopy: () -> Unit,
     onDismiss: () -> Unit,
@@ -94,6 +95,7 @@ internal fun ToolbarCopyDialog(
             onSelectBar = {},
             onSelectEntry = { _, _, _ -> },
             onMoveBar = { _, _ -> },
+            surface = surface,
             heightLimit = 230.dp,
             readOnly = true,
         )
@@ -292,6 +294,7 @@ private fun workspaceTemplateDescription(id: String): String = when (id) {
 internal fun ToolbarPresetPreviewDialog(
     preset: ToolbarWorkspacePreset,
     canvasInitially: Boolean,
+    surfaceFor: (Boolean) -> ToolbarPreviewSurface,
     onApply: (ToolbarContext?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -334,6 +337,7 @@ internal fun ToolbarPresetPreviewDialog(
             onSelectBar = {},
             onSelectEntry = { _, _, _ -> },
             onMoveBar = { _, _ -> },
+            surface = surfaceFor(canvasPreview),
             heightLimit = 230.dp,
             readOnly = true,
         )

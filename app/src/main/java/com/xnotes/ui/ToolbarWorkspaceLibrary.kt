@@ -38,6 +38,7 @@ internal fun ToolbarWorkspaceLibrary(
     onSave: (String) -> Boolean,
     onDelete: (String) -> Unit,
     onImport: (List<ToolbarWorkspacePreset>) -> Int,
+    surfaceFor: (Boolean) -> ToolbarPreviewSurface,
     onApply: (ToolbarWorkspacePreset, ToolbarContext?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -109,6 +110,7 @@ internal fun ToolbarWorkspaceLibrary(
         ToolbarPresetPreviewDialog(
             preset = preset,
             canvasInitially = canvasInitially,
+            surfaceFor = surfaceFor,
             onApply = { targetContext ->
                 onApply(preset, targetContext)
                 state.preview = null

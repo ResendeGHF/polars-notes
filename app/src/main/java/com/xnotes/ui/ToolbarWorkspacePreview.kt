@@ -33,8 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -45,7 +51,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.xnotes.R
 import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.core.geometry.Rect as ContentRect
+import com.xnotes.core.infinite.CanvasBackground
+import com.xnotes.core.model.PagePattern
+import com.xnotes.core.model.PageStyle
+import com.xnotes.core.model.PageTemplates
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.template.Template
+import com.xnotes.core.template.TemplatePage
+import com.xnotes.core.template.TemplatePainter
+import com.xnotes.core.template.TemplateValues
 import com.xnotes.core.tools.ToolbarAnchor
 import com.xnotes.core.tools.ToolbarBar
 import com.xnotes.core.tools.ToolbarDistribution
@@ -53,9 +68,13 @@ import com.xnotes.core.tools.ToolbarItem
 import com.xnotes.core.tools.ToolbarLayout
 import com.xnotes.core.tools.ToolbarScale
 import com.xnotes.core.tools.ToolbarWorkspace
+import com.xnotes.platform.AndroidRenderer
+import com.xnotes.platform.TemplateLibrary
+import com.xnotes.settings.Preferences
 import com.xnotes.settings.ToolbarLook
 import com.xnotes.settings.ToolbarSize
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.toComposeColor
 
 /**
@@ -74,6 +93,73 @@ internal fun toolbarPreviewAspectRatio(screenWidth: Dp, screenHeight: Dp): Float
     val height = screenHeight.value
     if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return 16f / 10f
     return width / height
+}
+
+/** The paper, ruling and colours the toolbar preview draws behind its bars. */
+internal data class ToolbarPreviewSurface(
+    val paper: Rgba,
+    val border: Rgba? = null,
+    val templateKey: String? = null,
+    val template: Template? = null,
+    val ink: Rgba = PageStyle.DEFAULT_PATTERN_COLOR,
+    val accent: Rgba = PageStyle.DEFAULT_ACCENT_COLOR,
+    val values: TemplateValues = TemplateValues(),
+    val pageWidthMm: Double = 210.0,
+    /** Non-null for an infinite canvas, whose background rules the whole surface. */
+    val canvasPattern: PagePattern? = null,
+    val canvasSpacing: Double = 0.0,
+)
+
+/** Resolve the saved new-note defaults into the page a fresh note would actually draw. */
+internal fun toolbarPreviewNoteSurface(
+    style: PageStyle,
+    prefs: Preferences,
+    palette: Palette,
+    pageWidthMm: Double = 210.0,
+    dpi: Int = com.xnotes.core.model.PageSize.DEFAULT_DPI,
+): ToolbarPreviewSurface {
+    val requestedKey = style.template ?: PageTemplates.NONE
+    val template = if (requestedKey == PageTemplates.NONE) null else TemplateLibrary.entry(requestedKey)?.template
+    val templateKey = if (template != null) requestedKey else null
+    val invert = prefs.invertColorsByDefault || style.invertColors == true
+    val basePaper = style.pageColor ?: prefs.pageColor ?: palette.paper
+    val paper = if (invert) basePaper.inverted() else basePaper
+    val ink = (style.patternColor ?: PageStyle.DEFAULT_PATTERN_COLOR).let { if (invert) it.inverted() else it }
+    val accent = (style.accentColor ?: PageStyle.DEFAULT_ACCENT_COLOR).let { if (invert) it.inverted() else it }
+    val values = template?.let { t ->
+        val drawing = TemplateDrawing.of(t, style.settings, null, paper, dpi)
+        val colors = if (invert) drawing.values.colors.mapValues { it.value.inverted() } else drawing.values.colors
+        TemplateValues(drawing.values.numbers, colors)
+    } ?: TemplateValues()
+    return ToolbarPreviewSurface(
+        paper = paper,
+        border = if (prefs.hidePageBorders) null else palette.paperBorder,
+        templateKey = templateKey,
+        template = template,
+        ink = ink,
+        accent = accent,
+        values = values,
+        pageWidthMm = pageWidthMm,
+    )
+}
+
+/** Resolve the saved new-canvas defaults into the canvas background a fresh canvas would draw. */
+internal fun toolbarPreviewCanvasSurface(
+    background: CanvasBackground?,
+    prefs: Preferences,
+    palette: Palette,
+): ToolbarPreviewSurface {
+    val bg = background ?: CanvasBackground()
+    val invert = prefs.invertColorsByDefault || bg.invertColors
+    val basePaper = bg.paperColor ?: palette.paper
+    val paper = if (invert) basePaper.inverted() else basePaper
+    val ink = if (invert) bg.patternColor.inverted() else bg.patternColor
+    return ToolbarPreviewSurface(
+        paper = paper,
+        ink = ink,
+        canvasPattern = bg.pattern,
+        canvasSpacing = bg.clampedSpacing,
+    )
 }
 
 /**
@@ -96,11 +182,13 @@ internal fun ToolbarWorkspacePreview(
     onSelectEntry: (String, Int, Int) -> Unit,
     selectedEntry: Pair<Int, Int>?,
     onMoveBar: (String, ToolbarAnchor) -> Unit,
+    surface: ToolbarPreviewSurface? = null,
     modifier: Modifier = Modifier,
     heightLimit: Dp? = null,
     readOnly: Boolean = false,
 ) {
     val palette = LocalPalette.current
+    val previewSurface = surface ?: toolbarPreviewNoteSurface(PageStyle(), Preferences(), palette)
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp.dp
     val screenHeight = configuration.screenHeightDp.dp
@@ -122,7 +210,7 @@ internal fun ToolbarWorkspacePreview(
         Modifier
             .size(stageW, stageH)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFFE7EAF0))
+            .background(palette.desk.toComposeColor())
             .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
             .onGloballyPositioned { stageBounds = it.boundsInRoot() },
     ) {
@@ -135,29 +223,56 @@ internal fun ToolbarWorkspacePreview(
             LocalDensity provides Density(screenDensity.density * scale, screenDensity.fontScale),
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawRect(palette.panel.toComposeColor())
+                drawRect(palette.desk.toComposeColor())
                 val left = dockPlan.leftInset.dp.toPx()
                 val top = dockPlan.topInset.dp.toPx()
                 val right = dockPlan.rightInset.dp.toPx()
                 val bottom = dockPlan.bottomInset.dp.toPx()
                 val paperWidth = (size.width - left - right).coerceAtLeast(0f)
                 val paperHeight = (size.height - top - bottom).coerceAtLeast(0f)
-                drawRect(
-                    Color(0xFFFAFAFD),
-                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
-                    size = androidx.compose.ui.geometry.Size(paperWidth, paperHeight),
-                )
-                val inset = 14.dp.toPx()
-                val rule = 30.dp.toPx()
-                var y = top + 54.dp.toPx()
-                while (y < size.height - bottom - inset) {
-                    drawLine(
-                        Color(0xFFE8EDF5),
-                        androidx.compose.ui.geometry.Offset(left + inset, y),
-                        androidx.compose.ui.geometry.Offset(size.width - right - inset, y),
-                        1.dp.toPx(),
-                    )
-                    y += rule
+                val paperOffset = Offset(left, top)
+                val paperSize = Size(paperWidth, paperHeight)
+                drawRect(previewSurface.paper.toComposeColor(), paperOffset, paperSize)
+                if (paperWidth > 0f && paperHeight > 0f) {
+                    val pattern = previewSurface.canvasPattern
+                    if (pattern != null) {
+                        drawPreviewPattern(
+                            pattern = pattern,
+                            ink = previewSurface.ink.toComposeColor(),
+                            left = left,
+                            top = top,
+                            width = paperWidth,
+                            height = paperHeight,
+                            step = (previewSurface.canvasSpacing * scale).toFloat().coerceAtLeast(4f),
+                        )
+                    } else previewSurface.template?.let { template ->
+                        // Paint the same default page template the note uses, in the preview's paper
+                        // area, with the same colours and spacing. The synthetic page is the preview
+                        // region's shape at the default page width so the ruling keeps its scale.
+                        val canvas = drawContext.canvas.nativeCanvas
+                        canvas.save()
+                        canvas.clipRect(left, top, left + paperWidth, top + paperHeight)
+                        canvas.translate(left, top)
+                        val widthMm = previewSurface.pageWidthMm.takeIf { it.isFinite() && it > 0.0 } ?: 210.0
+                        val heightMm = widthMm * (paperHeight / paperWidth).toDouble()
+                        val page = TemplatePage(
+                            widthMm, heightMm, ContentRect(0.0, 0.0, widthMm, heightMm),
+                            previewSurface.ink, previewSurface.accent, previewSurface.values,
+                        )
+                        val output = TemplateLibrary.layouts.layout(template, page)
+                        val pxPerMm = paperWidth.toDouble() / widthMm
+                        val region = ContentRect(0.0, 0.0, paperWidth.toDouble(), paperHeight.toDouble())
+                        val key = previewSurface.templateKey
+                        val pictures = if (key != null) TemplateLibrary.pictures(null, key) else { _: String -> null }
+                        TemplatePainter.paint(
+                            AndroidRenderer(canvas), output, pxPerMm, region,
+                            minLine = 1.0, picture = pictures,
+                        )
+                        canvas.restore()
+                    }
+                }
+                previewSurface.border?.let { edge ->
+                    drawRect(edge.toComposeColor(), paperOffset, paperSize, style = Stroke(width = 1.dp.toPx()))
                 }
             }
             workspace.bars.forEachIndexed { index, bar ->
@@ -209,6 +324,57 @@ internal fun ToolbarWorkspacePreview(
             }
         }
     }
+    }
+}
+
+/** An infinite canvas background pattern at [step] preview pixels, clipped to the paper region. */
+private fun DrawScope.drawPreviewPattern(
+    pattern: PagePattern,
+    ink: Color,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    step: Float,
+) {
+    if (pattern == PagePattern.NONE || ink.alpha <= 0f) return
+    val line = 1f.coerceAtLeast(step / 8f)
+    val right = left + width
+    val bottom = top + height
+    clipRect(left, top, right, bottom) {
+        when (pattern) {
+            PagePattern.NONE -> Unit
+            PagePattern.LINES -> {
+                var y = top + step
+                while (y < bottom) {
+                    drawLine(ink, Offset(left, y), Offset(right, y), line)
+                    y += step
+                }
+            }
+            PagePattern.GRID -> {
+                var y = top + step
+                while (y < bottom) {
+                    drawLine(ink, Offset(left, y), Offset(right, y), line)
+                    y += step
+                }
+                var x = left + step
+                while (x < right) {
+                    drawLine(ink, Offset(x, top), Offset(x, bottom), line)
+                    x += step
+                }
+            }
+            PagePattern.DOTS -> {
+                var y = top + step
+                while (y < bottom) {
+                    var x = left + step
+                    while (x < right) {
+                        drawCircle(ink, line * 1.1f, Offset(x, y))
+                        x += step
+                    }
+                    y += step
+                }
+            }
+        }
     }
 }
 

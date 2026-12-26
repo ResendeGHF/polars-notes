@@ -729,9 +729,18 @@ private fun HiddenShapesControl(p: Preferences, update: (Preferences) -> Unit) {
 internal fun ToolbarPreferencesPreview(s: PrefsState) {
     val p = s.prefs
     val e = s.editor
+    val palette = LocalPalette.current
     var canvas by remember { mutableStateOf(false) }
     val context = if (canvas) com.xnotes.core.tools.ToolbarContext.CANVAS else com.xnotes.core.tools.ToolbarContext.NOTE
     val workspace = e.toolbarWorkspaces.forContext(context)
+    val noteWidth = e.newNotePageMm(p.defaultPageOrientation).first
+    val noteSurface = remember(e.newNoteStyle, p, palette, noteWidth) {
+        toolbarPreviewNoteSurface(e.newNoteStyle, p, palette, noteWidth)
+    }
+    val canvasSurface = remember(e.newCanvasBackground, p, palette) {
+        toolbarPreviewCanvasSurface(e.newCanvasBackground, p, palette)
+    }
+    val surface = if (canvas) canvasSurface else noteSurface
     val selectedId = workspace.bars.firstOrNull()?.id.orEmpty()
     Column(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
@@ -766,6 +775,7 @@ internal fun ToolbarPreferencesPreview(s: PrefsState) {
             onSelectBar = {},
             onSelectEntry = { _, _, _ -> },
             onMoveBar = { _, _ -> },
+            surface = surface,
             heightLimit = 260.dp,
             readOnly = true,
         )
