@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 import types
+import warnings
 
 _SESSIONS = {}
 _INTERNAL_DIRS = {"config": "", "cache": ""}
@@ -72,6 +73,13 @@ _SYSTEM_READ_PREFIXES = ("/system", "/vendor", "/product", "/odm", "/apex", "/pr
 
 def configure(config_dir: str = "", cache_dir: str = "") -> None:
     """Called by the Android host once when the engine boots."""
+    # Older scientific packages (e.g. Matplotlib 3.6 with pyparsing 3.x) emit
+    # DeprecationWarnings that would otherwise flood the notebook's stderr block.
+    warnings.filterwarnings(
+        "ignore",
+        category=DeprecationWarning,
+        module=r"(matplotlib|mpl_toolkits|PIL|numpy|scipy|sympy|pyparsing|fontTools|dateutil|pkg_resources)(\..*)?",
+    )
     if config_dir:
         _INTERNAL_DIRS["config"] = _real_realpath(config_dir)
         try:
@@ -238,7 +246,7 @@ def _safe_path(path, write: bool = False):
     # Treat both separators as path separators and reject Windows-style drive roots.
     raw = raw.replace("\\", "/")
     if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha():
-        raise PermissionError("Access denied: absolute paths are not allowed in the notebook sandbox")
+        raise PermissionError("Access denied: drive-qualified paths are not allowed in the notebook sandbox")
     root = getattr(_guard, "root", None)
     if not root:
         return path
@@ -246,7 +254,18 @@ def _safe_path(path, write: bool = False):
     if write and not root:
         raise PermissionError("Access denied: no active sandbox")
 
+    root_real = getattr(_guard, "root_real", _real_realpath(root))
     if os.path.isabs(raw):
+        # Libraries routinely canonicalise a relative path to an absolute one via
+        # os.path.realpath/abspath before opening it (for example Pillow's Image.save).
+        # Paths that resolve inside this session's sandbox are always in bounds.
+        try:
+            abs_real = _real_realpath(raw)
+            common = _real_commonpath([root_real, abs_real])
+        except (OSError, ValueError):
+            common = ""
+        if common == root_real:
+            return abs_real
         # Library internals (Matplotlib fonts, SciPy resources) may read their own files.
         if not write and _caller_is_library() and _allowed_internal_read(raw):
             return raw
@@ -261,10 +280,9 @@ def _safe_path(path, write: bool = False):
             if _caller_is_importer() and _allowed_trusted_write(raw):
                 return raw
         raise PermissionError(
-            "Access denied: absolute paths are not allowed in the notebook sandbox; use a relative path"
+            "Access denied: path is outside the notebook sandbox; use a relative path or a sandbox path"
         )
 
-    root_real = getattr(_guard, "root_real", _real_realpath(root))
     try:
         current = _real_realpath(_real_getcwd())
     except Exception:
@@ -378,11 +396,12 @@ def _guarded_getcwd():
     if not root:
         return _real_getcwd()
     current = _real_realpath(_real_getcwd())
-    if current == root:
-        return "/sandbox"
-    if current.startswith(root + os.sep):
-        return "/sandbox/" + current[len(root) + 1 :].replace(os.sep, "/")
-    return "/sandbox"
+    if current == root or current.startswith(root + os.sep):
+        # Return the real sandbox path, not a fictional "/sandbox" alias: libraries such
+        # as Pillow pass os.path.realpath(relative_path) to open(), and that absolute
+        # path must resolve to the real file inside the sandbox.
+        return current
+    return root
 
 
 def _install_guard() -> None:
