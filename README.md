@@ -81,7 +81,7 @@ Polars is a fork of the Android handwriting and PDF-annotation application **xno
 - Android NDK `27.0.12077973`
 - CMake `3.22.1`
 - Network access to Google Maven, Maven Central and the Chaquopy/PyPI package index for Gradle/Python dependencies on the first build (subsequent `--offline` builds reuse the Gradle and pip caches)
-- Host Python 3.10 for Chaquopy's pip step, configured with `CHAQUOPY_BUILD_PYTHON` (defaults to `/tmp/opencode/py310/bin/python3` in this workspace; any CPython 3.10.x works)
+- A CPython 3.10.x host interpreter for Chaquopy's pip step: a trimmed standalone interpreter is vendored at `tools/python310-linux-x86_64.tar.gz` and extracted automatically into `build/python310` by Gradle. Set `CHAQUOPY_BUILD_PYTHON` to use another CPython 3.10.x installation instead
 
 The native libraries are built from vendored sources under `app/src/main/cpp/`; no native source is fetched during the build. PDFium and its third-party sources, tree-sitter, and all bundled tree-sitter grammars are compiled by CMake into `libxnotespdf.so` and `libxnotests.so`. Native libraries are linked with 16 KB page-size alignment (`-Wl,-z,max-page-size=16384`) and without a build-ID note for reproducible output.
 

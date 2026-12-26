@@ -135,11 +135,33 @@ kotlin {
 // On-demand scientific Python runtime. Only arm64-v8a is built (defaultConfig abiFilters),
 // matching the app's single supported ABI; all packages are pinned and cached for offline
 // Gradle builds after the first dependency resolution.
+// A reproducible Python 3.10 host interpreter for Chaquopy's pip/proxy steps. It is vendored
+// as a small compressed standalone CPython under tools/ and extracted into the ignored build
+// directory on demand, so no external /tmp or system Python installation is required.
+val python310Archive = rootProject.file("tools/python310-linux-x86_64.tar.gz")
+val python310Dir = rootProject.layout.buildDirectory.dir("python310").get().asFile
+val python310Exe = File(python310Dir, "bin/python3.10")
+fun ensurePython310(): File {
+    val ready = File(python310Dir, ".ready")
+    if (!ready.isFile && python310Archive.isFile) {
+        python310Dir.deleteRecursively()
+        python310Dir.mkdirs()
+        rootProject.copy {
+            from(rootProject.tarTree(rootProject.resources.gzip(python310Archive)))
+            into(python310Dir)
+        }
+        python310Exe.setExecutable(true, false)
+        python310Dir.walkTopDown().filter { it.isFile && it.path.contains("lib-dynload") }.forEach { it.setExecutable(true, false) }
+        ready.writeText("ok")
+    }
+    return python310Exe
+}
+
 chaquopy {
     defaultConfig {
         version = "3.10"
         val buildPy = providers.environmentVariable("CHAQUOPY_BUILD_PYTHON")
-            .orElse("/tmp/opencode/py310/bin/python3")
+            .orElse(ensurePython310().absolutePath)
             .get()
         buildPython(buildPy)
         pip {

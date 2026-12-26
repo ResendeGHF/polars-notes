@@ -339,3 +339,9 @@ path = "app/src/main/cpp/pdfium/third_party/zlib/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Jean-loup Gailly and Mark Adler"
 SPDX-License-Identifier = "Zlib"
+
+[[annotations]]
+path = ["tools/python310-linux-x86_64.tar.gz", "tools/PYTHON-3.10-LICENSE.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Python Software Foundation"
+SPDX-License-Identifier = "PSF-2.0"
