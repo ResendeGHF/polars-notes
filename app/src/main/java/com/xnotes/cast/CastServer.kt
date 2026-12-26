@@ -1,5 +1,6 @@
 package com.xnotes.cast
 
+import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.BindException
@@ -65,6 +66,7 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
 
     private fun serve(client: Socket) {
         client.soTimeout = REQUEST_TIMEOUT_MS
+        client.tcpNoDelay = true
         val head = ByteArray(MAX_REQUEST)
         val n = client.getInputStream().read(head).coerceAtLeast(0)
         val path = String(head, 0, n, Charsets.ISO_8859_1).substringBefore("\r\n").split(' ').getOrNull(1)?.substringBefore('?')
@@ -72,7 +74,7 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         when (path) {
             "/" -> reply(out, "200 OK", viewer.toByteArray())
             "/ping" -> reply(out, "200 OK", ByteArray(0))
-            "/stream" -> stream(out)
+            "/stream" -> stream(BufferedOutputStream(out, STREAM_BUFFER_BYTES))
             else -> reply(out, "404 Not Found", ByteArray(0))
         }
     }
@@ -112,6 +114,7 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         private const val BOUNDARY = "polarsframe"
         private const val MAX_CONNECTIONS = 64
         private const val MAX_REQUEST = 8192
+        private const val STREAM_BUFFER_BYTES = 256 * 1024
         private const val REQUEST_TIMEOUT_MS = 5000
         private const val REPEAT_MS = 5000L
 

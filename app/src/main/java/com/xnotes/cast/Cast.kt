@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.View
 import android.view.Window
@@ -89,23 +90,54 @@ class Cast internal constructor(private val context: Context?, private val pane:
         viewers = 0
         lastPage = null
         pageBitmap = null
+        liveBitmap = null
     }
 
     private suspend fun run(server: CastServer) {
-        var shown: Bitmap? = null
+        val buffer = ByteArrayOutputStream(128 * 1024)
+        var shownShot: ScreenShot? = null
+        var spareShot: ScreenShot? = null
         while (true) {
+            val started = SystemClock.elapsedRealtime()
             val editor = pane()
             if (viewers > 0 && !covered && editor.noteOpen) {
-                val frame = if (wholePage && !editor.canvasOpen) page(editor) else screen(editor)
-                if (frame != null) withContext(Dispatchers.Default) {
-                    if (shown?.sameAs(frame) != true) {
-                        val jpeg = ByteArrayOutputStream().also { frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }
-                        server.show(jpeg.toByteArray())
-                        shown = frame
+                if (wholePage && !editor.canvasOpen) {
+                    val frame = page(editor)
+                    if (frame != null) {
+                        val jpeg = withContext(Dispatchers.Default) {
+                            buffer.reset()
+                            frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, buffer)
+                            buffer.toByteArray()
+                        }
+                        server.show(jpeg)
+                    }
+                } else {
+                    val shot = captureScreen(editor, spareShot)
+                    if (shot != null) {
+                        spareShot = null
+                        val (same, jpeg) = withContext(Dispatchers.Default) {
+                            val same = shownShot?.out?.sameAs(shot.out) == true
+                            if (same) true to null else {
+                                buffer.reset()
+                                shot.out.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, buffer)
+                                false to buffer.toByteArray()
+                            }
+                        }
+                        if (same) {
+                            spareShot = shot
+                        } else {
+                            server.show(jpeg!!)
+                            val old = shownShot
+                            shownShot = shot
+                            spareShot = old?.takeIf { it.matches(shot.width, shot.height, shot.layered) }
+                        }
                     }
                 }
             }
-            delay(FRAME_MS)
+            // Pace by frame start so capture and encoding time is part of the budget; a slow frame
+            // drops straight into the next latest one instead of accumulating lag.
+            val elapsed = SystemClock.elapsedRealtime() - started
+            delay((FRAME_MS - elapsed).coerceAtLeast(1L))
         }
     }
 
@@ -116,6 +148,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
 
     private var lastPage: PageShot? = null
     private var pageBitmap: Bitmap? = null
+    private var liveBitmap: Bitmap? = null
 
     private suspend fun page(editor: Editor): Bitmap? {
         val state = editor.state
@@ -132,18 +165,30 @@ class Cast internal constructor(private val context: Context?, private val pane:
         if (live == null) return base
         val scale = base.width / state.displayW(page)
         return withContext(Dispatchers.Default) {
-            base.copy(Bitmap.Config.ARGB_8888, true).also { out ->
-                val r = AndroidRenderer(Canvas(out))
-                r.scale(scale, scale)
-                state.applyPageTransform(r, page)
-                live.paint(r)
-            }
+            val out = liveBitmap?.takeIf {
+                !it.isRecycled && it.width == base.width && it.height == base.height
+            } ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { liveBitmap = it }
+            val canvas = Canvas(out)
+            canvas.drawBitmap(base, 0f, 0f, null)
+            val r = AndroidRenderer(canvas)
+            r.scale(scale, scale)
+            state.applyPageTransform(r, page)
+            live.paint(r)
+            out
         }
     }
 
     // --- what the screen shows ---
 
-    private suspend fun screen(editor: Editor): Bitmap? {
+    /** One reusable capture surface pair for the browser stream; alternating two keeps the last frame for comparison. */
+    private class ScreenShot(val width: Int, val height: Int, val layered: Boolean) {
+        val top: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val under: Bitmap? = if (layered) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) else null
+        val out: Bitmap = under ?: top
+        fun matches(w: Int, h: Int, layered: Boolean): Boolean = width == w && height == h && this.layered == layered
+    }
+
+    private suspend fun captureScreen(editor: Editor, reuse: ScreenShot?): ScreenShot? {
         lastPage = null
         val canvas = editor.castCanvas?.takeIf { editor.canvasOpen }
         val area: View = canvas?.surfaces ?: editor.surfaces
@@ -156,18 +201,17 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val at = IntArray(2).also(area::getLocationInWindow)
         val inWindow = Rect(clear).apply { offset(at[0], at[1]) }
         val scale = (LONG_PX.toFloat() / maxOf(clear.width(), clear.height())).coerceAtMost(1f)
-        fun blank() = Bitmap.createBitmap((clear.width() * scale).roundToInt().coerceAtLeast(1), (clear.height() * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-
-        val top = blank()
-        if (!copied { PixelCopy.request(window, inWindow, top, it, main) }) return null
-        // The infinite canvas is a surface of its own, showing through the hole the window leaves for it.
-        val out = if (canvas == null) top else {
-            val under = blank()
-            if (!copied { PixelCopy.request(canvas.view, clear, under, it, main) }) return null
-            Canvas(under).drawBitmap(top, 0f, 0f, null)
-            under
+        val w = (clear.width() * scale).roundToInt().coerceAtLeast(1)
+        val h = (clear.height() * scale).roundToInt().coerceAtLeast(1)
+        val layered = canvas != null
+        val shot = reuse?.takeIf { it.matches(w, h, layered) } ?: ScreenShot(w, h, layered)
+        if (!copied { PixelCopy.request(window, inWindow, shot.top, it, main) }) return null
+        if (layered) {
+            val under = shot.under ?: return null
+            if (!copied { PixelCopy.request(canvas!!.view, clear, under, it, main) }) return null
+            Canvas(under).drawBitmap(shot.top, 0f, 0f, null)
         }
-        return out
+        return shot
     }
 
     private fun clear(area: View, left: Double, top: Double, right: Double, bottom: Double) =
@@ -191,9 +235,9 @@ class Cast internal constructor(private val context: Context?, private val pane:
     }
 
     private companion object {
-        const val LONG_PX = 1920
-        const val JPEG_QUALITY = 85
-        const val FRAME_MS = 40L
+        const val LONG_PX = 1280
+        const val JPEG_QUALITY = 80
+        const val FRAME_MS = 50L
 
         /** This device's address on the network it shares with others, Wi-Fi before any other. */
         fun localAddress(): InetAddress? = runCatching {
