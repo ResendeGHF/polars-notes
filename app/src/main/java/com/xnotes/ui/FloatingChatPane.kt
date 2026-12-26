@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -21,13 +23,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.xnotes.R
 import com.xnotes.settings.Preferences
-import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -182,18 +189,31 @@ internal fun FloatingChatPane(
             var startH = 0f
             var startLeft = 0f
             var startTop = 0f
+            var startRight = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
                     startH = heightNow
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
+                    startRight = startLeft + startW
                 },
                 onDrag = { change, drag ->
                     change.consume()
-                    val maxW = (availWPx - (startLeft - marginPx)).coerceAtLeast(minWPx)
-                    val newW = (startW + drag.x).coerceIn(minWPx, maxW)
-                    updateGeometry(newW, startH, startLeft, startTop)
+                    val rightBound = marginPx + availWPx
+                    val proposed = startW + drag.x
+                    val newW: Float
+                    val newLeft: Float
+                    if (drag.x > 0f && startRight >= rightBound - 0.5f) {
+                        // The pane already meets the right edge: dragging outward grows it leftward.
+                        newW = proposed.coerceIn(minWPx, availWPx)
+                        newLeft = startRight - newW
+                    } else {
+                        val maxW = (rightBound - startLeft).coerceAtLeast(minWPx)
+                        newW = proposed.coerceIn(minWPx, maxW)
+                        newLeft = startLeft
+                    }
+                    updateGeometry(newW, startH, newLeft, startTop)
                 },
                 onDragEnd = { persistGeometry() },
                 onDragCancel = { persistGeometry() },
@@ -255,20 +275,32 @@ internal fun FloatingChatPane(
             var startH = 0f
             var startLeft = 0f
             var startTop = 0f
+            var startRight = 0f
             detectDragGestures(
                 onDragStart = {
                     startW = widthNow
                     startH = heightNow
                     startLeft = marginPx + (availWPx - startW) * xFraction
                     startTop = marginPx + (availHPx - startH) * yFraction
+                    startRight = startLeft + startW
                 },
                 onDrag = { change, drag ->
                     change.consume()
-                    val maxW = (availWPx - (startLeft - marginPx)).coerceAtLeast(minWPx)
-                    val newW = (startW + drag.x).coerceIn(minWPx, maxW)
+                    val rightBound = marginPx + availWPx
+                    val proposed = startW + drag.x
+                    val newW: Float
+                    val newLeft: Float
+                    if (drag.x > 0f && startRight >= rightBound - 0.5f) {
+                        newW = proposed.coerceIn(minWPx, availWPx)
+                        newLeft = startRight - newW
+                    } else {
+                        val maxW = (rightBound - startLeft).coerceAtLeast(minWPx)
+                        newW = proposed.coerceIn(minWPx, maxW)
+                        newLeft = startLeft
+                    }
                     val maxH = (availHPx - (startTop - marginPx)).coerceAtLeast(minHPx)
                     val newH = (startH + drag.y).coerceIn(minHPx, maxH)
-                    updateGeometry(newW, newH, startLeft, startTop)
+                    updateGeometry(newW, newH, newLeft, startTop)
                 },
                 onDragEnd = { persistGeometry() },
                 onDragCancel = { persistGeometry() },
@@ -276,6 +308,9 @@ internal fun FloatingChatPane(
         }
 
         val resizeColor = palette.textDim.toComposeColor()
+        val footerHeight = 26.dp
+        val cornerSize = 26.dp
+        val resizeLabel = stringResource(R.string.llm_chat_resize)
         Box(
             Modifier
                 .offset(x = left, y = top)
@@ -287,54 +322,110 @@ internal fun FloatingChatPane(
                 LlmChatPanel(
                     editor = editor,
                     book = book,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(bottom = footerHeight),
                     headerDragModifier = moveModifier,
                     onClose = onClose,
                 )
             }
-            Box(Modifier.fillMaxSize().padding(top = 56.dp)) {
+            // Side grips: visible splitter pills with generous vertical hit strips below the header.
+            Box(Modifier.fillMaxSize().padding(top = 56.dp, bottom = footerHeight)) {
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .width(8.dp)
+                        .width(16.dp)
+                        .semantics { contentDescription = resizeLabel }
                         .then(resizeLeftModifier),
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.width(4.dp).height(36.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(resizeColor.copy(alpha = 0.42f)),
+                    )
+                }
                 Box(
                     Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .width(8.dp)
+                        .width(16.dp)
+                        .semantics { contentDescription = resizeLabel }
                         .then(resizeRightModifier),
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.width(4.dp).height(36.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(resizeColor.copy(alpha = 0.42f)),
+                    )
+                }
             }
-            Box(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            // Bottom strip resizes height from anywhere along the pane's bottom edge.
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(footerHeight)
+                    .semantics { contentDescription = resizeLabel }
+                    .then(resizeBottomModifier),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .then(resizeBottomModifier),
+                    Modifier.width(42.dp).height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(resizeColor.copy(alpha = 0.38f)),
                 )
             }
+            // Visible corner grips resize width and height together.
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .size(18.dp)
+                    .size(cornerSize)
+                    .semantics { contentDescription = resizeLabel }
                     .then(resizeBottomLeftModifier),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                ResizeCornerGrip(Modifier.size(18.dp), resizeColor.copy(alpha = 0.62f), mirrored = true)
+            }
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .size(18.dp)
+                    .size(cornerSize)
+                    .semantics { contentDescription = resizeLabel }
                     .then(resizeBottomRightModifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    XnotesIcons.resize,
-                    stringResource(R.string.llm_chat_resize),
-                    tint = resizeColor.copy(alpha = 0.45f),
-                    modifier = Modifier.size(12.dp),
+                ResizeCornerGrip(Modifier.size(18.dp), resizeColor.copy(alpha = 0.62f))
+            }
+        }
+    }
+}
+
+/** The three diagonal lines of a standard window resize grip in one bottom corner. */
+@Composable
+private fun ResizeCornerGrip(modifier: Modifier, color: Color, mirrored: Boolean = false) {
+    Canvas(modifier) {
+        val stroke = 1.5.dp.toPx()
+        val step = 4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        for (i in 0..2) {
+            val gap = step * (i + 1) * 0.85f
+            if (mirrored) {
+                drawLine(
+                    color,
+                    Offset(gap, h),
+                    Offset(0f, h - gap),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
+                )
+            } else {
+                drawLine(
+                    color,
+                    Offset(w - gap, h),
+                    Offset(w, h - gap),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round,
                 )
             }
         }
