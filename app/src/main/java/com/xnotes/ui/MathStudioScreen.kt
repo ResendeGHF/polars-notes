@@ -325,7 +325,9 @@ internal fun MathStudioScreen(
             else null
         }
 
-    Column(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
+    // Opaque to hover and touch: the note, canvas and toolbars behind the studio must never
+    // receive pointer events while the studio is in front.
+    Column(Modifier.fillMaxSize().background(palette.bg.toComposeColor()).keepsTouches()) {
         MathStudioBar(
             onClose = ::doClose,
             onOpenReference = {

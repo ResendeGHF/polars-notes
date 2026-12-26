@@ -197,7 +197,9 @@ internal fun ReaderScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit,
         isPdf -> if (pdfHits.isEmpty()) "0 / 0" else "${pdfHit + 1} / ${pdfHits.size}"
         else -> "${webHits.first} / ${webHits.second}"
     }
-    Column(Modifier.fillMaxSize().background(background.toComposeColor())) {
+    // Opaque to hover and touch: the note, canvas and toolbars behind the reader must never
+    // receive pointer events while the reader is in front.
+    Column(Modifier.fillMaxSize().background(background.toComposeColor()).keepsTouches()) {
         // The bar is app chrome like the note toolbar; only the page below follows the reader's light/dark.
         ReaderBar(
             file, dark,
