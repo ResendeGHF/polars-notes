@@ -3828,21 +3828,31 @@ class Editor(
      * room leaves nothing bare.
      */
     private fun paintRoomPaper(view: com.xnotes.canvas.RoomView, renderer: Renderer) {
-        if (view.shift <= 0.0 || view.sideways) return
         val page = view.page
-        // While the pen drags the page has not grown yet, so it is ruled as it will be.
-        val shown = state.shownPage(page)
-        val cover = state.footprint(shown)
-        val region = if (page.pdfPage != null) {
-            Rect(cover.left, view.split, cover.w, view.shift)
-        } else {
-            Rect(cover.left, view.cover.bottom, cover.w, cover.bottom - view.cover.bottom)
-        }
-        if (region.h <= 0.0) return
         val r = state.contentRenderer(renderer, page)
-        r.withSave {
-            r.clipRect(region)
-            TemplateLibrary.paint(r, state.document, shown, cover, region)
+        try {
+            if (view.shift > 0.0 && !view.sideways) {
+                // While the pen drags the page has not grown yet, so it is ruled as it will be.
+                val shown = state.shownPage(page)
+                val cover = state.footprint(shown)
+                val region = if (page.pdfPage != null) {
+                    Rect(cover.left, view.split, cover.w, view.shift)
+                } else {
+                    Rect(cover.left, view.cover.bottom, cover.w, cover.bottom - view.cover.bottom)
+                }
+                if (region.h > 0.0) {
+                    r.withSave {
+                        r.clipRect(region)
+                        TemplateLibrary.paint(r, state.document, shown, cover, region)
+                    }
+                }
+            }
+            // Keep omission marker lines live over the old background while the new one rebuilds.
+            if (page.rooms.any { it.isOmission }) {
+                com.xnotes.core.model.OmissionPaint.paint(r, state.document, page)
+            }
+        } finally {
+            state.resetContentRenderer(r)
         }
     }
 

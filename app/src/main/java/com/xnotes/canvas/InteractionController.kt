@@ -72,6 +72,7 @@ import com.xnotes.core.model.PageLayers
 import com.xnotes.core.model.RectHandle
 import com.xnotes.core.model.Resizable
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.Room
 import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.TableLook
 import com.xnotes.core.model.CellStyle
@@ -102,6 +103,7 @@ import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.room.OmitCut
+import com.xnotes.core.room.RoomCut
 import com.xnotes.gl.JetpackWetPad
 import com.xnotes.core.pdf.MarkupPainter
 import com.xnotes.core.stroke.RecognizedShape
@@ -931,7 +933,7 @@ class InteractionController(
     init {
         state.isLiftedItem = { item ->
             item === editingText || item === editingLabel || item in followed || frontInk?.holding(item) == true ||
-                selection.any { it.item === item } || item in insertSpace.lifted
+                selection.any { it.item === item } || item in insertSpace.lifted || item in omitLifted
         }
         // A selected fill under the typed text stays under the ink, moving with the drag.
         state.paintLiftedUnderText = { page, r ->
@@ -1499,8 +1501,176 @@ class InteractionController(
     private var omitButtonAt = Pt.ZERO
     /** The page and page-space point under a hovering pen while Omit is armed, for its live cut line. */
     private var omitHover: Pair<Int, Pt>? = null
+    /** Items lifted out of the old cache during an Omit transition and drawn live by its RoomView. */
+    private val omitLifted = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CanvasItem, Boolean>())
 
     private fun omitMarkerPx(): Double = OMIT_MARKER_MM * state.document.dpi / 25.4
+    private val omitEPS = 0.05
+
+    /** Items a whole-item Omit/collapse would draw differently from the old cache's cut at [a] or [b]. */
+    private fun wholeCrossingOmitItems(page: Page, a: Double, b: Double, split: Boolean): List<CanvasItem> {
+        val out = ArrayList<CanvasItem>()
+        for (item in page.items) {
+            if (item.omittedBy != 0 || (item is Stroke && item.isHighlighterInk())) continue
+            val (lo, hi) = RoomCut.reach(item, false)
+            val crosses = (lo < a - omitEPS && hi > a + omitEPS) || (lo < b - omitEPS && hi > b + omitEPS)
+            if (!crosses) continue
+            if (split && RoomCut.canSplit(item, false)) continue
+            out += item
+        }
+        return out
+    }
+
+    /** Visible items crossing any of [lines] along [axis], lifted so no whole item is cut by the cache transition. */
+    private fun crossingOmitItems(page: Page, axis: Boolean, lines: List<Double>): List<CanvasItem> {
+        val out = ArrayList<CanvasItem>()
+        for (item in page.items) {
+            if (item.omittedBy != 0 || (item is Stroke && item.isHighlighterInk())) continue
+            val (lo, hi) = RoomCut.reach(item, axis)
+            if (lines.any { lo < it - omitEPS && hi > it + omitEPS }) out += item
+        }
+        return out
+    }
+
+    /** Erase [items] from the old page caches before mutating the model, so the RoomView draws them live. */
+    private fun liftOmitItems(page: Page, items: List<CanvasItem>) {
+        if (items.isEmpty()) return
+        omitLifted.addAll(items)
+        var region: Rect? = null
+        for (item in items) {
+            val b = item.paintBounds()
+            region = region?.union(b) ?: b
+        }
+        if (region != null) repairRegion(page, region)
+    }
+
+    /** Items of [candidates] still showing after the edit, to draw live while the new caches build. */
+    private fun omitAnchors(candidates: Collection<CanvasItem>, page: Page): List<CanvasItem> =
+        candidates.filter { item ->
+            item.omittedBy == 0 && !(item is Stroke && item.isHighlighterInk()) &&
+                page.items.any { it === item }
+        }
+
+    /** Commit an Omit edit smoothly: keep the old caches cut by [view] while new ones rebuild, no blank frame. */
+    private fun commitOmitTransition(page: Page, command: Command, view: RoomView) {
+        omitLifted.clear()
+        history.push(command)
+        state.document.dirty = true
+        state.settleRoom(view)
+        state.clampScroll()
+        onHaptic()
+        onContentChanged()
+    }
+
+    private fun trimOmitDrag(page: Page, press: Pt, pen: Pt, marker: Double, split: Boolean): Boolean {
+        val a = minOf(press.y, pen.y).coerceIn(0.0, page.height)
+        val b = maxOf(press.y, pen.y).coerceIn(0.0, page.height)
+        if (!OmitCut.canOmit(page, a, b, marker)) return false
+        val cfg = configFor(Tool.OMIT)
+        val cover = state.footprint(page)
+        val lift = wholeCrossingOmitItems(page, a, b, split)
+        liftOmitItems(page, lift)
+        val command = OmitCut.omit(page, a, b, marker, color = cfg.colorOverride, split = split)
+        if (command == null) {
+            omitLifted.clear()
+            state.invalidatePage(page)
+            return false
+        }
+        val anchors = omitAnchors(lift, page)
+        commitOmitTransition(
+            page, command,
+            RoomView(page, false, a, b, marker - (b - a), anchors, cover),
+        )
+        return true
+    }
+
+    private fun revealOmission(page: Page, room: Room): Boolean {
+        val target = page.rooms.firstOrNull { it.isOmission && it.omissionId == room.omissionId } ?: return false
+        if (target.revealed) return false
+        val shift = target.omitted - target.size
+        if (shift <= omitEPS) return false
+        val axis = target.sideways
+        val a = target.at
+        val start = target.end
+        val hidden = page.items.filter { it.omittedBy == target.omissionId }
+        val cover = state.footprint(page)
+        val crossings = crossingOmitItems(page, axis, listOf(a, start))
+        liftOmitItems(page, crossings)
+        val command = OmitCut.reveal(page, target)
+        if (command == null) {
+            omitLifted.clear()
+            state.invalidatePage(page)
+            return false
+        }
+        val anchors = omitAnchors(crossings + hidden, page)
+        commitOmitTransition(
+            page, command,
+            RoomView(page, axis, a, start, shift, anchors, cover),
+        )
+        return true
+    }
+
+    private fun collapseOmission(page: Page, room: Room): Boolean {
+        val target = page.rooms.firstOrNull { it.isOmission && it.omissionId == room.omissionId } ?: return false
+        if (!target.revealed) return false
+        val shift = target.omitted - target.size
+        if (shift <= omitEPS) return false
+        val axis = target.sideways
+        val a = target.at
+        val b = target.at + target.omitted
+        val cover = state.footprint(page)
+        val crossings = crossingOmitItems(page, axis, listOf(a, b))
+        liftOmitItems(page, crossings)
+        val command = OmitCut.collapse(page, target)
+        if (command == null) {
+            omitLifted.clear()
+            state.invalidatePage(page)
+            return false
+        }
+        val anchors = omitAnchors(crossings, page)
+        commitOmitTransition(
+            page, command,
+            RoomView(page, axis, a, b, -shift, anchors, cover),
+        )
+        return true
+    }
+
+    private fun restoreOmission(page: Page, room: Room): Boolean {
+        val target = page.rooms.firstOrNull { it.isOmission && it.omissionId == room.omissionId } ?: return false
+        if (target.revealed) {
+            val command = OmitCut.restore(page, target) ?: return false
+            history.push(command)
+            state.document.dirty = true
+            if (state.hasPageBackground(page)) state.rebakeBackground(page, emptyList())
+            else state.invalidateBackground(page)
+            state.relayout()
+            state.clampScroll()
+            onHaptic()
+            onContentChanged()
+            return true
+        }
+        val shift = target.omitted - target.size
+        if (shift <= omitEPS) return false
+        val axis = target.sideways
+        val a = target.at
+        val start = target.end
+        val hidden = page.items.filter { it.omittedBy == target.omissionId }
+        val cover = state.footprint(page)
+        val crossings = crossingOmitItems(page, axis, listOf(a, start))
+        liftOmitItems(page, crossings)
+        val command = OmitCut.restore(page, target)
+        if (command == null) {
+            omitLifted.clear()
+            state.invalidatePage(page)
+            return false
+        }
+        val anchors = omitAnchors(crossings + hidden, page)
+        commitOmitTransition(
+            page, command,
+            RoomView(page, axis, a, start, shift, anchors, cover),
+        )
+        return true
+    }
 
     private fun beginOmit(content: Pt) {
         val pi = state.pageIndexAtContent(content) ?: return
@@ -1538,31 +1708,13 @@ class InteractionController(
         }
         omitHover = null
         val tap = kotlin.math.abs(pen.y - press.y) <= reach
-        val cfg = configFor(Tool.OMIT)
-        val command = if (tap) {
-            OmitCut.omissionAt(page, press, reach + omitMarker)?.let { OmitCut.restore(page, it) }
+        if (tap) {
+            OmitCut.omissionAt(page, press, reach + omitMarker)?.let { restoreOmission(page, it) }
         } else {
-            OmitCut.omit(
-                page, press.y, pen.y, omitMarker,
-                color = cfg.colorOverride,
-                split = !cfg.insertWholeStrokes,
-            )
+            val cfg = configFor(Tool.OMIT)
+            trimOmitDrag(page, press, pen, omitMarker, split = !cfg.insertWholeStrokes)
         }
-        if (command != null) applyOmitCommand(page, command)
         requestRender()
-    }
-
-    /** Push an Omit reveal, collapse or restore edit and refresh the page caches and layout. */
-    private fun applyOmitCommand(page: Page, command: Command) {
-        history.push(command)
-        state.document.dirty = true
-        state.invalidatePage(page)
-        state.invalidateBackground(page)
-        state.invalidatePageGeometry()
-        state.relayout()
-        state.clampScroll()
-        onHaptic()
-        onContentChanged()
     }
 
     /** A press on an omission marker's button lifted at viewport [up]: act if still on it. */
@@ -1573,12 +1725,11 @@ class InteractionController(
         if (up.distanceTo(omitButtonAt) > TAP_SLOP) return
         val page = state.document.pages.getOrNull(button.page) ?: return
         val room = page.rooms.firstOrNull { it.isOmission && it.omissionId == button.room.omissionId } ?: return
-        val command = when (button.action) {
+        when (button.action) {
             OmissionControls.Action.TOGGLE_REVEAL ->
-                if (room.revealed) OmitCut.collapse(page, room) else OmitCut.reveal(page, room)
-            OmissionControls.Action.RESTORE -> OmitCut.restore(page, room)
-        } ?: return
-        applyOmitCommand(page, command)
+                if (room.revealed) collapseOmission(page, room) else revealOmission(page, room)
+            OmissionControls.Action.RESTORE -> restoreOmission(page, room)
+        }
         requestRender()
     }
 

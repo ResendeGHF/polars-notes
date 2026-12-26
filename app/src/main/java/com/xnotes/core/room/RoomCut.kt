@@ -9,6 +9,7 @@ import com.xnotes.core.history.MoveItems
 import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.history.TransformItems
+import com.xnotes.core.model.BlankSpan
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.CutEdge
 import com.xnotes.core.model.CutEdges
@@ -44,6 +45,17 @@ object RoomCut {
 
     /** The page height a PDF can take: 200 in. */
     private const val MAX_POINTS = 14_400.0
+
+    /** Blank spans of an omission clipped to the band [from, to) and rebased by -[shift]. */
+    private fun clipBlankSpans(spans: List<BlankSpan>, from: Double, to: Double, shift: Double): List<BlankSpan> {
+        val out = ArrayList<BlankSpan>()
+        for (s in spans) {
+            val a = maxOf(s.at, from)
+            val b = minOf(s.at + s.size, to)
+            if (b - a > Rooms.EPS) out += BlankSpan(a - shift, b - a, s.color)
+        }
+        return out
+    }
 
     /** Paginate at most this many fresh pages per gesture, a pathological bound that always terminates. */
     private const val MAX_PAGINATE_PAGES = 64
@@ -129,14 +141,20 @@ object RoomCut {
                     movedHiddenIds += r.omissionId
                 } else if (r.revealed && r.end > h + EPS) {
                     // An expanded omission crossing the split is cut into two expanded bands so
-                    // its marker stays aligned with the content on both pages.
+                    // its marker stays aligned with the content on both pages. Blank spans split
+                    // with their portions of the hidden band.
                     val freshId = (page.rooms.maxOfOrNull { it.omissionId } ?: 0) + 1
                     val top = h - r.at
                     val bottom = r.end - h
-                    keptRooms += r.copy(omitted = top, size = minOf(r.size, top * 0.5))
+                    val topSpans = clipBlankSpans(r.blankSpans, 0.0, top, shift = 0.0)
+                    val bottomSpans = clipBlankSpans(r.blankSpans, top, top + bottom, shift = top)
+                    keptRooms += r.copy(
+                        omitted = top, size = minOf(r.size, top * 0.5), revealed = true,
+                        blankSpans = topSpans,
+                    )
                     movedRooms += r.copy(
                         at = 0.0, omitted = bottom, size = minOf(r.size, bottom * 0.5),
-                        omissionId = freshId,
+                        omissionId = freshId, revealed = true, blankSpans = bottomSpans,
                     )
                 } else {
                     keptRooms += r

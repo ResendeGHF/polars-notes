@@ -27,6 +27,7 @@ import com.xnotes.core.model.PageMargins
 import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.PageTurn
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.BlankSpan
 import com.xnotes.core.model.Room
 import com.xnotes.core.model.Routing
 import com.xnotes.core.model.ShapeItem
@@ -402,6 +403,20 @@ class DocumentCodec(
             if (r.omitted > 0.0) j.name("omitted").value(r.omitted)
             if (r.omissionId != 0) j.name("omission_id").value(r.omissionId)
             if (r.revealed) j.name("revealed").value(true)
+            if (r.blankSpans.isNotEmpty()) {
+                j.name("blank_spans").beginArray()
+                for (span in r.blankSpans) {
+                    j.beginObject()
+                    j.name("at").value(span.at)
+                    j.name("size").value(span.size)
+                    span.color?.let { c ->
+                        j.name("color")
+                        writeRgba(j, c)
+                    }
+                    j.endObject()
+                }
+                j.endArray()
+            }
             j.endObject()
         }
         j.endArray()
@@ -2414,6 +2429,7 @@ class DocumentCodec(
             var omitted = 0.0
             var omissionId = 0
             var revealed = false
+            var spans: List<BlankSpan> = emptyList()
             p.beginObject()
             while (p.hasNext()) {
                 when (p.nextName()) {
@@ -2424,6 +2440,7 @@ class DocumentCodec(
                     "omitted" -> omitted = doubleOr(p, 0.0)
                     "omission_id" -> omissionId = intOr(p, 0)
                     "revealed" -> revealed = boolOr(p, false)
+                    "blank_spans" -> spans = parseBlankSpans(p)
                     else -> p.skipValue()
                 }
             }
@@ -2431,11 +2448,65 @@ class DocumentCodec(
             if (at != null && size != null && at.isFinite() && size.isFinite() && size > 0.0) {
                 val hide = omitted.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
                 if (hide > 0.0 && (omissionId <= 0 || hide <= size)) continue
+                val clean = if (hide <= 0.0) emptyList() else validBlankSpans(spans, hide)
                 out += Room(
                     at, size, sideways, color = color, omitted = hide,
                     omissionId = if (hide > 0.0) omissionId else 0,
                     revealed = hide > 0.0 && revealed,
+                    blankSpans = clean,
                 )
+            }
+        }
+        p.endArray()
+        return out
+    }
+
+    /** Blank spans parsed from a room, kept within its hidden band, in order and apart. */
+    private fun validBlankSpans(spans: List<BlankSpan>, omitted: Double): List<BlankSpan> {
+        val out = ArrayList<BlankSpan>()
+        var end = 0.0
+        for (s in spans.sortedBy { it.at }) {
+            val at = s.at
+            val size = s.size
+            if (!at.isFinite() || !size.isFinite() || size <= 0.0 || at < -1e-6) continue
+            if (at + size > omitted + 1e-6) continue
+            if (at < end - 1e-6) continue
+            val a = maxOf(0.0, at)
+            out += BlankSpan(a, minOf(size, omitted - a), s.color)
+            end = a + size
+        }
+        return out
+    }
+
+    private fun parseBlankSpans(p: JsonPull): List<BlankSpan> {
+        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) {
+            p.skipValue()
+            return emptyList()
+        }
+        val out = ArrayList<BlankSpan>()
+        p.beginArray()
+        while (p.hasNext()) {
+            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) {
+                p.skipValue()
+                continue
+            }
+            var at: Double? = null
+            var size: Double? = null
+            var color: Rgba? = null
+            p.beginObject()
+            while (p.hasNext()) {
+                when (p.nextName()) {
+                    "at" -> at = doubleOrNull(p)
+                    "size" -> size = doubleOrNull(p)
+                    "color" -> color = rgbaOrNull(p)
+                    else -> p.skipValue()
+                }
+            }
+            p.endObject()
+            val a = at
+            val s = size
+            if (a != null && s != null && a.isFinite() && s.isFinite() && s > 0.0) {
+                out += BlankSpan(a, s, color)
             }
         }
         p.endArray()
@@ -2451,7 +2522,7 @@ class DocumentCodec(
             var end = Double.NEGATIVE_INFINITY
             val room = if (sideways) width else height
             for (r in rooms.filter { it.sideways == sideways }.sortedBy { it.at }) {
-                if (r.at <= end || r.at < 0.0) continue
+                if (r.at < end - 1e-6 || r.at < 0.0) continue
                 if (!r.isOmission && total + r.size >= room) continue
                 out += r
                 total += r.delta

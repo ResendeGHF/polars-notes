@@ -6,17 +6,26 @@ import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
 
 /**
+ * A stretch of an omission's hidden band that was blank room inserted by Insert space rather than
+ * source content. [at] is the offset from the omission's [Room.at] when revealed, and [size] its
+ * length along the room's axis. [color] is the inserted room's paper colour, restored on reveal.
+ */
+data class BlankSpan(val at: Double, val size: Double, val color: Rgba? = null)
+
+/**
  * Room the Insert space tool opened on a page: a band [size] content px tall from [at] px below the
  * page's top edge, across its whole width. On a page turned a quarter since, the band stands
  * [sideways]: [size] wide from [at] px right of its left edge, down its whole height. Its paper is
  * [color], or the page's own colour when null.
  *
  * An omission (the Omit tool) is the same kind of band with [omitted] > 0: it is a marker of
- * display thickness [size] hiding [omitted] content px of the page behind it, identified by
- * [omissionId]. Its hidden items stay in the page list tagged with that id, so they persist,
- * transform and restore with the page while painting, searching and hit-testing skip them. When
- * [revealed] its content shows in place (expanded back to [omitted] px) while the marker remains
- * available to collapse it again; hidden items are untagged in that state.
+ * display thickness [size] hiding an [omitted] px display band of the page behind it, identified by
+ * [omissionId]. Hidden items stay in the page list tagged with that id, so they persist, transform
+ * and restore with the page while painting, searching and hit-testing skip them. [blankSpans] of
+ * that band were blank inserted room (not source content): they occupy space while revealed, so an
+ * Omit can also collapse and re-expand room made by Insert space. When [revealed] its content shows
+ * in place (expanded back to [omitted] px) while the marker remains available to collapse it again;
+ * hidden items are untagged in that state.
  */
 data class Room(
     val at: Double,
@@ -26,14 +35,50 @@ data class Room(
     val omitted: Double = 0.0,
     val omissionId: Int = 0,
     val revealed: Boolean = false,
+    val blankSpans: List<BlankSpan> = emptyList(),
 ) {
+    /** Blank inserted room hidden or displayed by this omission, along its axis. */
+    val blankTotal: Double get() = blankSpans.sumOf { it.size }
+    /** Source content hidden (collapsed) or displayed (revealed) by this omission. */
+    val sourceHidden: Double get() = if (isOmission) (omitted - blankTotal).coerceAtLeast(0.0) else 0.0
     /** Display extent along the axis: marker thickness collapsed, hidden content size revealed. */
     val extent: Double get() = if (revealed && isOmission) omitted else size
     val end: Double get() = at + extent
     /** True when this band collapses hidden content rather than inserting blank room. */
     val isOmission: Boolean get() = omitted > 0.0
     /** How much this band changes the page's displayed length along its axis. */
-    val delta: Double get() = if (revealed) 0.0 else size - omitted
+    val delta: Double get() = extent - sourceHidden
+
+    /** Source content offset inside this revealed omission for display offset [local], or 0 when collapsed. */
+    internal fun sourceOffsetAt(local: Double): Double {
+        if (!isOmission || !revealed) return 0.0
+        var blank = 0.0
+        for (s in blankSpans) {
+            val start = s.at
+            val end = start + s.size
+            if (local <= start) break
+            blank += if (local >= end) s.size else local - start
+        }
+        return (local - blank).coerceIn(0.0, sourceHidden)
+    }
+
+    /** Display offset inside this revealed omission for source content offset [content], inside 0..sourceHidden. */
+    internal fun displayOffsetAt(content: Double): Double {
+        if (!isOmission || !revealed) return content.coerceIn(0.0, extent)
+        var blankBefore = 0.0
+        for (s in blankSpans) {
+            val contentBefore = s.at - blankBefore
+            if (content <= contentBefore) return (content + blankBefore).coerceIn(0.0, extent)
+            blankBefore += s.size
+        }
+        return (content + blankBefore).coerceIn(0.0, extent)
+    }
+
+    /** True when display offset [local] of this band lies in inserted blank paper (not source content). */
+    internal fun isBlankAt(local: Double): Boolean {
+        if (!isOmission || !revealed) return true
+        return blankSpans.any { local >= it.at - Rooms.EPS && local <= it.at + it.size + Rooms.EPS }
+    }
 }
 
 /**
@@ -97,26 +142,40 @@ object Rooms {
     fun toSource(rooms: List<Room>, along: Double, sideways: Boolean): Double {
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways || r.revealed) continue
-            if (along >= r.end) shift += r.delta else if (along > r.at) return r.at - shift else break
+            if (r.sideways != sideways) continue
+            if (along >= r.end) {
+                shift += r.delta
+            } else if (along > r.at) {
+                return sourceInside(r, along - r.at, shift)
+            } else {
+                break
+            }
         }
         return along - shift
+    }
+
+    /** Source position inside [r]'s display band for a display offset [local] from its start. */
+    private fun sourceInside(r: Room, local: Double, shiftBefore: Double): Double {
+        val cut = r.at - shiftBefore
+        return if (r.isOmission && r.revealed) cut + r.sourceOffsetAt(local) else cut
     }
 
     /** A source position along an axis as the display position it shows at; a position exactly where a room opened stays above it. */
     fun toDisplay(rooms: List<Room>, along: Double, sideways: Boolean): Double {
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways || r.revealed) continue
+            if (r.sideways != sideways) continue
             val cut = r.at - shift
             if (along <= cut) break
-            if (r.isOmission) {
-                val hiddenEnd = cut + r.omitted
-                if (along < hiddenEnd - EPS) return r.at
-                shift += r.delta
-            } else {
-                shift += r.size
+            val source = r.sourceHidden
+            val hiddenEnd = cut + source
+            if (source > EPS && along < hiddenEnd - EPS) {
+                return when {
+                    !r.isOmission || !r.revealed -> r.at
+                    else -> r.at + r.displayOffsetAt(along - cut)
+                }
             }
+            shift += r.delta
         }
         return along + shift
     }
@@ -127,56 +186,126 @@ object Rooms {
     /** The source's [length] along an axis cut into the bands its rooms open between, empty ones left out. */
     fun bands(rooms: List<Room>, length: Double, sideways: Boolean): List<Band> {
         val out = ArrayList<Band>()
+        fun add(from: Double, to: Double, shift: Double) {
+            val a = maxOf(from, 0.0)
+            val b = minOf(to, length)
+            if (b - a <= EPS) return
+            val last = out.lastOrNull()
+            if (last != null && kotlin.math.abs(last.to - a) <= EPS && kotlin.math.abs(last.shift - shift) <= EPS) {
+                out[out.lastIndex] = Band(last.from, b, shift)
+            } else {
+                out += Band(a, b, shift)
+            }
+        }
         var from = 0.0
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways || r.revealed) continue
+            if (r.sideways != sideways) continue
             val cut = r.at - shift
             if (cut >= length - EPS) {
-                if (length - from > EPS) out += Band(maxOf(from, 0.0), length, shift)
-                return out.filter { it.to - it.from > EPS }
+                add(from, length, shift)
+                return out
             }
-            if (r.isOmission) {
-                val end = minOf(cut, length)
-                if (end - from > EPS && end > 0.0) out += Band(maxOf(from, 0.0), end, shift)
-                val hiddenEnd = cut + r.omitted
-                from = maxOf(from, minOf(hiddenEnd, length))
-                shift += r.delta
-                if (from >= length - EPS) return out.filter { it.to - it.from > EPS }
+            val source = r.sourceHidden
+            if (!r.isOmission || !r.revealed) {
+                add(from, cut, shift)
+                if (r.isOmission) {
+                    val hiddenEnd = cut + source
+                    from = maxOf(from, minOf(hiddenEnd, length))
+                    shift += r.delta
+                } else {
+                    from = maxOf(from, cut)
+                    shift += r.size
+                }
+                if (from >= length - EPS) return out
             } else {
-                if (cut - from > EPS && cut > 0.0) out += Band(maxOf(from, 0.0), minOf(cut, length), shift)
-                from = maxOf(from, cut)
-                shift += r.size
+                // Revealed omission: source content shows inside its band, separated by blank spans.
+                add(from, cut, shift)
+                if (source > EPS) {
+                    var disp = 0.0
+                    var src = 0.0
+                    for (span in r.blankSpans.sortedBy { it.at }) {
+                        val content = span.at - disp
+                        if (content > EPS) {
+                            val s0 = cut + src
+                            add(s0, s0 + content, r.at + disp - s0)
+                            src += content
+                        }
+                        disp = span.at + span.size
+                    }
+                    val tail = source - src
+                    if (tail > EPS) {
+                        val s0 = cut + src
+                        add(s0, s0 + tail, r.at + disp - s0)
+                    }
+                }
+                from = maxOf(from, minOf(cut + source, length))
+                shift += r.delta
+                if (from >= length - EPS) return out
             }
         }
-        if (length - from > EPS) out += Band(maxOf(from, 0.0), length, shift)
-        return out.filter { it.to - it.from > EPS }
+        add(from, length, shift)
+        return out
     }
 
     /** The stretch [from] to [to] of the source along an axis cut where its rooms open, each piece with the shift it shows at; the ends run on past the source. */
     fun pieces(rooms: List<Room>, from: Double, to: Double, sideways: Boolean): List<Band> {
+        if (to <= from + EPS) return emptyList()
         val out = ArrayList<Band>()
         var a = from
         var shift = 0.0
         for (r in rooms) {
-            if (r.sideways != sideways || r.revealed) continue
+            if (r.sideways != sideways) continue
             val cut = r.at - shift
             if (cut >= to) break
-            if (r.isOmission) {
-                val hiddenEnd = cut + r.omitted
-                if (cut > a) out += Band(a, minOf(cut, to), shift)
-                if (hiddenEnd > a) a = hiddenEnd
+            if (cut > a) {
+                out += Band(a, minOf(cut, to), shift)
+                a = minOf(cut, to)
+                if (a >= to) break
+            }
+            val source = r.sourceHidden
+            if (!r.isOmission || !r.revealed) {
+                if (r.isOmission) {
+                    val hiddenEnd = cut + source
+                    if (hiddenEnd > a) a = hiddenEnd
+                    if (a >= to) {
+                        shift += r.delta
+                        break
+                    }
+                }
+                shift += r.delta
+            } else {
+                if (source > EPS) {
+                    var disp = 0.0
+                    var src = 0.0
+                    for (span in r.blankSpans.sortedBy { it.at }) {
+                        val content = span.at - disp
+                        if (content > EPS) {
+                            val s0 = cut + src
+                            val s1 = s0 + content
+                            val lo = maxOf(s0, a)
+                            val hi = minOf(s1, to)
+                            if (hi > lo + EPS) out += Band(lo, hi, r.at + disp - s0)
+                            src += content
+                        }
+                        disp = span.at + span.size
+                    }
+                    val tail = source - src
+                    if (tail > EPS) {
+                        val s0 = cut + src
+                        val s1 = s0 + tail
+                        val lo = maxOf(s0, a)
+                        val hi = minOf(s1, to)
+                        if (hi > lo + EPS) out += Band(lo, hi, r.at + disp - s0)
+                    }
+                }
+                val end = cut + source
+                if (end > a) a = end
                 shift += r.delta
                 if (a >= to) break
-            } else {
-                if (cut > a) {
-                    out += Band(a, cut, shift)
-                    a = cut
-                }
-                shift += r.size
             }
         }
-        if (to > a) out += Band(a, to, shift)
+        if (to > a + EPS) out += Band(a, to, shift)
         return out
     }
 
@@ -266,18 +395,33 @@ object Rooms {
         if (q == 0 || rooms.isEmpty()) return rooms
         return sorted(
             rooms.map { r ->
-                when (q) {
+                val mirror = when (q) {
+                    1 -> !r.sideways
+                    2 -> true
+                    else -> r.sideways
+                }
+                val spans = if (!mirror || r.blankSpans.isEmpty()) r.blankSpans else {
+                    r.blankSpans.map { BlankSpan(r.omitted - (it.at + it.size), it.size, it.color) }
+                        .sortedBy { it.at }
+                }
+                val moved = when (q) {
                     1 -> if (r.sideways) r.copy(sideways = false) else r.copy(at = h - r.end, sideways = true)
                     2 -> if (r.sideways) r.copy(at = w - r.end) else r.copy(at = h - r.end)
                     else -> if (r.sideways) r.copy(at = w - r.end, sideways = false) else r.copy(sideways = true)
                 }
+                moved.copy(blankSpans = spans)
             },
         )
     }
 
     /** [rooms] scaled by [k] with their page. */
     fun scaled(rooms: List<Room>, k: Double): List<Room> =
-        if (k == 1.0) rooms else rooms.map { it.copy(at = it.at * k, size = it.size * k, omitted = it.omitted * k) }
+        if (k == 1.0) rooms else rooms.map {
+            it.copy(
+                at = it.at * k, size = it.size * k, omitted = it.omitted * k,
+                blankSpans = it.blankSpans.map { s -> BlankSpan(s.at * k, s.size * k, s.color) },
+            )
+        }
 
     private fun sorted(rooms: List<Room>): List<Room> = rooms.sortedWith(compareBy<Room>({ it.sideways }, { it.at }))
 }
@@ -289,7 +433,12 @@ object Rooms {
  */
 fun Page.sourcePoint(p: Pt, clamp: Boolean = false): Pt? {
     if (rooms.isEmpty()) return p
-    if (!clamp && rooms.any { r -> !r.revealed && (if (r.sideways) p.x else p.y).let { v -> v > r.at && v < r.end } }) return null
+    if (!clamp && rooms.any { r ->
+            val v = if (r.sideways) p.x else p.y
+            if (!r.revealed) v > r.at && v < r.end
+            else r.isOmission && v > r.at && v < r.end && r.isBlankAt(v - r.at)
+        }
+    ) return null
     return Pt(Rooms.toSource(rooms, p.x, true), Rooms.toSource(rooms, p.y, false))
 }
 
@@ -343,9 +492,12 @@ fun Page.flowOmissions(): List<FlowOmission> {
     for (r in rooms) {
         if (r.sideways || r.revealed) continue
         if (r.isOmission) {
-            val cut = r.at - shift
-            out += FlowOmission(cut, cut + r.omitted, r.delta)
-            shift += r.delta
+            val hidden = r.sourceHidden
+            if (hidden > Rooms.EPS) {
+                val cut = r.at - shift
+                out += FlowOmission(cut, cut + hidden, r.delta)
+                shift += r.delta
+            }
         }
     }
     return out

@@ -5,6 +5,7 @@ import com.xnotes.core.history.Command
 import com.xnotes.core.history.CompositeCommand
 import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ReshapePages
+import com.xnotes.core.model.BlankSpan
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.CutEdge
 import com.xnotes.core.model.CutEdges
@@ -32,6 +33,22 @@ object OmitCut {
     /** Past an edge by less than this, in content px, is not past it. */
     private const val EPS = 0.05
 
+    /** Rejoin inserted rooms that touched across an omission before it was restored. */
+    private fun mergeAdjacentInserted(rooms: List<Room>): List<Room> {
+        val out = ArrayList<Room>(rooms.size)
+        for (r in rooms.sortedWith(compareBy<Room>({ it.sideways }, { it.at }))) {
+            val last = out.lastOrNull()
+            if (last != null && !last.isOmission && !r.isOmission && last.sideways == r.sideways &&
+                last.color == r.color && kotlin.math.abs(r.at - last.end) <= EPS
+            ) {
+                out[out.lastIndex] = last.copy(size = last.size + r.size)
+            } else {
+                out += r
+            }
+        }
+        return out
+    }
+
     /** The omission marker under [p] on [page], within [reach] of its band, or null. */
     fun omissionAt(page: Page, p: com.xnotes.core.geometry.Pt, reach: Double = 0.0): Room? =
         page.rooms.lastOrNull { r ->
@@ -42,13 +59,30 @@ object OmitCut {
             }
         }
 
+    /** Whether [omit] would change [page] for this range and marker: no sideways room or existing omission may cross it. */
+    fun canOmit(
+        page: Page,
+        from: Double,
+        to: Double,
+        marker: Double,
+    ): Boolean {
+        val a = minOf(from, to).coerceIn(0.0, page.height)
+        val b = maxOf(from, to).coerceIn(0.0, page.height)
+        val hidden = b - a
+        if (!(marker > Rooms.EPS) || hidden <= marker + EPS) return false
+        return page.rooms.none { r ->
+            r.sideways || (r.isOmission && r.end > a + EPS && r.at < b - EPS)
+        }
+    }
+
     /**
      * Omit the vertical range [from] to [to] on [page], collapsing it into a marker [marker] px
      * tall in [color]. Ink and upright pictures crossed by either boundary are split there and
      * keep their showing parts when [split] is true; with it off, crossing items stay whole and
-     * follow the side holding their middle. Returns the one-step edit, already applied, or null
-     * when there is no usable range or it would cut across existing room (which Insert space and
-     * Omit do not mix across the same band).
+     * follow the side holding their middle. Blank bands made by Insert space inside the range
+     * collapse with its content and are restored as blank spans on reveal. Returns the one-step
+     * edit, already applied, or null when there is no usable range or it would cut across an
+     * existing omission or a sideways room.
      */
     fun omit(
         page: Page,
@@ -61,12 +95,17 @@ object OmitCut {
         val a = minOf(from, to).coerceIn(0.0, page.height)
         val b = maxOf(from, to).coerceIn(0.0, page.height)
         val hidden = b - a
-        if (!(marker > Rooms.EPS) || hidden <= marker + EPS) return null
-        // Keep the mapping unambiguous: no existing room may cross the band being collapsed.
-        if (page.rooms.any { r ->
-                r.sideways || (r.end > a + EPS && r.at < b - EPS)
-            }
-        ) return null
+        if (!canOmit(page, a, b, marker)) return null
+        // Inserted blank room inside the band becomes blank spans of the new omission.
+        val blankSpans = ArrayList<BlankSpan>()
+        for (r in page.rooms) {
+            if (r.isOmission || r.sideways) continue
+            if (r.end <= a + EPS || r.at >= b - EPS) continue
+            val hAt = maxOf(r.at, a)
+            val hEnd = minOf(r.end, b)
+            if (hEnd - hAt > Rooms.EPS) blankSpans += BlankSpan(hAt - a, hEnd - hAt, r.color)
+        }
+        blankSpans.sortBy { it.at }
         val delta = marker - hidden
         val beforeShape = PageShape.of(page)
         val beforeItems = page.items.toList()
@@ -195,17 +234,37 @@ object OmitCut {
         page.items.addAll(after)
 
         // Existing omissions below the cut follow the collapsed content and keep their hidden items aligned.
+        // Inserted room inside the cut is folded into blank spans; parts crossing a boundary are clipped
+        // and kept outside the new omission marker.
         val shiftedHidden = HashMap<Int, Double>()
         val nextRooms = ArrayList<Room>(page.rooms.size + 1)
         for (r in page.rooms) {
-            if (r.at >= b - EPS) {
-                nextRooms += r.copy(at = r.at + delta)
-                if (r.isOmission) shiftedHidden[r.omissionId] = delta
-            } else {
+            if (r.sideways) {
                 nextRooms += r
+                continue
+            }
+            if (r.isOmission) {
+                if (r.at >= b - EPS) {
+                    nextRooms += r.copy(at = r.at + delta)
+                    shiftedHidden[r.omissionId] = delta
+                } else {
+                    nextRooms += r
+                }
+                continue
+            }
+            when {
+                r.end <= a + EPS -> nextRooms += r
+                r.at >= b - EPS -> nextRooms += r.copy(at = r.at + delta)
+                else -> {
+                    if (r.at < a - EPS) nextRooms += r.copy(size = a - r.at)
+                    if (r.end > b + EPS) nextRooms += r.copy(at = b + delta, size = r.end - b)
+                }
             }
         }
-        nextRooms += Room(at = a, size = marker, color = color, omitted = hidden, omissionId = hiddenId)
+        nextRooms += Room(
+            at = a, size = marker, color = color, omitted = hidden, omissionId = hiddenId,
+            blankSpans = blankSpans,
+        )
         nextRooms.sortWith(compareBy<Room>({ it.sideways }, { it.at }))
         if (shiftedHidden.isNotEmpty()) {
             for (item in page.items) {
@@ -231,7 +290,13 @@ object OmitCut {
         if (target.revealed) {
             val before = PageShape.of(page)
             for (item in page.items) if (item.omittedBy == target.omissionId) item.omittedBy = 0
-            page.rooms = page.rooms.filterNot { it.isOmission && it.omissionId == target.omissionId }
+            val rooms = page.rooms.filterNot { it.isOmission && it.omissionId == target.omissionId }.toMutableList()
+            // Blank inserted room hidden inside the revealed omission becomes ordinary inserted room again.
+            for (span in target.blankSpans) {
+                if (span.size <= Rooms.EPS) continue
+                rooms += Room(at = target.at + span.at, size = span.size, sideways = target.sideways, color = span.color)
+            }
+            page.rooms = mergeAdjacentInserted(rooms)
             return ReshapePages(listOf(page), listOf(before), listOf(PageShape.of(page)))
         }
         val delta = target.omitted - target.size
@@ -271,7 +336,11 @@ object OmitCut {
                 if (axis) item.translate(shift, 0.0) else item.translate(0.0, shift)
             }
         }
-        page.rooms = nextRooms
+        for (span in target.blankSpans) {
+            if (span.size <= Rooms.EPS) continue
+            nextRooms += Room(at = target.at + span.at, size = span.size, sideways = axis, color = span.color)
+        }
+        page.rooms = mergeAdjacentInserted(nextRooms)
         if (axis) page.width += delta else page.height += delta
         return ReshapePages(listOf(page), listOf(before), listOf(PageShape.of(page)))
     }

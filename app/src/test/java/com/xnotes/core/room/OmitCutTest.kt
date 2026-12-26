@@ -4,6 +4,7 @@ import com.xnotes.core.FakeImageCodec
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.BlankSpan
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageTurn
@@ -337,6 +338,158 @@ class OmitCutTest {
         assertEquals(400.0, page.height, 1e-6)
         assertEquals(crossingBefore, (page.items[0] as Stroke).bounds())
         assertEquals(belowBefore, (page.items[1] as Stroke).bounds())
+    }
+
+    @Test fun omitCollapsesInsertedRoomAndRevealRestoresIt() {
+        val page = Page(200.0, 400.0, mutableListOf(line(50.0), line(170.0), line(300.0)))
+        assertNotNull(RoomCut.open(page, 120.0, 60.0))
+        val below = page.items[1] as Stroke
+        val last = page.items[2] as Stroke
+        assertEquals(460.0, page.height, 1e-6)
+        assertEquals(230.0, below.yAt(0), 1e-6)
+        assertEquals(360.0, last.yAt(0), 1e-6)
+
+        val cmd = OmitCut.omit(page, 120.0, 180.0, marker = 10.0)
+        assertNotNull(cmd)
+        assertEquals(410.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        val room = page.rooms.single()
+        assertTrue(room.isOmission)
+        assertEquals(10.0, room.size, 1e-6)
+        assertEquals(60.0, room.omitted, 1e-6)
+        assertEquals(0.0, room.sourceHidden, 1e-6)
+        assertEquals(listOf(BlankSpan(0.0, 60.0)), room.blankSpans)
+        assertEquals(180.0, below.yAt(0), 1e-6)
+        assertEquals(310.0, last.yAt(0), 1e-6)
+
+        cmd!!.undo()
+        assertEquals(460.0, page.height, 1e-6)
+        assertEquals(listOf(Room(120.0, 60.0)), page.rooms)
+        assertEquals(230.0, below.yAt(0), 1e-6)
+        assertEquals(360.0, last.yAt(0), 1e-6)
+        cmd.redo()
+
+        val reveal = OmitCut.reveal(page, page.rooms.single())
+        assertNotNull(reveal)
+        assertEquals(460.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        assertTrue(page.rooms.single().revealed)
+        assertEquals(listOf(BlankSpan(0.0, 60.0)), page.rooms.single().blankSpans)
+        assertEquals(230.0, below.yAt(0), 1e-6)
+        assertEquals(360.0, last.yAt(0), 1e-6)
+
+        val collapse = OmitCut.collapse(page, page.rooms.single())
+        assertNotNull(collapse)
+        assertEquals(410.0, page.height, 1e-6)
+        assertEquals(180.0, below.yAt(0), 1e-6)
+        assertEquals(310.0, last.yAt(0), 1e-6)
+        assertTrue(!page.rooms.single().revealed)
+
+        val restore = OmitCut.restore(page, page.rooms.single())
+        assertNotNull(restore)
+        assertEquals(460.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        assertEquals(listOf(Room(120.0, 60.0)), page.rooms)
+        assertEquals(230.0, below.yAt(0), 1e-6)
+        assertEquals(360.0, last.yAt(0), 1e-6)
+        restore!!.undo()
+        assertEquals(410.0, page.height, 1e-6)
+        assertEquals(180.0, below.yAt(0), 1e-6)
+    }
+
+    @Test fun omitAcrossInsertedRoomAndContentRestoresMixedBand() {
+        val page = Page(200.0, 400.0, mutableListOf(line(50.0), line(120.0), line(250.0), line(350.0)))
+        assertNotNull(RoomCut.open(page, 100.0, 50.0))
+        val hidden = page.items[1] as Stroke
+        val after1 = page.items[2] as Stroke
+        val after2 = page.items[3] as Stroke
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(300.0, after1.yAt(0), 1e-6)
+        assertEquals(400.0, after2.yAt(0), 1e-6)
+
+        val cmd = OmitCut.omit(page, 100.0, 220.0, marker = 10.0)
+        assertNotNull(cmd)
+        assertEquals(340.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        val room = page.rooms.single()
+        assertEquals(10.0, room.size, 1e-6)
+        assertEquals(120.0, room.omitted, 1e-6)
+        assertEquals(70.0, room.sourceHidden, 1e-6)
+        assertEquals(-60.0, room.delta, 1e-6)
+        assertEquals(listOf(BlankSpan(0.0, 50.0)), room.blankSpans)
+        assertEquals(1, hidden.omittedBy)
+        assertEquals(190.0, after1.yAt(0), 1e-6)
+        assertEquals(290.0, after2.yAt(0), 1e-6)
+
+        val reveal = OmitCut.reveal(page, page.rooms.single())
+        assertNotNull(reveal)
+        assertEquals(450.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        assertEquals(0, hidden.omittedBy)
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(300.0, after1.yAt(0), 1e-6)
+        assertEquals(400.0, after2.yAt(0), 1e-6)
+        // Revealed mapping matches the original inserted room: source 100..120 lands after the blank band.
+        assertEquals(170.0, Rooms.toDisplay(page.rooms, 120.0, false), 1e-6)
+        assertEquals(300.0, Rooms.toDisplay(page.rooms, 250.0, false), 1e-6)
+        assertEquals(120.0, Rooms.toSource(page.rooms, 170.0, false), 1e-6)
+        val bands = Rooms.bands(page.rooms, page.sourceHeight, false)
+        assertEquals(2, bands.size)
+        assertEquals(0.0, bands[0].shift, 1e-6)
+        assertEquals(50.0, bands[1].shift, 1e-6)
+
+        val collapse = OmitCut.collapse(page, page.rooms.single())
+        assertNotNull(collapse)
+        assertEquals(340.0, page.height, 1e-6)
+        assertEquals(1, hidden.omittedBy)
+        assertEquals(190.0, after1.yAt(0), 1e-6)
+        assertEquals(290.0, after2.yAt(0), 1e-6)
+
+        OmitCut.reveal(page, page.rooms.single())!!
+        val restore = OmitCut.restore(page, page.rooms.single())
+        assertNotNull(restore)
+        assertEquals(450.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        assertEquals(listOf(Room(100.0, 50.0)), page.rooms)
+        assertEquals(170.0, hidden.yAt(0), 1e-6)
+        assertEquals(300.0, after1.yAt(0), 1e-6)
+        assertEquals(400.0, after2.yAt(0), 1e-6)
+    }
+
+    @Test fun omitClipsInsertedRoomAtBandEdgesAndRestoresIt() {
+        val page = Page(200.0, 400.0, mutableListOf(line(50.0), line(250.0)))
+        assertNotNull(RoomCut.open(page, 80.0, 50.0))
+        val below = page.items[1] as Stroke
+        assertEquals(300.0, below.yAt(0), 1e-6)
+        val cmd = OmitCut.omit(page, 100.0, 220.0, marker = 10.0)
+        assertNotNull(cmd)
+        assertEquals(340.0, page.height, 1e-6)
+        assertEquals(400.0, page.sourceHeight, 1e-6)
+        assertEquals(listOf(Room(80.0, 20.0), Room(100.0, 10.0, omitted = 120.0, omissionId = 1, blankSpans = listOf(BlankSpan(0.0, 30.0)))), page.rooms)
+        assertEquals(190.0, below.yAt(0), 1e-6)
+        assertNotNull(OmitCut.reveal(page, page.rooms.last()))
+        assertNotNull(OmitCut.restore(page, page.rooms.last()))
+        assertEquals(450.0, page.height, 1e-6)
+        assertEquals(listOf(Room(80.0, 50.0)), page.rooms)
+        assertEquals(300.0, below.yAt(0), 1e-6)
+    }
+
+    @Test fun mixedOmissionWithBlankSpansSurvivesSaveAndReopen() {
+        val doc = Document()
+        val page = Page(200.0, 400.0, mutableListOf(line(50.0), line(120.0), line(250.0)))
+        doc.pages += page
+        RoomCut.open(page, 100.0, 50.0)!!
+        OmitCut.omit(page, 100.0, 220.0, marker = 10.0)!!
+        val codec = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
+        val bytes = ByteArrayOutputStream().also { codec.write(doc, it) }.toByteArray()
+        val back = codec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("omit-blank").toFile()).pages.single()
+        assertEquals(page.rooms, back.rooms)
+        assertEquals(listOf(BlankSpan(0.0, 50.0)), back.rooms.single().blankSpans)
+        assertEquals(page.height, back.height, 1e-6)
+        assertNotNull(OmitCut.reveal(back, back.rooms.single()))
+        assertEquals(400.0, back.sourceHeight, 1e-6)
+        assertNotNull(OmitCut.restore(back, back.rooms.single()))
+        assertEquals(listOf(Room(100.0, 50.0)), back.rooms)
     }
 
     @Test fun omitMarkerColourSurvivesSaveAndReopen() {
