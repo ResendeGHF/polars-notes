@@ -39,6 +39,9 @@ class MathStudioInstanceItem(
     override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
+    /** Unique in-process workspace id: keeps each instance's Python kernel/sandbox separate. */
+    val workspaceKey: String = java.util.UUID.randomUUID().toString()
+
     fun iconRect(): Rect = Rect(rect.x, rect.y, ICON_SIZE, ICON_SIZE)
 
     override fun bounds(): Rect = iconRect()

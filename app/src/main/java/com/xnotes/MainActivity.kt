@@ -702,29 +702,28 @@ private fun EditorScreen(
             }
             return null
         }
-        /** Keeps the snapshot for [mathStudioUri] in the session map and in the open document. */
-        fun persistMathStudio(json: String) {
-            // Instance studio: keep the snapshot on the item itself, not the note's global slot.
-            val inst = mathInstanceItem
-            val host = mathInstanceHost
+        /** Keeps a studio snapshot on its exact original target (instance item or note document). */
+        fun persistStudioTarget(
+            json: String,
+            inst: com.xnotes.core.model.MathStudioInstanceItem?,
+            host: Editor?,
+            uri: String?,
+            pane: Editor?,
+            doc: Any?,
+            canvas: Boolean,
+        ) {
             if (inst != null && host != null) {
                 if (!host.holdsMathInstance(inst)) return
-                if (host.noteOpen && host.openDocumentUri == mathStudioUri) {
-                    host.storeMathInstanceJson(inst, json)
-                } else if (mathStudioUri == null && host === mathStudioPane && host.state.document === mathStudioDoc) {
-                    host.storeMathInstanceJson(inst, json)
-                }
+                val targetOpen = host.noteOpen && if (uri != null) host.openDocumentUri == uri
+                    else host.state.document === doc
+                if (targetOpen) host.storeMathInstanceJson(inst, json)
                 return
             }
-            val uri = mathStudioUri
             if (uri == null) {
-                // No URI to key the session map on: keep it in the note's own live buffer,
-                // so reopening Studio on this same note restores it. A new blank note gets
-                // a fresh document, so it still starts empty. Never write into a document
-                // that replaced the studio's note (a late persist after a tab switch).
-                val pane = mathStudioPane?.takeIf { it.noteOpen } ?: editor.active
-                if (pane.canvasOpen == mathStudioCanvas && pane.state.document === mathStudioDoc) {
-                    pane.storeMathStudioJson(json)
+                // Unsaved regular studio: only write back into the exact document it was opened from.
+                val owner = pane?.takeIf { it.noteOpen } ?: return
+                if (owner.canvasOpen == canvas && owner.state.document === doc) {
+                    owner.storeMathStudioJson(json)
                 }
                 return
             }
@@ -2173,46 +2172,68 @@ private fun EditorScreen(
                                 isStudioNoteOpen()
                             }.collect { alive -> if (!alive) closeMathStudio() }
                         }
+                        // Capture the exact workspace target for this composition. The persist callback
+                        // is remembered with it so a late onDispose after closeMathStudio()/switching
+                        // instances can never spill an instance snapshot into the regular note studio
+                        // (or one instance into another).
+                        val targetItem = mathInstanceItem
+                        val targetHost = mathInstanceHost
+                        val targetUri = mathStudioUri
+                        val targetPane = mathStudioPane
+                        val targetDoc = mathStudioDoc
+                        val targetCanvas = mathStudioCanvas
+                        val studioIdentity: Any = targetItem ?: targetDoc ?: targetPane ?: targetUri ?: "studio"
                         // Resolved once per opening: live snapshots flow back through onPersist,
                         // so recomputing this on every persist would restore echoes of our own writes.
-                        val initialStudioData = remember(mathStudioOpen, mathStudioUri, mathInstanceItem) {
-                            mathInstanceItem?.studioJson?.takeIf { it.isNotEmpty() } ?: studioJsonFor(mathStudioUri)
+                        val initialStudioData = remember(mathStudioOpen, targetItem, targetUri, targetDoc, targetPane) {
+                            com.xnotes.ui.MathStudioData.initialSnapshot(
+                                instance = targetItem != null,
+                                instanceJson = targetItem?.studioJson,
+                                noteJson = if (targetItem == null) studioJsonFor(targetUri) else null,
+                            )
                         }
-                        com.xnotes.ui.MathStudioScreen(
-                            onClose = { closeMathStudio() },
-                            initialAnim = mathAnimSpec,
-                            initialRequest = mathStudioRequest,
-                            initialData = initialStudioData,
-                            onPersist = { persistMathStudio(it) },
-                            onInsertGraph = { bytes ->
-                                val target = editor.active
-                                if (target.canvasOpen) {
-                                    if (target.infinite.insertImage(bytes)) target.say(context.getString(R.string.math_inserted))
+                        val persistThisStudio = remember(targetItem, targetHost, targetUri, targetPane, targetDoc, targetCanvas) {
+                            { json: String -> persistStudioTarget(json, targetItem, targetHost, targetUri, targetPane, targetDoc, targetCanvas) }
+                        }
+                        val computeKey = targetItem?.let { item ->
+                            "instance:${targetUri ?: "unsaved"}:${item.workspaceKey}"
+                        } ?: ("note:" + (targetUri ?: "doc-${System.identityHashCode(targetDoc)}"))
+                        val computeTitle = targetItem?.let { "${it.name} · Python" }
+                            ?: (targetPane?.openDocumentTitle ?: context.getString(R.string.python_notebook))
+                        androidx.compose.runtime.key(studioIdentity) {
+                            com.xnotes.ui.MathStudioScreen(
+                                onClose = { closeMathStudio() },
+                                initialAnim = mathAnimSpec,
+                                initialRequest = mathStudioRequest,
+                                initialData = initialStudioData,
+                                onPersist = persistThisStudio,
+                                onInsertGraph = { bytes ->
+                                    val target = editor.active
+                                    if (target.canvasOpen) {
+                                        if (target.infinite.insertImage(bytes)) target.say(context.getString(R.string.math_inserted))
+                                        else target.say(context.getString(R.string.math_insert_failed))
+                                    } else {
+                                        val before = target.message
+                                        target.insertImage(bytes)
+                                        if (target.message == before) target.say(context.getString(R.string.math_inserted))
+                                    }
+                                },
+                                onInsertMath = { latex ->
+                                    val target = editor.active
+                                    val ok = if (target.canvasOpen) target.infinite.placeMathResult(latex) else target.placeMathResult(latex)
+                                    if (ok) target.say(context.getString(R.string.math_result_inserted))
                                     else target.say(context.getString(R.string.math_insert_failed))
-                                } else {
-                                    val before = target.message
-                                    target.insertImage(bytes)
-                                    if (target.message == before) target.say(context.getString(R.string.math_inserted))
-                                }
-                            },
-                            onInsertMath = { latex ->
-                                val target = editor.active
-                                val ok = if (target.canvasOpen) target.infinite.placeMathResult(latex) else target.placeMathResult(latex)
-                                if (ok) target.say(context.getString(R.string.math_result_inserted))
-                                else target.say(context.getString(R.string.math_insert_failed))
-                            },
-                            computeKey = mathInstanceItem?.let { item ->
-                                "instance:${mathStudioUri ?: "unsaved"}:${System.identityHashCode(item)}"
-                            } ?: ("note:" + (mathStudioUri ?: "doc-${System.identityHashCode(mathStudioDoc)}")),
-                            computeTitle = mathInstanceItem?.let { "${it.name} · Python" }
-                                ?: (mathStudioPane?.openDocumentTitle ?: context.getString(R.string.python_notebook)),
-                            onPlacePython = { output ->
-                                val target = editor.active
-                                val ok = target.placePythonOutput(output)
-                                if (ok) target.say(context.getString(R.string.math_result_inserted))
-                                else target.say(context.getString(R.string.math_insert_failed))
-                            },
-                        )
+                                },
+                                computeKey = computeKey,
+                                computeTitle = computeTitle,
+                                onPlacePython = { output ->
+                                    val target = editor.active
+                                    val ok = target.placePythonOutput(output)
+                                    if (ok) target.say(context.getString(R.string.math_result_inserted))
+                                    else target.say(context.getString(R.string.math_insert_failed))
+                                },
+                            )
+                        }
                     }
 
                     readerStack.lastOrNull()?.let { file ->

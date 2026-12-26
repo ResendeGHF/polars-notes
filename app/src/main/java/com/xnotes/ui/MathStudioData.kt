@@ -15,6 +15,14 @@ import org.json.JSONObject
  * Unknown or malformed pieces restore as factory defaults; an unreadable blob restores nothing.
  */
 internal object MathStudioData {
+    /**
+     * The starting snapshot for a studio screen: the regular note studio restores the note's
+     * snapshot, while a Math Studio instance starts ONLY from its own item snapshot. An empty
+     * instance snapshot stays null (fresh defaults) and never inherits the regular workspace.
+     */
+    fun initialSnapshot(instance: Boolean, instanceJson: String?, noteJson: String?): String? =
+        if (instance) instanceJson?.takeIf { it.isNotEmpty() } else noteJson
+
     fun capture(
         tab: String,
         calculator: CalculatorState,
