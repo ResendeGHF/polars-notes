@@ -517,6 +517,10 @@ class OpenTabs internal constructor(private val app: Editor) {
             heldPdfs.remove(id)?.let { pdfs += it }
             heldDocs.remove(id)?.let { releaseDocs(listOf(it)) }
             if (tab.session) app.dropTabSession(id)
+            tab.uri?.let { uri ->
+                app.forgetInactiveDocument(uri)
+                app.secondary?.forgetInactiveDocument(uri)
+            }
         }
         letGo(pdfs)
     }

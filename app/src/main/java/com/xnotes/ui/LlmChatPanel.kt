@@ -57,7 +57,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,7 +89,13 @@ import com.xnotes.settings.LlmModel
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -116,12 +121,49 @@ internal class LlmChatConversation(
     var error by mutableStateOf<String?>(null)
 }
 
-/** The pane's list of named chats and which one is open. In-memory for the active session, like the messages. */
+/**
+ * The pane's list of named chats and which one is open. In-memory for the active session, like the
+ * messages. Each book owns a long-lived scope so an in-flight reply or AI naming request keeps
+ * running when the panel leaves composition on a tab switch; [close] cancels it when the tab or
+ * the app goes away.
+ */
 @Stable
 internal class LlmChatBook {
     private var nextId = 1L
     val chats = mutableStateListOf<LlmChatConversation>()
     var activeId by mutableStateOf(0L)
+    private var scopeRef: CoroutineScope? = null
+    private var closed = false
+
+    private fun scope(): CoroutineScope? {
+        if (closed) return null
+        scopeRef?.let { return it }
+        return CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scopeRef = it }
+    }
+
+    /** Run a chat request in this book's scope, independent of the panel's composition. */
+    fun launch(block: suspend CoroutineScope.() -> Unit): Boolean {
+        val scope = scope() ?: return false
+        scope.launch(block = block)
+        return true
+    }
+
+    /** Stop in-flight work for this tab while keeping its conversation history. */
+    fun cancelActive() {
+        scopeRef?.coroutineContext?.get(Job)?.cancelChildren()
+        for (chat in chats) {
+            chat.busy = false
+            chat.naming = false
+        }
+    }
+
+    /** Cancel in-flight work and discard the book when its tab or the app is closed. */
+    fun close() {
+        closed = true
+        scopeRef?.cancel()
+        scopeRef = null
+        clear()
+    }
 
     fun current(): LlmChatConversation? =
         chats.firstOrNull { it.id == activeId } ?: chats.firstOrNull()?.also { activeId = it.id }
@@ -244,7 +286,6 @@ internal fun LlmChatPanel(
         deleting = false
     }
     val resolvedPages = if (editor.canvasOpen) emptyList() else LlmChat.resolvePages(chat.pageSpec, editor.pageCount)
-    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val labels = remember(context) {
         ReaderHtml.Labels(empty = context.getString(R.string.reader_empty))
@@ -267,9 +308,12 @@ internal fun LlmChatPanel(
         }
         if (model == null) return
         val history = chat.messages.toList()
-        val pages = resolvedPages
-        val label = LlmChat.attachmentLabel(pages)
         val activeSelection = if (prefs.llmSendActiveSelection) editor.llmActiveSelectionText() else null
+        // Capture the tab's document before leaving the main thread: the reply must keep using it
+        // even if the user switches tabs while the request is running in the background.
+        val source = editor.captureLlmChatSource(activeSelection)
+        val pages = if (source.canvas) emptyList() else LlmChat.resolvePages(chat.pageSpec, source.pageCount)
+        val label = LlmChat.attachmentLabel(pages)
         val modelName = model.name.ifBlank { context.getString(R.string.llm_chat_assistant) }
         chat.error = null
         chat.busy = true
@@ -277,50 +321,65 @@ internal fun LlmChatPanel(
         val firstMessage = chat.messages.isEmpty()
         chat.messages.add(LlmChatMessage(LlmChatRole.USER, text, attachmentLabel = label))
         if (firstMessage) book.setAutoNameFromPrompt(chat, text)
-        scope.launch {
-            val result = runCatching {
-                // Fold turns that fell out of the verbatim window into a cheap-model summary first.
-                val window = prefs.llmChatWindow.coerceIn(2, 20)
-                val olderCount = if (prefs.llmRollingSummary) (history.size - window).coerceAtLeast(0) else 0
-                var summary = chat.rollingSummary
-                if (prefs.llmRollingSummary && olderCount > chat.summarizedUpTo) {
-                    val from = chat.summarizedUpTo.coerceIn(0, history.size)
-                    val to = olderCount.coerceIn(from, history.size)
-                    val dropped = history.subList(from, to)
-                    if (dropped.isNotEmpty()) {
-                        val aiSummary = withContext(Dispatchers.IO) {
-                            editor.summarizeLlmChat(summary, dropped)
+        val launched = book.launch {
+            try {
+                val result = try {
+                    Result.success(run {
+                        // Fold turns that fell out of the verbatim window into a cheap-model summary first.
+                        val window = prefs.llmChatWindow.coerceIn(2, 20)
+                        val olderCount = if (prefs.llmRollingSummary) (history.size - window).coerceAtLeast(0) else 0
+                        var summary = chat.rollingSummary
+                        if (prefs.llmRollingSummary && olderCount > chat.summarizedUpTo) {
+                            val from = chat.summarizedUpTo.coerceIn(0, history.size)
+                            val to = olderCount.coerceIn(from, history.size)
+                            val dropped = history.subList(from, to)
+                            if (dropped.isNotEmpty()) {
+                                val aiSummary = withContext(Dispatchers.IO) {
+                                    editor.summarizeLlmChat(summary, dropped)
+                                }
+                                summary = aiSummary ?: listOf(summary, LlmChat.localSummary(dropped))
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                                    .take(LlmChat.MAX_SUMMARY_CHARS)
+                                chat.rollingSummary = summary
+                            }
+                            chat.summarizedUpTo = olderCount
                         }
-                        summary = aiSummary ?: listOf(summary, LlmChat.localSummary(dropped))
-                            .filter { it.isNotBlank() }
-                            .joinToString(" ")
-                            .take(LlmChat.MAX_SUMMARY_CHARS)
-                        chat.rollingSummary = summary
+                        withContext(Dispatchers.IO) {
+                            editor.generateLlmChatReply(
+                                source = source,
+                                prompt = text,
+                                history = history,
+                                summary = if (prefs.llmRollingSummary) summary else "",
+                                activeSelection = activeSelection,
+                                model = model,
+                                pageIndices = pages,
+                            )
+                        }
+                    })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Result.failure(failure)
+                }
+                chat.busy = false
+                result.onSuccess { reply ->
+                    if (reply.isBlank()) {
+                        chat.error = context.getString(R.string.llm_chat_empty_reply)
+                    } else {
+                        chat.messages.add(LlmChatMessage(LlmChatRole.ASSISTANT, reply, modelName))
                     }
-                    chat.summarizedUpTo = olderCount
+                }.onFailure { failure ->
+                    chat.error = failure.message?.takeIf { it.isNotBlank() }
+                        ?: context.getString(R.string.llm_chat_error)
                 }
-                withContext(Dispatchers.IO) {
-                    editor.generateLlmChatReply(
-                        prompt = text,
-                        history = history,
-                        summary = if (prefs.llmRollingSummary) summary else "",
-                        activeSelection = activeSelection,
-                        model = model,
-                        pageIndices = pages,
-                    )
-                }
+            } finally {
+                editor.releaseLlmChatSource(source)
             }
+        }
+        if (!launched) {
             chat.busy = false
-            result.onSuccess { reply ->
-                if (reply.isBlank()) {
-                    chat.error = context.getString(R.string.llm_chat_empty_reply)
-                } else {
-                    chat.messages.add(LlmChatMessage(LlmChatRole.ASSISTANT, reply, modelName))
-                }
-            }.onFailure { failure ->
-                chat.error = failure.message?.takeIf { it.isNotBlank() }
-                    ?: context.getString(R.string.llm_chat_error)
-            }
+            editor.releaseLlmChatSource(source)
         }
     }
 
@@ -333,11 +392,17 @@ internal fun LlmChatPanel(
         val epoch = chat.nameEpoch
         val noteTitle = editor.llmChatNoteTitle()
         val selected = selectedModel
-        scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    editor.generateLlmChatName(history, currentName, noteTitle, selected)
-                }
+        book.launch {
+            val result = try {
+                Result.success(
+                    withContext(Dispatchers.IO) {
+                        editor.generateLlmChatName(history, currentName, noteTitle, selected)
+                    },
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Result.failure(failure)
             }
             chat.naming = false
             result.onSuccess { generated ->

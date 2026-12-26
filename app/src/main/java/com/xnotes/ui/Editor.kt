@@ -751,6 +751,105 @@ class Editor(
     private val tabZoomLocked = HashMap<String, Boolean>()
     private val tabSidebarVisible = HashMap<String, Boolean>()
     private val tabSidePanelTab = HashMap<String, SidePanelTab>()
+    private val tabChatOpen = HashMap<String, Boolean>()
+
+    /**
+     * AI chat conversations for the tabs in this pane, keyed by their document, and the coroutine
+     * scope each book owns. A tab switch only hides the panel; its request keeps running and its
+     * chat book is laid aside with the tab. Closing the tab, closing the note, or retiring the
+     * editor cancels its chat jobs.
+     */
+    private val chatBooks = HashMap<String, LlmChatBook>()
+    private var activeChatDocument: Any? = null
+    private var activeChatKey: String? = null
+    private var activeChatBook: LlmChatBook? = null
+    /** Source-PDF temp files kept alive while a chat turn captured from their tab still renders pages. */
+    private val heldChatPdfs = HashMap<java.io.File, Int>()
+    private val pendingChatPdfDeletes = HashSet<java.io.File>()
+
+    private fun chatKey(uri: String?, canvas: Boolean = canvasOpen): String =
+        uri?.let { documentKey(it) } ?: if (canvas) "\u0000untitled#canvas" else "\u0000untitled#note"
+
+    /**
+     * The chat book for the tab this pane is showing. A first save or rename of the same in-memory
+     * document carries its conversations to the new key; switching tabs looks the book up instead
+     * of carrying the previous tab's chats over.
+     */
+    internal fun chatBook(): LlmChatBook {
+        val canvas = canvasOpen
+        val ref: Any? = if (canvas) infiniteOrNull?.document else state.document
+        val key = chatKey(openDocumentUri, canvas)
+        val held = activeChatBook
+        if (held != null && activeChatDocument === ref && ref != null) {
+            if (activeChatKey != key) {
+                val old = activeChatKey
+                if (old != null) {
+                    if (chatBooks[old] === held) chatBooks.remove(old)
+                    tabChatOpen.remove(old)?.let { tabChatOpen[key] = it }
+                }
+                if (chatBooks[key] != null && chatBooks[key] !== held) chatBooks.remove(key)?.close()
+                chatBooks[key] = held
+                activeChatKey = key
+            }
+            return held
+        }
+        val book = chatBooks.getOrPut(key) { LlmChatBook() }
+        activeChatDocument = ref
+        activeChatKey = key
+        activeChatBook = book
+        return book
+    }
+
+    /** Cancel a tab's active chat work and forget its conversations. */
+    private fun forgetChatKey(key: String) {
+        val book = chatBooks.remove(key)
+        tabChatOpen.remove(key)
+        if (activeChatKey == key || activeChatBook === book) {
+            activeChatKey = null
+            activeChatBook = null
+            activeChatDocument = null
+        }
+        book?.close()
+    }
+
+    /** Forget the unsaved scratch document's chat when it is replaced rather than saved. */
+    private fun forgetUntitledChat() {
+        if (openDocumentUri == null) forgetChatKey(chatKey(null, canvasOpen))
+    }
+
+    private fun holdChatPdf(file: java.io.File?): java.io.File? {
+        if (file == null) return null
+        heldChatPdfs[file] = (heldChatPdfs[file] ?: 0) + 1
+        pendingChatPdfDeletes.remove(file)
+        return file
+    }
+
+    /** Release a chat source's PDF hold, deleting the temp file if leaving its tab wanted it gone. */
+    internal fun releaseLlmChatSource(source: LlmChatSource) {
+        val file = source.pdfFile ?: return
+        val left = (heldChatPdfs[file] ?: 1) - 1
+        if (left > 0) {
+            heldChatPdfs[file] = left
+            return
+        }
+        heldChatPdfs.remove(file)
+        if (file in pendingChatPdfDeletes) {
+            pendingChatPdfDeletes.remove(file)
+            if (file != openPdfTemp && file != state.document.pdfFile) {
+                val pending = noteWriteJob
+                autosaveScope.launch { pending?.join(); discardWorkFile(file) }
+            }
+        }
+    }
+
+    /** Stop active chat requests for the current tab, keeping their conversations for when it returns. */
+    private fun cancelCurrentChat() {
+        val key = chatKey(openDocumentUri, canvasOpen)
+        (activeChatBook?.takeIf { activeChatKey == key } ?: chatBooks[key])?.cancelActive()
+        activeChatBook = null
+        activeChatKey = null
+        activeChatDocument = null
+    }
 
     /** Remember this tab's chrome under its document, so leaving never leaks it into the next tab. */
     private fun saveTabUiState() {
@@ -759,6 +858,7 @@ class Editor(
         tabZoomLocked[key] = zoomLocked
         tabSidebarVisible[key] = sidebarVisible
         tabSidePanelTab[key] = sidePanelTab
+        tabChatOpen[chatKey(uri, canvasOpen)] = chatOpen
     }
 
     /** Restore the chrome saved for [uri], or the defaults for a tab with nothing saved yet. */
@@ -776,7 +876,7 @@ class Editor(
         zoomLocked = locked
         state.zoomLocked = locked
         sidebarVisible = tabSidebarVisible[key] ?: false
-        chatOpen = false
+        chatOpen = tabChatOpen[chatKey(uri, canvasOpen)] ?: false
         sidePanelTab = tabSidePanelTab[key] ?: SidePanelTab.PAGES
     }
 
@@ -789,6 +889,9 @@ class Editor(
         rekey(tabZoomLocked)
         rekey(tabSidebarVisible)
         rekey(tabSidePanelTab)
+        rekey(tabChatOpen)
+        rekey(chatBooks)
+        chatBooks.entries.firstOrNull { it.value === activeChatBook }?.let { activeChatKey = it.key }
     }
 
     fun forgetInactiveDocument(uri: String) {
@@ -800,6 +903,8 @@ class Editor(
         tabZoomLocked.remove(key)
         tabSidebarVisible.remove(key)
         tabSidePanelTab.remove(key)
+        if (openDocumentUri?.let { documentKey(it) } == key) chatOpen = false
+        forgetChatKey(key)
     }
     fun clearInactiveDocuments() {
         inactiveDocuments.clear()
@@ -1794,6 +1899,7 @@ class Editor(
         fromSession: Boolean = false,
         vaultId: String? = null,
     ) {
+        forgetUntitledChat()
         saveTabUiState() // the outgoing tab's chrome (paged or canvas), before the swap
         if (canvasOpen) {
             infinite.commitText()
@@ -3695,7 +3801,11 @@ class Editor(
         // that write out rather than pulling the source out from under it.
         val pending = noteWriteJob
         openPdfTemp?.let { old ->
-            if (old != keep) autosaveScope.launch { pending?.join(); discardWorkFile(old) }
+            if (old != keep) {
+                // A chat turn started in the outgoing tab may still be rendering its pages.
+                if ((heldChatPdfs[old] ?: 0) > 0) pendingChatPdfDeletes += old
+                else autosaveScope.launch { pending?.join(); discardWorkFile(old) }
+            }
         }
         openPdfTemp = keep
     }
@@ -5188,6 +5298,12 @@ class Editor(
      */
     fun retire() {
         secondary?.retire()
+        chatBooks.values.forEach { it.close() }
+        chatBooks.clear()
+        tabChatOpen.clear()
+        activeChatDocument = null
+        activeChatKey = null
+        activeChatBook = null
         trayOrNull?.cast?.stop()
         com.xnotes.platform.PdfExports.forget(pdfReplaced)
         RetiredEditors.inProcess.add(background)
@@ -12594,23 +12710,63 @@ class Editor(
         val extractedPages: List<String>,
     )
 
-    private fun currentLlmNoteId(): String =
-        (if (canvasOpen) infinite.document.path else state.document.path) ?: "current"
+    /**
+     * Everything a chat turn needs from the tab it was asked in. Captured on the main thread at
+     * send time so the reply keeps using that note/canvas even if the user switches tabs while the
+     * request is still running in the background.
+     */
+    class LlmChatSource internal constructor(
+        val canvas: Boolean,
+        val document: Document?,
+        val canvasDocument: com.xnotes.core.infinite.InfiniteDocument?,
+        val noteId: String,
+        val title: String,
+        val activeSelection: String?,
+        val pageCount: Int,
+        val pdfFile: java.io.File?,
+    ) {
+        fun text(): String =
+            if (canvas) canvasDocument?.let { com.xnotes.core.text.NoteText.fromInfinite(it) }.orEmpty()
+            else document?.let { com.xnotes.core.text.NoteText.fromDocument(it) }.orEmpty()
+    }
+
+    internal fun captureLlmChatSource(activeSelection: String?): LlmChatSource {
+        if (canvasOpen) {
+            val doc = infiniteOrNull?.document
+            return LlmChatSource(
+                canvas = true,
+                document = null,
+                canvasDocument = doc,
+                noteId = doc?.path ?: "current",
+                title = doc?.title.orEmpty(),
+                activeSelection = activeSelection,
+                pageCount = 0,
+                pdfFile = null,
+            )
+        }
+        val doc = state.document
+        return LlmChatSource(
+            canvas = false,
+            document = doc,
+            canvasDocument = null,
+            noteId = doc.path ?: "current",
+            title = doc.title,
+            activeSelection = activeSelection,
+            pageCount = doc.pages.size,
+            pdfFile = holdChatPdf(doc.pdfFile),
+        )
+    }
 
     private fun currentLlmTitle(): String =
         if (canvasOpen) infinite.document.title else state.document.title
 
-    private fun currentLlmText(): String =
-        if (canvasOpen) com.xnotes.core.text.NoteText.fromInfinite(infinite.document)
-        else com.xnotes.core.text.NoteText.fromDocument(state.document)
-
-    private fun currentLiveLlmChunks(): List<com.xnotes.core.chat.LlmRag.NoteChunk> {
+    private fun liveLlmChunks(source: LlmChatSource): List<com.xnotes.core.chat.LlmRag.NoteChunk> {
         val prefs = settings.prefs
-        val text = currentLlmText()
+        val text = source.text()
         if (text.isBlank()) return emptyList()
         return com.xnotes.core.chat.LlmRag.chunkNote(
-            noteId = currentLlmNoteId(),
-            title = currentLlmTitle(),
+            noteId = source.noteId,
+            title = source.title,
             text = text,
             keywords = emptyList(),
             chunkSize = prefs.llmRagChunkSize,
@@ -12689,10 +12845,10 @@ class Editor(
     }
 
     /** Tool callback for lazy loading: read one note's plain text only when the model asks for it. */
-    private fun readLlmNoteText(noteId: String): String {
+    private fun readLlmNoteText(source: LlmChatSource, noteId: String): String {
         if (noteId.isBlank()) return "Missing note_id."
-        val raw = if (noteId == currentLlmNoteId()) {
-            currentLlmText()
+        val raw = if (noteId == source.noteId) {
+            source.text()
         } else {
             if (runCatching { isVaultUri(noteId) }.getOrDefault(false)) {
                 return "That note is inside an encrypted folder and is not indexed."
@@ -12716,6 +12872,7 @@ class Editor(
      * caching and output caps. Call off the main thread. Throws a user-readable error.
      */
     fun generateLlmChatReply(
+        source: LlmChatSource,
         prompt: String,
         history: List<com.xnotes.core.chat.LlmChatMessage>,
         summary: String,
@@ -12728,13 +12885,13 @@ class Editor(
         if (prompt.isBlank()) error("empty prompt")
         val prefs = settings.prefs
         val config = vlmConfigFor(model)
-        val valid = pageIndices.distinct().sorted().filter { it in state.document.pages.indices }
-        val attachments = buildChatAttachments(valid, config, prefs)
-        val liveId = currentLlmNoteId()
+        val valid = pageIndices.distinct().sorted().filter { it in 0 until source.pageCount }
+        val attachments = buildChatAttachments(source, valid, config, prefs)
+        val liveId = source.noteId
         val activeOnly = prefs.llmSendActiveSelection && !activeSelection.isNullOrBlank()
         // When an active paragraph/selection is being sent, do not also inject the current note's
         // other chunks: that is the point of the selection optimisation.
-        val currentChunks = if (prefs.llmUseRag && !activeOnly) currentLiveLlmChunks() else emptyList()
+        val currentChunks = if (prefs.llmUseRag && !activeOnly) liveLlmChunks(source) else emptyList()
         val storedChunks = if (prefs.llmUseRag) {
             if (prefs.llmEmbedOnSave) ensureLlmIndexBackfilled()
             runCatching { llmRagIndex.allChunks() }.getOrDefault(emptyList()).filter { it.noteId != liveId }
@@ -12753,7 +12910,7 @@ class Editor(
             val known = stored.firstOrNull { it.id == liveId }
             val current = com.xnotes.core.chat.LlmRag.NotePointer(
                 id = liveId,
-                title = currentLlmTitle(),
+                title = source.title,
                 keywords = known?.keywords.orEmpty(),
                 modified = System.currentTimeMillis(),
                 abstractText = known?.abstractText.orEmpty(),
@@ -12780,7 +12937,7 @@ class Editor(
         val tools = if (prefs.llmLazyNoteTools) listOf(com.xnotes.platform.VlmClient.readNoteTool()) else emptyList()
         val handler: ((String, org.json.JSONObject) -> String)? = if (prefs.llmLazyNoteTools) { name, args ->
             when (name) {
-                "read_note" -> readLlmNoteText(args.optString("note_id").ifBlank { args.optString("id") })
+                "read_note" -> readLlmNoteText(source, args.optString("note_id").ifBlank { args.optString("id") })
                 else -> "Unknown tool: $name"
             }
         } else null
@@ -12821,23 +12978,24 @@ class Editor(
      * first sight, converted by the cheap background vision model so future turns send text.
      */
     private fun buildChatAttachments(
+        source: LlmChatSource,
         valid: List<Int>,
         config: com.xnotes.platform.LatexAiConfig,
         prefs: com.xnotes.settings.Preferences,
     ): ChatAttachments {
-        if (valid.isEmpty()) return ChatAttachments(emptyList(), null, emptyList())
+        if (source.canvas || valid.isEmpty()) return ChatAttachments(emptyList(), null, emptyList())
         if (com.xnotes.core.chat.LlmChat.attachmentsAsPdf(valid.size)) {
-            val pdf = ByteArrayOutputStream().also { exportPagesToPdf(valid, it) }.toByteArray()
+            val pdf = ByteArrayOutputStream().also { exportChatPagesToPdf(source, valid, it) }.toByteArray()
             return ChatAttachments(emptyList(), pdf, emptyList())
         }
         val pages = valid.mapNotNull { index ->
-            chatPageImage(index, config.maxImageDimPx)?.let { index to it }
+            chatPageImage(source, index, config.maxImageDimPx)?.let { index to it }
         }
         if (!prefs.llmExtractImagesOnce) {
             return ChatAttachments(pages.map { it.second }, null, emptyList())
         }
         val backgroundConfig = if (backgroundVlmBlocker() != null) null else backgroundVlmConfig()
-        val owner = currentLlmNoteId()
+        val owner = source.noteId
         val images = ArrayList<ByteArray>()
         val extracted = ArrayList<String>()
         for ((index, png) in pages) {
@@ -12873,9 +13031,11 @@ class Editor(
         android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
     }.getOrDefault(png.size.toString())
 
-    /** A bounded PNG of live page [index] for the chatbot's page-image attachment (no PDF wrapper). */
-    private fun chatPageImage(index: Int, maxDim: Int): ByteArray? {
-        val page = pageAt(index) ?: return null
+    /** A bounded PNG of page [index] from [source] for the chatbot's page-image attachment (no PDF wrapper). */
+    private fun chatPageImage(source: LlmChatSource, index: Int, maxDim: Int): ByteArray? {
+        val doc = source.document ?: return null
+        if (doc !== state.document) return renderStoredNotePagePng(doc, index, maxDim)
+        val page = doc.pages.getOrNull(index) ?: return null
         val cover = state.footprint(page)
         val longest = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
         val width = (cover.w * (maxDim.coerceIn(256, 2048) / longest)).toInt().coerceAtLeast(1)
@@ -12888,6 +13048,12 @@ class Editor(
         } finally {
             bmp.recycle()
         }
+    }
+
+    /** PDF attachment for a chat turn, rendered from the source tab's document even after a tab switch. */
+    private fun exportChatPagesToPdf(source: LlmChatSource, indices: List<Int>, out: OutputStream) {
+        val doc = source.document ?: return
+        if (!source.canvas) exportPagesToPdfFrom(doc, source.title, indices, out)
     }
 
     /**
@@ -13400,6 +13566,7 @@ class Editor(
      * overwrite that tab's entry.
      */
     private fun replaceDocument(doc: Document, saveTabUi: Boolean = true) {
+        forgetUntitledChat()
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
         saveViewState() // remember the outgoing folder note's view before switching away
@@ -14980,14 +15147,24 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+    ) = exportPagesToPdfFrom(state.document, title, indices, out, onProgress, isCancelled)
+
+    /** Flatten [indices] of [doc] to PDF, independent of whichever document the pane switched to since. */
+    private fun exportPagesToPdfFrom(
+        doc: Document,
+        docTitle: String,
+        indices: List<Int>,
+        out: OutputStream,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
     ) {
-        val pages = indices.distinct().sorted().mapNotNull { pageAt(it) }
+        val pages = indices.distinct().sorted().mapNotNull { doc.pages.getOrNull(it) }
         if (pages.isEmpty()) return
-        val sub = Document(dpi = state.document.dpi, pdfFile = state.document.pdfFile)
+        val sub = Document(dpi = doc.dpi, pdfFile = doc.pdfFile)
         sub.pages.addAll(pages) // share the page objects; export only reads them
-        sub.style = state.document.style // carry the note's "all pages" style into the subset export
-        sub.templates = state.document.templates
-        sub.templatePackages = state.document.templatePackages
+        sub.style = doc.style // carry the note's "all pages" style into the subset export
+        sub.templates = doc.templates
+        sub.templatePackages = doc.templatePackages
         // A private source per export, see [exportPdf]. The shared PDF file is read-only and owned
         // by the open document, so closing src won't delete it.
         val src = sub.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
@@ -14997,9 +15174,9 @@ class Editor(
                 { exportPaper(sub, it) },
                 { page, r -> paintExportRuling(sub, page, r) },
                 onProgress, isCancelled,
-                // The subset shares the open note's page objects, so its flow lines map through.
-                flow = flowExportHooks(state.document),
-                title = title,
+                // The subset shares the source note's page objects, so its flow lines map through.
+                flow = flowExportHooks(doc),
+                title = docTitle,
                 headingBookmarks = settings.prefs.pdfHeadingBookmarks,
             )
         } finally {
@@ -17017,6 +17194,7 @@ class Editor(
 
     fun newNote() {
         cancelOpenInProgress() // a blank note replaces whatever a slower tab open was loading
+        forgetUntitledChat()
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
         saveViewState()
@@ -17226,6 +17404,7 @@ class Editor(
      */
     fun park(): Parked? {
         if (!noteOpen || !holding) return null
+        saveTabUiState() // keep this tab's chrome, including its chat panel state
         holding = false
         setAutoScroll(false)
         return if (canvasOpen) parkCanvas() else parkNote()
@@ -17450,6 +17629,7 @@ class Editor(
     /** The pane closes: what it showed has been parked or dropped already, so only the layer goes. */
     fun leavePane() {
         if (!noteOpen) return
+        cancelCurrentChat()
         canvasOpen = false
         noteOpen = false
         endReadOnly()
@@ -17485,6 +17665,7 @@ class Editor(
         }
         cancelOpenInProgress()
         if (!noteOpen) { onLeft?.invoke(); return }
+        cancelCurrentChat() // leaving the canvas/note stops its chat, while its tab keeps the conversation
         saveTabUiState() // the tab keeps its chrome for when it is reopened
         val sealed = openVaultId != null
         vaultPrompt = null
