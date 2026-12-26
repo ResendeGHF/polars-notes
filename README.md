@@ -308,7 +308,7 @@ Polars keeps generic Android stylus handling plus device-specific button handlin
 ### Organising notes
 
 - SAF file explorer with grid, gallery, list, column, and timeline views; per-folder view memory; date styles; folder counts; extension display; dot-file hiding; and tap-to-preview.
-- Pinned items, Recent, Trash with configurable retention, note links, backlinks, and a link graph.
+- Pinned items, Recent, Trash with configurable retention, note links, backlinks, and a link graph. Note-link buttons on pages wrap and centre their full label and page summary, scaling both together so resizing or editing text never clips or misaligns it.
 - Full-text search across notes, annotations, metadata, and keywords.
 - Templates saved from the note menu and a searchable/grid-or-list template picker.
 

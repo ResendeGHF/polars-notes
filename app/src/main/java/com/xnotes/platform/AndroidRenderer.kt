@@ -487,6 +487,14 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
         }
     }
 
+    override fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): Double {
+        if (text.isEmpty()) return 0.0
+        val layout = AndroidText.drawLayout(
+            text, wrapWidth.toInt().coerceAtLeast(1), font, 0xFF000000.toInt(), flags,
+        )
+        return layout.height.toDouble()
+    }
+
     override fun drawTextTurned(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags, angle: Double) {
         if (angle == 0.0) return drawText(text, rect, font, color, flags)
         canvas.save()

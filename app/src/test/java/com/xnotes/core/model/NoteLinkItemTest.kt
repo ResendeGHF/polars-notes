@@ -88,6 +88,66 @@ class NoteLinkItemTest {
         assertEquals("ab…", NoteLinkItem.truncate("abcdef", 3))
     }
 
+    private val measureHeight: (String, com.xnotes.core.pal.FontSpec, Double, com.xnotes.core.pal.TextFlags) -> Double =
+        { text, font, width, _ ->
+            if (text.isEmpty()) 0.0 else {
+                val line = font.pointSize * 2.0
+                val perLine = (width / (font.pointSize * 0.9)).toInt().coerceAtLeast(1)
+                val lines = (text.length + perLine - 1) / perLine
+                lines * line
+            }
+        }
+
+    @Test fun layoutCentersFullLabelAndPagesInTheButton() {
+        val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "Go", "u", "Other", listOf(4))
+        val layout = item.layoutText(measureHeight)!!
+        assertEquals(2, layout.blocks.size)
+        assertEquals("Go", layout.blocks[0].text)
+        assertEquals("p. 5", layout.blocks[1].text)
+        assertTrue(layout.blocks[1].secondary)
+        assertEquals(com.xnotes.core.pal.HAlign.CENTER, layout.flags.hAlign)
+        assertTrue(layout.flags.wordWrap)
+        val top = layout.blocks.first().box.y
+        val bottom = layout.blocks.last().box.bottom
+        assertEquals(item.rect.y + item.rect.h / 2.0, (top + bottom) / 2.0, 1e-6)
+        val innerLeft = item.rect.x + layout.pad
+        val innerRight = item.rect.right - layout.pad
+        for (block in layout.blocks) {
+            assertEquals(innerLeft, block.box.x, 1e-6)
+            assertEquals(innerRight, block.box.right, 1e-6)
+        }
+        assertTrue(layout.blocks[0].font.bold)
+        assertFalse(layout.blocks[1].font.bold)
+        assertTrue(layout.blocks[0].font.pointSize > layout.blocks[1].font.pointSize)
+    }
+
+    @Test fun layoutKeepsWholeTextAndShrinksToFitSmallerBoxes() {
+        val label = "A very long note title that must stay complete"
+        val pages = listOf(0, 2, 3, 4)
+        val big = NoteLinkItem(Rect(0.0, 0.0, 300.0, 100.0), label, "u", "Other", pages).layoutText(measureHeight)!!
+        val small = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), label, "u", "Other", pages).layoutText(measureHeight)!!
+        assertEquals(label, big.blocks[0].text)
+        assertEquals(label, small.blocks[0].text)
+        assertEquals("pp. 1, 3-5", small.blocks[1].text)
+        assertTrue(big.blocks[0].font.pointSize >= small.blocks[0].font.pointSize)
+        val item = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), label, "u", "Other", pages)
+        val innerTop = item.rect.y + small.pad
+        val innerBottom = item.rect.bottom - small.pad
+        assertTrue(small.blocks.first().box.y >= innerTop - 1e-6)
+        assertTrue(small.blocks.last().box.bottom <= innerBottom + 1.0)
+        assertEquals(item.rect.x + small.pad, small.blocks.first().box.x, 1e-6)
+    }
+
+    @Test fun layoutWithoutPagesCentresOnlyTheLabel() {
+        val item = NoteLinkItem(Rect(0.0, 0.0, 160.0, 48.0), "Note", "", "", emptyList())
+        val layout = item.layoutText(measureHeight)!!
+        assertEquals(1, layout.blocks.size)
+        assertEquals("Note", layout.blocks[0].text)
+        val box = layout.blocks[0].box
+        assertEquals(item.rect.centerY, box.centerY, 1e-6)
+        assertEquals(item.rect.centerX, box.centerX, 1e-6)
+    }
+
     @Test fun containsAndTranslateFollowTheBox() {
         val item = NoteLinkItem(Rect(10.0, 20.0, 50.0, 30.0), "A", "", "", listOf(0))
         assertTrue(item.contains(Pt(30.0, 35.0)))

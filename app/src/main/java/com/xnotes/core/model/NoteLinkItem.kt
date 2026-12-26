@@ -11,7 +11,24 @@ import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
+
+/** One run of text inside a note-link button, placed in page space. */
+data class NoteLinkTextBlock(
+    val text: String,
+    val font: FontSpec,
+    val box: Rect,
+    val secondary: Boolean = false,
+)
+
+/** The fitted, centred text stack of a note-link button. */
+data class NoteLinkTextLayout(
+    val blocks: List<NoteLinkTextBlock>,
+    val pad: Double,
+    val flags: TextFlags,
+)
 
 /**
  * A tappable link to pages of another note (or the same note), placed freely on
@@ -71,21 +88,79 @@ class NoteLinkItem(
         val outline = outline()
         r.fillPolygon(outline, Rgba(color.r, color.g, color.b, FILL_ALPHA))
         r.strokePolygon(outline, Pen(color, width = BORDER_WIDTH, cosmetic = false))
-        val text = fittedText(rect.w - PAD * 2.0, rect.h - PAD * 2.0)
-        if (text.isEmpty()) return
-        val box = Rect(
-            rect.x + PAD, rect.y + PAD,
-            (rect.w - PAD * 2.0).coerceAtLeast(1.0), (rect.h - PAD * 2.0).coerceAtLeast(1.0),
+        val layout = layoutText { text, font, width, flags -> r.textHeight(text, font, width, flags) } ?: return
+        if (layout.blocks.isEmpty()) return
+        val clip = Rect(
+            rect.x + layout.pad, rect.y + layout.pad,
+            (rect.w - layout.pad * 2.0).coerceAtLeast(1.0),
+            (rect.h - layout.pad * 2.0).coerceAtLeast(1.0),
         )
-        // Belt and braces: the text is already measured to fit, but the clip
-        // guarantees no glyph can ever paint outside the button on any backend.
+        // The layout fits every run inside the padded box; the clip is a final guard against
+        // any backend's glyph overhang painting outside the button.
         r.save()
-        r.clipRect(box)
-        r.drawText(
-            text, box, FontSpec(textSize(box.w, box.h), FontFace.SANS, bold = true), color,
-            TextFlags(wordWrap = true, alignLeft = true, alignTop = true, hAlign = HAlign.CENTER),
-        )
+        r.clipRect(clip)
+        for (block in layout.blocks) {
+            val ink = if (block.secondary) {
+                color.copy(a = (color.a * SECONDARY_ALPHA).toInt().coerceIn(1, 255))
+            } else color
+            r.drawText(block.text, block.box, block.font, ink, layout.flags)
+        }
         r.restore()
+    }
+
+    /**
+     * Lay out the full label and page summary in [rect], wrapped and centred as a single stack.
+     * Both runs are always kept whole and scaled down together when needed; adding or removing
+     * text or resizing the button never drops characters. [measure] supplies wrapped text height
+     * using the same font/wrap contract as the target renderer.
+     */
+    fun layoutText(measure: (String, FontSpec, Double, TextFlags) -> Double): NoteLinkTextLayout? {
+        val pad = min(PAD, min(rect.w, rect.h) * PAD_FRACTION).coerceAtLeast(0.0)
+        val availW = rect.w - pad * 2.0
+        val availH = rect.h - pad * 2.0
+        if (availW <= 0.0 || availH <= 0.0) return null
+        val labelText = label()
+        val pagesText = pagesLabel()
+        val flags = TextFlags(wordWrap = true, alignLeft = false, alignTop = false, hAlign = HAlign.CENTER)
+        fun gapAt(scale: Double): Double = if (pagesText.isEmpty()) 0.0 else max(1.0, BASE_GAP_PX * scale)
+        fun fonts(scale: Double): Pair<FontSpec, FontSpec?> = FontSpec(MAX_LABEL_PT * scale, FontFace.SANS, bold = true) to
+            if (pagesText.isEmpty()) null else FontSpec(MAX_PAGES_PT * scale, FontFace.SANS, bold = false)
+        fun heightAt(scale: Double): Double {
+            val (labelFont, pagesFont) = fonts(scale)
+            val lh = measure(labelText, labelFont, availW, flags)
+            if (pagesFont == null) return lh
+            return lh + gapAt(scale) + measure(pagesText, pagesFont, availW, flags)
+        }
+        val scale = if (heightAt(1.0) <= availH + 0.01) {
+            1.0
+        } else {
+            var lo = MIN_FIT_SCALE
+            var hi = 1.0
+            repeat(7) {
+                val mid = (lo + hi) / 2.0
+                if (heightAt(mid) <= availH) lo = mid else hi = mid
+            }
+            lo
+        }
+        val (labelFont, pagesFont) = fonts(scale)
+        val labelH = measure(labelText, labelFont, availW, flags).coerceAtLeast(0.0)
+        val pagesH = pagesFont?.let { measure(pagesText, it, availW, flags).coerceAtLeast(0.0) } ?: 0.0
+        val gap = gapAt(scale)
+        val total = labelH + gap + pagesH
+        val top = rect.y + pad + max(0.0, (availH - total) / 2.0)
+        val blocks = ArrayList<NoteLinkTextBlock>(if (pagesFont == null) 1 else 2)
+        blocks += NoteLinkTextBlock(
+            labelText, labelFont,
+            Rect(rect.x + pad, top, availW, max(1.0, labelH)),
+        )
+        if (pagesFont != null) {
+            blocks += NoteLinkTextBlock(
+                pagesText, pagesFont,
+                Rect(rect.x + pad, top + labelH + gap, availW, max(1.0, pagesH)),
+                secondary = true,
+            )
+        }
+        return NoteLinkTextLayout(blocks, pad, flags)
     }
 
     /**
@@ -154,7 +229,15 @@ class NoteLinkItem(
         const val MIN_WIDTH = 60.0
         const val MIN_HEIGHT = 32.0
 
-        /** Text layout constants: point size targets this many ems across/along the box. */
+        /** Largest point sizes of the main label and the secondary page summary; both shrink together to fit. */
+        const val MAX_LABEL_PT = 16.0
+        const val MAX_PAGES_PT = 10.5
+        const val MIN_FIT_SCALE = 0.05
+        const val PAD_FRACTION = 0.15
+        const val BASE_GAP_PX = 4.0
+        const val SECONDARY_ALPHA = 0.82f
+
+        /** Legacy single-line layout constants kept for API compatibility; paint uses [layoutText]. */
         const val WIDTH_EMS = 9.0
         const val HEIGHT_EMS = 2.5
         const val MIN_TEXT_SIZE = 8.0

@@ -330,6 +330,19 @@ interface Renderer {
     fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags = TextFlags())
 
     /**
+     * Height of [text] wrapped to [wrapWidth] by [drawText] with [font] and [flags]. Backends with
+     * real text layout override this; the default is a conservative estimate for simple backends.
+     */
+    fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags = TextFlags()): Double {
+        if (text.isEmpty() || wrapWidth <= 0.0) return 0.0
+        val px = font.pointSize * (150.0 / 72.0)
+        if (!flags.wordWrap) return px * 1.25
+        val perLine = (wrapWidth / (px * 0.55)).toInt().coerceAtLeast(1)
+        val lines = ((text.length + perLine - 1) / perLine).coerceAtLeast(1)
+        return lines * px * 1.25
+    }
+
+    /**
      * [drawText] turned [angle] radians clockwise about [rect]'s centre: a shape's label, which
      * turns with its shape. Laid-out text is the other thing that cannot turn by moving points.
      * The default draws it upright, for backends that never meet a turned shape.
@@ -550,6 +563,8 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
 
     override fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags) =
         next.drawText(text, rect, font, color.inverted(), flags)
+    override fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): Double =
+        next.textHeight(text, font, wrapWidth, flags)
     override fun drawTextTurned(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags, angle: Double) =
         next.drawTextTurned(text, rect, font, color.inverted(), flags, angle)
     override fun drawTextRun(text: String, x: Double, baseline: Double, font: FontSpec, color: Rgba) =
