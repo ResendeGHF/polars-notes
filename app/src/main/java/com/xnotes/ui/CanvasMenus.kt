@@ -207,6 +207,9 @@ interface SelectionMenuHost : SwatchHost {
     /** Send the selected table's cells to the Data lab as a new dataset. */
     fun sendSelectedTableToData() {}
 
+    /** Import the selected table (reading handwritten cells when needed) into the Matrix Calculator. */
+    fun sendSelectedTableToMatrix() {}
+
     /** The first selected table's width, frame and line effects, for the restyle popup to open on. */
     fun selectionTableLook(): com.xnotes.core.model.TableLook? = null
 
@@ -400,6 +403,7 @@ fun SelectionMenu(
         SelectionAction.SHARE_IMAGE -> onShareImage != null
         SelectionAction.SEND_MATH_STUDIO -> host.canSendSelectionToMath
         SelectionAction.TABLE_CELLS, SelectionAction.TABLE_TO_DATA -> host.singleSelectedTable != null
+        SelectionAction.TABLE_TO_MATRIX -> host.singleSelectedTable != null || host.canConvertTableHandwriting
         SelectionAction.TABLE_READ_CELLS -> host.canConvertTableHandwriting
         SelectionAction.STICKY_EDIT, SelectionAction.STICKY_TOGGLE -> host.singleSelectedSticky != null
         SelectionAction.MATH_INSTANCE_OPEN, SelectionAction.MATH_INSTANCE_EDIT -> host.singleSelectedMathInstance != null
@@ -452,6 +456,7 @@ fun SelectionMenu(
             SelectionAction.SEND_MATH_STUDIO -> mathSendOpen = true
             SelectionAction.TABLE_CELLS -> tableCellsOpen = true
             SelectionAction.TABLE_TO_DATA -> host.sendSelectedTableToData()
+            SelectionAction.TABLE_TO_MATRIX -> host.sendSelectedTableToMatrix()
             SelectionAction.TABLE_READ_CELLS -> host.convertTableHandwriting()
             SelectionAction.STICKY_EDIT -> host.editSelectedSticky()
             SelectionAction.STICKY_TOGGLE -> host.toggleSelectedStickyCollapsed()
@@ -582,6 +587,11 @@ fun SelectionMenu(
                         table = table,
                         onConfirm = { host.setSelectedTableCells(it); tableCellsOpen = false },
                         onSendToData = { host.sendSelectedTableToData(); tableCellsOpen = false },
+                        onSendToMatrix = { cells ->
+                            host.setSelectedTableCells(cells)
+                            host.sendSelectedTableToMatrix()
+                            tableCellsOpen = false
+                        },
                         onDismiss = { tableCellsOpen = false },
                     )
                 }
@@ -626,6 +636,7 @@ val SelectionAction.icon: ImageVector
         SelectionAction.SEND_MATH_STUDIO -> XnotesIcons.sigma
         SelectionAction.TABLE_CELLS -> XnotesIcons.tableEdit
         SelectionAction.TABLE_TO_DATA -> XnotesIcons.graph
+        SelectionAction.TABLE_TO_MATRIX -> XnotesIcons.table
         SelectionAction.TABLE_READ_CELLS -> XnotesIcons.scanText
         SelectionAction.STICKY_EDIT -> XnotesIcons.edit
         SelectionAction.STICKY_TOGGLE -> XnotesIcons.chevronDown

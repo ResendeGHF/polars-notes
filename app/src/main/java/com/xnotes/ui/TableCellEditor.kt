@@ -4,34 +4,53 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.xnotes.R
 import com.xnotes.core.model.TableItem
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
@@ -228,9 +247,11 @@ internal fun TableCellEditor(
     table: TableItem,
     onConfirm: (List<List<String>>) -> Unit,
     onSendToData: () -> Unit,
+    onSendToMatrix: ((List<List<String>>) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val panel = panelColors()
     val context = LocalContext.current
     var grid by remember(table) {
         mutableStateOf(table.cellGrid().map { it.toMutableList() }.toMutableList())
@@ -243,96 +264,262 @@ internal fun TableCellEditor(
         row[c] = v
         grid = next
     }
+    val rows = grid.size
     val cols = grid.maxOfOrNull { it.size } ?: 0
-    AlertDialog(
+    val shape = MaterialTheme.shapes.large
+    val border = palette.border.toComposeColor()
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Table cells", color = palette.text.toComposeColor()) },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = {
-                        val next = grid.map { it.toMutableList() }.toMutableList()
-                        next.add(MutableList(cols.coerceAtLeast(1)) { "" })
-                        grid = next.takeLast(64).toMutableList()
-                    }) { Text("+ row", fontSize = 12.sp) }
-                    TextButton(
-                        onClick = { if (grid.size > 1) grid = grid.dropLast(1).map { it.toMutableList() }.toMutableList() },
-                        enabled = grid.size > 1,
-                    ) { Text("− row", fontSize = 12.sp) }
-                    TextButton(onClick = {
-                        if ((grid.maxOfOrNull { it.size } ?: 0) < 64)
-                            grid = grid.map { (it + listOf("")).toMutableList() }.toMutableList()
-                    }) { Text("+ col", fontSize = 12.sp) }
-                    TextButton(
-                        onClick = { if (cols > 1) grid = grid.map { it.dropLast(1).toMutableList() }.toMutableList() },
-                        enabled = cols > 1,
-                    ) { Text("− col", fontSize = 12.sp) }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${grid.size} × $cols — numbers, decimals or fractions (1/2, 1 1/2, 50%)",
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                )
-                Spacer(Modifier.height(4.dp))
-                LazyColumn(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        MatchActivityWindow()
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .imePadding()
+                .keepsTouches(),
+        ) {
+            val wide = maxWidth >= 700.dp
+            val pad = if (wide) 24.dp else 10.dp
+            Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .widthIn(max = 760.dp)
+                        .heightIn(max = 760.dp)
+                        .fillMaxHeight()
+                        .clip(shape)
+                        .background(panel.sheet)
+                        .border(1.dp, border, shape),
                 ) {
-                    itemsIndexed(grid, key = { index, _ -> index }) { r, row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for (c in row.indices) {
-                                OutlinedTextField(
-                                    value = row[c],
-                                    onValueChange = { setCell(c, r, it) },
-                                    singleLine = true,
-                                    textStyle = androidx.compose.ui.text.TextStyle(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                        color = palette.text.toComposeColor(),
-                                    ),
-                                    modifier = Modifier.width(110.dp),
+                    // Header: the Sponka sheet title, grid size and close tile.
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier.size(40.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(palette.selectionBackground.toComposeColor()),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                XnotesIcons.tableEdit,
+                                contentDescription = null,
+                                tint = palette.selectionForeground.toComposeColor(),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.table_edit_cells),
+                                color = palette.text.toComposeColor(),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "$rows × $cols",
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        ScanIconButton(XnotesIcons.close, stringResource(R.string.close), onClick = onDismiss)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(border))
+                    Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp)) {
+                        Column(
+                            Modifier.padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.table_rows),
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                    )
+                                    MenuStepper(
+                                        value = "$rows",
+                                        less = stringResource(R.string.decrease),
+                                        more = stringResource(R.string.increase),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        canLess = rows > 1,
+                                        canMore = rows < TableItem.MAX_LINES,
+                                        onLess = {
+                                            if (rows > 1) {
+                                                grid = grid.dropLast(1).map { it.toMutableList() }.toMutableList()
+                                            }
+                                        },
+                                        onMore = {
+                                            if (rows < TableItem.MAX_LINES) {
+                                                val next = grid.map { it.toMutableList() }.toMutableList()
+                                                next.add(MutableList(cols.coerceAtLeast(1)) { "" })
+                                                grid = next
+                                            }
+                                        },
+                                    )
+                                }
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.table_columns),
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp),
+                                    )
+                                    MenuStepper(
+                                        value = "$cols",
+                                        less = stringResource(R.string.decrease),
+                                        more = stringResource(R.string.increase),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        canLess = cols > 1,
+                                        canMore = cols < TableItem.MAX_LINES,
+                                        onLess = {
+                                            if (cols > 1) {
+                                                grid = grid.map { it.dropLast(1).toMutableList() }.toMutableList()
+                                            }
+                                        },
+                                        onMore = {
+                                            if (cols < TableItem.MAX_LINES) {
+                                                grid = grid.map { (it + "").toMutableList() }.toMutableList()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            Text(
+                                stringResource(R.string.table_cells_hint),
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        val gridShape = MaterialTheme.shapes.medium
+                        val cellW = if (cols <= 2) 144.dp else 132.dp
+                        val gridGap = 8.dp
+                        val gridW = cellW * cols.toFloat() + gridGap * (cols - 1).coerceAtLeast(0).toFloat()
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .weight(1f)
+                                .clip(gridShape)
+                                .background(panel.sheet)
+                                .border(1.dp, border, gridShape)
+                                .padding(8.dp),
+                        ) {
+                            Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                                LazyColumn(
+                                    Modifier.fillMaxHeight().width(gridW),
+                                    verticalArrangement = Arrangement.spacedBy(gridGap),
+                                ) {
+                                    itemsIndexed(grid, key = { index, _ -> index }) { r, row ->
+                                        Row(
+                                            Modifier.width(gridW),
+                                            horizontalArrangement = Arrangement.spacedBy(gridGap),
+                                        ) {
+                                            for (c in 0 until cols) {
+                                                DialogField(
+                                                    value = row.getOrElse(c) { "" },
+                                                    onValueChange = { setCell(c, r, it) },
+                                                    modifier = Modifier.width(cellW),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        ScanCaption(stringResource(R.string.table_cells_export))
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val frozen = grid.map { it.toList() }
+                            ScanButton(
+                                label = stringResource(R.string.table_cells_copy_csv),
+                                kind = ButtonKind.PLAIN,
+                                icon = XnotesIcons.copy,
+                                onClick = {
+                                    if (copyPlainText(context, "Table CSV", tableGridToCsv(frozen))) {
+                                        Toast.makeText(context, context.getString(R.string.table_cells_copied_csv), Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                            ScanButton(
+                                label = stringResource(R.string.table_cells_copy_latex),
+                                kind = ButtonKind.PLAIN,
+                                icon = XnotesIcons.copy,
+                                onClick = {
+                                    if (copyPlainText(context, "Table LaTeX", tableGridToLatex(frozen))) {
+                                        Toast.makeText(context, context.getString(R.string.table_cells_copied_latex), Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                            ScanButton(
+                                label = stringResource(R.string.table_cells_copy_markdown),
+                                kind = ButtonKind.PLAIN,
+                                icon = XnotesIcons.copy,
+                                onClick = {
+                                    if (copyPlainText(context, "Table Markdown", tableGridToMarkdown(frozen))) {
+                                        Toast.makeText(context, context.getString(R.string.table_cells_copied_markdown), Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                            ScanButton(
+                                label = stringResource(R.string.table_send_data_lab),
+                                kind = ButtonKind.PLAIN,
+                                icon = XnotesIcons.graph,
+                                onClick = onSendToData,
+                            )
+                            if (onSendToMatrix != null) {
+                                ScanButton(
+                                    label = stringResource(R.string.table_send_matrix),
+                                    kind = ButtonKind.PLAIN,
+                                    icon = XnotesIcons.table,
+                                    onClick = { onSendToMatrix(frozen) },
                                 )
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(border))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ScanButton(
+                            label = stringResource(R.string.cancel),
+                            modifier = Modifier.weight(1f),
+                            kind = ButtonKind.PLAIN,
+                            onClick = onDismiss,
+                        )
+                        ScanButton(
+                            label = stringResource(R.string.save),
+                            modifier = Modifier.weight(1f),
+                            kind = ButtonKind.CONFIRM,
+                            onClick = { onConfirm(grid.map { it.toList() }) },
+                        )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text("Export", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val frozen = grid.map { it.toList() }
-                    TextButton(onClick = {
-                        if (copyPlainText(context, "Table CSV", tableGridToCsv(frozen)))
-                            Toast.makeText(context, "Copied CSV", Toast.LENGTH_SHORT).show()
-                    }) { Text("Copy CSV", fontSize = 12.sp) }
-                    TextButton(onClick = {
-                        if (copyPlainText(context, "Table LaTeX", tableGridToLatex(frozen)))
-                            Toast.makeText(context, "Copied LaTeX", Toast.LENGTH_SHORT).show()
-                    }) { Text("Copy LaTeX", fontSize = 12.sp) }
-                    TextButton(onClick = {
-                        if (copyPlainText(context, "Table Markdown", tableGridToMarkdown(frozen)))
-                            Toast.makeText(context, "Copied Markdown", Toast.LENGTH_SHORT).show()
-                    }) { Text("Copy Markdown", fontSize = 12.sp) }
-                }
-                Spacer(Modifier.height(2.dp))
-                TextButton(onClick = onSendToData, modifier = Modifier.fillMaxWidth()) {
-                    Text("Send to Data lab", fontSize = 13.sp)
-                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(grid.map { it.toList() }) }) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
+        }
+    }
 }

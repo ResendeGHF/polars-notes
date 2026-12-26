@@ -119,13 +119,14 @@ class MathStudioDataTest {
         val calculus = CalculusState()
         val symbolic = SymbolicState()
         val units = UnitState()
+        val matrix = MatrixState()
     }
 
     private fun capture(s: Studio, tab: String): String =
-        MathStudioData.capture(tab, s.calculator, s.solver, s.plot2d, s.plot3d, s.fields, s.calculus, s.symbolic, s.units)
+        MathStudioData.capture(tab, s.calculator, s.solver, s.plot2d, s.plot3d, s.fields, s.calculus, s.symbolic, s.units, matrix = s.matrix)
 
     private fun restore(json: String, s: Studio): String? =
-        MathStudioData.restore(json, s.calculator, s.solver, s.plot2d, s.plot3d, s.fields, s.calculus, s.symbolic, s.units)
+        MathStudioData.restore(json, s.calculator, s.solver, s.plot2d, s.plot3d, s.fields, s.calculus, s.symbolic, s.units, matrix = s.matrix)
 
     @Test fun garbageRestoresNothing() {
         assertNull(restore("not json", Studio()))
@@ -146,6 +147,58 @@ class MathStudioDataTest {
         assertEquals("2+2", b.calculator.history[0].expression)
         assertEquals(com.xnotes.math.Complex(3.0, 0.0), b.calculator.variables["x"])
         assertEquals(com.xnotes.math.Complex(4.0, 0.0), b.calculator.ans)
+    }
+
+    @Test fun matrixWorkspaceRoundTripsAndStaysIsolatedPerStudio() {
+        val a = Studio()
+        val matrixA = a.matrix.entries.first()
+        matrixA.name = "M"
+        matrixA.setCell(0, 0, "1")
+        matrixA.setCell(1, 0, "2")
+        matrixA.setCell(0, 1, "3")
+        matrixA.setCell(1, 1, "4")
+        a.matrix.addMatrix("row", 1, 2, listOf(listOf("5", "6")))
+        a.matrix.selectedIndex = 0
+        a.matrix.input = androidx.compose.ui.text.input.TextFieldValue("M^2")
+        a.matrix.evaluateNow("M^2")
+        a.matrix.useFractions = true
+        val json = capture(a, "MATRIX")
+        val b = Studio()
+        assertEquals("MATRIX", restore(json, b))
+        assertEquals(2, b.matrix.entries.size)
+        assertEquals("M", b.matrix.entries[0].name)
+        assertEquals(listOf(listOf("1", "3"), listOf("2", "4")), b.matrix.entries[0].cells)
+        assertEquals(1, b.matrix.entries[1].rows)
+        assertEquals(2, b.matrix.entries[1].cols)
+        assertEquals(0, b.matrix.selectedIndex)
+        assertEquals("M^2", b.matrix.input.text)
+        assertTrue(b.matrix.useFractions)
+        val value = b.matrix.result
+        assertTrue(value is com.xnotes.math.MatrixObject)
+        val cells = (value as com.xnotes.math.MatrixObject).matrix.cells
+        assertEquals(7.0, cells[0].re, 1e-9)
+        assertEquals(22.0, cells[3].re, 1e-9)
+        // A later edit in the restored studio cannot reach the source studio.
+        b.matrix.entries[0].setCell(0, 0, "99")
+        assertEquals("1", a.matrix.entries[0].cells[0][0])
+    }
+
+    @Test fun matrixTableImportAndNameRulesWork() {
+        val state = MatrixState()
+        val imported = state.importCsv("1, 2, 3\n4, 5, 6")
+        assertEquals("B", imported.name)
+        assertEquals(2, imported.rows)
+        assertEquals(3, imported.cols)
+        assertEquals("3", imported.cells[0][2])
+        assertEquals(state.entries.lastIndex, state.selectedIndex)
+        assertEquals(MatrixNameProblem.RESERVED, state.rename(imported, "sin"))
+        assertEquals(MatrixNameProblem.INVALID, state.rename(imported, "9bad"))
+        assertEquals(MatrixNameProblem.TAKEN, state.rename(imported, "a"))
+        assertNull(state.rename(imported, "M1"))
+        state.input = androidx.compose.ui.text.input.TextFieldValue("B + M1")
+        assertNull(state.rename(imported, "rows2"))
+        assertEquals("B + rows2", state.input.text)
+        assertTrue(runCatching { state.importCsv("1, text") }.isFailure)
     }
 
     @Test fun plot2dEntriesKeepColourAndVisibility() {

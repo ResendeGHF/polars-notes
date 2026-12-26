@@ -1416,50 +1416,65 @@ class Editor(
                 say("No handwriting inside the table cells")
                 return@launch
             }
-            val useMathOcr = com.xnotes.platform.MathOcr.isInstalled(appContext)
-            val lang = settings.prefs.ocrLanguage
-            val values = LinkedHashMap<Pair<Int, Int>, String>()
-            var failures = 0
-            if (useMathOcr) {
-                val session = try {
-                    withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.open(appContext) }
-                } catch (e: Exception) {
-                    say("Math recognition failed: ${e.message}")
-                    return@launch
-                }
-                try {
-                    for ((cell, ss) in groups) {
-                        val box = com.xnotes.core.geometry.Rect(
-                            table.colX(cell.first), table.rowY(cell.second),
-                            table.colX(cell.first + 1) - table.colX(cell.first),
-                            table.rowY(cell.second + 1) - table.rowY(cell.second),
-                        )
-                        val latex = try {
-                            withContext(Dispatchers.Default) { session.recognize(ss, box) }
-                        } catch (e: Exception) { "" }
-                        val v = normalizeCellText(latex)
-                        if (v.isBlank()) failures++ else values[cell] = v
-                    }
-                } finally {
-                    runCatching { session.close() }
-                }
-            } else {
+            val read = readTableHandwriting(table, groups) ?: return@launch
+            if (read.values.isEmpty()) {
+                say("Could not read any table cell")
+                return@launch
+            }
+            controller.adoptTableCellValues(page, table, read.values, groups.values.flatten())
+            sayFilledCells(read.values.size, read.failures)
+        }
+    }
+
+    private class TableHandwritingRead(val values: LinkedHashMap<Pair<Int, Int>, String>, val failures: Int)
+
+    /** Run the configured OCR over every cell's strokes; null when the recognizer could not open. */
+    private suspend fun readTableHandwriting(
+        table: com.xnotes.core.model.TableItem,
+        groups: Map<Pair<Int, Int>, List<com.xnotes.core.model.Stroke>>,
+    ): TableHandwritingRead? {
+        val useMathOcr = com.xnotes.platform.MathOcr.isInstalled(appContext)
+        val lang = settings.prefs.ocrLanguage
+        val values = LinkedHashMap<Pair<Int, Int>, String>()
+        var failures = 0
+        if (useMathOcr) {
+            val session = try {
+                withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.open(appContext) }
+            } catch (e: Exception) {
+                say("Math recognition failed: ${e.message}")
+                return null
+            }
+            try {
                 for ((cell, ss) in groups) {
+                    val box = com.xnotes.core.geometry.Rect(
+                        table.colX(cell.first), table.rowY(cell.second),
+                        table.colX(cell.first + 1) - table.colX(cell.first),
+                        table.rowY(cell.second + 1) - table.rowY(cell.second),
+                    )
                     val latex = try {
-                        withContext(Dispatchers.IO) { com.xnotes.platform.InkMathOcr.recognize(ss, lang) }
+                        withContext(Dispatchers.Default) { session.recognize(ss, box) }
                     } catch (e: Exception) { "" }
                     val v = normalizeCellText(latex)
                     if (v.isBlank()) failures++ else values[cell] = v
                 }
+            } finally {
+                runCatching { session.close() }
             }
-            if (values.isEmpty()) {
-                say("Could not read any table cell")
-                return@launch
+        } else {
+            for ((cell, ss) in groups) {
+                val latex = try {
+                    withContext(Dispatchers.IO) { com.xnotes.platform.InkMathOcr.recognize(ss, lang) }
+                } catch (e: Exception) { "" }
+                val v = normalizeCellText(latex)
+                if (v.isBlank()) failures++ else values[cell] = v
             }
-            controller.adoptTableCellValues(page, table, values, groups.values.flatten())
-            val tail = if (failures > 0) " ($failures unreadable)" else ""
-            say("Filled ${values.size} table cell${if (values.size == 1) "" else "s"}$tail")
         }
+        return TableHandwritingRead(values, failures)
+    }
+
+    private fun sayFilledCells(count: Int, failures: Int) {
+        val tail = if (failures > 0) " ($failures unreadable)" else ""
+        say("Filled $count table cell${if (count == 1) "" else "s"}$tail")
     }
 
     /** LaTeX from cell handwriting, normalized to the plain form the table stores. */
@@ -1516,6 +1531,56 @@ class Editor(
             return
         }
         onMathStudioRequest?.invoke(MathStudioRequest("DATA", "", tableCsv = tableGridToCsv(t.cellGrid())))
+    }
+
+    override fun sendSelectedTableToMatrix() {
+        val selectedTable = controller.singleSelectedTable()
+        var found = controller.tableWithCellStrokes()
+        if (found == null && selectedTable != null && !selectedTable.hasCells()) {
+            // Selecting only the table after writing inside it is enough: gather the page's ink
+            // whose centre lies in the table, so OCR can fill the cells before importing.
+            val pages = state.document.pages
+            for ((pi, page) in pages.withIndex()) {
+                if (!page.items.contains(selectedTable)) continue
+                val inside = page.items.filterIsInstance<com.xnotes.core.model.Stroke>().filter { s ->
+                    val c = s.bounds().center
+                    c.x.isFinite() && c.y.isFinite() && selectedTable.rect.contains(c)
+                }
+                if (inside.isNotEmpty()) found = Triple(pi, selectedTable, inside)
+                break
+            }
+        }
+        if (found != null) {
+            val (pi, table, strokes) = found
+            val page = state.document.pages.getOrNull(pi) ?: return
+            val live = strokes.filter { page.items.contains(it) }
+            if (live.isEmpty()) return
+            android.widget.Toast.makeText(appContext, "Reading table cells...", android.widget.Toast.LENGTH_SHORT).show()
+            autosaveScope.launch {
+                val groups = assignCells(table, live)
+                if (groups.isEmpty()) {
+                    say("No handwriting inside the table cells")
+                    return@launch
+                }
+                val read = readTableHandwriting(table, groups) ?: return@launch
+                if (read.values.isEmpty()) {
+                    say("Could not read any table cell")
+                    return@launch
+                }
+                controller.adoptTableCellValues(page, table, read.values, groups.values.flatten())
+                sayFilledCells(read.values.size, read.failures)
+                onMathStudioRequest?.invoke(
+                    MathStudioRequest("MATRIX", "", tableCsv = tableGridToCsv(table.cellGrid())),
+                )
+            }
+            return
+        }
+        val t = controller.singleSelectedTable()
+        if (t == null || !t.hasCells()) {
+            say("Fill the table cells with numbers first")
+            return
+        }
+        onMathStudioRequest?.invoke(MathStudioRequest("MATRIX", "", tableCsv = tableGridToCsv(t.cellGrid())))
     }
 
     override fun sendSelectionToMathStudio(destination: MathStudioDestination) {

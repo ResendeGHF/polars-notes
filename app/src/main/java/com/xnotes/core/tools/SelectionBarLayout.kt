@@ -34,6 +34,7 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     SEND_MATH_STUDIO("send_math_studio", false),
     TABLE_CELLS("table_cells", false),
     TABLE_TO_DATA("table_to_data", false),
+    TABLE_TO_MATRIX("table_to_matrix", false),
     TABLE_READ_CELLS("table_read_cells", false),
     STICKY_EDIT("sticky_edit", false),
     STICKY_TOGGLE("sticky_toggle", false),

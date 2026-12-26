@@ -25,6 +25,7 @@ internal object MathStudioData {
         symbolic: SymbolicState,
         units: UnitState,
         data: DataState = DataState(),
+        matrix: MatrixState = MatrixState(),
     ): String = JSONObject()
         .put("v", 1)
         .put("tab", tab)
@@ -189,6 +190,17 @@ internal object MathStudioData {
             .put("tan", data.showTangents)
             .put("tcount", data.tangentCount)
             .put("tfrom", data.tangentFrom).put("tto", data.tangentTo))
+        .put("matrix", JSONObject()
+            .put("input", matrix.input.text)
+            .put("selected", matrix.selectedIndex)
+            .put("fraction", matrix.useFractions)
+            .put("entries", JSONArray(matrix.entries.map { e ->
+                JSONObject()
+                    .put("name", e.name)
+                    .put("rows", e.rows)
+                    .put("cols", e.cols)
+                    .put("cells", JSONArray(e.cells.map { row -> JSONArray(row) }))
+            })))
         .toString()
 
     /** Restores every pane from [json]; returns the tab to select, or null when unreadable. */
@@ -203,6 +215,7 @@ internal object MathStudioData {
         symbolic: SymbolicState,
         units: UnitState,
         data: DataState = DataState(),
+        matrix: MatrixState = MatrixState(),
     ): String? = runCatching {
         val o = JSONObject(json)
         if (o.optInt("v", 1) != 1) return null
@@ -431,6 +444,36 @@ internal object MathStudioData {
             if (j.has("tcount")) data.tangentCount = j.optString("tcount", "5")
             if (j.has("tfrom")) data.tangentFrom = j.optString("tfrom", "")
             if (j.has("tto")) data.tangentTo = j.optString("tto", "")
+        }
+        o.optJSONObject("matrix")?.let { j ->
+            matrix.entries.clear()
+            val entries = j.optJSONArray("entries")
+            if (entries != null) {
+                for (i in 0 until entries.length()) {
+                    val e = entries.optJSONObject(i) ?: continue
+                    val name = e.optString("name", "").trim()
+                    if (name.isEmpty()) continue
+                    val rows = e.optInt("rows", 0)
+                    val cols = e.optInt("cols", 0)
+                    if (rows <= 0 || cols <= 0 || rows > MATRIX_UI_MAX_DIM || cols > MATRIX_UI_MAX_DIM) continue
+                    val cells = ArrayList<List<String>>(rows)
+                    val rowsArray = e.optJSONArray("cells")
+                    for (r in 0 until rows) {
+                        val rowArray = rowsArray?.optJSONArray(r)
+                        cells.add(List(cols) { c -> rowArray?.optString(c, "") ?: "" })
+                    }
+                    matrix.addMatrix(name, rows, cols, cells)
+                }
+            }
+            if (matrix.entries.isEmpty() && entries == null) matrix.addMatrix("A", 2, 2)
+            matrix.selectedIndex = j.optInt("selected", 0).coerceIn(0, matrix.entries.lastIndex.coerceAtLeast(0))
+            matrix.input = TextFieldValue(j.optString("input", ""))
+            matrix.useFractions = j.optBoolean("fraction", false)
+            matrix.result = null
+            matrix.error = null
+            matrix.resultExpression = ""
+            matrix.busy = false
+            if (matrix.input.text.isNotBlank()) matrix.evaluateNow()
         }
         if (o.has("tab")) o.optString("tab") else null
     }.getOrNull()

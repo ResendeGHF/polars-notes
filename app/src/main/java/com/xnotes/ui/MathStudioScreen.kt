@@ -103,6 +103,7 @@ internal enum class MathTab(val labelRes: Int, val icon: ImageVector) {
     FIELDS(R.string.math_tab_fields, Icons.Outlined.ScatterPlot),
     CALCULUS(R.string.math_tab_calculus, Icons.Outlined.Insights),
     DATA(R.string.math_tab_data, Icons.Outlined.TableChart),
+    MATRIX(R.string.math_tab_matrix, XnotesIcons.table),
     SYMBOLIC(R.string.math_tab_symbolic, Icons.Outlined.Functions),
     UNITS(R.string.math_tab_units, Icons.Outlined.Straighten),
     CATALOG(R.string.math_tab_catalog, Icons.AutoMirrored.Outlined.MenuBook),
@@ -245,9 +246,10 @@ internal fun MathStudioScreen(
     val symbolic = remember { SymbolicState() }
     val units = remember { UnitState() }
     val data = remember { DataState() }
+    val matrix = remember { MatrixState() }
 
     fun snapshotNow(): String = MathStudioData.capture(
-        tabName, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data,
+        tabName, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix,
     )
 
     // Every exit path funnels through here so the note's workspace is stored before it closes.
@@ -279,7 +281,7 @@ internal fun MathStudioScreen(
         if (initialData != null && initialData != appliedData) {
             appliedData = initialData
             val tab = MathStudioData.restore(
-                initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data,
+                initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix,
             )
             if (tab != null) tabName = tab
         }
@@ -299,7 +301,7 @@ internal fun MathStudioScreen(
     LaunchedEffect(initialRequest) {
         if (initialRequest != null && initialRequest != appliedRequest) {
             appliedRequest = initialRequest
-            applyMathStudioRequest(initialRequest, plot2d, plot3d, symbolic, solver, data)
+            applyMathStudioRequest(initialRequest, plot2d, plot3d, symbolic, solver, data, matrix)
             tabName = initialRequest.tab
         }
     }
@@ -378,6 +380,7 @@ internal fun MathStudioScreen(
                 MathTab.FIELDS -> FieldPane(fields, onInsertGraph)
                 MathTab.CALCULUS -> CalculusPane(calculus)
                 MathTab.DATA -> DataPane(data, onInsertGraph)
+                MathTab.MATRIX -> MatrixPane(matrix)
                 MathTab.SYMBOLIC -> SymbolicPane(symbolic)
                 MathTab.UNITS -> UnitPane(units, onTakeResult = { v ->
                     val text = Numbers.format(v)
@@ -401,10 +404,31 @@ private val PLOT_HEAD_R = Regex("^\\s*r\\s*=(.+)$", RegexOption.DOT_MATCHES_ALL)
  * calculators. Equations keep their meaning: `y = …`/`f(x) = …` plot the right-hand side,
  * while `x`/`y` equations with no named head land in the implicit plotter.
  */
-private fun applyMathStudioRequest(req: MathStudioRequest, plot2d: Plot2DState, plot3d: Plot3DState, symbolic: SymbolicState, solver: SolverState, data: DataState) {
+private fun applyMathStudioRequest(
+    req: MathStudioRequest,
+    plot2d: Plot2DState,
+    plot3d: Plot3DState,
+    symbolic: SymbolicState,
+    solver: SolverState,
+    data: DataState,
+    matrix: MatrixState,
+) {
     if (req.tab == MathTab.DATA.name) {
         val csv = req.tableCsv?.takeIf { it.isNotBlank() } ?: req.expression
         if (csv.isNotBlank()) data.importCsv(csv, DataImportMode.TABLE, "Table")
+        return
+    }
+    if (req.tab == MathTab.MATRIX.name) {
+        val csv = req.tableCsv?.takeIf { it.isNotBlank() }
+        if (csv != null) {
+            runCatching { matrix.importCsv(csv) }
+                .onFailure { matrix.error = it.message ?: "Could not import the table" }
+                .onSuccess { matrix.error = null }
+        }
+        val expr = req.expression.trim()
+        if (expr.isNotEmpty() && csv == null) {
+            matrix.input = TextFieldValue(expr, TextRange(expr.length))
+        }
         return
     }
     val expr = req.expression.trim()

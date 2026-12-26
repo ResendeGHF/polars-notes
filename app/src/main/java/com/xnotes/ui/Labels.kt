@@ -113,6 +113,7 @@ val com.xnotes.core.tools.SelectionAction.labelRes: Int
         com.xnotes.core.tools.SelectionAction.SEND_MATH_STUDIO -> R.string.canvas_menu_send_math_studio
         com.xnotes.core.tools.SelectionAction.TABLE_CELLS -> R.string.table_edit_cells
         com.xnotes.core.tools.SelectionAction.TABLE_TO_DATA -> R.string.table_send_data_lab
+        com.xnotes.core.tools.SelectionAction.TABLE_TO_MATRIX -> R.string.table_send_matrix
         com.xnotes.core.tools.SelectionAction.TABLE_READ_CELLS -> R.string.table_read_cells
         com.xnotes.core.tools.SelectionAction.STICKY_EDIT -> R.string.sticky_note_edit
         com.xnotes.core.tools.SelectionAction.STICKY_TOGGLE -> R.string.sticky_note_collapse
