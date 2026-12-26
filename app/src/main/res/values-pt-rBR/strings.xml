@@ -1334,11 +1334,11 @@
     <string name="tutorial_prefs_llm_provider_title">Configurações: Provedores e perfis de LLM</string>
     <string name="tutorial_prefs_llm_provider_body">Adicione perfis nomeados: Gemini, compatível com OpenAI, Claude (Anthropic) ou endpoint personalizado, com modelo, URL base opcional e chave de API. Adicionar modelo salva o perfil. As chaves ficam separadas no Android Keystore e fora das preferências e backups. Escolha um padrão Leve para tarefas rápidas (resumos, extração de texto de imagens, LLM para resumo) e um padrão Raciocínio para conversão de caligrafia/Markdown e chatbot.</string>
     <string name="tutorial_prefs_llm_options_title">Configurações: Economia de contexto, imagem e saída do LLM</string>
-    <string name="tutorial_prefs_llm_options_body">Recuperação RAG alterna entre trechos relevantes e o caderno inteiro, com tamanho do trecho, principais trechos e indexar ao salvar; ferramentas preguiçosas leem só o necessário, enviar só a seleção ativa, janela de histórico do chat e resumo progressivo de mensagens antigas. Opções de imagem e saída: extrair imagens uma vez, remover imagens antigas do histórico, lado máximo da imagem, baixo detalhe, cache de prompt, aparar formatação, papel do modelo em segundo plano, máximo de tokens de saída e largura do painel. Ajuste para controlar custo e velocidade.</string>
+    <string name="tutorial_prefs_llm_options_body">Recuperação RAG alterna entre trechos relevantes e o caderno inteiro, com tamanho do trecho, principais trechos e indexar ao salvar; ferramentas preguiçosas leem só o necessário, enviar só a seleção ativa, janela de histórico do chat e resumo progressivo de mensagens antigas. Opções de imagem e saída: extrair imagens uma vez, remover imagens antigas do histórico, lado máximo da imagem, baixo detalhe, cache de prompt, aparar formatação, papel do modelo em segundo plano, máximo de tokens de saída e largura e altura do painel do chat. Ajuste para controlar custo e velocidade.</string>
     <string name="tutorial_prefs_device_title">Configurações: Memória, backup e redefinição do dispositivo</string>
     <string name="tutorial_prefs_device_body">Memória do cache, Memória das abas e Resolução máxima do cache dimensionam recursos do aparelho (Automático se adapta); Desativar buffering frontal só serve para tinta que pisca ou atrasa; dividir categorias liga ou desliga a lista. Exportar configurações e Importar configurações compactam preferências, barras, canetas, tema, gestos, padrões de notas, visualizações, opções de sincronização, perfis de IA, desempenho, fontes e tema de código; notas, pasta de notas, fixados, recentes, estado da janela e chaves de API ficam de fora. Redefinir esta página redefine Dispositivo; Redefinir tudo restaura todas as preferências sem alterar notas.</string>
     <string name="tutorial_chat_model_title">Chat LLM: escolha um modelo</string>
-    <string name="tutorial_chat_model_body">O seletor destacado lista seus perfis de provedor salvos; escolha qual modelo de raciocínio responde. Se nenhum estiver configurado, adicione um em Configurações → OCR → Modelos de IA. O painel também tem lista de conversas com renomear, nome por IA, excluir e fechar. As respostas usam o idioma do último pedido.</string>
+    <string name="tutorial_chat_model_body">O seletor destacado lista seus perfis de provedor salvos; escolha qual modelo de raciocínio responde. Se nenhum estiver configurado, adicione um em Configurações → OCR → Modelos de IA. O painel flutuante do chat abre na lista de conversas desta nota: escolha uma conversa ou inicie uma nova, arraste o cabeçalho para mover o painel e arraste as bordas ou cantos para redimensioná-lo. Dentro da conversa, a barra de ações tem nova conversa, renomear, nome por IA e excluir; o botão fechar oculta o painel. As respostas usam o idioma do último pedido.</string>
     <string name="tutorial_chat_prompt_title">Chat LLM: pergunte sobre esta nota</string>
     <string name="tutorial_chat_prompt_body">Digite uma pergunta no campo destacado e envie. Em notas, o campo Páginas escolhe quais páginas anexar (por exemplo 1-3,5); o padrão é a página atual e vazio não envia páginas. Em telas não há páginas, então a seleção ativa e as ferramentas de leitura são usadas. Com Enviar só a seleção ativa ligado, apenas o texto selecionado vai no pedido. O chat é opcional e só envia dados quando você pergunta; as respostas usam o idioma do último pedido.</string>
 
@@ -2717,11 +2717,19 @@
     <string name="pref_llm_max_output_tokens">Máximo de tokens de saída</string>
     <string name="pref_llm_max_output_tokens_desc">Limite máximo de tokens que o modelo pode gerar; valores menores economizam 3–4× o custo dos tokens de entrada.</string>
     <string name="pref_llm_chat_width">Largura do painel do chat</string>
-    <string name="pref_llm_chat_width_desc">Fração do painel do editor usada pelo chat lado a lado. Você também pode arrastar o divisor.</string>
+    <string name="pref_llm_chat_width_desc">Fração do painel do editor usada pelo painel flutuante do chat. Você também pode arrastar a borda esquerda ou direita ou os cantos.</string>
+    <string name="pref_llm_chat_height">Altura do painel do chat</string>
+    <string name="pref_llm_chat_height_desc">Fração do painel do editor usada pelo painel flutuante do chat. Você também pode arrastar a borda inferior ou os cantos.</string>
 
     <string name="toolbar_chat">Chat com IA</string>
     <string name="llm_chat_title">Chat com IA</string>
     <string name="llm_chat_close">Fechar chat</string>
+    <string name="llm_chat_back">Todas as conversas</string>
+    <string name="llm_chat_list_subtitle">Conversas deste documento</string>
+    <string name="llm_chat_list_empty_title">Nenhuma conversa ainda</string>
+    <string name="llm_chat_list_empty_body">Inicie uma nova conversa para perguntar sobre esta nota.</string>
+    <string name="llm_chat_no_messages">Nenhuma mensagem ainda</string>
+    <string name="llm_chat_resize">Redimensionar painel do chat</string>
     <string name="llm_chat_new">Novo chat</string>
     <string name="llm_chat_rename">Renomear chat</string>
     <string name="llm_chat_delete">Excluir chat</string>

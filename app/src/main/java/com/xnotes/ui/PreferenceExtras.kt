@@ -636,11 +636,18 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
                 ) { s.update(p.copy(llmMaxOutputTokens = it)) })
                 add(choiceItem(
                     stringResource(R.string.pref_llm_chat_width),
-                    (listOf(0.30f, 0.40f, 0.45f, 0.50f, 0.60f) + p.llmChatWidthFraction)
+                    (listOf(0.30f, 0.40f, 0.50f, 0.60f, 0.75f, 0.90f, 1.0f) + p.llmChatWidthFraction)
                         .distinct().sorted().map { v -> v to "${Math.round(v * 100)}%" },
                     p.llmChatWidthFraction,
                     desc = stringResource(R.string.pref_llm_chat_width_desc),
                 ) { s.update(p.copy(llmChatWidthFraction = it)) })
+                add(choiceItem(
+                    stringResource(R.string.pref_llm_chat_height),
+                    (listOf(0.40f, 0.55f, 0.70f, 0.85f, 1.0f) + p.llmChatHeightFraction)
+                        .distinct().sorted().map { v -> v to "${Math.round(v * 100)}%" },
+                    p.llmChatHeightFraction,
+                    desc = stringResource(R.string.pref_llm_chat_height_desc),
+                ) { s.update(p.copy(llmChatHeightFraction = it)) })
             },
             caption = stringResource(R.string.pref_llm_optimizations),
             info = stringResource(R.string.pref_llm_optimizations_info),

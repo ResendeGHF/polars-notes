@@ -3034,14 +3034,6 @@ private fun EditorPane(
     SideEffect { editor.setPanelCover(panelPx) }
     val paneWindow = androidx.compose.ui.platform.LocalView.current
     val glassMenus = remember(paneWindow) { com.xnotes.ui.glass.GlassMenus(paneWindow) }
-    var chatWidthFraction by remember(editor) {
-        mutableStateOf(
-            editor.preferences.llmChatWidthFraction.coerceIn(
-                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
-                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
-            ),
-        )
-    }
     // The pane's own backdrop, so a docked bar lifted away from its slot reveals the same
     // canvas paper or page desk behind it instead of a transparent gap over Backstage.
     val paneBackdrop = if (editor.canvasOpen) {
@@ -3063,14 +3055,8 @@ private fun EditorPane(
     // measured before the weighted canvas takes the whole pane and the surfaces collapse to black.
     Box(modifier.onGloballyPositioned { paneBounds = it.boundsInRoot() }) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val totalPaneWidth = maxWidth
-    val panelFraction = chatWidthFraction.coerceIn(
-        com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
-        com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
-    )
-    val chatPanelWidth = totalPaneWidth * panelFraction
-    Row(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
-    Box(Modifier.weight(1f).fillMaxHeight()) {
+    Box(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -3488,56 +3474,12 @@ private fun EditorPane(
     }
     }
     if (editor.chatOpen) {
-        val density = LocalDensity.current
-        val paneWidthPx = with(density) { totalPaneWidth.toPx() }.coerceAtLeast(1f)
-        // The resize grip belongs to the panel's own surface, so it never reveals the backstage
-        // underneath the editor pane.
-        Box(
-            Modifier
-                .width(16.dp)
-                .fillMaxHeight()
-                .background(palette.panel.toComposeColor())
-                .then(takeFocus)
-                .pointerInput(paneWidthPx) {
-                    detectDragGestures(
-                        onDrag = { change, drag ->
-                            change.consume()
-                            chatWidthFraction = (chatWidthFraction - drag.x / paneWidthPx).coerceIn(
-                                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MIN,
-                                com.xnotes.settings.Preferences.LLM_CHAT_WIDTH_MAX,
-                            )
-                        },
-                        onDragEnd = {
-                            editor.applyHomePreferences(
-                                editor.preferences.copy(llmChatWidthFraction = chatWidthFraction),
-                            )
-                        },
-                        onDragCancel = {
-                            editor.applyHomePreferences(
-                                editor.preferences.copy(llmChatWidthFraction = chatWidthFraction),
-                            )
-                        },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.align(Alignment.CenterStart).width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(palette.border.toComposeColor()),
-            )
-        }
-        val chatBook = editor.chatBook()
-        androidx.compose.runtime.key(chatBook) {
-            com.xnotes.ui.LlmChatPanel(
-                editor = editor,
-                book = chatBook,
-                modifier = Modifier.width(chatPanelWidth).then(takeFocus),
-            )
-        }
+        com.xnotes.ui.FloatingChatPane(
+            editor = editor,
+            book = editor.chatBook(),
+            modifier = Modifier.fillMaxSize(),
+            panelModifier = takeFocus,
+        )
     }
     }
     }

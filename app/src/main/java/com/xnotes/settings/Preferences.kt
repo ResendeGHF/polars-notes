@@ -102,8 +102,14 @@ data class Preferences(
     val llmTrimFormatting: Boolean = true,
     /** Hard cap on generated output tokens. */
     val llmMaxOutputTokens: Int = 4096,
-    /** Share of the editor pane width used by the side-by-side chat panel. */
+    /** Share of the editor pane width used by the floating chat pane. */
     val llmChatWidthFraction: Float = LLM_CHAT_WIDTH_DEFAULT,
+    /** Share of the editor pane height used by the floating chat pane. */
+    val llmChatHeightFraction: Float = LLM_CHAT_HEIGHT_DEFAULT,
+    /** Floating chat pane horizontal travel: 0 is the left edge, 1 the right edge. */
+    val llmChatXFraction: Float = LLM_CHAT_X_DEFAULT,
+    /** Floating chat pane vertical travel: 0 is the top edge, 1 the bottom edge. */
+    val llmChatYFraction: Float = LLM_CHAT_Y_DEFAULT,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -288,6 +294,9 @@ data class Preferences(
         .put("llm_trim_formatting", llmTrimFormatting)
         .put("llm_max_output_tokens", llmMaxOutputTokens)
         .put("llm_chat_width_fraction", llmChatWidthFraction.toDouble())
+        .put("llm_chat_height_fraction", llmChatHeightFraction.toDouble())
+        .put("llm_chat_x_fraction", llmChatXFraction.toDouble())
+        .put("llm_chat_y_fraction", llmChatYFraction.toDouble())
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -438,10 +447,17 @@ data class Preferences(
         /** [trashDays] for keeping deleted items until Trash is emptied by hand. */
         const val TRASH_FOREVER = -1
 
-        /** Bounds and default for the side-by-side LLM chat panel's share of the pane width. */
+        /** Bounds and default for the floating LLM chat pane's share of the pane width. */
         const val LLM_CHAT_WIDTH_MIN = 0.28f
-        const val LLM_CHAT_WIDTH_MAX = 0.62f
+        const val LLM_CHAT_WIDTH_MAX = 1.0f
         const val LLM_CHAT_WIDTH_DEFAULT = 0.42f
+        /** Bounds and default for the floating LLM chat pane's share of the pane height. */
+        const val LLM_CHAT_HEIGHT_MIN = 0.35f
+        const val LLM_CHAT_HEIGHT_MAX = 1.0f
+        const val LLM_CHAT_HEIGHT_DEFAULT = 0.76f
+        /** Default top-right placement (x travel 1, y travel 0). */
+        const val LLM_CHAT_X_DEFAULT = 1.0f
+        const val LLM_CHAT_Y_DEFAULT = 0.0f
 
         /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
@@ -565,6 +581,15 @@ data class Preferences(
                 llmChatWidthFraction = o.optDouble("llm_chat_width_fraction", LLM_CHAT_WIDTH_DEFAULT.toDouble())
                     .toFloat().takeIf { it.isFinite() }?.coerceIn(LLM_CHAT_WIDTH_MIN, LLM_CHAT_WIDTH_MAX)
                     ?: LLM_CHAT_WIDTH_DEFAULT,
+                llmChatHeightFraction = o.optDouble("llm_chat_height_fraction", LLM_CHAT_HEIGHT_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(LLM_CHAT_HEIGHT_MIN, LLM_CHAT_HEIGHT_MAX)
+                    ?: LLM_CHAT_HEIGHT_DEFAULT,
+                llmChatXFraction = o.optDouble("llm_chat_x_fraction", LLM_CHAT_X_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: LLM_CHAT_X_DEFAULT,
+                llmChatYFraction = o.optDouble("llm_chat_y_fraction", LLM_CHAT_Y_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: LLM_CHAT_Y_DEFAULT,
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),

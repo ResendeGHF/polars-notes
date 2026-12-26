@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,7 +35,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -64,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -86,6 +85,7 @@ import com.xnotes.core.model.Rgba
 import com.xnotes.platform.MathRendering
 import com.xnotes.platform.ReaderHtml
 import com.xnotes.settings.LlmModel
+import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -99,7 +99,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** One named conversation in the side-by-side AI chat panel. Held in the active app session only. */
+/** One named conversation in the floating AI chat pane. Held in the active app session only. */
 @Stable
 internal class LlmChatConversation(
     val id: Long,
@@ -122,16 +122,15 @@ internal class LlmChatConversation(
 }
 
 /**
- * The pane's list of named chats and which one is open. In-memory for the active session, like the
+ * The pane's list of named chats for one tab/document. In-memory for the active session, like the
  * messages. Each book owns a long-lived scope so an in-flight reply or AI naming request keeps
- * running when the panel leaves composition on a tab switch; [close] cancels it when the tab or
+ * running when the pane leaves composition on a tab switch; [close] cancels it when the tab or
  * the app goes away.
  */
 @Stable
 internal class LlmChatBook {
     private var nextId = 1L
     val chats = mutableStateListOf<LlmChatConversation>()
-    var activeId by mutableStateOf(0L)
     private var scopeRef: CoroutineScope? = null
     private var closed = false
 
@@ -165,12 +164,8 @@ internal class LlmChatBook {
         clear()
     }
 
-    fun current(): LlmChatConversation? =
-        chats.firstOrNull { it.id == activeId } ?: chats.firstOrNull()?.also { activeId = it.id }
-
     fun clear() {
         chats.clear()
-        activeId = 0L
         nextId = 1L
     }
 
@@ -181,7 +176,6 @@ internal class LlmChatBook {
             pageSpec,
         )
         chats.add(chat)
-        activeId = chat.id
         return chat
     }
 
@@ -212,13 +206,9 @@ internal class LlmChatBook {
     }
 
     fun delete(chat: LlmChatConversation): Boolean {
-        if (chats.size <= 1) return false
         val index = chats.indexOf(chat)
         if (index < 0) return false
         chats.removeAt(index)
-        if (activeId == chat.id) {
-            activeId = chats.getOrNull(index)?.id ?: chats.lastOrNull()?.id ?: 0L
-        }
         return true
     }
 }
@@ -232,30 +222,26 @@ private fun autoChatName(context: Context, editor: Editor, number: Int): String 
 }
 
 /**
- * The side-by-side LLM chat panel. It holds several named chats for the open note/canvas; each
- * chat keeps its own messages, page selection, draft, rolling summary and error. A new chat gets
- * an automatic note-based name, refined from its first prompt unless the user or the AI-name
- * button gives it a title first. Messages are held only in the active app session.
+ * The floating LLM chat pane's content. It opens on the current note/canvas's chat list; choosing
+ * a chat or starting a new one opens the conversation. Each chat keeps its own messages, page
+ * selection, draft, rolling summary and error. Messages are held only in the active app session.
  */
 @Composable
 internal fun LlmChatPanel(
     editor: Editor,
     book: LlmChatBook,
     modifier: Modifier = Modifier,
+    headerDragModifier: Modifier = Modifier,
     onClose: () -> Unit = { editor.chatOpen = false },
 ) {
-    val palette = LocalPalette.current
     val context = LocalContext.current
-    BackHandler(onBack = onClose)
-    val chat = book.current()
-    if (chat == null) {
-        LaunchedEffect(book.chats.isEmpty()) {
-            if (book.chats.isEmpty()) {
-                book.create(autoChatName(context, editor, 1), defaultChatPageSpec(editor))
-            }
+    var openChatId by remember(book) { mutableStateOf(0L) }
+    BackHandler {
+        if (openChatId != 0L && book.chats.any { it.id == openChatId }) {
+            openChatId = 0L
+        } else {
+            onClose()
         }
-        Box(modifier.fillMaxHeight().background(palette.panel.toComposeColor()))
-        return
     }
     val prefs = remember(editor.prefsVersion) { editor.preferences }
     val models = prefs.llmModels
@@ -263,14 +249,349 @@ internal fun LlmChatPanel(
         val wanted = prefs.llmReasoningDefaultId
         if (models.any { it.id == wanted }) wanted else models.firstOrNull()?.id.orEmpty()
     }
-    // Defaults once, when the panel opens; the user can change it freely afterwards.
+    // Defaults once, when the pane opens; the user can change it freely afterwards.
     var modelId by remember { mutableStateOf(defaultModelId) }
     val selectedModel = models.firstOrNull { it.id == modelId }
         ?: models.firstOrNull { it.id == defaultModelId }
         ?: models.firstOrNull()
+
+    fun newChat(): LlmChatConversation {
+        val next = book.create(
+            autoChatName(context, editor, book.chats.size + 1),
+            defaultChatPageSpec(editor),
+        )
+        openChatId = next.id
+        return next
+    }
+
+    // The tutorial spotlights the model picker and prompt, so open a conversation while it runs.
+    LaunchedEffect(editor.tutorialOpen, editor.tutorialStep, book) {
+        if (editor.tutorialOpen && editor.tutorialStep.isChat) {
+            val target = book.chats.firstOrNull() ?: newChat()
+            openChatId = target.id
+        }
+    }
+
+    val openChat = if (openChatId != 0L) book.chats.firstOrNull { it.id == openChatId } else null
+    if (openChat == null) {
+        ChatListScreen(
+            editor = editor,
+            book = book,
+            modifier = modifier,
+            headerDragModifier = headerDragModifier,
+            onClose = onClose,
+            onOpen = { openChatId = it.id },
+            onNew = { newChat() },
+        )
+    } else {
+        ChatConversationScreen(
+            editor = editor,
+            book = book,
+            chat = openChat,
+            prefs = prefs,
+            models = models,
+            selectedModel = selectedModel,
+            onSelectModel = { modelId = it },
+            modifier = modifier,
+            headerDragModifier = headerDragModifier,
+            onBack = { openChatId = 0L },
+            onNew = { newChat() },
+            onDeleted = { openChatId = 0L },
+            onClose = onClose,
+        )
+    }
+}
+
+@Composable
+private fun ChatListScreen(
+    editor: Editor,
+    book: LlmChatBook,
+    modifier: Modifier = Modifier,
+    headerDragModifier: Modifier = Modifier,
+    onClose: () -> Unit,
+    onOpen: (LlmChatConversation) -> Unit,
+    onNew: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val newShape = MaterialTheme.shapes.medium
+    Column(modifier.fillMaxSize()) {
+        ChatHeader(
+            title = stringResource(R.string.llm_chat_title),
+            subtitle = stringResource(R.string.llm_chat_list_subtitle),
+            dragModifier = headerDragModifier,
+            onClose = onClose,
+            leadingIcon = XnotesIcons.chat,
+            leadingTint = palette.accent.toComposeColor(),
+        )
+        HorizontalDivider(color = palette.border.toComposeColor())
+        val newLabel = stringResource(R.string.llm_chat_new)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clip(newShape)
+                .background(palette.accent.toComposeColor())
+                .clickable(role = Role.Button, onClick = onNew)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                XnotesIcons.plus,
+                null,
+                tint = palette.onAccent.toComposeColor(),
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                newLabel,
+                color = palette.onAccent.toComposeColor(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        if (book.chats.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f).padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(palette.surface.toComposeColor()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        XnotesIcons.chat,
+                        null,
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.llm_chat_list_empty_title),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.llm_chat_list_empty_body),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val ordered = book.chats.asReversed()
+                itemsIndexed(ordered, key = { _, chat -> chat.id }) { _, chat ->
+                    ChatListRow(chat, onClick = { onOpen(chat) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatListRow(chat: LlmChatConversation, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    val subtitle = when {
+        chat.busy -> stringResource(R.string.llm_chat_sending)
+        chat.naming -> stringResource(R.string.llm_chat_name_generating)
+        chat.messages.isEmpty() -> stringResource(R.string.llm_chat_no_messages)
+        else -> chat.messages.lastOrNull()?.text
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString(" ")
+            .orEmpty()
+            .ifBlank { stringResource(R.string.llm_chat_no_messages) }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(palette.accent.toComposeColor().copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (chat.busy || chat.naming) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.accent.toComposeColor(),
+                )
+            } else {
+                Icon(
+                    XnotesIcons.chat,
+                    null,
+                    tint = palette.accent.toComposeColor(),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                chat.name,
+                color = palette.text.toComposeColor(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            XnotesIcons.chevronRight,
+            null,
+            tint = palette.textDim.toComposeColor(),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChatHeader(
+    title: String,
+    subtitle: String?,
+    dragModifier: Modifier,
+    onClose: () -> Unit,
+    leadingIcon: ImageVector? = null,
+    leadingTint: Color = Color.Unspecified,
+    onBack: (() -> Unit)? = null,
+) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(56.dp).padding(start = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            val backLabel = stringResource(R.string.llm_chat_back)
+            Tooltip(backLabel) {
+                IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        XnotesIcons.prev,
+                        backLabel,
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else if (leadingIcon != null) {
+            Icon(
+                leadingIcon,
+                null,
+                tint = leadingTint,
+                modifier = Modifier.padding(start = 8.dp, end = 4.dp).size(18.dp),
+            )
+        }
+        Row(
+            Modifier.weight(1f).then(dragModifier).padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                XnotesIcons.grip,
+                null,
+                tint = palette.textDim.toComposeColor().copy(alpha = 0.65f),
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = palette.text.toComposeColor(),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        val closeLabel = stringResource(R.string.llm_chat_close)
+        Tooltip(closeLabel) {
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    XnotesIcons.close,
+                    closeLabel,
+                    tint = palette.textDim.toComposeColor(),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatActionIcon(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color? = null,
+) {
+    val palette = LocalPalette.current
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(40.dp),
+    ) {
+        Icon(
+            icon,
+            label,
+            tint = tint ?: palette.textDim.toComposeColor(),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChatConversationScreen(
+    editor: Editor,
+    book: LlmChatBook,
+    chat: LlmChatConversation,
+    prefs: Preferences,
+    models: List<LlmModel>,
+    selectedModel: LlmModel?,
+    onSelectModel: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    headerDragModifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onNew: () -> Unit,
+    onDeleted: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
     var pageFocused by remember { mutableStateOf(false) }
     var promptFocused by remember { mutableStateOf(false) }
-    var chatMenuOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
@@ -281,7 +602,6 @@ internal fun LlmChatPanel(
         onDispose { editor.panelFieldFocused = false }
     }
     LaunchedEffect(chat.id) {
-        chatMenuOpen = false
         renaming = false
         deleting = false
     }
@@ -289,12 +609,6 @@ internal fun LlmChatPanel(
     val listState = rememberLazyListState()
     val labels = remember(context) {
         ReaderHtml.Labels(empty = context.getString(R.string.reader_empty))
-    }
-
-    fun newChat() {
-        val next = autoChatName(context, editor, book.chats.size + 1)
-        book.create(next, defaultChatPageSpec(editor))
-        chatMenuOpen = false
     }
 
     fun send() {
@@ -455,6 +769,7 @@ internal fun LlmChatPanel(
                     onClick = {
                         book.delete(chat)
                         deleting = false
+                        onDeleted()
                     },
                 ) { Text(stringResource(R.string.delete)) }
             },
@@ -464,133 +779,56 @@ internal fun LlmChatPanel(
         )
     }
 
-    Column(
-        modifier
-            .fillMaxHeight()
-            .background(palette.panel.toComposeColor()),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().height(52.dp).padding(start = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                XnotesIcons.chat,
-                null,
-                tint = palette.accent.toComposeColor(),
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                stringResource(R.string.llm_chat_title),
-                color = palette.text.toComposeColor(),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            val closeLabel = stringResource(R.string.llm_chat_close)
-            Tooltip(closeLabel) {
-                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        XnotesIcons.close,
-                        closeLabel,
-                        tint = palette.textDim.toComposeColor(),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
+    Column(modifier.fillMaxSize()) {
+        ChatHeader(
+            title = chat.name,
+            subtitle = null,
+            dragModifier = headerDragModifier,
+            onClose = onClose,
+            onBack = onBack,
+        )
         HorizontalDivider(color = palette.border.toComposeColor())
         Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Box(Modifier.weight(1f)) {
-                val switchLabel = stringResource(R.string.llm_chat_switch)
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .background(palette.surface.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button, onClickLabel = switchLabel) { chatMenuOpen = true }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        chat.name,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        Icons.Filled.ArrowDropDown,
-                        switchLabel,
-                        tint = palette.textDim.toComposeColor(),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                DropdownMenu(expanded = chatMenuOpen, onDismissRequest = { chatMenuOpen = false }) {
-                    book.chats.forEach { entry ->
-                        val active = entry.id == chat.id
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    entry.name,
-                                    color = if (active) palette.accent.toComposeColor() else palette.text.toComposeColor(),
-                                    fontSize = 13.sp,
-                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                                )
-                            },
-                            leadingIcon = if (active) {
-                                { Icon(XnotesIcons.check, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                book.activeId = entry.id
-                                chatMenuOpen = false
-                            },
-                        )
-                    }
-                }
-            }
+            Spacer(Modifier.weight(1f))
             val newLabel = stringResource(R.string.llm_chat_new)
             Tooltip(newLabel) {
-                IconButton(onClick = { newChat() }, modifier = Modifier.size(32.dp)) {
-                    Icon(XnotesIcons.plus, newLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-                }
+                ChatActionIcon(XnotesIcons.plus, newLabel, onClick = onNew)
             }
             val renameLabel = stringResource(R.string.llm_chat_rename)
             Tooltip(renameLabel) {
-                IconButton(
+                ChatActionIcon(
+                    XnotesIcons.edit,
+                    renameLabel,
                     onClick = { renameText = chat.name; renaming = true },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(XnotesIcons.edit, renameLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-                }
+                )
             }
             val aiNameLabel = stringResource(if (chat.naming) R.string.llm_chat_name_generating else R.string.llm_chat_generate_name)
             Tooltip(aiNameLabel) {
-                IconButton(onClick = { generateName() }, enabled = !chat.naming, modifier = Modifier.size(32.dp)) {
-                    if (chat.naming) {
+                if (chat.naming) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
                             color = palette.accent.toComposeColor(),
                         )
-                    } else {
-                        Icon(XnotesIcons.magicWand, aiNameLabel, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
                     }
+                } else {
+                    ChatActionIcon(
+                        XnotesIcons.magicWand,
+                        aiNameLabel,
+                        onClick = { generateName() },
+                        enabled = !chat.naming,
+                        tint = palette.accent.toComposeColor(),
+                    )
                 }
             }
-            if (book.chats.size > 1) {
-                val deleteLabel = stringResource(R.string.llm_chat_delete)
-                Tooltip(deleteLabel) {
-                    IconButton(onClick = { deleting = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(XnotesIcons.trash, deleteLabel, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-                    }
-                }
+            val deleteLabel = stringResource(R.string.llm_chat_delete)
+            Tooltip(deleteLabel) {
+                ChatActionIcon(XnotesIcons.trash, deleteLabel, onClick = { deleting = true })
             }
         }
         HorizontalDivider(color = palette.border.toComposeColor())
@@ -605,7 +843,7 @@ internal fun LlmChatPanel(
                 fontSize = 12.sp,
             )
             Box(Modifier.weight(1f)) {
-                ChatModelPicker(models = models, selected = selectedModel, onSelect = { modelId = it })
+                ChatModelPicker(models = models, selected = selectedModel, onSelect = onSelectModel)
             }
         }
         HorizontalDivider(color = palette.border.toComposeColor())

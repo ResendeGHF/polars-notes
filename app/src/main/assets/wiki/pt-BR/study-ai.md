@@ -27,11 +27,11 @@ Toda ferramenta desta página é opcional e só funciona quando você a invoca. 
 
 ## Painel de chatbot
 
-- Painel lateral redimensionável (28%–62% da largura; salvo nas preferências), com vários chats nomeados por sessão.
+- Painel flutuante arrastável e redimensionável (28%–100% da largura e 35%–100% da altura, salvo nas preferências, com alças nas bordas e cantos) que abre em uma lista de conversas separada para cada nota ou tela, com vários chats nomeados por sessão mantidos entre abas e respostas/nomeação por IA continuando em segundo plano.
 - Anexe páginas com especificações como `1-10`, `1,3,5`, página atual ou selecionadas (até 10.000; mais de cinco páginas viram um único PDF em vez de imagens separadas).
 - Respostas usam **o idioma do seu último pedido**, independentemente do idioma da nota ou interface; notas, destaques e anexos dão contexto.
 - **Nomear com IA** pede ao modelo de fundo (ou selecionado) um título curto a partir do contexto do chat.
-- **Otimizações:** usar RAG com tamanho de bloco e top-K configuráveis; embutir notas ao salvar (vetores locais determinísticos de 64 dimensões); ferramentas de nota preguiçosas (metadados + ferramenta `read_note`); janela de mensagens recentes; resumo contínuo de mensagens antigas; enviar só a seleção/parágrafo ativo; extrair imagens para texto uma vez e guardar em cache; remover imagens antigas do histórico; borda máxima de imagem (256–2048 px); miniaturas de baixa resolução; cache de prompt; aparar formatação; limite máximo de tokens de saída (128–8192); largura do painel.
+- **Otimizações:** usar RAG com tamanho de bloco e top-K configuráveis; embutir notas ao salvar (vetores locais determinísticos de 64 dimensões); ferramentas de nota preguiçosas (metadados + ferramenta `read_note`); janela de mensagens recentes; resumo contínuo de mensagens antigas; enviar só a seleção/parágrafo ativo; extrair imagens para texto uma vez e guardar em cache; remover imagens antigas do histórico; borda máxima de imagem (256–2048 px); miniaturas de baixa resolução; cache de prompt; aparar formatação; limite máximo de tokens de saída (128–8192); largura e altura do painel do chat.
 
 ## LLM para Resumo
 

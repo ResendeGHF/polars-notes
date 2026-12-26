@@ -27,7 +27,7 @@ Every tool on this page is optional and only runs when you invoke it. API keys s
 
 ## Chatbot panel
 
-- Side-by-side resizable chat panel (28%–62% width; preference-backed width) with multiple named chats per session.
+- Floating draggable/resizable chat pane (28%–100% width and 35%–100% height, persisted with edge/corner drag handles) that opens on a separate chat list for each note or canvas, with multiple named chats per session kept across tab switches and replies/AI naming continuing in the background.
 - Attach pages with specs such as `1-10`, `1,3,5`, current page, or selected pages (up to 10,000; more than five pages are sent as one PDF instead of individual images).
 - Replies use **the language of your latest prompt**, regardless of note or interface language; notes, highlights, and page attachments provide context.
 - **Name with AI** asks the background (or selected) model for a short chat title from the chat context.
@@ -38,7 +38,7 @@ Every tool on this page is optional and only runs when you invoke it. API keys s
   - **Send only active selection:** while editing, attach selected paragraph/highlight/text instead of the whole note.
   - **Extract images to text once:** each page image is converted once by the background vision model and cached as OCR text/visual description; later turns send text.
   - **Strip images from chat history:** older turns replace images with a short placeholder.
-  - **Max image edge (256–2048 px)**, **low-detail image tiles**, **prompt caching**, **trim formatting bloat**, **max output tokens (128–8192)**, and **chat panel width**.
+  - **Max image edge (256–2048 px)**, **low-detail image tiles**, **prompt caching**, **trim formatting bloat**, **max output tokens (128–8192)**, and **chat pane width and height**.
 
 ## LLM to Abstract
 

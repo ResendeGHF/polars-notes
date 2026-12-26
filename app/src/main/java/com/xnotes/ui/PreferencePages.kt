@@ -246,6 +246,9 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 llmTrimFormatting = d.llmTrimFormatting,
                 llmMaxOutputTokens = d.llmMaxOutputTokens,
                 llmChatWidthFraction = d.llmChatWidthFraction,
+                llmChatHeightFraction = d.llmChatHeightFraction,
+                llmChatXFraction = d.llmChatXFraction,
+                llmChatYFraction = d.llmChatYFraction,
             ),
         )
         PrefCategory.SECURITY -> Unit

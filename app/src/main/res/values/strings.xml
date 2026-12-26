@@ -1418,11 +1418,11 @@
     <string name="tutorial_prefs_llm_provider_title">Preferences: LLM providers and profiles</string>
     <string name="tutorial_prefs_llm_provider_body">Add named profiles: Gemini, OpenAI-compatible, Claude (Anthropic), or Custom endpoint with model, optional base URL, and API key. Add model saves the profile. Keys are stored separately using Android Keystore and stay out of preferences and backups. Choose a Light default for quick tasks (summaries, image text extraction, LLM to Abstract) and a Reasoning default for handwriting/Markdown conversion and the chatbot.</string>
     <string name="tutorial_prefs_llm_options_title">Preferences: LLM context, image, and output savings</string>
-    <string name="tutorial_prefs_llm_options_body">RAG retrieval switches between relevant chunks and the whole notebook, with chunk size, top chunks, and embed on save; lazy note tools read only what is needed, send only the active selection, chat history window, and rolling summary for older turns. Image and output options: extract images once, strip old history images, max image edge, low detail, prompt caching, trim formatting, background model role, max output tokens, and chat panel width. Tune these to control cost and speed.</string>
+    <string name="tutorial_prefs_llm_options_body">RAG retrieval switches between relevant chunks and the whole notebook, with chunk size, top chunks, and embed on save; lazy note tools read only what is needed, send only the active selection, chat history window, and rolling summary for older turns. Image and output options: extract images once, strip old history images, max image edge, low detail, prompt caching, trim formatting, background model role, max output tokens, and chat pane width and height. Tune these to control cost and speed.</string>
     <string name="tutorial_prefs_device_title">Preferences: Device memory, backup, and reset</string>
     <string name="tutorial_prefs_device_body">Cache memory, Tab memory, and Max cache resolution size device resources (Automatic fits your device); Disable front buffering is only for ink that flickers or lags; split categories toggles the category list. Export settings and Import settings zip preferences, toolbars, pens, theme, gestures, note defaults, explorer views, sync options, AI profiles, performance options, fonts, and code theme; notes, notes folder, pins, recents, window state, and API keys are excluded. Reset this page resets Device; Reset everything restores all preferences without changing notes.</string>
     <string name="tutorial_chat_model_title">LLM chat: choose a model</string>
-    <string name="tutorial_chat_model_body">The highlighted model picker lists your saved provider profiles; choose which reasoning model answers. If none are configured, add one in Preferences → OCR → AI models. The panel also has a conversation list with rename, AI name, delete, and close. Replies use the language of your latest prompt.</string>
+    <string name="tutorial_chat_model_body">The highlighted model picker lists your saved provider profiles; choose which reasoning model answers. If none are configured, add one in Preferences → OCR → AI models. The floating chat pane opens on this note\'s chat list: pick a chat or start a new one, drag the header to move the pane, and drag its edges or corners to resize it. Inside a chat, the action row has new chat, rename, AI naming, and delete; the close button hides the pane. Replies use the language of your latest prompt.</string>
     <string name="tutorial_chat_prompt_title">LLM chat: ask about this note</string>
     <string name="tutorial_chat_prompt_body">Type a question in the highlighted prompt and send. On notes, the Pages field chooses which pages to attach (for example 1-3,5); it defaults to the current page, and empty sends no pages. On canvases there are no pages, so the active selection and note tools are used instead. With Send only active selection on, only selected text is sent. Chat is opt-in and sends data only when you ask; replies use the language of your latest prompt.</string>
 
@@ -2819,12 +2819,20 @@
     <string name="pref_llm_trim_formatting_desc">Strip HTML and verbose Markdown before inserting note text into prompts.</string>
     <string name="pref_llm_max_output_tokens">Max output tokens</string>
     <string name="pref_llm_max_output_tokens_desc">Hard cap on tokens the model may generate; lower saves 3–4× the cost of input tokens.</string>
-    <string name="pref_llm_chat_width">Chat panel width</string>
-    <string name="pref_llm_chat_width_desc">Share of the editor pane used by the side-by-side chat panel. You can also drag its divider.</string>
+    <string name="pref_llm_chat_width">Chat pane width</string>
+    <string name="pref_llm_chat_width_desc">Share of the editor pane used by the floating AI chat pane. You can also drag its left or right edge or corners.</string>
+    <string name="pref_llm_chat_height">Chat pane height</string>
+    <string name="pref_llm_chat_height_desc">Share of the editor pane used by the floating AI chat pane. You can also drag its bottom edge or corners.</string>
 
     <string name="toolbar_chat">AI chat</string>
     <string name="llm_chat_title">AI chat</string>
     <string name="llm_chat_close">Close chat</string>
+    <string name="llm_chat_back">All chats</string>
+    <string name="llm_chat_list_subtitle">Chats for this document</string>
+    <string name="llm_chat_list_empty_title">No chats yet</string>
+    <string name="llm_chat_list_empty_body">Start a new chat to ask about this note.</string>
+    <string name="llm_chat_no_messages">No messages yet</string>
+    <string name="llm_chat_resize">Resize chat pane</string>
     <string name="llm_chat_new">New chat</string>
     <string name="llm_chat_rename">Rename chat</string>
     <string name="llm_chat_delete">Delete chat</string>

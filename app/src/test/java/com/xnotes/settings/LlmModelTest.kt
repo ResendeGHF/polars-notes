@@ -97,6 +97,9 @@ class LlmModelTest {
             llmTrimFormatting = false,
             llmMaxOutputTokens = 2048,
             llmChatWidthFraction = 0.5f,
+            llmChatHeightFraction = 0.6f,
+            llmChatXFraction = 0.25f,
+            llmChatYFraction = 0.75f,
         )
         val back = Preferences.fromJson(p.toJson())
         assertEquals(false, back.llmUseRag)
@@ -116,6 +119,9 @@ class LlmModelTest {
         assertEquals(false, back.llmTrimFormatting)
         assertEquals(2048, back.llmMaxOutputTokens)
         assertEquals(0.5f, back.llmChatWidthFraction)
+        assertEquals(0.6f, back.llmChatHeightFraction)
+        assertEquals(0.25f, back.llmChatXFraction)
+        assertEquals(0.75f, back.llmChatYFraction)
 
         val wild = JSONObject()
             .put("llm_rag_chunk_size", 1)
@@ -125,6 +131,9 @@ class LlmModelTest {
             .put("llm_max_output_tokens", 99999)
             .put("llm_background_model_role", "bogus")
             .put("llm_chat_width_fraction", 99.0)
+            .put("llm_chat_height_fraction", -1.0)
+            .put("llm_chat_x_fraction", 99.0)
+            .put("llm_chat_y_fraction", -99.0)
         val clamped = Preferences.fromJson(wild)
         assertEquals(200, clamped.llmRagChunkSize)
         assertEquals(10, clamped.llmRagTopK)
@@ -133,6 +142,9 @@ class LlmModelTest {
         assertEquals(8192, clamped.llmMaxOutputTokens)
         assertEquals("light", clamped.llmBackgroundModelRole)
         assertEquals(Preferences.LLM_CHAT_WIDTH_MAX, clamped.llmChatWidthFraction)
+        assertEquals(Preferences.LLM_CHAT_HEIGHT_MIN, clamped.llmChatHeightFraction)
+        assertEquals(1f, clamped.llmChatXFraction)
+        assertEquals(0f, clamped.llmChatYFraction)
     }
 
     @Test fun retiredModelDefaultsUpgradeToCurrentProviderModels() {
