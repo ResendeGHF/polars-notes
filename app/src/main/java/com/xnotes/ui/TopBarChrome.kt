@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 
 /** The height of the top workspace strip shared by tabs and tray tools. */
@@ -66,23 +67,33 @@ class TopBarLinks {
  * capsule with a darker gradient and fading rim only on its exposed outer ends.
  */
 internal fun Modifier.topBarSelection(
-    fill: Color?,
+    fill: () -> Color,
     left: TopBarJoin = TopBarJoin.NONE,
     right: TopBarJoin = TopBarJoin.NONE,
+    progress: () -> Float = { 1f },
+    fromLeft: Boolean = left != TopBarJoin.NONE,
 ): Modifier = drawBehind {
-    if (fill == null) return@drawBehind
+    val reveal = progress().coerceIn(0f, 1f)
+    if (reveal <= 0f) return@drawBehind
+    val color = fill()
+    if (color.alpha <= 0f) return@drawBehind
     val extend = TOP_BAR_CELL_MERGE_DP.dp.toPx()
     val leftEdge = if (left == TopBarJoin.CELL) -extend else 0f
     val rightEdge = size.width + if (right == TopBarJoin.CELL) extend else 0f
-    drawTopBarSelection(
-        left = leftEdge,
-        top = 0f,
-        right = rightEdge,
-        bottom = size.height,
-        fill = fill,
-        connectLeft = left != TopBarJoin.NONE,
-        connectRight = right != TopBarJoin.NONE,
-    )
+    val wave = (rightEdge - leftEdge) * reveal
+    val clipLeft = if (fromLeft) leftEdge else rightEdge - wave
+    val clipRight = if (fromLeft) leftEdge + wave else rightEdge
+    clipRect(clipLeft, 0f, clipRight, size.height) {
+        drawTopBarSelection(
+            left = leftEdge,
+            top = 0f,
+            right = rightEdge,
+            bottom = size.height,
+            fill = color,
+            connectLeft = left != TopBarJoin.NONE,
+            connectRight = right != TopBarJoin.NONE,
+        )
+    }
 }
 
 internal fun DrawScope.drawTopBarSelection(

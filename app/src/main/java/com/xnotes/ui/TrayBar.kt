@@ -1,10 +1,15 @@
 package com.xnotes.ui
 
 import android.os.BatteryManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,6 +82,9 @@ private val CELL_H = TOP_BAR_SELECT_HEIGHT
 /** A cell holding only its icon. */
 private val ICON_CELL = 36.dp
 
+/** Decelerating wave that carries a selection in from the tab side of the strip. */
+private val SELECTION_WAVE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 private val DIGITS = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
 
 private val READOUT = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum")
@@ -116,6 +124,7 @@ internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit, links: TopBarL
                         stringResource(R.string.toolbar_home),
                         leftJoin = leftJoin,
                         rightJoin = rightJoin,
+                        waveFromLeft = false,
                         onClick = onHome,
                     ) { CellIcon(XnotesIcons.prev) }
                     TrayItem.SIDEBAR -> Cell(
@@ -123,6 +132,7 @@ internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit, links: TopBarL
                         lit = sel,
                         leftJoin = leftJoin,
                         rightJoin = rightJoin,
+                        waveFromLeft = false,
                         onClick = { active.toggleSidebar() },
                     ) { CellIcon(XnotesIcons.sidebar, lit = sel) }
                     else -> Unit
@@ -289,6 +299,7 @@ private fun Cell(
     held: Boolean = false,
     leftJoin: TopBarJoin = TopBarJoin.NONE,
     rightJoin: TopBarJoin = TopBarJoin.NONE,
+    waveFromLeft: Boolean = true,
     onClick: () -> Unit,
     popup: @Composable () -> Unit = {},
     content: @Composable RowScope.() -> Unit,
@@ -299,12 +310,39 @@ private fun Cell(
         held -> selDim()
         else -> null
     }
+    val selected = fill != null
+    var shownFill by remember { mutableStateOf(fill ?: Color.Transparent) }
+    SideEffect { if (fill != null && shownFill != fill) shownFill = fill }
+    val fillState = animateColorAsState(
+        targetValue = fill ?: shownFill,
+        animationSpec = tween(180),
+        label = "topBarCellFill",
+    )
+    val wave = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (selected) 260 else 180,
+            easing = if (selected) SELECTION_WAVE else FastOutSlowInEasing,
+        ),
+        label = "topBarCellWave",
+    )
+    val fromLeft = when {
+        leftJoin != TopBarJoin.NONE -> true
+        rightJoin != TopBarJoin.NONE -> false
+        else -> waveFromLeft
+    }
     Box {
         Row(
             Modifier
                 .height(CELL_H)
                 .widthIn(min = ICON_CELL)
-                .topBarSelection(fill, leftJoin, rightJoin)
+                .topBarSelection(
+                    fill = { fillState.value },
+                    left = leftJoin,
+                    right = rightJoin,
+                    progress = { wave.value },
+                    fromLeft = fromLeft,
+                )
                 .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label }
                 .padding(horizontal = 9.dp),
