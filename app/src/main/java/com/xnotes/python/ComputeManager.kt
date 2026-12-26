@@ -60,9 +60,11 @@ private class CellTask(
 object ComputeManager {
     private const val PREFS = "python_compute"
     private const val IDLE_RECLAIM_MS = 15 * 60_000L
+    private const val FOREGROUND_STOP_DELAY_MS = 1_500L
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val tasksByKey = ConcurrentHashMap<String, MutableList<CellTask>>()
+    private val taskLock = Any()
     private val sessionLock = Any()
 
     private lateinit var appContext: Context
@@ -84,7 +86,7 @@ object ComputeManager {
     }.asCoroutineDispatcher()
 
     @Volatile private var pollStarted = false
-    @Volatile private var serviceVisible = false
+    private var foregroundStopRunnable: Runnable? = null
 
     /** Called from Application.onCreate: only stores context/preferences, never starts Python. */
     fun init(context: Context) {
@@ -127,7 +129,7 @@ object ComputeManager {
     }
 
     private fun reclaimIdleSessions() {
-        if (tasksByKey.values.any { it.isNotEmpty() }) return
+        if (synchronized(taskLock) { tasksByKey.values.any { it.isNotEmpty() } }) return
         val now = System.currentTimeMillis()
         val idle = _sessions.value.filter {
             it.status == KernelStatus.READY && now - it.lastUsedAt > IDLE_RECLAIM_MS && it.lastUsedAt > 0L
@@ -246,6 +248,7 @@ object ComputeManager {
         if (title.isBlank()) return
         if (_sessions.value.any { it.key == key && it.title != title }) {
             updateSession(key) { it.copy(title = title) }
+            updateForegroundService()
         }
     }
 
@@ -315,12 +318,15 @@ object ComputeManager {
         }
         val session = _sessions.value.firstOrNull { it.key == key } ?: register(key, key, sandboxPath)
         val task = CellTask(key, session.sessionId, cellId, code, sandboxPath, onComplete)
-        val list = tasksByKey.computeIfAbsent(key) { mutableListOf() }
-        synchronized(list) { list.add(task) }
+        val (runningHere, queuedTotal) = synchronized(taskLock) {
+            tasksByKey.getOrPut(key) { mutableListOf() }.add(task)
+            val running = tasksByKey[key]?.any { it.running } == true
+            running to tasksByKey.values.sumOf { it.size }
+        }
         updateSession(key) { s ->
             s.copy(
-                status = if (tasksByKey.values.any { it.any { t -> t.running } }) KernelStatus.QUEUED else KernelStatus.QUEUED,
-                queuedCount = tasksByKey.values.sumOf { it.size },
+                status = if (runningHere) KernelStatus.RUNNING else KernelStatus.QUEUED,
+                queuedCount = queuedTotal,
                 lastError = null,
                 lastUsedAt = System.currentTimeMillis(),
             )
@@ -343,11 +349,12 @@ object ComputeManager {
                 if (task.cancelled) return@launch
                 task.running = true
                 val sid = _sessions.value.firstOrNull { it.key == key }?.sessionId ?: task.sessionId
+                val queuedNow = synchronized(taskLock) { tasksByKey.values.sumOf { l -> l.size } }
                 updateSession(key) {
                     it.copy(
                         status = KernelStatus.RUNNING,
                         activeCellId = cellId,
-                        queuedCount = tasksByKey.values.sumOf { l -> l.size },
+                        queuedCount = queuedNow,
                         lastUsedAt = System.currentTimeMillis(),
                     )
                 }
@@ -372,9 +379,12 @@ object ComputeManager {
     }
 
     private fun finishTask(task: CellTask, result: KernelResult) {
-        val list = tasksByKey[task.key]
-        synchronized(list ?: Any()) { list?.remove(task) }
-        val remaining = list?.size ?: 0
+        val remaining = synchronized(taskLock) {
+            val list = tasksByKey[task.key]
+            list?.remove(task)
+            if (list != null && list.isEmpty()) tasksByKey.remove(task.key, list)
+            list?.size ?: 0
+        }
         task.running = false
         updateSession(task.key) { s ->
             if (remaining > 0) {
@@ -399,28 +409,36 @@ object ComputeManager {
 
     /** Cancels the queued/running task(s) for one note. Running Python gets KeyboardInterrupt. */
     fun cancelTasks(key: String) {
-        val list = tasksByKey[key]?.toList() ?: return
+        val snapshot = synchronized(taskLock) { tasksByKey[key]?.toList().orEmpty() }
+        if (snapshot.isEmpty()) return
         var runningSession: String? = null
         var cancelledQueued = false
-        for (task in list) {
+        val queuedCancelled = ArrayList<CellTask>()
+        for (task in snapshot) {
             if (task.running) {
                 task.cancelRequested = true
                 runningSession = task.sessionId
             } else {
                 task.cancelled = true
                 task.job?.cancel()
-                val l = tasksByKey[key]
-                synchronized(l ?: Any()) { l?.remove(task) }
+                queuedCancelled.add(task)
                 cancelledQueued = true
                 mainHandler.post { task.onComplete(KernelResult.cancelled(task.cellId)) }
             }
         }
+        val remaining = synchronized(taskLock) {
+            val l = tasksByKey[key]
+            if (l != null && queuedCancelled.isNotEmpty()) {
+                l.removeAll(queuedCancelled.toSet())
+                if (l.isEmpty()) tasksByKey.remove(key, l)
+            }
+            tasksByKey[key]?.size ?: 0
+        }
         if (runningSession != null) {
             val sid = runningSession
             scope.launch(Dispatchers.IO) { runtime.cancelBlocking(sid) }
-            updateSession(key) { it.copy(status = KernelStatus.RUNNING, queuedCount = tasksByKey[key]?.size ?: 0) }
+            updateSession(key) { it.copy(status = KernelStatus.RUNNING, queuedCount = remaining) }
         } else if (cancelledQueued) {
-            val remaining = tasksByKey[key]?.size ?: 0
             updateSession(key) {
                 it.copy(
                     status = if (remaining > 0) KernelStatus.QUEUED else KernelStatus.READY,
@@ -473,14 +491,14 @@ object ComputeManager {
         val keys = _sessions.value.map { it.key }
         for (key in keys) cancelTasks(key)
         runtime.markStopping()
-        serviceVisible = false
+        foregroundStopRunnable?.let { mainHandler.removeCallbacks(it); foregroundStopRunnable = null }
         KernelForegroundService.stop(appContext)
         scope.launch(serialDispatcher) {
             runtime.shutdownBlocking()
             updateAllSessions {
                 it.copy(status = KernelStatus.DORMANT, activeCellId = null, queuedCount = 0, generation = it.generation + 1, lastError = null)
             }
-            tasksByKey.clear()
+            synchronized(taskLock) { tasksByKey.clear() }
         }
     }
 
@@ -491,15 +509,42 @@ object ComputeManager {
 
     private fun updateForegroundService() {
         if (!initialized) return
-        val active = _sessions.value.firstOrNull {
-            it.allowBackground && (it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED)
-        }
+        val sync = Runnable { syncForegroundService() }
+        if (Looper.myLooper() == Looper.getMainLooper()) sync.run() else mainHandler.post(sync)
+    }
+
+    private fun activeBackgroundSession(): KernelSessionState? = _sessions.value.firstOrNull {
+        it.allowBackground && (it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED)
+    }
+
+    private fun syncForegroundService() {
+        if (!initialized) return
+        val active = activeBackgroundSession()
         if (active != null && runtime.isBooted) {
-            serviceVisible = true
-            runCatching { KernelForegroundService.startOrUpdate(appContext, active.key, active.title) }
-        } else if (serviceVisible) {
-            serviceVisible = false
-            runCatching { KernelForegroundService.stop(appContext) }
+            foregroundStopRunnable?.let { mainHandler.removeCallbacks(it); foregroundStopRunnable = null }
+            KernelForegroundService.startOrUpdate(appContext, active.key, active.title)
+            return
         }
+        // Keep the service through short gaps between queued/fast cells. Calling stopService
+        // immediately after startForegroundService, before the service can call startForeground,
+        // makes Android kill the process with ForegroundServiceDidNotStartInTimeException.
+        if (foregroundStopRunnable == null && KernelForegroundService.isRequested()) {
+            val stop = Runnable {
+                foregroundStopRunnable = null
+                val stillActive = activeBackgroundSession()
+                if (stillActive != null && runtime.isBooted) {
+                    syncForegroundService()
+                } else {
+                    KernelForegroundService.stop(appContext)
+                }
+            }
+            foregroundStopRunnable = stop
+            mainHandler.postDelayed(stop, FOREGROUND_STOP_DELAY_MS)
+        }
+    }
+
+    internal fun onForegroundServiceDestroyed() {
+        if (!initialized) return
+        updateForegroundService()
     }
 }
