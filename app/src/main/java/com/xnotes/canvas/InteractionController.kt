@@ -977,6 +977,7 @@ class InteractionController(
         if (t == Tool.SCREENSHOT) toolBeforeScreenshot = tool
         if (t == Tool.TEXT_BOX) toolBeforeText = tool
         if (tool == Tool.INSERT_SPACE) insertSpace.hoverAt(null)
+        omitHover = null
         commitTextEdit()
         if (t != Tool.TEXT) flowText?.endSession()
         abortGesture()
@@ -1140,6 +1141,18 @@ class InteractionController(
             val gone = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
             val v = Pt(e.x.toDouble(), e.y.toDouble())
             insertSpace.hoverAt(if (gone) null else state.viewportToContent(v), v)
+            return true
+        }
+        if (tool == Tool.OMIT && mode == PointerMode.IDLE) {
+            val gone = e.actionMasked == MotionEvent.ACTION_HOVER_EXIT
+            val v = Pt(e.x.toDouble(), e.y.toDouble())
+            val onButton = !gone && omissionControls.buttonAt(v) != null
+            val content = if (gone || onButton) null else state.viewportToContent(v)
+            val next = content?.let { c -> state.pageIndexAtContent(c)?.let { it to state.toPageSpace(it, c) } }
+            if (next != omitHover) {
+                omitHover = next
+                requestRender()
+            }
             return true
         }
         val toolType = e.getToolType(0)
@@ -1460,6 +1473,8 @@ class InteractionController(
     private var omitMarker = 0.0
     private var omitButton: OmissionControls.Button? = null
     private var omitButtonAt = Pt.ZERO
+    /** The page and page-space point under a hovering pen while Omit is armed, for its live cut line. */
+    private var omitHover: Pair<Int, Pt>? = null
 
     private fun omitMarkerPx(): Double = OMIT_MARKER_MM * state.document.dpi / 25.4
 
@@ -1470,6 +1485,7 @@ class InteractionController(
         omitStart = state.toPageSpace(pi, content)
         omitPen = omitStart
         omitMarker = omitMarkerPx()
+        omitHover = null
         mode = PointerMode.OMIT
         requestRender()
     }
@@ -1496,11 +1512,17 @@ class InteractionController(
             requestRender()
             return
         }
+        omitHover = null
         val tap = kotlin.math.abs(pen.y - press.y) <= reach
+        val cfg = configFor(Tool.OMIT)
         val command = if (tap) {
             OmitCut.omissionAt(page, press, reach + omitMarker)?.let { OmitCut.restore(page, it) }
         } else {
-            OmitCut.omit(page, press.y, pen.y, omitMarker)
+            OmitCut.omit(
+                page, press.y, pen.y, omitMarker,
+                color = cfg.colorOverride,
+                split = !cfg.insertWholeStrokes,
+            )
         }
         if (command != null) applyOmitCommand(page, command)
         requestRender()
@@ -7469,14 +7491,23 @@ class InteractionController(
 
     // --- overlay ---
 
-    /** The live Omit range: a tinted band with its two cut lines, in content space. */
+    /** The live Omit range: a tinted band with its two cut lines, or the hovering pen's cut line. */
     private fun drawOmitOverlay(r: Renderer) {
-        if (mode != PointerMode.OMIT) return
+        val accent = state.palette.accent
+        if (mode != PointerMode.OMIT) {
+            if (tool != Tool.OMIT) return
+            val (pi, p) = omitHover ?: return
+            val page = state.document.pages.getOrNull(pi) ?: return
+            val f = state.footprint(page)
+            val y = p.y.coerceIn(0.0, page.height)
+            val line = state.fromPageSpaceRect(pi, Rect(f.left, y, f.w, 0.0))
+            r.strokePolyline(listOf(line.topLeft, Pt(line.right, line.bottom)), Pen(accent, 1.6, cosmetic = true))
+            return
+        }
         val page = state.document.pages.getOrNull(omitPage) ?: return
         val a = minOf(omitStart.y, omitPen.y).coerceIn(0.0, page.height)
         val b = maxOf(omitStart.y, omitPen.y).coerceIn(0.0, page.height)
         if (b - a <= 0.0) return
-        val accent = state.palette.accent
         val f = state.footprint(page)
         val band = state.fromPageSpaceRect(omitPage, Rect(f.left, a, f.w, b - a))
         r.fillRect(band, accent.scaleAlpha(0.12))

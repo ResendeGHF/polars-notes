@@ -165,7 +165,7 @@ data class ToolConfig(
     /** Insert space: keep adding room on fresh pages instead of growing one page past its
      *  template size, so the note keeps printable pages. Only used by [Tool.INSERT_SPACE]. */
     val preservePageSize: Boolean = false,
-    /** Insert space: ink the cut crosses moves or stays whole instead of being cut. Only used by [Tool.INSERT_SPACE]. */
+    /** Insert space / Omit: items the cut crosses move or stay whole instead of being split. Only used by [Tool.INSERT_SPACE] and [Tool.OMIT]. */
     val insertWholeStrokes: Boolean = false,
     /** Tape: what a drag lays, a straight strip, a rectangle or a freehand band. Only used by [Tool.TAPE]. */
     val tapeMode: TapeMode = TapeMode.STRAIGHT,
@@ -229,7 +229,7 @@ object ToolDefaults {
     }
 
     /** Tools whose config is persisted in settings (spec 09 §2). */
-    val persistedTools = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.MARKUP, Tool.TAPE, Tool.INSERT_SPACE, Tool.PAN)
+    val persistedTools = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.ERASER, Tool.SELECT, Tool.LASSO, Tool.MARKUP, Tool.TAPE, Tool.INSERT_SPACE, Tool.OMIT, Tool.PAN)
 }
 
 /**

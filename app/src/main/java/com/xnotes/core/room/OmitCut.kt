@@ -2,13 +2,19 @@ package com.xnotes.core.room
 
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.history.Command
+import com.xnotes.core.history.CompositeCommand
+import com.xnotes.core.history.ReplacePageItems
 import com.xnotes.core.history.ReshapePages
 import com.xnotes.core.model.CanvasItem
+import com.xnotes.core.model.CutEdge
+import com.xnotes.core.model.CutEdges
 import com.xnotes.core.model.GlueFollow
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageShape
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Room
 import com.xnotes.core.model.Rooms
+import com.xnotes.core.model.Stroke
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -38,10 +44,20 @@ object OmitCut {
 
     /**
      * Omit the vertical range [from] to [to] on [page], collapsing it into a marker [marker] px
-     * tall. Returns the one-step edit, already applied, or null when there is no usable range or it
-     * would cut across existing room (which Insert space and Omit do not mix across the same band).
+     * tall in [color]. Ink and upright pictures crossed by either boundary are split there and
+     * keep their showing parts when [split] is true; with it off, crossing items stay whole and
+     * follow the side holding their middle. Returns the one-step edit, already applied, or null
+     * when there is no usable range or it would cut across existing room (which Insert space and
+     * Omit do not mix across the same band).
      */
-    fun omit(page: Page, from: Double, to: Double, marker: Double): Command? {
+    fun omit(
+        page: Page,
+        from: Double,
+        to: Double,
+        marker: Double,
+        color: Rgba? = null,
+        split: Boolean = true,
+    ): Command? {
         val a = minOf(from, to).coerceIn(0.0, page.height)
         val b = maxOf(from, to).coerceIn(0.0, page.height)
         val hidden = b - a
@@ -52,24 +68,119 @@ object OmitCut {
             }
         ) return null
         val delta = marker - hidden
-        val before = PageShape.of(page)
+        val beforeShape = PageShape.of(page)
+        val beforeItems = page.items.toList()
 
         val visible = page.items.filter { it.omittedBy == 0 }
         val visibleSet = Collections.newSetFromMap(IdentityHashMap<CanvasItem, Boolean>()).also { it.addAll(visible) }
         val hiddenId = (page.rooms.maxOfOrNull { it.omissionId } ?: 0) + 1
         val movers = ArrayList<CanvasItem>()
+        val addedMovers = ArrayList<CanvasItem>()
         val hiddenItems = ArrayList<CanvasItem>()
-        for (item in visible) {
+        val after = ArrayList<CanvasItem>(page.items.size + 2)
+
+        for (item in page.items) {
+            if (item.omittedBy != 0) {
+                after += item
+                continue
+            }
             val (lo, hi) = RoomCut.reach(item, false)
             when {
-                hi <= a + EPS -> Unit
-                lo >= b - EPS -> movers += item
-                lo >= a - EPS && hi <= b + EPS -> hiddenItems += item
+                hi <= a + EPS -> after += item
+                lo >= b - EPS -> {
+                    after += item
+                    movers += item
+                }
+                lo >= a - EPS && hi <= b + EPS -> {
+                    after += item
+                    hiddenItems += item
+                }
                 else -> {
-                    val mid = (lo + hi) / 2.0
-                    when {
-                        mid in a..b -> hiddenItems += item
-                        mid > b -> movers += item
+                    val crossesTop = lo < a - EPS && hi > a + EPS
+                    val crossesBottom = lo < b - EPS && hi > b + EPS
+                    var handled = false
+                    if (split && RoomCut.canSplit(item, false)) {
+                        when {
+                            crossesTop && crossesBottom -> {
+                                if (item is Stroke) {
+                                    // A stroke needs two cuts on one geometry: cutting the far piece a
+                                    // second time would measure only its remaining samples, so make
+                                    // the middle and below pieces from copies of the original ribbon.
+                                    val originalCuts = item.cuts
+                                    val nearAxis = item.bounds().centerX
+                                    val topCut = CutEdge.along(a, false, keepAfter = false, near = nearAxis)
+                                    val afterTop = CutEdge.along(a, false, keepAfter = true, near = nearAxis)
+                                    val bottomCut = CutEdge.along(b, false, keepAfter = false, near = nearAxis)
+                                    val afterBottom = CutEdge.along(b, false, keepAfter = true, near = nearAxis)
+                                    val mid = Stroke(item).also {
+                                        it.cuts = CutEdges.with(CutEdges.with(originalCuts, afterTop), bottomCut)
+                                        it.locked = item.locked
+                                        it.link = item.link
+                                        it.sync = item.sync
+                                    }
+                                    val below = Stroke(item).also {
+                                        it.cuts = CutEdges.with(CutEdges.with(originalCuts, afterTop), afterBottom)
+                                        it.locked = item.locked
+                                        it.link = item.link
+                                        it.sync = item.sync
+                                    }
+                                    item.cuts = CutEdges.with(originalCuts, topCut)
+                                    hiddenItems += mid
+                                    addedMovers += below
+                                    after += item
+                                    after += mid
+                                    after += below
+                                    handled = true
+                                } else RoomCut.split(item, false, a)?.let { (near, rest) ->
+                                    val second = if (RoomCut.canSplit(rest, false)) RoomCut.split(rest, false, b) else null
+                                    if (second != null) {
+                                        val (mid, below) = second
+                                        hiddenItems += mid
+                                        addedMovers += below
+                                        after += near
+                                        after += mid
+                                        after += below
+                                    } else {
+                                        val (rlo, rhi) = RoomCut.reach(rest, false)
+                                        if ((rlo + rhi) / 2.0 > b) addedMovers += rest else hiddenItems += rest
+                                        after += near
+                                        after += rest
+                                    }
+                                    handled = true
+                                }
+                            }
+                            crossesTop -> {
+                                RoomCut.split(item, false, a)?.let { (near, far) ->
+                                    hiddenItems += far
+                                    after += near
+                                    after += far
+                                    handled = true
+                                }
+                            }
+                            crossesBottom -> {
+                                RoomCut.split(item, false, b)?.let { (near, far) ->
+                                    hiddenItems += near
+                                    addedMovers += far
+                                    after += near
+                                    after += far
+                                    handled = true
+                                }
+                            }
+                        }
+                    }
+                    if (!handled) {
+                        val mid = (lo + hi) / 2.0
+                        when {
+                            mid in a..b -> {
+                                after += item
+                                hiddenItems += item
+                            }
+                            mid > b -> {
+                                after += item
+                                movers += item
+                            }
+                            else -> after += item
+                        }
                     }
                 }
             }
@@ -78,7 +189,10 @@ object OmitCut {
         val glue = GlueFollow.of(movers, visible, { it in visibleSet }, rigid = false)
         for (item in hiddenItems) item.omittedBy = hiddenId
         for (item in movers) item.translate(0.0, delta)
+        for (item in addedMovers) item.translate(0.0, delta)
         glue.follow(Affine.translateBy(0.0, delta))
+        page.items.clear()
+        page.items.addAll(after)
 
         // Existing omissions below the cut follow the collapsed content and keep their hidden items aligned.
         val shiftedHidden = HashMap<Int, Double>()
@@ -91,7 +205,7 @@ object OmitCut {
                 nextRooms += r
             }
         }
-        nextRooms += Room(at = a, size = marker, sideways = false, omitted = hidden, omissionId = hiddenId)
+        nextRooms += Room(at = a, size = marker, color = color, omitted = hidden, omissionId = hiddenId)
         nextRooms.sortWith(compareBy<Room>({ it.sideways }, { it.at }))
         if (shiftedHidden.isNotEmpty()) {
             for (item in page.items) {
@@ -101,7 +215,14 @@ object OmitCut {
         }
         page.rooms = nextRooms
         page.height += delta
-        return ReshapePages(listOf(page), listOf(before), listOf(PageShape.of(page)))
+        val afterShape = PageShape.of(page)
+        val reshape = ReshapePages(listOf(page), listOf(beforeShape), listOf(afterShape))
+        val afterItems = page.items.toList()
+        return if (afterItems.size != beforeItems.size) {
+            CompositeCommand(listOf(ReplacePageItems(page, beforeItems, afterItems), reshape))
+        } else {
+            reshape
+        }
     }
 
     /** Restore the omitted range behind [room] on [page], moving following content back down. */

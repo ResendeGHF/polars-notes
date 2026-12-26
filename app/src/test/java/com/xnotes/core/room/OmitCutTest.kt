@@ -7,6 +7,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageTurn
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Room
 import com.xnotes.core.model.Rooms
 import com.xnotes.core.model.flowOmissions
@@ -30,6 +31,9 @@ class OmitCutTest {
 
     private fun line(y: Double): Stroke =
         Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), listOf(Sample(50.0, y, 1.0), Sample(90.0, y, 1.0)))
+
+    private fun vertical(y0: Double, y1: Double): Stroke =
+        Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), listOf(Sample(100.0, y0, 1.0), Sample(100.0, y1, 1.0)))
 
     private fun page(): Page = Page(200.0, 400.0, mutableListOf(line(50.0), line(170.0), line(300.0)))
 
@@ -281,5 +285,71 @@ class OmitCutTest {
         OmitCut.collapse(page, page.rooms.first { it.omissionId == 1 })!!
         assertEquals(280.0, page.height, 1e-6)
         assertEquals(240.0, page.rooms.first { it.omissionId == 2 }.at, 1e-6)
+    }
+
+    @Test fun omitSplitsItemsCrossingItsEdges() {
+        val crossingBoth = vertical(80.0, 280.0)
+        val crossingTop = vertical(70.0, 160.0)
+        val crossingBottom = vertical(180.0, 260.0)
+        val page = Page(200.0, 400.0, mutableListOf(crossingBoth, crossingTop, crossingBottom))
+        val cmd = OmitCut.omit(page, 120.0, 220.0, marker = 10.0, split = true)
+        assertNotNull(cmd)
+        assertEquals(400.0 - 90.0, page.height, 1e-6)
+        // Every cut item contributes its visible pieces and hidden inner pieces to the page.
+        val hidden = page.items.filter { it.omittedBy == 1 }
+        val visible = page.items.filter { it.omittedBy == 0 }
+        assertEquals(3, hidden.size)
+        assertEquals(4, visible.size)
+        for (piece in hidden) {
+            val (lo, hi) = RoomCut.reach(piece, false)
+            assertTrue("hidden piece $lo..$hi should lie in the omitted range", lo >= 120.0 - 2.0 && hi <= 220.0 + 2.0)
+        }
+        for (piece in visible) {
+            val (lo, hi) = RoomCut.reach(piece, false)
+            assertTrue("visible piece $lo..$hi should not stay inside the omitted range", hi <= 120.0 + 2.0 || lo >= 120.0 - 2.0)
+        }
+        cmd!!.undo()
+        assertEquals(400.0, page.height, 1e-6)
+        assertEquals(3, page.items.size)
+        assertTrue(page.items.all { it.omittedBy == 0 })
+        assertEquals(280.0, (page.items[0] as Stroke).yAt(1), 1e-3)
+        cmd.redo()
+        assertEquals(400.0 - 90.0, page.height, 1e-6)
+        assertEquals(7, page.items.size)
+    }
+
+    @Test fun omitWithoutSplitKeepsCrossingItemsWholeByTheirMiddle() {
+        val crossing = vertical(70.0, 160.0)
+        val below = vertical(200.0, 280.0)
+        val crossingBefore = crossing.bounds()
+        val belowBefore = below.bounds()
+        val page = Page(200.0, 400.0, mutableListOf(crossing, below))
+        val cmd = OmitCut.omit(page, 120.0, 220.0, marker = 10.0, split = false)
+        assertNotNull(cmd)
+        assertEquals(2, page.items.size)
+        assertEquals(listOf(0, 0), page.items.map { it.omittedBy })
+        // Its middle is above the range, so the crossing stroke stays whole and unmoved.
+        assertEquals(crossingBefore, (page.items[0] as Stroke).bounds())
+        // A whole stroke below moves up with the collapsed content.
+        assertEquals(belowBefore.top - 90.0, (page.items[1] as Stroke).bounds().top, 1e-6)
+        assertEquals(belowBefore.bottom - 90.0, (page.items[1] as Stroke).bounds().bottom, 1e-6)
+        cmd!!.undo()
+        assertEquals(400.0, page.height, 1e-6)
+        assertEquals(crossingBefore, (page.items[0] as Stroke).bounds())
+        assertEquals(belowBefore, (page.items[1] as Stroke).bounds())
+    }
+
+    @Test fun omitMarkerColourSurvivesSaveAndReopen() {
+        val doc = Document()
+        val page = page()
+        val color = Rgba(180, 60, 40, 255)
+        doc.pages += page
+        assertNotNull(OmitCut.omit(page, 120.0, 220.0, marker = 10.0, color = color))
+        assertEquals(color, page.rooms.single().color)
+        val codec = DocumentCodec(FakeImageCodec(), FakeTextMeasurer())
+        val bytes = ByteArrayOutputStream().also { codec.write(doc, it) }.toByteArray()
+        val back = codec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("omit-color").toFile()).pages.single()
+        assertEquals(color, back.rooms.single().color)
+        assertEquals(page.rooms, back.rooms)
     }
 }

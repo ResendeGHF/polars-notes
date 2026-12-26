@@ -539,6 +539,9 @@ object RoomCut {
         return out
     }
 
+    /** Whether a cut across [item] can split it: ink, and a picture standing at a quarter turn, which a straight cut follows. */
+    internal fun canSplit(item: CanvasItem, sideways: Boolean): Boolean = cuttable(item, sideways)
+
     /** Whether a cut across an item can split it: ink, and a picture standing at a quarter turn, which a straight cut follows. */
     private fun cuttable(item: CanvasItem, sideways: Boolean): Boolean = when (item) {
         is Stroke -> true

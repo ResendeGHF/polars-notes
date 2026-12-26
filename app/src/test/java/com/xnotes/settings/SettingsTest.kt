@@ -284,6 +284,14 @@ class SettingsTest {
         assertFalse(Settings.fromJson(legacy).configFor(Tool.INSERT_SPACE).insertWholeStrokes)
     }
 
+    @Test fun theOmitStyleRoundTrips() {
+        val omit = Settings().configFor(Tool.OMIT).copy(insertWholeStrokes = true, colorOverride = Rgba(4, 5, 6))
+        val back = Settings.fromJson(Settings(tools = mapOf(Tool.OMIT to omit)).toJson()).configFor(Tool.OMIT)
+        assertTrue(back.insertWholeStrokes)
+        assertEquals(Rgba(4, 5, 6), back.colorOverride)
+        assertFalse(Settings().configFor(Tool.OMIT).insertWholeStrokes)
+    }
+
     @Test fun theMarkupToolsModeAndIntensityRoundTrip() {
         val markup = com.xnotes.core.tools.ToolConfig(markupMode = com.xnotes.core.tools.MarkupMode.SQUIGGLY, markupIntensity = 0.8)
         val back = Settings.fromJson(Settings(tools = mapOf(Tool.MARKUP to markup)).toJson())

@@ -1540,22 +1540,22 @@ fun MarkupToolPopup(editor: ToolPopupHost, onDismiss: () -> Unit) {
     }
 }
 
-/** Insert space popup: whether what the cut crosses is split, and on pages the colour new room takes ([rooms]; null on a canvas). */
+/** Shared popup for band tools: whether what the cut crosses is split, and on pages the colour the band takes. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InsertSpaceConfigPopup(editor: ToolPopupHost, rooms: SwatchStore?, onDismiss: () -> Unit) {
-    val base = remember { editor.toolConfig(Tool.INSERT_SPACE) }
-    var color by remember { mutableStateOf(base.colorOverride) }
-    var split by remember { mutableStateOf(!base.insertWholeStrokes) }
+private fun BandConfigPopup(editor: ToolPopupHost, tool: Tool, rooms: SwatchStore?, onDismiss: () -> Unit) {
+    val base = remember(tool) { editor.toolConfig(tool) }
+    var color by remember(tool) { mutableStateOf(base.colorOverride) }
+    var split by remember(tool) { mutableStateOf(!base.insertWholeStrokes) }
 
-    fun emit() = editor.updateToolConfig(Tool.INSERT_SPACE, base.copy(colorOverride = color, insertWholeStrokes = !split))
+    fun emit() = editor.updateToolConfig(tool, base.copy(colorOverride = color, insertWholeStrokes = !split))
 
     fun pick(next: Rgba?) {
         color = next
         emit()
     }
 
-    ToolMenu(stringResource(R.string.tool_insert_space), onDismiss) {
+    ToolMenu(stringResource(tool.labelRes), onDismiss) {
         // A canvas has no rooms to colour, only what moves aside.
         if (rooms != null) PanelCard(padding = PaddingValues(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 14.dp)) {
             PanelCaption(stringResource(R.string.caption_colour))
@@ -1570,6 +1570,18 @@ fun InsertSpaceConfigPopup(editor: ToolPopupHost, rooms: SwatchStore?, onDismiss
         }
         MenuCard(listOf<MenuGroup>({ MenuSwitch(stringResource(R.string.caption_split_items), split) { split = it; emit() } }))
     }
+}
+
+/** Insert space popup: whether what the cut crosses is split, and on pages the colour new room takes ([rooms]; null on a canvas). */
+@Composable
+fun InsertSpaceConfigPopup(editor: ToolPopupHost, rooms: SwatchStore?, onDismiss: () -> Unit) {
+    BandConfigPopup(editor, Tool.INSERT_SPACE, rooms, onDismiss)
+}
+
+/** Omit popup: whether items the omitted range crosses are split, and the colour its marker band takes. */
+@Composable
+fun OmitConfigPopup(editor: ToolPopupHost, rooms: SwatchStore?, onDismiss: () -> Unit) {
+    BandConfigPopup(editor, Tool.OMIT, rooms, onDismiss)
 }
 
 

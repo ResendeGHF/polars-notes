@@ -393,6 +393,10 @@ class DocumentCodec(
             j.name("at").value(r.at)
             j.name("size").value(r.size)
             if (r.sideways) j.name("sideways").value(true)
+            r.color?.let { c ->
+                j.name("color")
+                writeRgba(j, c)
+            }
             if (r.omitted > 0.0) j.name("omitted").value(r.omitted)
             if (r.omissionId != 0) j.name("omission_id").value(r.omissionId)
             if (r.revealed) j.name("revealed").value(true)
@@ -2347,6 +2351,7 @@ class DocumentCodec(
             var at: Double? = null
             var size: Double? = null
             var sideways = false
+            var color: Rgba? = null
             var omitted = 0.0
             var omissionId = 0
             var revealed = false
@@ -2356,6 +2361,7 @@ class DocumentCodec(
                     "at" -> at = doubleOrNull(p)
                     "size" -> size = doubleOrNull(p)
                     "sideways" -> sideways = boolOr(p, false)
+                    "color" -> color = rgbaOrNull(p)
                     "omitted" -> omitted = doubleOr(p, 0.0)
                     "omission_id" -> omissionId = intOr(p, 0)
                     "revealed" -> revealed = boolOr(p, false)
@@ -2367,7 +2373,7 @@ class DocumentCodec(
                 val hide = omitted.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
                 if (hide > 0.0 && (omissionId <= 0 || hide <= size)) continue
                 out += Room(
-                    at, size, sideways, omitted = hide,
+                    at, size, sideways, color = color, omitted = hide,
                     omissionId = if (hide > 0.0) omissionId else 0,
                     revealed = hide > 0.0 && revealed,
                 )
