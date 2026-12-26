@@ -33,6 +33,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Inet4Address
@@ -40,6 +42,13 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
+
+/** Pick the next JPEG quality from how long the last encode took, keeping the stream responsive. */
+internal fun nextCastQuality(current: Int, encodeMs: Long): Int = when {
+    encodeMs > 46L -> (current - 6).coerceAtLeast(Cast.JPEG_QUALITY_MIN)
+    encodeMs < 16L -> (current + 2).coerceAtMost(Cast.JPEG_QUALITY_MAX)
+    else -> current
+}
 
 /** Casts the note in front to browsers on the local network, as the whole page or as it is on screen. */
 @Stable
@@ -65,13 +74,18 @@ class Cast internal constructor(private val context: Context?, private val pane:
     private val main: Handler by lazy { Handler(Looper.getMainLooper()) }
     private var server: CastServer? = null
     private var job: Job? = null
+    /** Wakes the capture loop when a viewer joins or an encode finishes, instead of polling blindly. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     fun start() {
         stop()
         val ctx = context ?: run { failed = true; return }
         val host = localAddress()
         val server = CastServer(CastServer.viewerPage(ctx.getString(R.string.cast_ended), ctx.getString(R.string.cast_viewer_hint))) { n ->
-            main.post { viewers = n }
+            main.post {
+                viewers = n
+                wake.trySend(Unit)
+            }
         }
         failed = host == null || try {
             server.start(host)
@@ -99,20 +113,24 @@ class Cast internal constructor(private val context: Context?, private val pane:
     }
 
     /** One compressed JPEG waiting to be handed to the server, or null when compression failed. */
-    private class Encoded(val bytes: ByteArray?)
+    private class Encoded(val bytes: ByteArray?, val elapsedMs: Long)
 
     /**
      * Single background encoder. Two capture buffers let the next frame be copied while the
      * previous one compresses; the buffer is only reset once that job has finished reading it.
+     * [onDone] wakes the capture loop the moment compression completes so the newest frame does
+     * not wait out the rest of the frame budget. Quality is chosen per frame so slow devices
+     * automatically trade a little detail for responsiveness.
      */
-    private class Encoder(private val scope: CoroutineScope, private val quality: Int) {
-        private val buffer = ByteArrayOutputStream(256 * 1024)
-        private var active: Deferred<ByteArray?>? = null
+    private class Encoder(private val scope: CoroutineScope, private val onDone: () -> Unit) {
+        private val buffer = ByteArrayOutputStream(128 * 1024)
+        private var active: Deferred<Encoded?>? = null
 
-        fun start(bitmap: Bitmap) {
-            check(active == null)
-            active = scope.async(Dispatchers.Default) {
-                try {
+        fun start(bitmap: Bitmap, quality: Int) {
+            if (active != null) return
+            val job = scope.async(Dispatchers.Default) {
+                val t0 = SystemClock.elapsedRealtime()
+                val bytes = try {
                     buffer.reset()
                     if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, buffer)) buffer.toByteArray() else null
                 } catch (e: CancellationException) {
@@ -120,7 +138,10 @@ class Cast internal constructor(private val context: Context?, private val pane:
                 } catch (_: Throwable) {
                     null
                 }
+                Encoded(bytes, SystemClock.elapsedRealtime() - t0)
             }
+            active = job
+            job.invokeOnCompletion { onDone() }
         }
 
         /** Returns the finished encode exactly once, or null while still working (or idle). */
@@ -128,14 +149,13 @@ class Cast internal constructor(private val context: Context?, private val pane:
             val job = active ?: return null
             if (!job.isCompleted) return null
             active = null
-            val bytes = try {
+            return try {
                 job.await()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 null
             }
-            return Encoded(bytes)
         }
 
         /** Wait out a stale in-flight encode (on a mode switch) and drop its result. */
@@ -181,8 +201,11 @@ class Cast internal constructor(private val context: Context?, private val pane:
     }
 
     private suspend fun run(server: CastServer) = coroutineScope {
-        val encoder = Encoder(this, JPEG_QUALITY)
+        val encoder = Encoder(this) { wake.trySend(Unit) }
         var encodeKind = ENCODE_NONE
+        var quality = JPEG_QUALITY
+        // Drop any wake token left over from starting; the loop still captures once immediately.
+        while (wake.tryReceive().isSuccess) { /* drain */ }
 
         // Screen capture keeps two reusable surfaces. The newest accepted frame may be compressing
         // in the background while the other captures the next shot; if that next shot differs it is
@@ -203,6 +226,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
 
             val finished = encoder.poll()
             if (finished != null) {
+                quality = nextCastQuality(quality, finished.elapsedMs)
                 when (encodeKind) {
                     ENCODE_SCREEN -> {
                         val bytes = finished.bytes
@@ -221,7 +245,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                             screenPending = false
                             val next = screenShown
                             if (next != null) {
-                                encoder.start(next.out)
+                                encoder.start(next.out, quality)
                                 encodeKind = ENCODE_SCREEN
                             }
                         }
@@ -242,7 +266,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                             pagePending = false
                             val next = pageShown
                             if (next != null) {
-                                encoder.start(next)
+                                encoder.start(next, quality)
                                 encodeKind = ENCODE_PAGE
                             }
                         }
@@ -300,7 +324,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                     if (frame != null) {
                         if (pageShown == null) {
                             pageShown = frame
-                            encoder.start(frame)
+                            encoder.start(frame, quality)
                             encodeKind = ENCODE_PAGE
                         } else {
                             pageSpare = frame
@@ -308,7 +332,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                                 val old = pageShown
                                 pageShown = pageSpare
                                 pageSpare = old
-                                encoder.start(pageShown!!)
+                                encoder.start(pageShown!!, quality)
                                 encodeKind = ENCODE_PAGE
                             } else {
                                 pagePending = true
@@ -344,7 +368,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                             } else if (screenShown == null) {
                                 screenShown = shot
                                 screenSpare = null
-                                encoder.start(shot.out)
+                                encoder.start(shot.out, quality)
                                 encodeKind = ENCODE_SCREEN
                             } else if (encodeKind == ENCODE_NONE) {
                                 screenSpare = shot
@@ -352,7 +376,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
                                 screenShown = screenSpare
                                 screenSpare = old
                                 val next = screenShown!!
-                                encoder.start(next.out)
+                                encoder.start(next.out, quality)
                                 encodeKind = ENCODE_SCREEN
                             } else {
                                 screenSpare = shot
@@ -366,10 +390,15 @@ class Cast internal constructor(private val context: Context?, private val pane:
             }
 
             // Pace by frame start so capture and encoding time is part of the budget; a slow frame
-            // drops straight into the next latest one instead of accumulating lag.
+            // drops straight into the next latest one instead of accumulating lag. Wait on the wake
+            // channel so a viewer joining or an encode completing is handled immediately.
             val elapsed = SystemClock.elapsedRealtime() - started
-            val budget = if (streaming) FRAME_MS else IDLE_MS
-            delay((budget - elapsed).coerceAtLeast(1L))
+            val budget = when {
+                !streaming -> IDLE_MS
+                pageMode -> PAGE_FRAME_MS
+                else -> SCREEN_FRAME_MS
+            }
+            withTimeoutOrNull((budget - elapsed).coerceAtLeast(1L)) { wake.receive() }
         }
     }
 
@@ -410,18 +439,19 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val base = pageBitmap?.takeIf { baseKey == lastBaseKey } ?: editor.castPage(page, LONG_PX) ?: return null
         pageBitmap = base
         lastPage = shot
+        // A still page is already in the encoded bitmap: no full-page copy needed. Only a live
+        // wet stroke needs a composited frame layered over the cached base.
+        if (live == null) return base
         return withContext(Dispatchers.Default) {
             val out = reuse?.takeIf { !it.isRecycled && it.width == base.width && it.height == base.height }
                 ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawBitmap(base, 0f, 0f, null)
-            if (live != null) {
-                val scale = base.width / state.displayW(page)
-                val r = AndroidRenderer(canvas)
-                r.scale(scale, scale)
-                state.applyPageTransform(r, page)
-                live.paint(r)
-            }
+            val scale = base.width / state.displayW(page)
+            val r = AndroidRenderer(canvas)
+            r.scale(scale, scale)
+            state.applyPageTransform(r, page)
+            live.paint(r)
             out
         }
     }
@@ -529,10 +559,15 @@ class Cast internal constructor(private val context: Context?, private val pane:
         return null
     }
 
-    private companion object {
-        const val LONG_PX = 1920
-        const val JPEG_QUALITY = 86
-        const val FRAME_MS = 33L
+    internal companion object {
+        // Responsiveness beats raw pixel count on a live network stream: 1280 px long side is
+        // sharp on a browser while staying fast on mobile hardware.
+        const val LONG_PX = 1280
+        const val JPEG_QUALITY = 78
+        internal const val JPEG_QUALITY_MIN = 62
+        internal const val JPEG_QUALITY_MAX = 82
+        const val SCREEN_FRAME_MS = 50L
+        const val PAGE_FRAME_MS = 66L
         const val IDLE_MS = 120L
         const val ENCODE_NONE = 0
         const val ENCODE_SCREEN = 1

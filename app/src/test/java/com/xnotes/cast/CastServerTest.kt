@@ -24,6 +24,14 @@ class CastServerTest {
         }
     }
 
+    @Test fun castQualityAdaptsToEncodeTimeAndStaysBounded() {
+        assertEquals(62, nextCastQuality(66, 60L))
+        assertEquals(80, nextCastQuality(78, 10L))
+        assertEquals(78, nextCastQuality(78, 25L))
+        assertEquals(Cast.JPEG_QUALITY_MIN, nextCastQuality(Cast.JPEG_QUALITY_MIN, 90L))
+        assertEquals(Cast.JPEG_QUALITY_MAX, nextCastQuality(Cast.JPEG_QUALITY_MAX, 1L))
+    }
+
     private fun request(port: Int, path: String): String =
         Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 5000
