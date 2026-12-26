@@ -1,8 +1,6 @@
 package com.xnotes.ui
 
 import android.os.BatteryManager
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -81,9 +79,6 @@ private val CELL_H = TOP_BAR_SELECT_HEIGHT
 
 /** A cell holding only its icon. */
 private val ICON_CELL = 36.dp
-
-/** Decelerating wave that carries a selection in from the tab side of the strip. */
-private val SELECTION_WAVE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 private val DIGITS = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
 
@@ -291,6 +286,9 @@ private fun TraySettingsCell(
     }
 }
 
+/** Remembers the last selection colour so a deselected cell's liquid can drain in that colour. */
+private class TopBarFillHolder(var color: Color? = null)
+
 /** One cell: an icon alone, or an icon and what it reads; [lit] fills it as the current tab is. */
 @Composable
 private fun Cell(
@@ -311,20 +309,16 @@ private fun Cell(
         else -> null
     }
     val selected = fill != null
-    var shownFill by remember { mutableStateOf(fill ?: Color.Transparent) }
-    SideEffect { if (fill != null && shownFill != fill) shownFill = fill }
-    val fillState = animateColorAsState(
-        targetValue = fill ?: shownFill,
-        animationSpec = tween(180),
-        label = "topBarCellFill",
-    )
-    val wave = animateFloatAsState(
+    val holder = remember { TopBarFillHolder() }
+    if (fill != null) holder.color = fill
+    val fillColor = holder.color ?: palette.selectionBackground.toComposeColor()
+    val flow by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (selected) 260 else 180,
-            easing = if (selected) SELECTION_WAVE else FastOutSlowInEasing,
+            durationMillis = if (selected) 230 else 190,
+            easing = if (selected) TOP_BAR_SELECTION_EASE else FastOutSlowInEasing,
         ),
-        label = "topBarCellWave",
+        label = "topBarCellFlow",
     )
     val fromLeft = when {
         leftJoin != TopBarJoin.NONE -> true
@@ -337,10 +331,10 @@ private fun Cell(
                 .height(CELL_H)
                 .widthIn(min = ICON_CELL)
                 .topBarSelection(
-                    fill = { fillState.value },
+                    fill = { fillColor },
                     left = leftJoin,
                     right = rightJoin,
-                    progress = { wave.value },
+                    progress = { flow },
                     fromLeft = fromLeft,
                 )
                 .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)

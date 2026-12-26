@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,9 @@ internal enum class TopBarJoin {
     /** Joins the active tab across the strip boundary; the tab's capsule reaches out to the cell. */
     TAB,
 }
+
+/** Decelerating curve shared by the tab capsule and tray cells as a selection flows between them. */
+internal val TOP_BAR_SELECTION_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /** Half of the 2 dp gap between tray cells. */
 internal const val TOP_BAR_CELL_MERGE_DP = 1f
@@ -80,19 +84,21 @@ internal fun Modifier.topBarSelection(
     val extend = TOP_BAR_CELL_MERGE_DP.dp.toPx()
     val leftEdge = if (left == TopBarJoin.CELL) -extend else 0f
     val rightEdge = size.width + if (right == TopBarJoin.CELL) extend else 0f
-    val wave = (rightEdge - leftEdge) * reveal
-    val clipLeft = if (fromLeft) leftEdge else rightEdge - wave
-    val clipRight = if (fromLeft) leftEdge + wave else rightEdge
-    clipRect(clipLeft, 0f, clipRight, size.height) {
-        drawTopBarSelection(
-            left = leftEdge,
-            top = 0f,
-            right = rightEdge,
-            bottom = size.height,
-            fill = color,
-            connectLeft = left != TopBarJoin.NONE,
-            connectRight = right != TopBarJoin.NONE,
+    val connectLeft = left != TopBarJoin.NONE
+    val connectRight = right != TopBarJoin.NONE
+    val shape = if (reveal >= 0.999f) {
+        topBarSelectionPath(leftEdge, 0f, rightEdge, size.height, connectLeft, connectRight)
+    } else {
+        topBarFluidPath(
+            left = leftEdge, top = 0f, right = rightEdge, bottom = size.height,
+            connectLeft = connectLeft, connectRight = connectRight,
+            progress = reveal, fromLeft = fromLeft,
         )
+    }
+    // Trim any liquid tail that reaches past the cell into the gap; the tab/neighbour selection
+    // covers the shared boundary, so a connected edge stays flat as the liquid settles.
+    clipRect(leftEdge, 0f, rightEdge, size.height) {
+        drawTopBarSelectionShape(shape, leftEdge, 0f, rightEdge, size.height, color, connectLeft, connectRight)
     }
 }
 
@@ -106,24 +112,102 @@ internal fun DrawScope.drawTopBarSelection(
     connectRight: Boolean,
 ) {
     if (right <= left || bottom <= top) return
-    val width = right - left
-    val height = bottom - top
-    val full = height / 2f
-    val topLeft = if (connectLeft) 0f else full
-    val bottomLeft = if (connectLeft) 0f else full
-    val topRight = if (connectRight) 0f else full
-    val bottomRight = if (connectRight) 0f else full
-    val shape = Path().apply {
+    drawTopBarSelectionShape(
+        topBarSelectionPath(left, top, right, bottom, connectLeft, connectRight),
+        left, top, right, bottom, fill, connectLeft, connectRight,
+    )
+}
+
+/** The settled capsule for a top-bar cell, with corners flattened where it joins a neighbour/tab. */
+private fun topBarSelectionPath(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    connectLeft: Boolean,
+    connectRight: Boolean,
+): Path {
+    val full = (bottom - top) / 2f
+    val radiusLeft = if (connectLeft) 0f else full
+    val radiusRight = if (connectRight) 0f else full
+    return Path().apply {
         addRoundRect(
             RoundRect(
                 left, top, right, bottom,
-                topLeftCornerRadius = CornerRadius(topLeft),
-                topRightCornerRadius = CornerRadius(topRight),
-                bottomRightCornerRadius = CornerRadius(bottomRight),
-                bottomLeftCornerRadius = CornerRadius(bottomLeft),
+                topLeftCornerRadius = CornerRadius(radiusLeft),
+                topRightCornerRadius = CornerRadius(radiusRight),
+                bottomRightCornerRadius = CornerRadius(radiusRight),
+                bottomLeftCornerRadius = CornerRadius(radiusLeft),
             ),
         )
     }
+}
+
+/**
+ * The moving liquid tongue of a toggled cell: it grows out of [fromLeft]/right (usually the tab
+ * beside it) with a rounded leading head and a soft trailing neck, then settles into the capsule.
+ * Running progress back toward zero draws the liquid back into the tab on deselect.
+ */
+private fun topBarFluidPath(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    connectLeft: Boolean,
+    connectRight: Boolean,
+    progress: Float,
+    fromLeft: Boolean,
+): Path {
+    val width = right - left
+    val height = bottom - top
+    if (width <= 0f || height <= 0f) return Path()
+    val cy = (top + bottom) / 2f
+    val full = height / 2f
+    val span = (width * progress).coerceAtLeast(0.01f)
+    val cap = minOf(full, span / 2f)
+    val tail = (cap * (0.35f + 0.65f * progress)).coerceAtLeast(0.01f)
+    val connectOrigin = if (fromLeft) connectLeft else connectRight
+    val tailX = if (connectOrigin) 0f else tail
+    val headX = span - cap
+    fun map(x: Float): Float = if (fromLeft) left + x else right - x
+    val kappa = 0.5522848f * cap
+    val kappaTail = 0.5522848f * tail
+    val path = Path()
+    path.moveTo(map(tailX), cy - tail)
+    // Top edge: narrow trailing neck swelling into the full-height rounded head.
+    val c1 = tailX + (headX - tailX) * 0.42f
+    val c2 = headX - (headX - tailX) * 0.42f
+    path.cubicTo(map(c1), cy - tail, map(c2), cy - cap, map(headX), cy - cap)
+    // Leading half-circle.
+    path.cubicTo(map(headX + kappa), cy - cap, map(headX + cap), cy - kappa, map(headX + cap), cy)
+    path.cubicTo(map(headX + cap), cy + kappa, map(headX + kappa), cy + cap, map(headX), cy + cap)
+    // Bottom edge back to the neck.
+    path.cubicTo(map(c2), cy + cap, map(c1), cy + tail, map(tailX), cy + tail)
+    if (connectOrigin) {
+        // Flat connected edge against the tab or selected neighbour.
+        path.lineTo(map(0f), cy - tail)
+    } else {
+        // Rounded trailing end.
+        path.cubicTo(map(tailX - kappaTail), cy + tail, map(0f), cy + kappaTail, map(0f), cy)
+        path.cubicTo(map(0f), cy - kappaTail, map(tailX - kappaTail), cy - tail, map(tailX), cy - tail)
+    }
+    path.close()
+    return path
+}
+
+private fun DrawScope.drawTopBarSelectionShape(
+    shape: Path,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    fill: Color,
+    connectLeft: Boolean,
+    connectRight: Boolean,
+) {
+    if (right <= left || bottom <= top) return
+    val width = right - left
+    val height = bottom - top
     // The vertical gradient has the same coordinates in every top-bar segment, so adjoining
     // selected controls line up seamlessly when their shared edge is flattened.
     drawPath(shape, Brush.verticalGradient(listOf(fill, darken(fill, 0.10f)), startY = top, endY = bottom))

@@ -1,9 +1,7 @@
 package com.xnotes.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
@@ -74,7 +72,7 @@ fun NoteTabBar(
         val selection = tabSelectionBounds(animatedWidth.value, activeIndex, connectLeft, connectRight)
         val targetX = with(density) { selection.x.dp.toPx() }
         val targetWidth = with(density) { selection.width.dp.toPx() }
-        val highlightMotion = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessHigh)
+        val highlightMotion = tween<Float>(220, easing = TOP_BAR_SELECTION_EASE)
         val highlightX by animateFloatAsState(targetX, highlightMotion, label = "tabHighlightX")
         val highlightWidth by animateFloatAsState(targetWidth, highlightMotion, label = "tabHighlightWidth")
     Row(
