@@ -38,11 +38,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -73,13 +80,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -95,8 +106,11 @@ import com.xnotes.python.ComputeManager
 import com.xnotes.python.KernelResult
 import com.xnotes.python.KernelSessionState
 import com.xnotes.python.KernelStatus
+import com.xnotes.python.KIND_CODE
+import com.xnotes.python.KIND_MARKDOWN
 import com.xnotes.python.KernelVariable
 import com.xnotes.python.NotebookCell
+import com.xnotes.python.PythonPackagesDialog
 import com.xnotes.python.PythonEngineState
 import com.xnotes.python.PythonNotebookState
 import com.xnotes.python.PythonOutput
@@ -111,28 +125,13 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.Base64
 import java.util.Locale
-
-private val QUICK_SNIPPETS = listOf(
-    "import numpy as np\n",
-    "import polars as pl\n",
-    "import sympy as sp\n",
-    "import matplotlib.pyplot as plt\n",
-    "import scipy\n",
-    "from PIL import Image\n",
-    "import math\n",
-    "print()",
-    "abs()",
-    "round()",
-    "sum()",
-    "min()",
-    "max()",
-)
 
 private const val MAX_IMPORT_BYTES = 8 * 1024 * 1024
 private val ALLOWED_IMPORT_EXT = setOf("csv", "txt", "json", "png", "jpg", "jpeg", "webp", "bmp", "gif")
@@ -158,16 +157,22 @@ internal fun PythonPane(
     var importOpen by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var inkCellId by remember { mutableStateOf<String?>(null) }
+    var packagesOpen by remember { mutableStateOf(false) }
+    var markdownEditId by remember(noteKey) { mutableStateOf<String?>(null) }
     var busyImport by remember { mutableStateOf(false) }
+    var sandboxStamps by remember(noteKey) { mutableStateOf<Map<String, SandboxStore.FileStamp>>(emptyMap()) }
+    var refreshJob by remember(noteKey) { mutableStateOf<Job?>(null) }
 
     // Opening the pane registers this note's logical kernel and boots the shared engine on demand.
     LaunchedEffect(noteKey) {
         python.ensureCell()
         activeCellId = python.cells.lastOrNull()?.id
         ComputeManager.register(noteKey, noteTitle, sandboxDir.absolutePath, python.allowBackground)
-        if (python.files.isNotEmpty()) {
-            withContext(Dispatchers.IO) { SandboxStore.restoreFiles(sandboxDir, python.files.toList()) }
+        val restored = withContext(Dispatchers.IO) {
+            if (python.files.isNotEmpty()) SandboxStore.restoreFiles(sandboxDir, python.files.toList())
+            SandboxStore.stampsFor(sandboxDir, python.files.toList())
         }
+        sandboxStamps = restored
         ComputeManager.startEngine()
     }
     LaunchedEffect(activeCellId, python.cells.size) {
@@ -186,16 +191,18 @@ internal fun PythonPane(
     }
 
     fun refreshSandbox() {
-        scope.launch {
-            val fresh = withContext(Dispatchers.IO) { SandboxStore.scan(sandboxDir) }
-            // Imported files live on disk too, so the scan is the source of truth and also
-            // picks up new CSV/JSON/plot files written by notebook code.
-            python.replaceFiles(fresh)
+        refreshJob?.cancel()
+        val previous = python.files.toList()
+        val oldStamps = sandboxStamps
+        refreshJob = scope.launch {
+            val scan = withContext(Dispatchers.IO) { SandboxStore.scanIncremental(sandboxDir, previous, oldStamps) }
+            sandboxStamps = scan.stamps
+            if (scan.changed) python.replaceFiles(scan.files)
         }
     }
 
     fun runCell(cell: NotebookCell) {
-        if (cell.busy || cell.code.isBlank()) return
+        if (cell.busy || cell.code.isBlank() || cell.isMarkdown) return
         cell.clearResult()
         cell.running = true
         cell.queued = true
@@ -206,6 +213,47 @@ internal fun PythonPane(
             if (!result.cancelled) python.variables = result.variables
             refreshSandbox()
         }
+    }
+
+    fun runAll() {
+        for (cell in python.cells) {
+            if (cell.isCode) runCell(cell)
+        }
+    }
+
+    fun restartKernel() {
+        ComputeManager.restartSession(noteKey)
+        python.variables = emptyList()
+    }
+
+    fun restartAndRunAll() {
+        restartKernel()
+        runAll()
+    }
+
+    fun interruptKernel() {
+        ComputeManager.cancelTasks(noteKey)
+    }
+
+    fun clearAllOutputs() {
+        python.clearAllOutputs()
+    }
+
+    fun shutdownKernel() {
+        ComputeManager.shutdownSession(noteKey)
+        python.variables = emptyList()
+    }
+
+    fun addCodeCell(index: Int? = null) {
+        val added = if (index == null) python.addCell() else python.addCellAt(index)
+        activeCellId = added.id
+        markdownEditId = null
+    }
+
+    fun addMarkdownCell(index: Int? = null) {
+        val added = if (index == null) python.addCell(kind = KIND_MARKDOWN) else python.addCellAt(index, kind = KIND_MARKDOWN)
+        activeCellId = added.id
+        markdownEditId = added.id
     }
 
     fun importUris(uris: List<Uri>) {
@@ -240,6 +288,7 @@ internal fun PythonPane(
                 for (file in python.files) merged[file.name] = file
                 for (file in imported) merged[file.name] = file
                 python.replaceFiles(merged.values.sortedBy { it.name })
+                sandboxStamps = withContext(Dispatchers.IO) { SandboxStore.stampsFor(sandboxDir, python.files.toList()) }
             }
             importError = when {
                 failures.isNotEmpty() -> context.getString(R.string.python_import_failed, failures.joinToString(", "))
@@ -254,19 +303,15 @@ internal fun PythonPane(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> importUris(uris) }
 
-    fun insertSnippet(snippet: String) {
-        python.ensureCell()
-        val target = python.cellById(activeCellId ?: "") ?: python.cells.lastOrNull() ?: return
-        target.insert(snippet)
-        activeCellId = target.id
-    }
-
     fun place(output: PythonOutput) {
         if (output.type == "text" && output.text.isBlank()) return
         if (output.type == "latex" && output.latex.isBlank()) return
         if (output.type == "image" && output.imageBase64.isEmpty()) return
         onPlaceOutput(output)
     }
+
+    val notebookBusy = python.cells.any { it.busy } || session?.status == KernelStatus.RUNNING || session?.status == KernelStatus.QUEUED
+    val hasOutputs = python.cells.any { it.hasOutput }
 
     // Shared pieces ----------------------------------------------------------------
     val engineCard: @Composable () -> Unit = {
@@ -290,8 +335,18 @@ internal fun PythonPane(
             },
         )
     }
-    val quickBar: @Composable () -> Unit = {
-        QuickPythonBar(onSnippet = { insertSnippet(it) })
+    val notebookToolbar: @Composable () -> Unit = {
+        NotebookToolbar(
+            busy = notebookBusy,
+            hasOutputs = hasOutputs,
+            onRunAll = { runAll() },
+            onRestart = { restartKernel() },
+            onRestartRunAll = { restartAndRunAll() },
+            onInterrupt = { interruptKernel() },
+            onClearOutputs = { clearAllOutputs() },
+            onPackages = { packagesOpen = true },
+            onShutdown = { shutdownKernel() },
+        )
     }
     val variablesCard: @Composable () -> Unit = {
         VariableInspector(python.variables)
@@ -302,16 +357,48 @@ internal fun PythonPane(
                 cell = cell,
                 index = index,
                 active = activeCellId == cell.id,
-                onActivate = { activeCellId = cell.id },
+                editingMarkdown = cell.isMarkdown && markdownEditId == cell.id,
+                canMoveUp = index > 0,
+                canMoveDown = index < python.cells.lastIndex,
+                onActivate = {
+                    activeCellId = cell.id
+                    if (cell.isMarkdown) markdownEditId = cell.id
+                },
                 onRun = { runCell(cell) },
                 onCancel = { ComputeManager.cancelTasks(noteKey) },
                 onDelete = {
                     python.removeCell(cell.id)
+                    if (markdownEditId == cell.id) markdownEditId = null
                     activeCellId = python.cells.lastOrNull()?.id
                 },
+                onAddAbove = {
+                    if (cell.isMarkdown) addMarkdownCell(index) else addCodeCell(index)
+                },
                 onAddBelow = {
-                    val added = python.addCell(index)
-                    activeCellId = added.id
+                    if (cell.isMarkdown) addMarkdownCell(index + 1) else addCodeCell(index + 1)
+                },
+                onMoveUp = {
+                    if (python.moveCell(cell.id, -1)) activeCellId = cell.id
+                },
+                onMoveDown = {
+                    if (python.moveCell(cell.id, 1)) activeCellId = cell.id
+                },
+                onDuplicate = {
+                    val copy = python.duplicateCell(cell.id)
+                    if (copy != null) {
+                        activeCellId = copy.id
+                        if (copy.isMarkdown) markdownEditId = copy.id
+                    }
+                },
+                onClearOutput = { cell.clearOutput() },
+                onToggleKind = {
+                    val next = if (cell.isMarkdown) KIND_CODE else KIND_MARKDOWN
+                    python.setCellKind(cell.id, next)
+                    activeCellId = cell.id
+                    markdownEditId = if (next == KIND_MARKDOWN) cell.id else null
+                },
+                onToggleMarkdownEdit = {
+                    markdownEditId = if (markdownEditId == cell.id) null else cell.id
                 },
                 onHandwriting = { inkCellId = cell.id },
                 onPlaceOutput = ::place,
@@ -331,13 +418,13 @@ internal fun PythonPane(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 28.dp),
                 ) {
-                    item(key = "quick") { quickBar() }
+                    item(key = "toolbar") { notebookToolbar() }
                     this.cellsList()
                     item(key = "add") {
-                        AddCellButton {
-                            val added = python.addCell()
-                            activeCellId = added.id
-                        }
+                        AddCellButton(
+                            onAddCode = { addCodeCell() },
+                            onAddMarkdown = { addMarkdownCell() },
+                        )
                     }
                 }
                 Column(
@@ -357,17 +444,21 @@ internal fun PythonPane(
             ) {
                 item(key = "engine") { engineCard() }
                 item(key = "sandbox") { sandboxBar() }
-                item(key = "quick") { quickBar() }
+                item(key = "toolbar") { notebookToolbar() }
                 this.cellsList()
                 item(key = "add") {
-                    AddCellButton {
-                        val added = python.addCell()
-                        activeCellId = added.id
-                    }
+                    AddCellButton(
+                        onAddCode = { addCodeCell() },
+                        onAddMarkdown = { addMarkdownCell() },
+                    )
                 }
                 item(key = "variables") { variablesCard() }
             }
         }
+    }
+
+    if (packagesOpen) {
+        PythonPackagesDialog(onDismiss = { packagesOpen = false })
     }
 
     if (importOpen) {
@@ -436,6 +527,20 @@ private fun PythonEngineCard(
                     )
                 }
             }
+        }
+        val kernelDetails = buildList {
+            if (engine.pythonVersion.isNotBlank()) add("Python ${engine.pythonVersion}")
+            if (engine.implementation.isNotBlank()) add(engine.implementation.replaceFirstChar { it.uppercase() })
+            if (engine.moduleCount > 0) add("${engine.moduleCount} modules")
+        }.joinToString(" · ")
+        if (kernelDetails.isNotBlank()) {
+            Text(
+                kernelDetails,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         engine.error?.takeIf { it.isNotBlank() }?.let {
             Text(it, color = palette.danger.toComposeColor(), fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -681,37 +786,63 @@ private fun readLimited(input: InputStream?, max: Int): ByteArray? {
 // ------------------------------------------------------------------------------------ quick bar & variables
 
 @Composable
-private fun QuickPythonBar(onSnippet: (String) -> Unit) {
-    val palette = LocalPalette.current
+private fun NotebookToolbar(
+    busy: Boolean,
+    hasOutputs: Boolean,
+    onRunAll: () -> Unit,
+    onRestart: () -> Unit,
+    onRestartRunAll: () -> Unit,
+    onInterrupt: () -> Unit,
+    onClearOutputs: () -> Unit,
+    onPackages: () -> Unit,
+    onShutdown: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            stringResource(R.string.python_quick_insert),
-            color = palette.textDim.toComposeColor(),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(end = 2.dp),
-        )
-        for (snippet in QUICK_SNIPPETS) {
-            val label = snippet.trim().replace("\n", "")
-            val shape = MaterialTheme.shapes.small
-            Text(
-                label,
-                color = palette.text.toComposeColor(),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(shape)
-                    .background(panelColors().card)
-                    .border(1.dp, palette.border.toComposeColor(), shape)
-                    .clickable(role = Role.Button) { onSnippet(snippet) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
+        ToolbarAction(stringResource(R.string.python_toolbar_run_all), enabled = true, onClick = onRunAll)
+        ToolbarAction(stringResource(R.string.python_toolbar_interrupt), enabled = busy, danger = busy, onClick = onInterrupt)
+        ToolbarAction(stringResource(R.string.python_toolbar_restart), enabled = !busy, onClick = onRestart)
+        ToolbarAction(stringResource(R.string.python_toolbar_restart_run_all), enabled = !busy, onClick = onRestartRunAll)
+        ToolbarAction(stringResource(R.string.python_toolbar_clear_outputs), enabled = hasOutputs && !busy, onClick = onClearOutputs)
+        ToolbarAction(stringResource(R.string.python_packages), enabled = true, highlight = true, onClick = onPackages)
+        ToolbarAction(stringResource(R.string.python_toolbar_shutdown), enabled = !busy, danger = true, onClick = onShutdown)
+    }
+}
+
+@Composable
+private fun ToolbarAction(
+    label: String,
+    enabled: Boolean,
+    danger: Boolean = false,
+    highlight: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    val bg = when {
+        highlight && enabled -> palette.selectionBackground.toComposeColor()
+        else -> panelColors().card
+    }
+    val ink = when {
+        !enabled -> palette.disabled.toComposeColor()
+        highlight -> palette.selectionForeground.toComposeColor()
+        danger -> palette.danger.toComposeColor()
+        else -> palette.text.toComposeColor()
+    }
+    Box(
+        Modifier
+            .heightIn(min = 34.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, if (highlight && enabled) bg else palette.border.toComposeColor(), shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -797,12 +928,32 @@ private fun VariableInspector(variables: List<KernelVariable>) {
 }
 
 @Composable
-private fun AddCellButton(onClick: () -> Unit) {
+private fun AddCellButton(onAddCode: () -> Unit, onAddMarkdown: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
     Row(
-        Modifier
-            .fillMaxWidth()
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AddCellButtonItem(
+            label = stringResource(R.string.python_add_cell),
+            modifier = Modifier.weight(1f),
+            onClick = onAddCode,
+        )
+        AddCellButtonItem(
+            label = stringResource(R.string.python_add_markdown_cell),
+            modifier = Modifier.weight(1f),
+            onClick = onAddMarkdown,
+        )
+    }
+}
+
+@Composable
+private fun AddCellButtonItem(label: String, modifier: Modifier, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    Row(
+        modifier
             .clip(shape)
             .background(panelColors().card)
             .border(1.dp, palette.border.toComposeColor(), shape)
@@ -814,10 +965,11 @@ private fun AddCellButton(onClick: () -> Unit) {
         Icon(Icons.Outlined.Add, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text(
-            stringResource(R.string.python_add_cell),
+            label,
             color = palette.text.toComposeColor(),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
         )
     }
 }
@@ -829,17 +981,28 @@ private fun NotebookCellCard(
     cell: NotebookCell,
     index: Int,
     active: Boolean,
+    editingMarkdown: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
     onActivate: () -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
+    onAddAbove: () -> Unit,
     onAddBelow: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDuplicate: () -> Unit,
+    onClearOutput: () -> Unit,
+    onToggleKind: () -> Unit,
+    onToggleMarkdownEdit: () -> Unit,
     onHandwriting: () -> Unit,
     onPlaceOutput: (PythonOutput) -> Unit,
 ) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.large
     val border = if (active) palette.accent.toComposeColor() else palette.border.toComposeColor()
+    var menuOpen by remember(cell.id) { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -851,119 +1014,346 @@ private fun NotebookCellCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                stringResource(R.string.python_in_prompt, execPrompt(cell)),
+                if (cell.isMarkdown) "MD" else stringResource(R.string.python_in_prompt, execPrompt(cell)),
                 color = if (cell.busy) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
-            CellAction(Icons.Outlined.PlayArrow, stringResource(R.string.python_run), enabled = !cell.busy, tint = palette.accent.toComposeColor(), onClick = onRun)
-            if (cell.busy) {
-                CellAction(Icons.Outlined.Stop, stringResource(R.string.python_cancel), enabled = true, tint = palette.danger.toComposeColor(), onClick = onCancel)
+            if (cell.isMarkdown) {
+                CellAction(
+                    Icons.Outlined.Edit,
+                    stringResource(if (editingMarkdown) R.string.python_markdown_done else R.string.python_edit_markdown),
+                    enabled = true,
+                    tint = if (editingMarkdown) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                    onClick = onToggleMarkdownEdit,
+                )
+            } else {
+                CellAction(Icons.Outlined.PlayArrow, stringResource(R.string.python_run), enabled = !cell.busy, tint = palette.accent.toComposeColor(), onClick = onRun)
+                if (cell.busy) {
+                    CellAction(Icons.Outlined.Stop, stringResource(R.string.python_cancel), enabled = true, tint = palette.danger.toComposeColor(), onClick = onCancel)
+                }
+                CellAction(XnotesIcons.edit, stringResource(R.string.python_handwriting), enabled = true, tint = palette.textDim.toComposeColor(), onClick = onHandwriting)
             }
-            CellAction(XnotesIcons.edit, stringResource(R.string.python_handwriting), enabled = true, tint = palette.textDim.toComposeColor(), onClick = onHandwriting)
-            CellAction(Icons.Outlined.Add, stringResource(R.string.python_add_cell_below), enabled = true, tint = palette.textDim.toComposeColor(), onClick = onAddBelow)
+            Box {
+                CellAction(
+                    Icons.Outlined.MoreVert,
+                    stringResource(R.string.python_cell_more),
+                    enabled = true,
+                    tint = palette.textDim.toComposeColor(),
+                    onClick = { menuOpen = true },
+                )
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.python_add_cell_above), fontSize = 13.sp) },
+                        onClick = { menuOpen = false; onAddAbove() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.python_add_cell_below), fontSize = 13.sp) },
+                        onClick = { menuOpen = false; onAddBelow() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.python_move_up), fontSize = 13.sp) },
+                        enabled = canMoveUp,
+                        onClick = { menuOpen = false; onMoveUp() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.python_move_down), fontSize = 13.sp) },
+                        enabled = canMoveDown,
+                        onClick = { menuOpen = false; onMoveDown() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.python_duplicate_cell), fontSize = 13.sp) },
+                        onClick = { menuOpen = false; onDuplicate() },
+                    )
+                    if (!cell.isMarkdown && cell.hasOutput && !cell.busy) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.python_clear_cell_output), fontSize = 13.sp) },
+                            onClick = { menuOpen = false; onClearOutput() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(if (cell.isMarkdown) R.string.python_cell_code else R.string.python_cell_markdown),
+                                fontSize = 13.sp,
+                            )
+                        },
+                        enabled = !cell.busy,
+                        onClick = { menuOpen = false; onToggleKind() },
+                    )
+                }
+            }
             CellAction(Icons.Outlined.Delete, stringResource(R.string.delete), enabled = !cell.busy, tint = palette.textDim.toComposeColor(), onClick = onDelete)
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .background(panelColors().well)
-                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            BasicTextField(
-                value = cell.editor,
-                onValueChange = {
-                    cell.editor = it
-                    onActivate()
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).onFocusChanged { if (it.isFocused) onActivate() },
-                textStyle = TextStyle(
-                    color = palette.text.toComposeColor(),
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    fontFamily = FontFamily.Monospace,
-                ),
-                cursorBrush = SolidColor(palette.accent.toComposeColor()),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    keyboardType = KeyboardType.Ascii,
-                ),
-                decorationBox = { inner ->
-                    if (cell.editor.text.isEmpty()) {
-                        Text(
-                            stringResource(R.string.python_cell_placeholder, index + 1),
-                            color = palette.textDim.toComposeColor().copy(alpha = 0.7f),
-                            fontSize = 12.sp,
+        if (cell.isMarkdown && !editingMarkdown && cell.code.isNotBlank()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(panelColors().well)
+                    .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium)
+                    .clickable { onActivate() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                MarkdownPreview(cell.code)
+            }
+        } else {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(panelColors().well)
+                    .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                BasicTextField(
+                    value = cell.editor,
+                    onValueChange = {
+                        cell.editor = it
+                        onActivate()
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).onFocusChanged { if (it.isFocused) onActivate() },
+                    textStyle = if (cell.isMarkdown) {
+                        TextStyle(
+                            color = palette.text.toComposeColor(),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                    } else {
+                        TextStyle(
+                            color = palette.text.toComposeColor(),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
                             fontFamily = FontFamily.Monospace,
                         )
-                    }
-                    inner()
-                },
-            )
-        }
-        val outNum = cell.execCount
-        if (cell.stdout.isNotBlank()) {
-            OutputBlock(stringResource(R.string.python_out_prompt, outNum)) {
-                PythonOutputCard(
-                    output = PythonOutput(type = "text", text = cell.stdout),
-                    onPlace = { onPlaceOutput(PythonOutput(type = "text", text = cell.stdout)) },
+                    },
+                    cursorBrush = SolidColor(palette.accent.toComposeColor()),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        keyboardType = KeyboardType.Ascii,
+                    ),
+                    decorationBox = { inner ->
+                        if (cell.editor.text.isEmpty()) {
+                            Text(
+                                if (cell.isMarkdown) stringResource(R.string.python_markdown_placeholder)
+                                else stringResource(R.string.python_cell_placeholder, index + 1),
+                                color = palette.textDim.toComposeColor().copy(alpha = 0.7f),
+                                fontSize = 12.sp,
+                                fontFamily = if (cell.isMarkdown) FontFamily.Default else FontFamily.Monospace,
+                            )
+                        }
+                        inner()
+                    },
                 )
             }
-        }
-        if (cell.stderr.isNotBlank()) {
-            OutputBlock(stringResource(R.string.python_err_prompt, outNum)) {
-                Text(
-                    cell.stderr,
-                    color = palette.danger.toComposeColor(),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(panelColors().well).padding(10.dp),
-                )
-            }
-        }
-        if (cell.outputs.isNotEmpty()) {
-            OutputBlock(stringResource(R.string.python_out_prompt, outNum)) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (output in cell.outputs) {
-                        PythonOutputCard(output = output, onPlace = { onPlaceOutput(output) })
-                    }
-                }
-            }
-        }
-        cell.error?.takeIf { it.isNotBlank() }?.let { err ->
-            OutputBlock(stringResource(R.string.python_err_prompt, outNum)) {
-                Column(
-                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(palette.danger.toComposeColor().copy(alpha = 0.10f)).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(err, color = palette.danger.toComposeColor(), fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
-                    if (cell.traceback.isNotBlank()) {
+            if (cell.isMarkdown && editingMarkdown) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    val chipShape = MaterialTheme.shapes.small
+                    Box(
+                        Modifier
+                            .clip(chipShape)
+                            .background(palette.selectionBackground.toComposeColor())
+                            .clickable(role = Role.Button, onClick = onToggleMarkdownEdit)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
                         Text(
-                            cell.traceback.trim(),
-                            color = palette.textDim.toComposeColor(),
+                            stringResource(R.string.python_markdown_done),
+                            color = palette.selectionForeground.toComposeColor(),
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 8,
-                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
             }
         }
-        if (cell.durationMs > 0 && !cell.busy) {
-            Text(
-                stringResource(R.string.python_execution_time, cell.durationMs),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 9.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.align(Alignment.End),
-            )
+        if (cell.isCode) {
+            val outNum = cell.execCount
+            if (cell.stdout.isNotBlank()) {
+                OutputBlock(stringResource(R.string.python_out_prompt, outNum)) {
+                    PythonOutputCard(
+                        output = PythonOutput(type = "text", text = cell.stdout),
+                        onPlace = { onPlaceOutput(PythonOutput(type = "text", text = cell.stdout)) },
+                    )
+                }
+            }
+            if (cell.stderr.isNotBlank()) {
+                OutputBlock(stringResource(R.string.python_err_prompt, outNum)) {
+                    Text(
+                        cell.stderr,
+                        color = palette.danger.toComposeColor(),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(panelColors().well).padding(10.dp),
+                    )
+                }
+            }
+            if (cell.outputs.isNotEmpty()) {
+                OutputBlock(stringResource(R.string.python_out_prompt, outNum)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (output in cell.outputs) {
+                            PythonOutputCard(output = output, onPlace = { onPlaceOutput(output) })
+                        }
+                    }
+                }
+            }
+            cell.error?.takeIf { it.isNotBlank() }?.let { err ->
+                OutputBlock(stringResource(R.string.python_err_prompt, outNum)) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(palette.danger.toComposeColor().copy(alpha = 0.10f)).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(err, color = palette.danger.toComposeColor(), fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                        if (cell.traceback.isNotBlank()) {
+                            Text(
+                                cell.traceback.trim(),
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 8,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            if (cell.durationMs > 0 && !cell.busy) {
+                Text(
+                    stringResource(R.string.python_execution_time, cell.durationMs),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun MarkdownPreview(text: String) {
+    val palette = LocalPalette.current
+    val lines = text.lines()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var i = 0
+        while (i < lines.size) {
+            val raw = lines[i]
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("```")) {
+                val code = ArrayList<String>()
+                i++
+                while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                    code.add(lines[i])
+                    i++
+                }
+                if (i < lines.size) i++
+                val codeShape = MaterialTheme.shapes.small
+                Box(
+                    Modifier.fillMaxWidth().clip(codeShape).background(panelColors().card)
+                        .border(1.dp, palette.border.toComposeColor(), codeShape)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        code.joinToString("\n"),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                continue
+            }
+            when {
+                trimmed.isEmpty() -> Spacer(Modifier.height(4.dp))
+                trimmed == "---" || trimmed == "***" -> Box(
+                    Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor().copy(alpha = 0.55f)),
+                )
+                trimmed.startsWith("### ") -> MarkdownInline(trimmed.removePrefix("### "), 14.sp, FontWeight.SemiBold)
+                trimmed.startsWith("## ") -> MarkdownInline(trimmed.removePrefix("## "), 16.sp, FontWeight.SemiBold)
+                trimmed.startsWith("# ") -> MarkdownInline(trimmed.removePrefix("# "), 19.sp, FontWeight.Bold)
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("•", color = palette.accent.toComposeColor(), fontSize = 13.sp)
+                    MarkdownInline(trimmed.drop(2), 13.sp, FontWeight.Normal, Modifier.weight(1f))
+                }
+                trimmed.startsWith("> ") -> MarkdownInline(
+                    trimmed.removePrefix("> "),
+                    13.sp,
+                    FontWeight.Normal,
+                    Modifier.padding(start = 8.dp),
+                    italic = true,
+                    dim = true,
+                )
+                else -> MarkdownInline(raw, 13.sp, FontWeight.Normal)
+            }
+            i++
+        }
+    }
+}
+
+@Composable
+private fun MarkdownInline(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    italic: Boolean = false,
+    dim: Boolean = false,
+) {
+    val palette = LocalPalette.current
+    val textColor = if (dim) palette.textDim.toComposeColor() else palette.text.toComposeColor()
+    val accent = palette.accent.toComposeColor()
+    val codeBg = panelColors().well
+    val annotated = buildAnnotatedString {
+        var i = 0
+        while (i < text.length) {
+            when {
+                text.startsWith("**", i) -> {
+                    val close = text.indexOf("**", i + 2)
+                    if (close > i + 2) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.substring(i + 2, close)) }
+                        i = close + 2
+                    } else {
+                        append(text[i]); i++
+                    }
+                }
+                text[i] == '`' -> {
+                    val close = text.indexOf('`', i + 1)
+                    if (close > i + 1) {
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, color = accent)) {
+                            append(text.substring(i + 1, close))
+                        }
+                        i = close + 1
+                    } else {
+                        append(text[i]); i++
+                    }
+                }
+                text[i] == '*' -> {
+                    val close = text.indexOf('*', i + 1)
+                    if (close > i + 1) {
+                        withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) {
+                            append(text.substring(i + 1, close))
+                        }
+                        i = close + 1
+                    } else {
+                        append(text[i]); i++
+                    }
+                }
+                else -> {
+                    append(text[i]); i++
+                }
+            }
+        }
+    }
+    Text(
+        annotated,
+        color = textColor,
+        fontSize = fontSize,
+        lineHeight = (fontSize.value * 1.35f).sp,
+        fontWeight = fontWeight,
+        fontStyle = if (italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+        modifier = modifier,
+    )
 }
 
 private fun execPrompt(cell: NotebookCell): String = when {

@@ -85,7 +85,7 @@ object ComputeManager {
         Thread(r, "xnotes-python-scheduler").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
-    @Volatile private var pollStarted = false
+    private var pollJob: Job? = null
     private var foregroundStopRunnable: Runnable? = null
 
     /** Called from Application.onCreate: only stores context/preferences, never starts Python. */
@@ -98,17 +98,18 @@ object ComputeManager {
             _autoReclaimIdle.value = prefs.getBoolean("auto_reclaim_idle", false)
             initialized = true
         }
-        startPolling()
     }
 
-    private fun startPolling() {
-        if (pollStarted) return
-        pollStarted = true
-        scope.launch {
+    /** Polling only runs while the engine is booted, so shutdown leaves no periodic wake-up. */
+    private fun ensurePolling() {
+        if (!initialized || !runtime.isBooted) return
+        if (pollJob?.isActive == true) return
+        pollJob = scope.launch {
             while (true) {
                 delay(1500L)
+                if (!runtime.isBooted) break
                 val info = runtime.info.value
-                if (runtime.isBooted && (info.state == PythonEngineState.READY || info.state == PythonEngineState.RUNNING)) {
+                if (info.state == PythonEngineState.READY || info.state == PythonEngineState.RUNNING) {
                     // Read the process RSS directly so the badge stays live even while a long
                     // Python call is occupying the interpreter lane.
                     val rssKb = runCatching {
@@ -126,6 +127,11 @@ object ComputeManager {
                 }
             }
         }
+    }
+
+    private fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
     }
 
     private fun reclaimIdleSessions() {
@@ -160,6 +166,18 @@ object ComputeManager {
 
     fun configDir(): File = File(appContext.filesDir, "python_notes/_engine/config").apply { mkdirs() }
     fun cacheDir(): File = File(appContext.filesDir, "python_notes/_engine/cache").apply { mkdirs() }
+    fun packagesDir(): File = File(appContext.filesDir, "python_notes/packages/site-packages").apply { mkdirs() }
+
+    /** Called after the package manager installs, updates or removes a pure-Python package. */
+    fun onPackagesChanged() {
+        if (!initialized) return
+        scope.launch(serialDispatcher) {
+            if (runtime.isBooted) {
+                runtime.reloadPackagesBlocking(packagesDir())
+                runtime.refreshMemoryBlocking()
+            }
+        }
+    }
 
     private fun readBackgroundPref(id: String): Boolean? =
         if (prefs.contains("bg_$id")) prefs.getBoolean("bg_$id", false) else null
@@ -269,13 +287,14 @@ object ComputeManager {
         scope.launch(serialDispatcher) {
             val now = runtime.info.value.state
             if (now == PythonEngineState.READY || now == PythonEngineState.RUNNING) return@launch
-            val ok = runtime.startBlocking(configDir(), cacheDir())
+            val ok = runtime.startBlocking(configDir(), cacheDir(), packagesDir())
             if (ok) {
                 updateAllSessions { s ->
                     if (s.status == KernelStatus.DORMANT || s.status == KernelStatus.ERROR) s.copy(status = KernelStatus.READY, lastError = null) else s
                 }
                 runtime.setSessionCount(_sessions.value.count { it.status != KernelStatus.DORMANT })
                 runtime.refreshMemoryBlocking()
+                ensurePolling()
                 updateForegroundService()
             } else {
                 val err = runtime.info.value.error
@@ -337,7 +356,7 @@ object ComputeManager {
                 if (task.cancelled) return@launch
                 // Boot lazily on the first run too, so a cell can be queued right after opening.
                 if (!runtime.isBooted) {
-                    val ok = runtime.startBlocking(configDir(), cacheDir())
+                    val ok = runtime.startBlocking(configDir(), cacheDir(), packagesDir())
                     if (!ok) {
                         finishTask(task, KernelResult(ok = false, execCount = 0, error = runtime.info.value.error ?: "Python engine failed to start"))
                         return@launch
@@ -345,6 +364,8 @@ object ComputeManager {
                     updateAllSessions { s ->
                         if (s.status == KernelStatus.DORMANT || s.status == KernelStatus.ERROR) s.copy(status = KernelStatus.READY, lastError = null) else s
                     }
+                    runtime.refreshMemoryBlocking()
+                    ensurePolling()
                 }
                 if (task.cancelled) return@launch
                 task.running = true
@@ -491,6 +512,7 @@ object ComputeManager {
         val keys = _sessions.value.map { it.key }
         for (key in keys) cancelTasks(key)
         runtime.markStopping()
+        stopPolling()
         foregroundStopRunnable?.let { mainHandler.removeCallbacks(it); foregroundStopRunnable = null }
         KernelForegroundService.stop(appContext)
         scope.launch(serialDispatcher) {

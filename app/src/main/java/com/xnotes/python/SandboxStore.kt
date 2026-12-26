@@ -10,7 +10,8 @@ import java.util.Base64
  */
 object SandboxStore {
     const val MAX_SCAN_FILES = 32
-    const val MAX_SCAN_BYTES = 4 * 1024 * 1024L
+    const val MAX_SCAN_BYTES = 8 * 1024 * 1024L
+    const val MAX_TOTAL_BYTES = 32 * 1024 * 1024L
 
     private val safeName = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
 
@@ -81,6 +82,10 @@ object SandboxStore {
         root.mkdirs()
         for (file in files) {
             val target = resolveInside(root, file.name) ?: continue
+            if (target.isFile && target.length() == file.size) {
+                restored++
+                continue
+            }
             val bytes = runCatching { Base64.getDecoder().decode(file.dataBase64) }.getOrNull() ?: continue
             target.parentFile?.mkdirs()
             runCatching {
@@ -91,20 +96,49 @@ object SandboxStore {
         return restored
     }
 
+    data class FileStamp(val size: Long, val modifiedMs: Long)
+
+    data class ScanResult(
+        val files: List<SandboxFile>,
+        val stamps: Map<String, FileStamp>,
+        val changed: Boolean,
+    )
+
+    /** Record current on-disk stamps for already bundled files without re-reading content. */
+    fun stampsFor(root: File, files: List<SandboxFile>): Map<String, FileStamp> {
+        if (!root.exists() || files.isEmpty()) return emptyMap()
+        val out = HashMap<String, FileStamp>()
+        for (file in files) {
+            val target = resolveInside(root, file.name) ?: continue
+            if (target.isFile && target.length() == file.size) {
+                out[file.name] = FileStamp(target.length(), target.lastModified())
+            }
+        }
+        return out
+    }
+
     /**
-     * Read the sandbox back so files written by notebook code (like `df.write_csv("out.csv")`)
-     * become part of the note package as well.
+     * Metadata-first refresh: only files whose size or mtime changed are read and base64
+     * encoded again. This keeps post-cell sandbox refreshes cheap even with several large
+     * imported files in the note.
      */
-    fun scan(root: File): List<SandboxFile> {
-        if (!root.exists()) return emptyList()
+    fun scanIncremental(
+        root: File,
+        previous: List<SandboxFile>,
+        previousStamps: Map<String, FileStamp>,
+    ): ScanResult {
+        if (!root.exists()) return ScanResult(emptyList(), emptyMap(), previous.isNotEmpty())
         val base = root.canonicalFile
-        val out = ArrayList<SandboxFile>()
+        val prevByName = previous.associateBy { it.name }
+        val candidates = ArrayList<Pair<String, File>>()
         val queue = ArrayDeque<File>()
         queue.add(base)
-        while (queue.isNotEmpty() && out.size < MAX_SCAN_FILES) {
+        var totalBytes = 0L
+        while (queue.isNotEmpty() && candidates.size < MAX_SCAN_FILES) {
             val dir = queue.removeFirst()
             val children = dir.listFiles()?.sortedBy { it.name } ?: continue
             for (child in children) {
+                if (candidates.size >= MAX_SCAN_FILES) break
                 if (child.name.startsWith(".")) continue
                 if (child.isDirectory) {
                     queue.add(child)
@@ -113,21 +147,42 @@ object SandboxStore {
                 if (!child.isFile) continue
                 val rel = child.relativeTo(base).path.replace(File.separatorChar, '/')
                 if (safeRelativePath(rel) == null) continue
-                if (child.length() > MAX_SCAN_BYTES) continue
-                val bytes = runCatching { child.readBytes() }.getOrNull() ?: continue
-                out.add(
-                    SandboxFile(
-                        name = rel,
-                        size = bytes.size.toLong(),
-                        mime = mimeFor(rel),
-                        dataBase64 = Base64.getEncoder().encodeToString(bytes),
-                    ),
-                )
-                if (out.size >= MAX_SCAN_FILES) break
+                val size = child.length()
+                if (size > MAX_SCAN_BYTES) continue
+                if (totalBytes + size > MAX_TOTAL_BYTES) continue
+                totalBytes += size
+                candidates.add(rel to child)
             }
         }
-        return out.sortedBy { it.name }
+        candidates.sortBy { it.first }
+        val out = ArrayList<SandboxFile>(candidates.size)
+        val stamps = HashMap<String, FileStamp>(candidates.size)
+        var changed = candidates.size != previous.size
+        for ((rel, file) in candidates) {
+            val stamp = FileStamp(file.length(), file.lastModified())
+            stamps[rel] = stamp
+            val prev = prevByName[rel]
+            val oldStamp = previousStamps[rel]
+            if (prev != null && oldStamp == stamp && prev.size == stamp.size) {
+                out.add(prev)
+                continue
+            }
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+            val encoded = Base64.getEncoder().encodeToString(bytes)
+            val candidate = SandboxFile(rel, bytes.size.toLong(), mimeFor(rel), encoded)
+            if (prev != candidate) changed = true
+            out.add(candidate)
+        }
+        if (out.size != candidates.size) changed = true
+        if (!changed) return ScanResult(previous, stamps, false)
+        return ScanResult(out, stamps, true)
     }
+
+    /**
+     * Read the sandbox back so files written by notebook code (like `df.write_csv("out.csv")`)
+     * become part of the note package as well.
+     */
+    fun scan(root: File): List<SandboxFile> = scanIncremental(root, emptyList(), emptyMap()).files
 
     fun mimeFor(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "csv" -> "text/csv"

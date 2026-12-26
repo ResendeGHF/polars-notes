@@ -63,6 +63,34 @@ class PythonNotebookStateTest {
         assertTrue(b.restoredFromBundle)
     }
 
+    @Test fun markdownCellsMoveDuplicateAndClearOutputs() {
+        val state = PythonNotebookState()
+        state.ensureCell()
+        val first = state.cells.first()
+        first.setCode("x = 1")
+        first.stdout = "1"
+        first.outputs = listOf(PythonOutput("text", text = "1"))
+        val md = state.addCell(kind = KIND_MARKDOWN)
+        md.setCode("# Heading")
+        val copy = state.duplicateCell(first.id)!!
+        assertEquals("", copy.stdout)
+        assertEquals("x = 1", copy.code)
+        assertEquals(3, state.cells.size)
+        assertTrue(state.moveCell(copy.id, 1))
+        assertEquals(md.id, state.cells[1].id)
+        assertEquals(copy.id, state.cells[2].id)
+        assertTrue(state.moveCell(md.id, -1))
+        assertEquals(md.id, state.cells[0].id)
+        assertEquals(first.id, state.cells[1].id)
+        state.clearAllOutputs()
+        assertFalse(first.hasOutput)
+        val restored = roundTrip(state)
+        assertEquals(3, restored.cells.size)
+        assertEquals(KIND_MARKDOWN, restored.cells[0].kind)
+        assertEquals(KIND_CODE, restored.cells[1].kind)
+        assertEquals("# Heading", restored.cells[0].code)
+    }
+
     @Test fun sharedNotebookDoesNotLeakBetweenStates() {
         val a = PythonNotebookState().apply { cells.add(NotebookCell(id = "a", code = "secret = 1")) }
         val b = PythonNotebookState().apply { cells.add(NotebookCell(id = "b", code = "secret = 2")) }
@@ -182,6 +210,40 @@ class SandboxStoreTest {
         assertEquals("file.csv", SandboxStore.sanitizeImportName("..\\file.csv"))
     }
 
+    @Test fun incrementalScanReusesUnchangedFilesAndDetectsEdits() {
+        val root = tempDir()
+        try {
+            SandboxStore.writeRelative(root, "a.txt", "one".toByteArray())
+            val first = SandboxStore.scanIncremental(root, emptyList(), emptyMap())
+            assertTrue(first.changed)
+            assertEquals(1, first.files.size)
+            val stamps = first.stamps
+            val second = SandboxStore.scanIncremental(root, first.files, stamps)
+            assertFalse(second.changed)
+            assertTrue(second.files.single() === first.files.single())
+            val file = File(root, "a.txt")
+            Thread.sleep(1100)
+            file.writeBytes("two!".toByteArray())
+            val third = SandboxStore.scanIncremental(root, second.files, second.stamps)
+            assertTrue(third.changed)
+            assertEquals("two!", String(java.util.Base64.getDecoder().decode(third.files.single().dataBase64)))
+            val fourth = SandboxStore.scanIncremental(root, third.files, third.stamps)
+            assertFalse(fourth.changed)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun versionSpecifiersAndNormalization() {
+        assertEquals("typing-extensions", PythonPackageManager.normalize("Typing_Extensions"))
+        assertTrue(PythonPackageManager.versionSatisfies("2.32.3", ">=2.31,<3"))
+        assertTrue(PythonPackageManager.versionSatisfies("3.4.1", ">=2.0"))
+        assertFalse(PythonPackageManager.versionSatisfies("3.0.0", "<3"))
+        assertTrue(PythonPackageManager.versionSatisfies("1.4.2", "~=1.4.0"))
+        assertFalse(PythonPackageManager.versionSatisfies("1.5.0", "~=1.4.0"))
+        assertTrue(PythonPackageManager.compareVersions("2.0.1", "2.0") > 0)
+    }
+
     @Test fun scanCapturesNotebookWrittenFilesAndSkipsHiddenInternalDirs() {
         val root = tempDir()
         try {
@@ -205,10 +267,11 @@ class PythonRuntimeTest {
         var memoryKb = 1234L
         var lastCode = ""
         var cancelled = false
-        override fun start(configDir: File, cacheDir: File) {
+        override fun start(configDir: File, cacheDir: File, packagesDir: File) {
             startCount++
             if (shouldFail) throw IllegalStateException("boot failed")
         }
+        override fun reloadPackages(packagesDir: File): String = "{\"ok\":true}"
         override fun execute(sessionId: String, code: String, sandboxPath: String): String {
             lastCode = code
             return "{\"ok\":true,\"execCount\":1,\"outputs\":[],\"variables\":[]}"
@@ -233,11 +296,11 @@ class PythonRuntimeTest {
         assertEquals(0, backend.startCount)
         val dir = Files.createTempDirectory("py-runtime").toFile()
         try {
-            assertTrue(runtime.startBlocking(dir, dir))
+            assertTrue(runtime.startBlocking(dir, dir, dir))
             assertEquals(PythonEngineState.READY, runtime.info.value.state)
             assertEquals(1, backend.startCount)
             // Idempotent while booted: no duplicate VM.
-            assertTrue(runtime.startBlocking(dir, dir))
+            assertTrue(runtime.startBlocking(dir, dir, dir))
             assertEquals(1, backend.startCount)
             runtime.beginTask()
             assertEquals(PythonEngineState.RUNNING, runtime.info.value.state)
@@ -255,7 +318,7 @@ class PythonRuntimeTest {
             assertEquals(PythonEngineState.OFF, runtime.info.value.state)
             assertEquals(0L, runtime.info.value.ramKb)
             // A later activation boots again cleanly.
-            assertTrue(runtime.startBlocking(dir, dir))
+            assertTrue(runtime.startBlocking(dir, dir, dir))
             assertEquals(2, backend.startCount)
             assertTrue(runtime.shutdownBlocking())
         } finally {
@@ -268,7 +331,7 @@ class PythonRuntimeTest {
         val runtime = PythonRuntime(backend)
         val dir = Files.createTempDirectory("py-runtime-fail").toFile()
         try {
-            assertFalse(runtime.startBlocking(dir, dir))
+            assertFalse(runtime.startBlocking(dir, dir, dir))
             assertEquals(PythonEngineState.ERROR, runtime.info.value.state)
             assertEquals("boot failed", runtime.info.value.error)
             assertTrue(runtime.shutdownBlocking())

@@ -2923,7 +2923,6 @@
     <string name="python_import_empty">No supported files were imported (CSV, TXT, JSON, PNG, JPG, WebP, BMP, GIF).</string>
     <string name="python_variables">Variables</string>
     <string name="python_variables_empty">Run a cell to inspect its variables here.</string>
-    <string name="python_quick_insert">QUICK INSERT</string>
     <string name="python_add_cell">Add cell</string>
     <string name="python_add_cell_below">Add cell below</string>
     <string name="python_run">Run cell</string>

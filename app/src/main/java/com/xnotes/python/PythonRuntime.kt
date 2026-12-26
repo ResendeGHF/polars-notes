@@ -18,12 +18,18 @@ data class PythonEngineInfo(
     val objects: Int = 0,
     val sessionCount: Int = 0,
     val memoryEstimated: Boolean = false,
+    val pythonVersion: String = "",
+    val implementation: String = "",
+    val moduleCount: Int = 0,
+    val packagesDir: String = "",
 )
 
 /** The tiny surface the scheduler needs from the embedded interpreter. */
 interface KernelBackend {
     /** Boots the interpreter and loads the kernel module. Must not be called at app start. */
-    fun start(configDir: File, cacheDir: File)
+    fun start(configDir: File, cacheDir: File, packagesDir: File)
+    /** Adds/updates the managed pure-Python package path and evicts replaced modules. */
+    fun reloadPackages(packagesDir: File): String = "{\"ok\":true}"
     /** Executes one cell synchronously; returns the kernel's JSON protocol string. */
     fun execute(sessionId: String, code: String, sandboxPath: String): String
     /** Asynchronously asks the running cell to raise KeyboardInterrupt. */
@@ -66,7 +72,7 @@ class ChaquopyKernelBackend : KernelBackend {
         }
     }
 
-    override fun start(configDir: File, cacheDir: File) {
+    override fun start(configDir: File, cacheDir: File, packagesDir: File) {
         val ctx = context ?: throw IllegalStateException("Python engine context was not initialised")
         val pythonClass = Class.forName("com.chaquo.python.Python")
         val isStarted = pythonClass.getMethod("isStarted").invoke(null) as? Boolean ?: false
@@ -78,8 +84,10 @@ class ChaquopyKernelBackend : KernelBackend {
         }
         val instance = pythonClass.getMethod("getInstance").invoke(null)
         module = instance.javaClass.getMethod("getModule", String::class.java).invoke(instance, "xnotes_kernel")
-        callString("configure", configDir.absolutePath, cacheDir.absolutePath)
+        callString("configure", configDir.absolutePath, cacheDir.absolutePath, packagesDir.absolutePath)
     }
+
+    override fun reloadPackages(packagesDir: File): String = callString("sync_packages", packagesDir.absolutePath)
 
     override fun execute(sessionId: String, code: String, sandboxPath: String): String =
         callString("execute", sessionId, code, sandboxPath)
@@ -90,14 +98,21 @@ class ChaquopyKernelBackend : KernelBackend {
 
     override fun drop(sessionId: String): String = callString("drop_session", sessionId)
 
-    override fun shutdown(): String = callString("shutdown_all")
+    override fun shutdown(): String {
+        return try {
+            callString("shutdown_all")
+        } finally {
+            // Drop the Java reference to the Python module so its globals can be collected.
+            module = null
+        }
+    }
 
     override fun memory(): String = callString("memory_info")
 }
 
 /** Offline fallback used only by tests and if the native interpreter failed to boot. */
 class UnavailableKernelBackend(private val reason: String) : KernelBackend {
-    override fun start(configDir: File, cacheDir: File) = throw IllegalStateException(reason)
+    override fun start(configDir: File, cacheDir: File, packagesDir: File) = throw IllegalStateException(reason)
     override fun execute(sessionId: String, code: String, sandboxPath: String): String = throw IllegalStateException(reason)
     override fun cancel(sessionId: String): Boolean = false
     override fun reset(sessionId: String, sandboxPath: String): String = "{\"ok\":true}"
@@ -119,7 +134,7 @@ class PythonRuntime(private val backend: KernelBackend) {
 
     val isBooted: Boolean get() = booted
 
-    fun startBlocking(configDir: File, cacheDir: File): Boolean {
+    fun startBlocking(configDir: File, cacheDir: File, packagesDir: File): Boolean {
         if (booted) {
             if (_info.value.state == PythonEngineState.OFF || _info.value.state == PythonEngineState.ERROR) {
                 _info.value = _info.value.copy(state = PythonEngineState.READY, error = null, memoryEstimated = false)
@@ -130,9 +145,14 @@ class PythonRuntime(private val backend: KernelBackend) {
         return try {
             configDir.mkdirs()
             cacheDir.mkdirs()
-            backend.start(configDir, cacheDir)
+            packagesDir.mkdirs()
+            backend.start(configDir, cacheDir, packagesDir)
             booted = true
-            _info.value = _info.value.copy(state = PythonEngineState.READY, error = null)
+            _info.value = _info.value.copy(
+                state = PythonEngineState.READY,
+                error = null,
+                packagesDir = packagesDir.absolutePath,
+            )
             true
         } catch (t: Throwable) {
             booted = false
@@ -181,6 +201,15 @@ class PythonRuntime(private val backend: KernelBackend) {
         }
     }
 
+    fun reloadPackagesBlocking(packagesDir: File): Boolean {
+        if (!booted) return true
+        return runCatching {
+            backend.reloadPackages(packagesDir)
+            refreshMemoryBlocking()
+            true
+        }.getOrDefault(false)
+    }
+
     /** Executes on the scheduler lane; returns the backend JSON or a synthetic error JSON. */
     fun executeBlocking(sessionId: String, code: String, sandboxPath: String): String {
         if (!booted) return "{\"ok\":false,\"error\":\"Python engine is not running\",\"outputs\":[],\"variables\":[]}"
@@ -223,6 +252,10 @@ class PythonRuntime(private val backend: KernelBackend) {
                 objects = o.optInt("objects", 0),
                 sessionCount = o.optInt("sessions", _info.value.sessionCount),
                 memoryEstimated = false,
+                pythonVersion = o.optString("pythonVersion", _info.value.pythonVersion),
+                implementation = o.optString("implementation", _info.value.implementation),
+                moduleCount = o.optInt("modules", _info.value.moduleCount),
+                packagesDir = o.optString("packagesDir", _info.value.packagesDir),
             )
         }
     }

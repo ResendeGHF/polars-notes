@@ -228,6 +228,7 @@ class NotebookCell(
     error: String? = null,
     traceback: String = "",
     durationMs: Long = 0L,
+    kind: String = KIND_CODE,
 ) {
     var editor by mutableStateOf(TextFieldValue(code, TextRange(code.length)))
     var outputs by mutableStateOf(outputs)
@@ -240,9 +241,12 @@ class NotebookCell(
     var running by mutableStateOf(false)
     var queued by mutableStateOf(false)
     var cancelRequested by mutableStateOf(false)
+    var kind by mutableStateOf(normalizeCellKind(kind))
 
     val code: String get() = editor.text
     val busy: Boolean get() = running || queued
+    val isCode: Boolean get() = kind == KIND_CODE
+    val isMarkdown: Boolean get() = kind == KIND_MARKDOWN
     val hasOutput: Boolean get() = outputs.isNotEmpty() || stdout.isNotEmpty() || stderr.isNotEmpty() || error != null
 
     fun setCode(text: String, selection: TextRange = TextRange(text.length)) {
@@ -270,6 +274,12 @@ class NotebookCell(
         durationMs = 0L
     }
 
+    /** Clear only the outputs, keeping the input prompt number like Jupyter. */
+    fun clearOutput() {
+        if (busy) return
+        clearResult()
+    }
+
     fun applyResult(result: KernelResult) {
         running = false
         queued = false
@@ -290,6 +300,7 @@ class NotebookCell(
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
+        .put("kind", kind)
         .put("code", code)
         .put("exec", execCount)
         .put("stdout", stdout)
@@ -320,10 +331,17 @@ class NotebookCell(
                 error = if (o.isNull("error")) null else o.optString("error", "").takeIf { it.isNotBlank() },
                 traceback = o.optString("traceback", ""),
                 durationMs = o.optLong("durationMs", 0L),
+                kind = normalizeCellKind(o.optString("kind", KIND_CODE)),
             )
         }
     }
 }
+
+const val KIND_CODE = "code"
+const val KIND_MARKDOWN = "markdown"
+
+private fun normalizeCellKind(raw: String?): String =
+    if (raw == KIND_MARKDOWN) KIND_MARKDOWN else KIND_CODE
 
 private fun TextRange.coerceIn(length: Int): TextRange {
     val s = start.coerceIn(0, length)
@@ -347,10 +365,16 @@ class PythonNotebookState {
         if (cells.isEmpty()) cells.add(NotebookCell())
     }
 
-    fun addCell(afterIndex: Int? = null, code: String = ""): NotebookCell {
-        val cell = NotebookCell(code = code)
+    fun addCell(afterIndex: Int? = null, code: String = "", kind: String = KIND_CODE): NotebookCell {
+        val cell = NotebookCell(code = code, kind = kind)
         val index = afterIndex?.let { (it + 1).coerceIn(0, cells.size) } ?: cells.size
         cells.add(index, cell)
+        return cell
+    }
+
+    fun addCellAt(index: Int, code: String = "", kind: String = KIND_CODE): NotebookCell {
+        val cell = NotebookCell(code = code, kind = kind)
+        cells.add(index.coerceIn(0, cells.size), cell)
         return cell
     }
 
@@ -362,6 +386,36 @@ class PythonNotebookState {
     }
 
     fun cellById(id: String): NotebookCell? = cells.firstOrNull { it.id == id }
+
+    fun cellIndex(id: String): Int = cells.indexOfFirst { it.id == id }
+
+    fun moveCell(id: String, delta: Int): Boolean {
+        val from = cellIndex(id)
+        if (from < 0) return false
+        val to = (from + delta).coerceIn(0, cells.lastIndex)
+        if (to == from) return false
+        val cell = cells.removeAt(from)
+        cells.add(to, cell)
+        return true
+    }
+
+    /** Copy a cell's source and type directly below it, without stale outputs. */
+    fun duplicateCell(id: String): NotebookCell? {
+        val index = cellIndex(id)
+        if (index < 0) return null
+        val source = cells[index]
+        val copy = NotebookCell(code = source.code, kind = source.kind)
+        cells.add((index + 1).coerceIn(0, cells.size), copy)
+        return copy
+    }
+
+    fun setCellKind(id: String, kind: String) {
+        cellById(id)?.kind = normalizeCellKind(kind)
+    }
+
+    fun clearAllOutputs() {
+        for (cell in cells) cell.clearOutput()
+    }
 
     fun replaceFiles(list: List<SandboxFile>) {
         files.clear()

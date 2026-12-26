@@ -31,6 +31,8 @@ import warnings
 
 _SESSIONS = {}
 _INTERNAL_DIRS = {"config": "", "cache": ""}
+_PACKAGES_DIR = ""
+_ACTIVE_OUTPUTS = None
 _MAX_TEXT = 60000
 _MAX_TABLE_ROWS = 50
 _MAX_OUTPUTS = 16
@@ -71,7 +73,24 @@ _TRUSTED_WRITE_PREFIXES = []
 _SYSTEM_READ_PREFIXES = ("/system", "/vendor", "/product", "/odm", "/apex", "/proc", "/sys", "/etc")
 
 
-def configure(config_dir: str = "", cache_dir: str = "") -> None:
+def _sync_packages_dir(packages_dir: str) -> None:
+    """Point sys.path at the app-private pure-Python package directory."""
+    global _PACKAGES_DIR
+    old = _PACKAGES_DIR
+    if packages_dir:
+        try:
+            _real_makedirs(packages_dir, exist_ok=True)
+        except OSError:
+            pass
+        _PACKAGES_DIR = _real_realpath(packages_dir)
+    if old:
+        while old in sys.path:
+            sys.path.remove(old)
+    if _PACKAGES_DIR and _PACKAGES_DIR not in sys.path:
+        sys.path.append(_PACKAGES_DIR)
+
+
+def configure(config_dir: str = "", cache_dir: str = "", packages_dir: str = "") -> None:
     """Called by the Android host once when the engine boots."""
     # Older scientific packages (e.g. Matplotlib 3.6 with pyparsing 3.x) emit
     # DeprecationWarnings that would otherwise flood the notebook's stderr block.
@@ -80,6 +99,7 @@ def configure(config_dir: str = "", cache_dir: str = "") -> None:
         category=DeprecationWarning,
         module=r"(matplotlib|mpl_toolkits|PIL|numpy|scipy|sympy|pyparsing|fontTools|dateutil|pkg_resources)(\..*)?",
     )
+    _sync_packages_dir(packages_dir)
     if config_dir:
         _INTERNAL_DIRS["config"] = _real_realpath(config_dir)
         try:
@@ -146,6 +166,8 @@ def _collect_allowed_read_prefixes() -> None:
         path = _INTERNAL_DIRS.get(key)
         if path:
             roots.add(path)
+    if _PACKAGES_DIR:
+        roots.add(_PACKAGES_DIR)
     # Matplotlib/Matplotlib font cache also reads/writes via MPLCONFIGDIR; it always points
     # at the configured engine directory, which is included above.
     _ALLOWED_READ_PREFIXES = sorted(roots)
@@ -199,6 +221,14 @@ def _caller_is_library() -> bool:
                 or name.startswith("chaquopy")
             ):
                 return True
+            if _PACKAGES_DIR and name not in ("", "__main__", "xnotes_kernel"):
+                file = frame.f_globals.get("__file__", "")
+                if isinstance(file, str) and file:
+                    try:
+                        if _real_realpath(file).startswith(_PACKAGES_DIR + os.sep):
+                            return True
+                    except Exception:
+                        pass
             frame = frame.f_back
             depth += 1
     except Exception:
@@ -642,6 +672,12 @@ def _result_outputs(result, outputs: list) -> None:
     outputs.append({"type": "text", "text": text, "result": True})
 
 
+def display(value) -> None:
+    """Jupyter-style display(): render one rich object without ending the cell."""
+    if _ACTIVE_OUTPUTS is not None and value is not None:
+        _result_outputs(value, _ACTIVE_OUTPUTS)
+
+
 def _summarise(value) -> dict:
     tname = type(value).__name__
     module = type(value).__module__ or ""
@@ -705,11 +741,94 @@ def _error_payload(exc: BaseException, count: int, tb: str) -> dict:
     }
 
 
+def _filter_noop_magics(code: str) -> str:
+    lines = code.splitlines()
+    out = []
+    changed = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("%matplotlib") or stripped.startswith("%config InlineBackend"):
+            out.append("pass")
+            changed = True
+        else:
+            out.append(line)
+    return "\n".join(out) if changed else code
+
+
+def _run_line_magic(session: dict, raw: str, stdout) -> bool:
+    stripped = raw.strip()
+    if not stripped.startswith("%") or "\n" in stripped or stripped.startswith("%%"):
+        return False
+    body = stripped[1:].strip()
+    cmd, _, arg = body.partition(" ")
+    arg = arg.strip()
+    ns = session["ns"]
+    if cmd in ("matplotlib", "config"):
+        return True
+    if cmd == "pwd":
+        stdout.write(os.getcwd() + "\n")
+        return True
+    if cmd == "ls":
+        target = arg or "."
+        entries = []
+        try:
+            with os.scandir(target) as it:
+                for entry in it:
+                    try:
+                        size = entry.stat().st_size if entry.is_file() else 0
+                    except Exception:
+                        size = 0
+                    entries.append((entry.name, size, entry.is_dir()))
+        except Exception as exc:
+            stdout.write(f"{type(exc).__name__}: {exc}\n")
+            return True
+        for name, size, is_dir in sorted(entries, key=lambda x: x[0].lower()):
+            if is_dir:
+                stdout.write(name + "/\n")
+            else:
+                stdout.write(f"{name}\t{size} B\n")
+        return True
+    if cmd == "who":
+        names = sorted(k for k in ns if not k.startswith("_") and k not in ("In", "Out"))
+        stdout.write("  ".join(names) + ("\n" if names else "No variables.\n"))
+        return True
+    if cmd == "whos":
+        rows = []
+        for k in sorted(ns):
+            if k.startswith("_") or k in ("In", "Out"):
+                continue
+            v = ns[k]
+            if isinstance(v, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType)) or isinstance(v, type):
+                continue
+            info = _summarise(v)
+            shape = (" " + info["shape"]) if info.get("shape") else ""
+            rows.append(f"{k:16} {info['type']:14}{shape}  {info.get('preview', '')}")
+        stdout.write("\n".join(rows) + ("\n" if rows else "No variables.\n"))
+        return True
+    if cmd == "reset":
+        ns.clear()
+        ns["__name__"] = "__main__"
+        ns["__doc__"] = None
+        ns["__package__"] = None
+        ns["display"] = display
+        stdout.write("Namespace reset.\n")
+        return True
+    if cmd == "pip":
+        stdout.write("Use the Packages screen in the Python Notebook to install, update or remove trusted packages.\n")
+        return True
+    if cmd == "version":
+        stdout.write("Python " + ".".join(str(x) for x in sys.version_info[:3]) + "\n")
+        return True
+    stdout.write(f"Unknown line magic: %{cmd}\n")
+    return True
+
+
 def execute(session_id: str, code: str, root: str) -> str:
     """Execute one notebook cell in the logical session ``session_id``.
 
     Returns a JSON string consumed by ``KernelSessionRunner`` on the Kotlin side.
     """
+    global _ACTIVE_OUTPUTS
     session = _session(session_id, root)
     session["last_used"] = time.time()
     session["count"] += 1
@@ -724,6 +843,24 @@ def execute(session_id: str, code: str, root: str) -> str:
             session["thread_id"] = threading.get_ident()
             session["running"] = True
             try:
+                ns = session["ns"]
+                if not ns:
+                    ns["__name__"] = "__main__"
+                    ns["__doc__"] = None
+                    ns["__package__"] = None
+                ns.setdefault("display", display)
+                if _run_line_magic(session, code, stdout):
+                    out_text = _truncate(stdout.getvalue())
+                    return json.dumps({
+                        "ok": True,
+                        "execCount": count,
+                        "stdout": out_text,
+                        "stderr": "",
+                        "outputs": outputs[:_MAX_OUTPUTS],
+                        "variables": _variables(ns),
+                        "durationMs": int((time.time() - started) * 1000),
+                    }, ensure_ascii=False)
+                code = _filter_noop_magics(code)
                 try:
                     tree = ast.parse(code, "<cell>", "exec")
                 except SyntaxError as exc:
@@ -734,13 +871,8 @@ def execute(session_id: str, code: str, root: str) -> str:
                     last_expr = tree.body[-1].value
                     tree.body = tree.body[:-1]
 
-                ns = session["ns"]
-                if not ns:
-                    ns["__name__"] = "__main__"
-                    ns["__doc__"] = None
-                    ns["__package__"] = None
-
                 result = None
+                _ACTIVE_OUTPUTS = outputs
                 with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                     if tree.body:
                         exec(compile(tree, "<cell>", "exec"), ns, ns)
@@ -760,7 +892,6 @@ def execute(session_id: str, code: str, root: str) -> str:
 
                 out_text = _truncate(stdout.getvalue())
                 err_text = _truncate(stderr.getvalue())
-                # Keep the error text as a rich output too when stderr was used interactively.
                 return json.dumps({
                     "ok": True,
                     "execCount": count,
@@ -780,6 +911,7 @@ def execute(session_id: str, code: str, root: str) -> str:
                 payload["durationMs"] = int((time.time() - started) * 1000)
                 return json.dumps(payload, ensure_ascii=False)
             finally:
+                _ACTIVE_OUTPUTS = None
                 session["running"] = False
                 session["thread_id"] = None
                 try:
@@ -792,7 +924,6 @@ def execute(session_id: str, code: str, root: str) -> str:
             return json.dumps(_error_payload(exc, count, traceback.format_exc(limit=6)), ensure_ascii=False)
         except Exception:
             return json.dumps({"ok": False, "execCount": count, "error": str(exc), "outputs": [], "variables": []})
-
 
 def cancel(session_id: str) -> bool:
     """Raise KeyboardInterrupt in the Python thread currently executing ``session_id``."""
@@ -851,27 +982,79 @@ def _close_all_figures() -> None:
         pass
 
 
-def memory_info() -> str:
-    rss = 0
+def _rss_kb() -> int:
     try:
         with _real_builtins_open("/proc/self/statm", "r") as f:
             parts = f.read().split()
         if len(parts) > 1:
-            rss = int(parts[1]) * os.sysconf("SC_PAGE_SIZE") // 1024
+            return int(parts[1]) * os.sysconf("SC_PAGE_SIZE") // 1024
     except Exception:
         pass
+    return 0
+
+
+def memory_info() -> str:
     variables = 0
     for s in _SESSIONS.values():
         variables += len(s.get("ns", {}))
     return json.dumps({
         "sessions": len(_SESSIONS),
         "variables": variables,
-        "rssKb": rss,
+        "rssKb": _rss_kb(),
         "objects": len(gc.get_objects()),
+        "pythonVersion": "%d.%d.%d" % sys.version_info[:3],
+        "implementation": getattr(sys.implementation, "name", "python"),
+        "modules": len(sys.modules),
+        "packagesDir": _PACKAGES_DIR,
     })
 
 
+def info_json() -> str:
+    return memory_info()
+
+
+def sync_packages(packages_dir: str = "") -> str:
+    """Refresh the installed-package path and evict modules being replaced."""
+    global _PACKAGES_DIR
+    old = _PACKAGES_DIR
+    _sync_packages_dir(packages_dir)
+    # Drop cached modules that live in the managed package directory so an install,
+    # update or uninstall takes effect on the next import without restarting the VM.
+    for name, mod in list(sys.modules.items()):
+        if name == "xnotes_kernel":
+            continue
+        file = getattr(mod, "__file__", "") or ""
+        if not isinstance(file, str) or not file:
+            continue
+        if (old and file.startswith(old + os.sep)) or (_PACKAGES_DIR and file.startswith(_PACKAGES_DIR + os.sep)):
+            sys.modules.pop(name, None)
+    try:
+        import importlib
+
+        importlib.invalidate_caches()
+    except Exception:
+        pass
+    _collect_allowed_read_prefixes()
+    return json.dumps({"ok": True, "packagesDir": _PACKAGES_DIR})
+
+
+def _trim_process_heap() -> None:
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None)
+        trim = getattr(libc, "malloc_trim", None)
+        if trim is not None:
+            trim.argtypes = [ctypes.c_size_t]
+            trim.restype = ctypes.c_int
+            trim(0)
+    except Exception:
+        pass
+
+
 def shutdown_all() -> str:
+    global _ACTIVE_OUTPUTS
+    _ACTIVE_OUTPUTS = None
     _close_all_figures()
     for s in list(_SESSIONS.values()):
         try:
@@ -879,10 +1062,27 @@ def shutdown_all() -> str:
         except Exception:
             pass
     _SESSIONS.clear()
-    # Drop commonly heavy optional modules so a later engine start re-imports lazily.
-    for name in list(sys.modules):
+    # Drop third-party, bundled scientific and managed-package modules so all their memory
+    # can be reclaimed and the next start cold-loads only what a cell actually imports.
+    keep = {"xnotes_kernel"}
+    for name, mod in list(sys.modules.items()):
+        if name in keep or name in sys.builtin_module_names:
+            continue
         root = name.split(".", 1)[0]
-        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars"):
+        file = getattr(mod, "__file__", "") or ""
+        managed = bool(_PACKAGES_DIR) and isinstance(file, str) and file.startswith(_PACKAGES_DIR + os.sep)
+        bundled = isinstance(file, str) and ("/AssetFinder/requirements/" in file or (root == "polars" and "/AssetFinder/app/" in file))
+        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars", "pandas") or managed or bundled:
             sys.modules.pop(name, None)
+    try:
+        import linecache
+        import importlib
+
+        linecache.clearcache()
+        importlib.invalidate_caches()
+    except Exception:
+        pass
     gc.collect()
-    return json.dumps({"ok": True})
+    gc.collect()
+    _trim_process_heap()
+    return json.dumps({"ok": True, "rssKb": _rss_kb()})

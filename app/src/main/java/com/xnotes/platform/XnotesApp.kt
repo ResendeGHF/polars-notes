@@ -19,7 +19,8 @@ class XnotesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Only stores the application context and preferences: Python stays dormant until used.
+        // Only stores application context and preferences: Python stays dormant until used.
+        com.xnotes.python.PythonPackageManager.init(this)
         com.xnotes.python.ComputeManager.init(this)
     }
 
