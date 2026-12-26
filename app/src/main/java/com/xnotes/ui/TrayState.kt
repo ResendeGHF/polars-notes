@@ -22,7 +22,7 @@ import org.json.JSONObject
 @Stable
 class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
 
-    var items by mutableStateOf<List<TrayItem>>(emptyList())
+    var items by mutableStateOf(TrayItem.DEFAULT_VISIBLE)
         private set
 
     /** Every item in the order the user set, on or off, so ticking one never moves it. */
@@ -119,6 +119,16 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
 
     fun toggleStopwatch() = act { stopwatch = stopwatch.toggle(it) }
     fun resetStopwatch() = act { stopwatch = stopwatch.reset() }
+
+    /** Restore the fresh-install tools and order, stopping anything a removed tool was running. */
+    fun resetDefaults() {
+        val defaults = TrayItem.DEFAULT_VISIBLE.toSet()
+        for (item in items.toList()) if (item !in defaults) toggle(item)
+        ordered = TrayItem.entries.toList()
+        for (item in TrayItem.DEFAULT_VISIBLE) if (item !in items) toggle(item)
+        items = ordered.filter { it in defaults }
+        showBattery = true
+    }
 
     fun toggleToolbar() {
         toolbarHidden = !toolbarHidden

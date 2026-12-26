@@ -83,11 +83,10 @@ internal fun <K> chipDropTarget(
     return sec to entries.size
 }
 
-/** Clear the tab bar's tools and restore their default order. */
+/** Restore the tab bar's default tools, order and battery readout. */
 internal fun resetTabBarTools(editor: Editor) {
     val tray = editor.tray
-    tray.items.toList().forEach { tray.toggle(it) }
-    tray.reorder(TrayItem.entries)
+    tray.resetDefaults()
     tray.persist()
 }
 

@@ -70,8 +70,8 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
 
-/** A cell fills the strip down to its hairline, as a tab does. */
-private val CELL_H = STRIP_H - 1.dp
+/** A cell matches the tab capsule height, leaving the same two-pixel inset in the strip. */
+private val CELL_H = TOP_BAR_SELECT_HEIGHT
 
 /** A cell holding only its icon. */
 private val ICON_CELL = 36.dp
@@ -98,12 +98,13 @@ internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit) {
             if (item.side != TraySide.LEFT) continue
             key(item) {
                 when (item) {
-                    TrayItem.HOME -> Cell(stringResource(R.string.toolbar_home), onClick = onHome) {
+                    TrayItem.HOME -> Cell(stringResource(R.string.toolbar_home), merge = TopBarMerge.RIGHT, onClick = onHome) {
                         CellIcon(XnotesIcons.prev)
                     }
                     TrayItem.SIDEBAR -> Cell(
                         stringResource(R.string.side_panel),
                         lit = active.sidebarVisible,
+                        merge = TopBarMerge.RIGHT,
                         onClick = { active.toggleSidebar() },
                     ) { CellIcon(XnotesIcons.sidebar, lit = active.sidebarVisible) }
                     else -> Unit
@@ -209,22 +210,23 @@ private fun Cell(
     label: String,
     lit: Boolean = false,
     held: Boolean = false,
+    merge: TopBarMerge = TopBarMerge.LEFT,
     onClick: () -> Unit,
     popup: @Composable () -> Unit = {},
     content: @Composable RowScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
-    val bg = when {
+    val fill = when {
         lit -> palette.selectionBackground.toComposeColor()
         held -> selDim()
-        else -> Color.Transparent
+        else -> null
     }
     Box {
         Row(
             Modifier
                 .height(CELL_H)
                 .widthIn(min = ICON_CELL)
-                .background(bg)
+                .topBarSelection(fill, merge)
                 .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label }
                 .padding(horizontal = 9.dp),

@@ -17,6 +17,7 @@ class TrayOrderTest {
             val file = java.io.File(dir, "tray.json")
             val cast = Cast(null) { error("cast not used in this test") }
             val tray = Tray(JsonStore(file), cast)
+            TrayItem.DEFAULT_VISIBLE.forEach { if (tray.has(it)) tray.toggle(it) }
             val custom = listOf(TrayItem.CLOCK, TrayItem.TIMER, TrayItem.PREFERENCES)
             tray.reorder(custom)
             tray.toggle(TrayItem.TIMER)
@@ -67,6 +68,28 @@ class TrayOrderTest {
 
     @Test fun tabBarToolsKeepTheirSideAndDefaultOrder() {
         assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), TrayItem.entries.filter { it.side == TraySide.LEFT })
-        assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST), TrayItem.entries.filter { it.side == TraySide.RIGHT }.takeLast(3))
+        assertEquals(listOf(TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK), TrayItem.entries.filter { it.side == TraySide.RIGHT }.takeLast(3))
+    }
+
+    @Test fun freshInstallShowsHomeSideSettingsCastAndTimeWithBattery() {
+        val dir = Files.createTempDirectory("tray-defaults").toFile()
+        try {
+            val cast = Cast(null) { error("cast not used in this test") }
+            val tray = Tray(JsonStore(java.io.File(dir, "tray.json")), cast)
+            assertEquals(
+                listOf(TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK),
+                tray.items,
+            )
+            assertTrue(tray.showBattery)
+            tray.toggle(TrayItem.CAST)
+            tray.toggle(TrayItem.CLOCK)
+            tray.toggle(TrayItem.PREFERENCES)
+            tray.toggleBattery()
+            tray.resetDefaults()
+            assertEquals(TrayItem.DEFAULT_VISIBLE, tray.items)
+            assertTrue(tray.showBattery)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

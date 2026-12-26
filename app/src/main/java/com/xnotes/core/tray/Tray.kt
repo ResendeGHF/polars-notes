@@ -10,16 +10,19 @@ enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
     TIMER("timer"),
     POMODORO("pomodoro"),
     STOPWATCH("stopwatch"),
-    CLOCK("clock"),
     HIDE_TOOLBAR("hide_toolbar"),
     PREFERENCES("preferences"),
     SETTINGS("settings"),
-    CAST("cast");
+    CAST("cast"),
+    CLOCK("clock");
 
     val leading: Boolean get() = side == TraySide.LEFT
 
     companion object {
-        fun of(id: String): TrayItem? = entries.firstOrNull { it.id == id }
+        /** Tools on a fresh install: Home and Side panel before the tabs, Settings, Cast and Time + Battery after. */
+        val DEFAULT_VISIBLE: List<TrayItem> = listOf(HOME, SIDEBAR, SETTINGS, CAST, CLOCK)
+
+        fun of(id: String?): TrayItem? = entries.firstOrNull { it.id == id }
 
         /** Ticked in the + menu, an item joins at the far end from the +; unticked, it leaves. */
         fun toggle(items: List<TrayItem>, item: TrayItem): List<TrayItem> =

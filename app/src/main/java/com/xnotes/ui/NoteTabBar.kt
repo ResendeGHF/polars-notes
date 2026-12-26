@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -33,9 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,29 +62,28 @@ fun NoteTabBar(
         val animatedWidth by animateDpAsState(tabWidth, tween(240), label = "tabWidth")
         val activeIndex = tabs.tabs.indexOfFirst { it.uri == activeUri }
         val density = LocalDensity.current
-        val (highlightXDp, highlightWidthDp) = tabHighlightBounds(animatedWidth.value, activeIndex)
-        val targetX = with(density) { highlightXDp.dp.toPx() }
-        val targetWidth = with(density) { highlightWidthDp.dp.toPx() }
+        val selection = tabSelectionBounds(animatedWidth.value, activeIndex, tabs.tabs.size)
+        val targetX = with(density) { selection.x.dp.toPx() }
+        val targetWidth = with(density) { selection.width.dp.toPx() }
         val highlightMotion = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessHigh)
         val highlightX by animateFloatAsState(targetX, highlightMotion, label = "tabHighlightX")
         val highlightWidth by animateFloatAsState(targetWidth, highlightMotion, label = "tabHighlightWidth")
     Row(
         Modifier.fillMaxWidth()
-            // The strip shares the toolbar's panel color, so the gaps around and
-            // between the rounded tabs (and the corners outside each tab's rounding)
-            // blend with the bar below. Rectangular on purpose: a rounded
-            // container would re-create the same reveal one level out.
-            .background(palette.panel.toComposeColor())
+            // The strip is transparent so the bar's panel color shows through its gaps, and a
+            // selected tray tool can flow into the tabs from either side of the strip.
             .horizontalScroll(rememberScrollState())
-            .height(42.dp)
+            .height(TOP_BAR_HEIGHT)
             .drawBehind {
                 if (activeIndex >= 0 && highlightWidth > 0f) {
-                    val inset = 2.dp.toPx()
-                    drawRoundRect(
-                        highlight,
-                        topLeft = Offset(highlightX, inset),
-                        size = Size(highlightWidth, size.height - inset * 2),
-                        cornerRadius = CornerRadius((size.height - inset * 2) / 2),
+                    val inset = TOP_BAR_INSET.toPx()
+                    drawTopBarSelection(
+                        left = highlightX,
+                        top = inset,
+                        right = highlightX + highlightWidth,
+                        bottom = size.height - inset,
+                        fill = highlight,
+                        merge = selection.merge,
                     )
                 }
             },
@@ -152,3 +147,26 @@ internal fun visibleTabSlots(widthDp: Float, tabCount: Int): Int =
 /** Stable indicator geometry independent of animation frames and removed-tab measurements. */
 internal fun tabHighlightBounds(tabWidthDp: Float, activeIndex: Int): Pair<Float, Float> =
     (activeIndex.coerceAtLeast(0) * tabWidthDp + 2f) to (tabWidthDp - 4f).coerceAtLeast(0f)
+
+/**
+ * A selected tab joins its neighbour on the left when there is one, so the first tab in the row
+ * joins the next tab on the right instead; a lone tab keeps a symmetric capsule.
+ */
+internal fun topBarTabMerge(activeIndex: Int, tabCount: Int): TopBarMerge = when {
+    activeIndex < 0 || tabCount <= 1 -> TopBarMerge.NONE
+    activeIndex > 0 -> TopBarMerge.LEFT
+    else -> TopBarMerge.RIGHT
+}
+
+internal data class TabSelectionBounds(val x: Float, val width: Float, val merge: TopBarMerge)
+
+/** Capsule bounds extended into the neighbour gap on the side the selected tab merges toward. */
+internal fun tabSelectionBounds(tabWidthDp: Float, activeIndex: Int, tabCount: Int): TabSelectionBounds {
+    val (baseX, baseWidth) = tabHighlightBounds(tabWidthDp, activeIndex)
+    val merge = topBarTabMerge(activeIndex, tabCount)
+    return when (merge) {
+        TopBarMerge.LEFT -> TabSelectionBounds(baseX - TOP_BAR_TAB_MERGE_DP, baseWidth + TOP_BAR_TAB_MERGE_DP, merge)
+        TopBarMerge.RIGHT -> TabSelectionBounds(baseX, baseWidth + TOP_BAR_TAB_MERGE_DP, merge)
+        TopBarMerge.NONE -> TabSelectionBounds(baseX, baseWidth, merge)
+    }
+}

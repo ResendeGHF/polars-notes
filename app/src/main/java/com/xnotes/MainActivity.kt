@@ -1908,7 +1908,7 @@ private fun EditorScreen(
                 // pointer and shift the page/canvas viewport mid-gesture.
                 if (editor.openPanes.isNotEmpty() && editor.tabsVisible) {
                     Row(
-                        Modifier.fillMaxWidth().height(42.dp).background(editor.palette.panel.toComposeColor()),
+                        Modifier.fillMaxWidth().height(com.xnotes.ui.TOP_BAR_HEIGHT).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         com.xnotes.ui.TrayLeadingCells(editor, onHome = ::openBackstageHome)
