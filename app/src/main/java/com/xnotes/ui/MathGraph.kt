@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -212,32 +214,50 @@ internal fun GraphWorkspace(
     controls: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
-    androidx.compose.foundation.layout.BoxWithConstraints(
-        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+    BoxWithConstraints(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         val wide = maxWidth >= 760.dp
-        Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MathToolSelector(modes, selected, Modifier.weight(1f), onSelect)
-                if (onToggleGrid != null && showGrid != null) {
-                    MathIconButton(
-                        Icons.Outlined.GridOn,
-                        stringResource(R.string.math_toggle_grid),
-                        tint = if (showGrid) palette.accent.toComposeColor() else null,
-                        onClick = onToggleGrid,
-                    )
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val barShape = MaterialTheme.shapes.large
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(barShape)
+                    .background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), barShape)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    MathToolSelector(modes, selected, Modifier.weight(1f), onSelect)
+                    if (onToggleGrid != null && showGrid != null) {
+                        MathIconButton(
+                            Icons.Outlined.GridOn,
+                            stringResource(R.string.math_toggle_grid),
+                            tint = if (showGrid) palette.accent.toComposeColor() else null,
+                            onClick = onToggleGrid,
+                        )
+                    }
+                    MathIconButton(Icons.Outlined.Refresh, stringResource(R.string.math_reset_view), onClick = onReset)
                 }
-                MathIconButton(Icons.Outlined.Refresh, stringResource(R.string.math_reset_view), onClick = onReset)
-                Spacer(Modifier.width(2.dp))
-                if (animInsertLabel != null && onInsertAnim != null) {
-                    InsertAnimButton(animInserting, animInsertLabel, onInsertAnim, insertEnabled)
-                    Spacer(Modifier.width(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (animInsertLabel != null && onInsertAnim != null) {
+                        InsertAnimButton(animInserting, animInsertLabel, onInsertAnim, insertEnabled)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    InsertGraphButton(inserting, onInsert, insertEnabled)
                 }
-                InsertGraphButton(inserting, onInsert, insertEnabled)
             }
-            Spacer(Modifier.height(6.dp))
             if (wide) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     PlotFrame(
                         legend = legend,
                         ramp = ramp,
@@ -246,44 +266,46 @@ internal fun GraphWorkspace(
                         modifier = Modifier.weight(1f).fillMaxSize(),
                         plot = plot,
                     )
-                    Column(
-                        Modifier
-                            .width(320.dp)
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        content = controls,
-                    )
-                }
-            } else {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    PlotFrame(legend = legend, ramp = ramp, rampStops = rampStops, caption = caption, modifier = Modifier.fillMaxSize(), plot = plot)
+                    GraphControlPanel(Modifier.width(330.dp).fillMaxSize()) { controls() }
                 }
                 if (status != null) {
-                    Spacer(Modifier.height(4.dp))
                     Text(status, color = palette.danger.toComposeColor(), fontSize = 11.sp, maxLines = 2)
                 }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 210.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    content = controls,
+            } else {
+                PlotFrame(
+                    legend = legend,
+                    ramp = ramp,
+                    rampStops = rampStops,
+                    caption = caption,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    plot = plot,
                 )
-                return@Column
-            }
-            if (status != null) {
-                Spacer(Modifier.height(4.dp))
-                Text(status, color = palette.danger.toComposeColor(), fontSize = 11.sp, maxLines = 2)
+                if (status != null) {
+                    Text(status, color = palette.danger.toComposeColor(), fontSize = 11.sp, maxLines = 2)
+                }
+                GraphControlPanel(Modifier.fillMaxWidth().heightIn(max = 300.dp)) { controls() }
             }
         }
     }
+}
+
+@Composable
+private fun GraphControlPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.large
+    Column(
+        modifier
+            .clip(shape)
+            .background(panelColors().sheet)
+            .border(1.dp, palette.border.toComposeColor(), shape)
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -296,10 +318,11 @@ private fun PlotFrame(
     plot: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
+    val frameShape = MaterialTheme.shapes.large
     Box(
         modifier
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
+            .clip(frameShape)
+            .border(1.dp, palette.border.toComposeColor(), frameShape)
             .background(palette.paper.toComposeColor()),
     ) {
         plot()
@@ -309,9 +332,10 @@ private fun PlotFrame(
                     .align(Alignment.BottomStart)
                     .padding(8.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(palette.paper.toComposeColor().copy(alpha = 0.92f))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.55f), MaterialTheme.shapes.medium)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             ) {
                 if (legend.isNotEmpty()) PlotLegend(legend)
                 if (ramp != null) {
@@ -362,15 +386,17 @@ private fun InsertAnimButton(inserting: Boolean, label: String, onClick: () -> U
     val palette = LocalPalette.current
     val busyLabel = stringResource(R.string.math_3d_computing)
     val active = enabled && !inserting
+    val shape = MaterialTheme.shapes.medium
     Row(
         Modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .border(1.dp, (if (enabled) palette.accent else palette.disabled).toComposeColor(), RoundedCornerShape(9.dp))
+            .height(42.dp)
+            .clip(shape)
+            .background(panelColors().well)
+            .border(1.dp, (if (enabled) palette.accent else palette.disabled).toComposeColor().copy(alpha = 0.65f), shape)
             .clickable(enabled = active, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
             if (inserting) busyLabel else label,
@@ -429,21 +455,22 @@ private fun InsertGraphButton(inserting: Boolean, onClick: () -> Unit, enabled: 
     val palette = LocalPalette.current
     val label = stringResource(if (inserting) R.string.math_3d_computing else R.string.math_insert_graph)
     val active = enabled && !inserting
+    val shape = MaterialTheme.shapes.medium
     Row(
         Modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background((if (active) palette.accent else palette.surfaceHi).toComposeColor())
+            .height(42.dp)
+            .clip(shape)
+            .background(if (active) palette.accent.toComposeColor() else panelColors().raised)
             .clickable(enabled = active, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
             Icons.Outlined.AddPhotoAlternate,
             contentDescription = null,
             tint = (if (active) palette.onAccent else palette.disabled).toComposeColor(),
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(17.dp),
         )
         Text(
             label,

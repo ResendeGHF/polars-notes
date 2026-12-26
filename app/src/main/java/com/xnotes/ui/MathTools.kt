@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,13 +106,13 @@ internal class CalculusState {
 
 @Composable
 internal fun CalculusPane(state: CalculusState) {
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(10.dp)) {
         MathToolSelector(
             CalculusTool.entries.map { it.name to stringResource(it.labelRes) },
             selected = state.tool.name,
             modifier = Modifier.fillMaxWidth(),
         ) { state.tool = CalculusTool.valueOf(it) }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(8.dp))
         Column(
             Modifier
                 .weight(1f)
@@ -486,7 +487,10 @@ internal fun SymbolicPane(state: SymbolicState) {
     val taylorLabel = stringResource(R.string.math_symbolic_taylor)
     val solveLabel = stringResource(R.string.math_symbolic_solve)
     val limitLabel = stringResource(R.string.math_symbolic_limit)
-    Column(Modifier.fillMaxSize().padding(8.dp).verticalScroll(rememberScrollState())) {
+    Column(
+        Modifier.fillMaxSize().padding(10.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         MathCard(Modifier.fillMaxWidth()) {
             MathSectionTitle(stringResource(R.string.math_symbolic_expression))
             Spacer(Modifier.height(5.dp))
@@ -563,11 +567,9 @@ internal fun SymbolicPane(state: SymbolicState) {
             }
         }
         state.error?.let {
-            Spacer(Modifier.height(7.dp))
             MathResultCard(stringResource(R.string.math_error), it, isError = true)
         }
         if (state.result.isNotEmpty()) {
-            Spacer(Modifier.height(7.dp))
             MathCard(Modifier.fillMaxWidth()) {
                 MathSectionTitle(state.title)
                 Spacer(Modifier.height(5.dp))
@@ -581,27 +583,26 @@ internal fun SymbolicPane(state: SymbolicState) {
                     Text(
                         it,
                         color = paletteTextDim(),
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(LocalPalette.current.surface.toComposeColor())
-                            .padding(7.dp),
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(panelColors().well)
+                            .padding(10.dp),
                     )
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        MathHint(stringResource(R.string.math_hint_symbolic))
+        MathHint(stringResource(R.string.math_hint_symbolic), Modifier.padding(horizontal = 4.dp))
     }
 }
 
 @Composable
 private fun SymbolicButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    MathSecondaryButton(text, modifier.height(34.dp), onClick = onClick)
+    MathSecondaryButton(text, modifier, onClick = onClick)
 }
 
 @Composable
@@ -658,21 +659,31 @@ internal fun UnitPane(state: UnitState, onTakeResult: ((Double) -> Unit)? = null
     val converted = if (input != null && from != null && to != null) Units.convert(input, from, to) else null
     val equivalents = if (input != null) Units.equivalents(input, state.category, state.from) else emptyList()
 
-    Column(Modifier.fillMaxSize().padding(8.dp).verticalScroll(rememberScrollState())) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         MathCard(Modifier.fillMaxWidth()) {
             MathSectionTitle(stringResource(R.string.math_units_category))
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
+            MathDropdown(
+                label = stringResource(R.string.math_units_category),
+                selected = state.category,
+                options = Units.categories.map { it.name to it.name },
+                modifier = Modifier.fillMaxWidth(),
+            ) { state.selectCategory(it) }
+            Spacer(Modifier.height(10.dp))
+            MathTextField(
+                state.value,
+                { state.value = it },
+                stringResource(R.string.math_units_value),
+                Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for (c in Units.categories) {
-                    MathChip(c.name, selected = c.name == state.category) { state.selectCategory(c.name) }
-                }
-            }
-            Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                MathTextField(state.value, { state.value = it }, stringResource(R.string.math_units_value), Modifier.weight(1f))
                 MathDropdown(
                     label = stringResource(R.string.math_units_from),
                     selected = state.from,
@@ -693,14 +704,12 @@ internal fun UnitPane(state: UnitState, onTakeResult: ((Double) -> Unit)? = null
             }
         }
         if (converted != null) {
-            Spacer(Modifier.height(7.dp))
             MathResultCard(
                 stringResource(R.string.math_units_result),
                 "${Numbers.format(converted)}  ${to?.symbol.orEmpty()}",
                 detail = "${Numbers.format(input ?: 0.0)} ${from?.symbol.orEmpty()}  ·  ${to?.name.orEmpty()}",
             )
             if (onTakeResult != null) {
-                Spacer(Modifier.height(6.dp))
                 MathSecondaryButton(
                     stringResource(R.string.math_use_in_calculator),
                     Modifier.fillMaxWidth(),
@@ -708,42 +717,46 @@ internal fun UnitPane(state: UnitState, onTakeResult: ((Double) -> Unit)? = null
                 )
             }
         } else {
-            Spacer(Modifier.height(7.dp))
             MathResultCard(stringResource(R.string.math_error), stringResource(R.string.math_units_bad_value), isError = true)
         }
-        Spacer(Modifier.height(7.dp))
         MathCard(Modifier.fillMaxWidth()) {
             MathSectionTitle(stringResource(R.string.math_units_equivalents))
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
             if (equivalents.isEmpty()) {
                 MathHint(stringResource(R.string.math_units_bad_value))
             } else {
-                for ((unit, v) in equivalents) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            unit.name,
-                            color = palette.textDim.toComposeColor(),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "${Numbers.format(v)} ${unit.symbol}",
-                            color = palette.text.toComposeColor(),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for ((unit, v) in equivalents) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .background(panelColors().well)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                unit.name,
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "${Numbers.format(v)} ${unit.symbol}",
+                                color = palette.text.toComposeColor(),
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        MathHint(stringResource(R.string.math_hint_units))
+        MathHint(stringResource(R.string.math_hint_units), Modifier.padding(horizontal = 4.dp))
     }
 }
 
@@ -756,29 +769,32 @@ private fun MathDropdown(
     onSelect: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                .heightIn(min = 54.dp)
+                .clip(shape)
+                .background(panelColors().well)
+                .border(1.dp, palette.border.toComposeColor(), shape)
                 .clickable { open = true }
-                .padding(horizontal = 9.dp, vertical = 6.dp),
+                .padding(horizontal = 11.dp, vertical = 7.dp),
         ) {
-            Text(label, color = palette.textDim.toComposeColor(), fontSize = 9.sp, maxLines = 1)
+            Text(label, color = palette.textDim.toComposeColor(), fontSize = 10.sp, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     selected,
                     color = palette.text.toComposeColor(),
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text("▾", color = palette.textDim.toComposeColor(), fontSize = 10.sp)
+                Text("▾", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -788,7 +804,7 @@ private fun MathDropdown(
                         Text(
                             "$symbol  ·  $name",
                             color = palette.text.toComposeColor(),
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                         )
                     },

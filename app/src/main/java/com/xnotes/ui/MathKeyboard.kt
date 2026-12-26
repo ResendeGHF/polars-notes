@@ -145,18 +145,19 @@ internal fun TextKey(label: String, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** A key in the app's chip style: the surface with a hairline border, the modifier keys a step raised. */
+/** A key in the app's rounded card style, matching the Math Studio cards and buttons. */
 @Composable
 private fun KeyFrame(onClick: () -> Unit, modifier: Modifier, raised: Boolean = false, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
     val size = LocalMathKeySize.current
+    val shape = MaterialTheme.shapes.medium
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .defaultMinSize(minWidth = size.minW, minHeight = size.minH)
-            .clip(MaterialTheme.shapes.small)
-            .background((if (raised) palette.surfaceHi else palette.surface).toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .clip(shape)
+            .background(if (raised) panelColors().raised else panelColors().card)
+            .border(1.dp, palette.border.toComposeColor(), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) { content() }

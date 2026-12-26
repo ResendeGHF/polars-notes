@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,9 +34,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Functions
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.ScatterPlot
 import androidx.compose.material.icons.outlined.Science
@@ -215,6 +220,7 @@ data class MathStudioRequest(val tab: String, val expression: String, val tableC
  * Every pane shares the app palette and the same text-field and button vocabulary so it reads as one
  * instrument rather than eight unrelated screens.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MathStudioScreen(
     onClose: () -> Unit,
@@ -320,24 +326,38 @@ internal fun MathStudioScreen(
         }
 
     Column(Modifier.fillMaxSize().background(palette.bg.toComposeColor())) {
-        MathStudioBar(onClose = ::doClose)
-        Row(
+        MathStudioBar(
+            onClose = ::doClose,
+            onOpenReference = {
+                catalogInsert = true
+                tabName = MathTab.CATALOG.name
+            },
+        )
+        Box(
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .background(palette.panel.toComposeColor())
-                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .background(palette.bg.toComposeColor())
+                .padding(horizontal = 10.dp, vertical = 6.dp)
                 .tutorialAnchor(TutorialAnchor.MATH_TABS),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (entry in MathTab.entries) {
-                if (entry == MathTab.GRAPH_2D) {
-                    TutorialAnchorBox(TutorialAnchor.MATH_TAB_GRAPH2D) {
+            FlowRow(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.large)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (entry in MathTab.entries) {
+                    if (entry == MathTab.GRAPH_2D) {
+                        TutorialAnchorBox(TutorialAnchor.MATH_TAB_GRAPH2D) {
+                            MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
+                        }
+                    } else {
                         MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
                     }
-                } else {
-                    MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
                 }
             }
         }
@@ -439,30 +459,38 @@ private fun applyMathStudioRequest(req: MathStudioRequest, plot2d: Plot2DState, 
 }
 
 @Composable
-private fun MathStudioBar(onClose: () -> Unit) {
+private fun MathStudioBar(onClose: () -> Unit, onOpenReference: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .background(palette.panel.toComposeColor())
-            .padding(horizontal = 6.dp),
+            .height(64.dp)
+            .background(panelColors().sheet)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MathIconButton(XnotesIcons.prev, stringResource(R.string.math_close), onClick = onClose)
         Spacer(Modifier.width(4.dp))
-        Icon(
-            Icons.Outlined.Functions,
-            contentDescription = null,
-            tint = palette.accent.toComposeColor(),
-            modifier = Modifier.size(24.dp),
-        )
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .background(palette.selectionBackground.toComposeColor()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Functions,
+                contentDescription = null,
+                tint = palette.selectionForeground.toComposeColor(),
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.math_studio),
                 color = palette.text.toComposeColor(),
-                fontSize = 18.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -474,26 +502,59 @@ private fun MathStudioBar(onClose: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            stringResource(R.string.math_reference_count, MathCatalog.functions.size, MathCatalog.constants.size),
-            color = palette.textDim.toComposeColor(),
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-        )
+        Spacer(Modifier.width(6.dp))
+        Row(
+            Modifier
+                .clip(MaterialTheme.shapes.medium)
+                .background(panelColors().card)
+                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium)
+                .clickable(onClick = onOpenReference)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Outlined.MenuBook,
+                contentDescription = null,
+                tint = palette.accent.toComposeColor(),
+                modifier = Modifier.size(18.dp),
+            )
+            Column {
+                Text(
+                    stringResource(R.string.math_open_reference),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Text(
+                    stringResource(R.string.math_reference_count, MathCatalog.functions.size, MathCatalog.constants.size),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun MathTabChip(tab: MathTab, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(9.dp)
+    val shape = MaterialTheme.shapes.medium
     Row(
         Modifier
+            .height(38.dp)
             .clip(shape)
             .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .border(
+                1.dp,
+                if (selected) Color.Transparent else palette.border.toComposeColor(),
+                shape,
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -501,11 +562,11 @@ private fun MathTabChip(tab: MathTab, selected: Boolean, onClick: () -> Unit) {
             tab.icon,
             contentDescription = null,
             tint = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(16.dp),
         )
         Text(
             stringResource(tab.labelRes),
-            color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
@@ -515,6 +576,7 @@ private fun MathTabChip(tab: MathTab, selected: Boolean, onClick: () -> Unit) {
 
 // ---------------------------------------------------------------------------------- calculator
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalculatorPane(
     state: CalculatorState,
@@ -522,19 +584,50 @@ private fun CalculatorPane(
     sendToUnitsEnabled: Boolean,
     onOpenReference: () -> Unit,
 ) {
+    var historyOpen by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 760.dp
         if (wide) {
             Row(Modifier.fillMaxSize().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CalculatorBody(state, Modifier.weight(1f), onSendToUnits, sendToUnitsEnabled, onOpenReference)
-                HistoryPanel(state, Modifier.width(290.dp).fillMaxHeight())
+                CalculatorBody(
+                    state, Modifier.weight(1f),
+                    onSendToUnits, sendToUnitsEnabled, onOpenReference,
+                )
+                HistoryPanel(state, Modifier.width(320.dp).fillMaxHeight())
             }
         } else {
-            CalculatorBody(state, Modifier.fillMaxSize().padding(8.dp), onSendToUnits, sendToUnitsEnabled, onOpenReference)
+            CalculatorBody(
+                state, Modifier.fillMaxSize().padding(8.dp),
+                onSendToUnits, sendToUnitsEnabled, onOpenReference,
+                showHistoryAction = true,
+                onOpenHistory = { historyOpen = true },
+            )
+        }
+    }
+    if (historyOpen) {
+        SheetDialog(
+            title = stringResource(R.string.math_history),
+            onDismiss = { historyOpen = false },
+            width = 440.dp,
+            foot = {
+                DialogButtons {
+                    DialogButton(stringResource(R.string.close), kind = ButtonKind.CONFIRM, onClick = { historyOpen = false })
+                }
+            },
+        ) {
+            HistoryEntries(
+                state,
+                onPick = { expr ->
+                    state.input = TextFieldValue(expr, TextRange(expr.length))
+                    state.justEvaluated = false
+                    historyOpen = false
+                },
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalculatorBody(
     state: CalculatorState,
@@ -542,12 +635,14 @@ private fun CalculatorBody(
     onSendToUnits: () -> Unit = {},
     sendToUnitsEnabled: Boolean = false,
     onOpenReference: () -> Unit = {},
+    showHistoryAction: Boolean = false,
+    onOpenHistory: () -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val focus = LocalFocusManager.current
-    Column(modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MathCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     stringResource(R.string.math_expression).uppercase(),
                     color = palette.textDim.toComposeColor(),
@@ -555,46 +650,72 @@ private fun CalculatorBody(
                     letterSpacing = 1.2.sp,
                     modifier = Modifier.weight(1f),
                 )
-                if (state.variables.isNotEmpty()) {
-                    Text(
-                        state.variables.entries.joinToString("  ") { (k, v) -> "$k=${Numbers.formatComplex(v)}" },
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 280.dp),
+                if (showHistoryAction) {
+                    MathIconButton(
+                        Icons.Outlined.History,
+                        stringResource(R.string.math_history),
+                        tint = palette.accent.toComposeColor(),
+                        onClick = onOpenHistory,
                     )
                 }
+                AngleChip(state)
             }
-            Spacer(Modifier.height(6.dp))
+            if (state.variables.isNotEmpty()) {
+                Spacer(Modifier.height(7.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for ((k, v) in state.variables) {
+                        MathChip("$k = ${Numbers.formatComplex(v)}", selected = false) { state.insert(k) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = state.input,
                 onValueChange = { state.input = it; state.error = null; state.justEvaluated = false },
                 modifier = Modifier.fillMaxWidth().tutorialAnchor(TutorialAnchor.MATH_EXPRESSION),
                 textStyle = TextStyle(
                     color = palette.text.toComposeColor(),
-                    fontSize = 21.sp,
+                    fontSize = 22.sp,
                     fontFamily = FontFamily.Monospace,
                 ),
-                minLines = 2,
-                maxLines = 4,
+                minLines = 3,
+                maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); state.evaluate() }),
                 colors = mathFieldColors(),
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.medium,
             )
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (state.error != null) {
+                Spacer(Modifier.height(7.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(palette.danger.toComposeColor().copy(alpha = 0.10f))
+                        .border(1.dp, palette.danger.toComposeColor().copy(alpha = 0.35f), MaterialTheme.shapes.medium)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        state.error.orEmpty(),
+                        color = palette.danger.toComposeColor(),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MathPrimaryButton(stringResource(R.string.math_evaluate), Modifier.weight(1f)) {
                     focus.clearFocus()
                     state.evaluate()
                 }
-                AngleChip(state)
                 MathSecondaryButton(stringResource(R.string.math_clear)) { state.clear() }
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MathSecondaryButton(
                     stringResource(R.string.math_send_to_units),
                     Modifier.weight(1f),
@@ -607,104 +728,133 @@ private fun CalculatorBody(
                     onClick = onOpenReference,
                 )
             }
-            if (state.error != null) {
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    state.error.orEmpty(),
-                    color = palette.danger.toComposeColor(),
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            MathHint(stringResource(R.string.math_calculator_hint))
         }
-        Spacer(Modifier.height(8.dp))
         CalculatorKeypad(state)
     }
 }
 
 @Composable
 private fun AngleChip(state: CalculatorState) {
-    val palette = LocalPalette.current
     val degrees = state.angle == AngleMode.DEGREES
-    Text(
+    MathChip(
         if (degrees) stringResource(R.string.math_angle_deg) else stringResource(R.string.math_angle_rad),
-        color = palette.accent.toComposeColor(),
-        fontSize = 11.sp,
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, palette.accent.toComposeColor(), RoundedCornerShape(8.dp))
-            .clickable { state.angle = if (degrees) AngleMode.RADIANS else AngleMode.DEGREES }
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-    )
+        selected = true,
+    ) {
+        state.angle = if (degrees) AngleMode.RADIANS else AngleMode.DEGREES
+    }
 }
 
 @Composable
 private fun HistoryPanel(state: CalculatorState, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     MathCard(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(
+                Icons.Outlined.History,
+                contentDescription = null,
+                tint = palette.accent.toComposeColor(),
+                modifier = Modifier.size(18.dp),
+            )
             Text(
                 stringResource(R.string.math_history),
                 color = palette.text.toComposeColor(),
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
             if (state.history.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.math_clear),
-                    color = palette.accent.toComposeColor(),
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                Box(
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .background(panelColors().well)
                         .clickable { state.history.clear() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.math_clear_history),
+                        color = palette.accent.toComposeColor(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         if (state.history.isEmpty()) {
-            Text(
-                stringResource(R.string.math_no_history),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(panelColors().well)
+                    .padding(12.dp),
+            ) {
+                MathHint(stringResource(R.string.math_no_history))
+            }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(state.history) { item ->
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.surface.toComposeColor())
-                            .clickable {
-                                state.input = TextFieldValue(item.expression, TextRange(item.expression.length))
-                                state.justEvaluated = false
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            item.expression,
-                            color = palette.textDim.toComposeColor(),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            "= ${item.result}",
-                            color = palette.text.toComposeColor(),
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    HistoryRow(item) {
+                        state.input = TextFieldValue(item.expression, TextRange(item.expression.length))
+                        state.justEvaluated = false
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HistoryEntries(state: CalculatorState, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    if (state.history.isEmpty()) {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(panelColors().well)
+                .padding(12.dp),
+        ) {
+            MathHint(stringResource(R.string.math_no_history))
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            state.history.forEach { item -> HistoryRow(item) { onPick(item.expression) } }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(item: CalcHistory, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(panelColors().well)
+            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.6f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            item.expression,
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            "= ${item.result}",
+            color = palette.text.toComposeColor(),
+            fontSize = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -769,6 +919,11 @@ private fun CalculatorKeypad(state: CalculatorState) {
     MathCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((rowIndex, row) in CALC_ROWS.withIndex()) {
+                if (rowIndex == 5) {
+                    Spacer(Modifier.height(1.dp))
+                    MathDivider()
+                    Spacer(Modifier.height(2.dp))
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -784,8 +939,6 @@ private fun CalculatorKeypad(state: CalculatorState) {
                         }
                     }
                 }
-                // Extra breathing room between the scientific block and the digit block.
-                if (rowIndex == 3) Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -794,36 +947,37 @@ private fun CalculatorKeypad(state: CalculatorState) {
 @Composable
 private fun CalcKeyButton(key: CalcKey, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val panel = panelColors()
+    val shape = MaterialTheme.shapes.medium
     val isEquals = key.action == KeyAction.EVALUATE
     val isDanger = key.label == "C"
     val isUtil = key.label == "⌫"
     val bg = when {
         isEquals -> palette.accent.toComposeColor()
-        isDanger -> palette.danger.toComposeColor().copy(alpha = 0.14f)
-        key.kind == KeyKind.NUMBER -> palette.surface.toComposeColor()
-        key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor().copy(alpha = 0.14f)
-        else -> palette.panel.toComposeColor()
+        isDanger -> palette.danger.toComposeColor().copy(alpha = 0.12f)
+        isUtil -> panel.raised
+        key.kind == KeyKind.NUMBER -> panel.well
+        key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor().copy(alpha = 0.16f)
+        else -> panel.raised
     }
     val border = when {
         isEquals -> palette.accent.toComposeColor()
-        isDanger -> palette.danger.toComposeColor()
-        key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor().copy(alpha = 0.55f)
+        isDanger -> palette.danger.toComposeColor().copy(alpha = 0.45f)
+        key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor().copy(alpha = 0.45f)
         else -> palette.border.toComposeColor()
     }
     val fg = when {
         isEquals -> palette.onAccent.toComposeColor()
         isDanger -> palette.danger.toComposeColor()
-        isUtil -> palette.text.toComposeColor()
         key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor()
         else -> palette.text.toComposeColor()
     }
-    val tall = key.kind == KeyKind.NUMBER || isEquals || isDanger || isUtil
     Box(
         modifier
-            .height(if (tall) 52.dp else 44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(48.dp)
+            .clip(shape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .border(1.dp, border, shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -831,9 +985,10 @@ private fun CalcKeyButton(key: CalcKey, modifier: Modifier = Modifier, onClick: 
             key.label,
             color = fg,
             fontSize = when {
+                key.label.length > 4 -> 11.sp
                 key.label.length > 3 -> 12.sp
-                key.kind == KeyKind.NUMBER -> 19.sp
-                else -> 15.sp
+                key.kind == KeyKind.NUMBER -> 20.sp
+                else -> 14.sp
             },
             fontFamily = FontFamily.Monospace,
             fontWeight = if (key.kind == KeyKind.NUMBER || isEquals) FontWeight.Bold else FontWeight.Medium,
@@ -844,6 +999,7 @@ private fun CalcKeyButton(key: CalcKey, modifier: Modifier = Modifier, onClick: 
 
 // ------------------------------------------------------------------------------------- catalog
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatalogPane(onUse: (String) -> Unit) {
     val palette = LocalPalette.current
@@ -864,130 +1020,196 @@ private fun CatalogPane(onUse: (String) -> Unit) {
     } else emptyList()
 
     Column(Modifier.fillMaxSize().padding(10.dp)) {
-        MathTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = stringResource(R.string.math_catalog_search),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(7.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            for (entry in categories) {
-                val label = entry ?: stringResource(R.string.math_catalog_all)
-                MathChip(label, selected = category == entry) { category = entry }
+        MathCard(Modifier.fillMaxWidth()) {
+            MathTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = stringResource(R.string.math_catalog_search),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (entry in categories) {
+                    val label = entry ?: stringResource(R.string.math_catalog_all)
+                    MathChip(label, selected = category == entry) { category = entry }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.math_catalog_count, shownFunctions.size + shownConstants.size),
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.width(8.dp))
+                MathHint(stringResource(R.string.math_catalog_hint), Modifier.weight(1f))
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.math_catalog_count, shownFunctions.size + shownConstants.size),
-            color = palette.textDim.toComposeColor(),
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-        )
-        Spacer(Modifier.height(5.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             if (shownConstants.isNotEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.math_catalog_constants).uppercase(),
-                        color = palette.accent.toComposeColor(),
-                        fontSize = 10.sp,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-                    )
+                item("constants-header") {
+                    CatalogSectionHeader(stringResource(R.string.math_catalog_constants), shownConstants.size)
                 }
-                items(shownConstants) { c ->
+                items(shownConstants, key = { "const:${it.name}" }) { c ->
                     CatalogRow(
                         title = c.name,
                         detail = c.value,
                         description = c.description,
+                        constant = true,
                         onClick = { onUse(c.name) },
                     )
                 }
             }
             if (shownFunctions.isNotEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.math_catalog_functions).uppercase(),
-                        color = palette.accent.toComposeColor(),
-                        fontSize = 10.sp,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                    )
+                item("functions-header") {
+                    CatalogSectionHeader(stringResource(R.string.math_catalog_functions), shownFunctions.size)
                 }
-                items(shownFunctions) { f ->
+                items(shownFunctions, key = { "fn:${it.name}" }) { f ->
                     CatalogRow(
                         title = f.syntax,
                         detail = f.category,
                         description = f.description,
+                        constant = false,
                         onClick = { onUse("${f.name}(") },
                     )
                 }
             }
             if (shownFunctions.isEmpty() && shownConstants.isEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.math_catalog_empty),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 24.dp),
-                    )
+                item("empty") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(panelColors().well)
+                            .padding(18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MathHint(stringResource(R.string.math_catalog_empty))
+                    }
                 }
             }
+            item("bottom-space") { Spacer(Modifier.height(8.dp)) }
         }
     }
 }
 
 @Composable
-private fun CatalogRow(title: String, detail: String, description: String, onClick: () -> Unit) {
+private fun CatalogSectionHeader(title: String, count: Int) {
     val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(palette.accent.toComposeColor()),
+        )
+        Text(
+            title.uppercase(),
+            color = palette.text.toComposeColor(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.1.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Text("$count", color = palette.textDim.toComposeColor(), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun CatalogRow(
+    title: String,
+    detail: String,
+    description: String,
+    constant: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(palette.panel.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+            .clip(shape)
+            .background(panelColors().card)
+            .border(1.dp, palette.border.toComposeColor(), shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            Icons.Outlined.Functions,
-            contentDescription = null,
-            tint = palette.accent.toComposeColor(),
-            modifier = Modifier.size(16.dp),
-        )
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(shape)
+                .background(panelColors().well),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (constant) Icons.Outlined.Science else Icons.Outlined.Functions,
+                contentDescription = null,
+                tint = palette.accent.toComposeColor(),
+                modifier = Modifier.size(19.dp),
+            )
+        }
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     title,
                     color = palette.text.toComposeColor(),
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f, fill = false),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(8.dp))
                 Text(
                     detail,
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 9.sp,
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 10.sp,
+                    fontFamily = if (constant) FontFamily.Monospace else FontFamily.Default,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 150.dp),
+                )
+            }
+            if (description.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    description,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                description,
-                color = palette.textDim.toComposeColor(),
-                fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        }
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(panelColors().well),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.math_use_in_calculator),
+                tint = palette.accent.toComposeColor(),
+                modifier = Modifier.size(17.dp),
             )
         }
     }
@@ -995,19 +1217,20 @@ private fun CatalogRow(title: String, detail: String, description: String, onCli
 
 // -------------------------------------------------------------------------------- shared bits
 
+/** The standard grouped card of every Math Studio pane, styled like the app's sheet cards. */
 @Composable
 internal fun MathCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = MaterialTheme.shapes.large
     Column(
         modifier
             .clip(shape)
-            .background(palette.panel.toComposeColor())
+            .background(panelColors().card)
             .border(1.dp, palette.border.toComposeColor(), shape)
-            .padding(11.dp),
+            .padding(12.dp),
         content = content,
     )
 }
@@ -1017,8 +1240,9 @@ internal fun MathSectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         color = LocalPalette.current.text.toComposeColor(),
-        fontSize = 13.sp,
+        fontSize = 14.sp,
         fontWeight = FontWeight.SemiBold,
+        lineHeight = 19.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier,
@@ -1030,8 +1254,8 @@ internal fun MathHint(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         color = LocalPalette.current.textDim.toComposeColor(),
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
         modifier = modifier,
     )
 }
@@ -1046,19 +1270,21 @@ internal fun MathPrimaryButton(
     val palette = LocalPalette.current
     Box(
         modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (enabled) palette.accent.toComposeColor() else palette.surfaceHi.toComposeColor())
+            .height(44.dp)
+            .defaultMinSize(minWidth = 64.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (enabled) palette.accent.toComposeColor() else panelColors().raised)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
             color = if (enabled) palette.onAccent.toComposeColor() else palette.disabled.toComposeColor(),
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1071,20 +1297,24 @@ internal fun MathSecondaryButton(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
     Box(
         modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(9.dp))
+            .height(44.dp)
+            .clip(shape)
+            .background(panelColors().well)
+            .border(1.dp, palette.border.toComposeColor(), shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 13.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
             color = if (enabled) palette.text.toComposeColor() else palette.disabled.toComposeColor(),
-            fontSize = 12.sp,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1100,8 +1330,8 @@ internal fun MathIconButton(
     val palette = LocalPalette.current
     Box(
         Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .size(42.dp)
+            .clip(MaterialTheme.shapes.medium)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1109,7 +1339,7 @@ internal fun MathIconButton(
             icon,
             contentDescription = description,
             tint = tint ?: (if (enabled) palette.textDim else palette.disabled).toComposeColor(),
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -1120,19 +1350,19 @@ internal fun MathChip(text: String, selected: Boolean, modifier: Modifier = Modi
     Text(
         text,
         color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         maxLines = 1,
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .clip(MaterialTheme.shapes.small)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else panelColors().well)
             .border(
                 1.dp,
                 if (selected) Color.Transparent else palette.border.toComposeColor(),
-                RoundedCornerShape(8.dp),
+                MaterialTheme.shapes.small,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 11.dp, vertical = 8.dp),
     )
 }
 
@@ -1155,13 +1385,13 @@ internal fun MathTextField(
         minLines = minLines,
         textStyle = TextStyle(
             color = LocalPalette.current.text.toComposeColor(),
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontFamily = FontFamily.Monospace,
         ),
         keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Done else ImeAction.Default),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
         colors = mathFieldColors(),
-        shape = RoundedCornerShape(9.dp),
+        shape = MaterialTheme.shapes.medium,
     )
 }
 
@@ -1174,8 +1404,8 @@ internal fun mathFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = LocalPalette.current.accent.toComposeColor(),
     unfocusedLabelColor = LocalPalette.current.textDim.toComposeColor(),
     cursorColor = LocalPalette.current.accent.toComposeColor(),
-    focusedContainerColor = LocalPalette.current.surface.toComposeColor(),
-    unfocusedContainerColor = LocalPalette.current.surface.toComposeColor(),
+    focusedContainerColor = panelColors().well,
+    unfocusedContainerColor = panelColors().well,
 )
 
 /** A result block shared by the calculus, symbolic and unit panes. */
@@ -1188,45 +1418,47 @@ internal fun MathResultCard(
     isError: Boolean = false,
 ) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(9.dp))
-            .background(palette.surface.toComposeColor())
+            .clip(shape)
+            .background(panelColors().well)
             .border(
                 1.dp,
                 (if (isError) palette.danger else palette.border).toComposeColor(),
-                RoundedCornerShape(9.dp),
+                shape,
             )
-            .padding(10.dp),
+            .padding(12.dp),
     ) {
         Text(
             title.uppercase(),
             color = (if (isError) palette.danger else palette.textDim).toComposeColor(),
-            fontSize = 9.sp,
+            fontSize = 10.sp,
             letterSpacing = 1.1.sp,
         )
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             value,
             color = if (isError) palette.danger.toComposeColor() else palette.text.toComposeColor(),
-            fontSize = 16.sp,
+            fontSize = 18.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Medium,
         )
         if (detail != null) {
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 detail,
                 color = palette.textDim.toComposeColor(),
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
-                lineHeight = 14.sp,
+                lineHeight = 15.sp,
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MathToolSelector(
     options: List<Pair<String, String>>,
@@ -1234,9 +1466,10 @@ internal fun MathToolSelector(
     modifier: Modifier = Modifier,
     onSelect: (String) -> Unit,
 ) {
-    Row(
-        modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         for ((key, label) in options) {
             MathChip(label, selected = key == selected) { onSelect(key) }
@@ -1267,5 +1500,5 @@ internal fun RowScope.MathWeightedField(
 
 @Composable
 internal fun MathDivider() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.border.toComposeColor()))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.border.toComposeColor().copy(alpha = 0.6f)))
 }

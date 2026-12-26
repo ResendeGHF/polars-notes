@@ -2203,6 +2203,7 @@
     <string name="math_catalog_constants">Constants</string>
     <string name="math_catalog_functions">Functions</string>
     <string name="math_catalog_empty">No function or constant matches that search.</string>
+    <string name="math_catalog_hint">Tap an entry to insert it into the calculator.</string>
 
     <string name="note_link">Note link</string>
     <string name="insert_note_link">Insert note link…</string>

@@ -428,7 +428,7 @@ internal fun runSolver(state: SolverState) {
 @Composable
 internal fun SolverPane(state: SolverState, onInsertResult: (String) -> Unit) {
     val palette = LocalPalette.current
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(10.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             MathCard(Modifier.fillMaxWidth()) {
                 MathSectionTitle(stringResource(R.string.math_expression))
@@ -572,14 +572,9 @@ internal fun SolverPane(state: SolverState, onInsertResult: (String) -> Unit) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(
-                stringResource(R.string.math_solver_hint),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 10.sp,
-                lineHeight = 14.sp,
-            )
+            MathHint(stringResource(R.string.math_solver_hint), Modifier.padding(horizontal = 4.dp))
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         MathKeys(
             MathKeyActions(
                 onKey = { state.typeMath(it) },
