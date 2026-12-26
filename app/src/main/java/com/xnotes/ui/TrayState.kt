@@ -70,7 +70,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             TrayItem.CAST -> cast.stop()
             TrayItem.HIDE_TOOLBAR -> toolbarHidden = false
             TrayItem.PREFERENCES -> preferencesOpen = false
-            TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CLOCK -> Unit
+            TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CLOCK, TrayItem.COMPUTE -> Unit
         }
     }
 
@@ -149,6 +149,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
                     .put("castWholePage", cast.wholePage)
                     .put("toolbarHidden", toolbarHidden)
                     .put("battery", showBattery)
+                    .put("hasCompute", true)
                     .put("timer", span(timer.span).put("set", timer.setMs))
                     .put(
                         "pomodoro",
@@ -182,6 +183,13 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
         if (legacyOrder) {
             val tail = listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST)
             ordered = ordered.filter { it !in tail } + tail
+            items = ordered.filter { it in items }
+        }
+        // Files saved before Compute & Processes joined the tray keep the badge visible once,
+        // at the far end so it can then be hidden in the + menu or Tab bar tools settings.
+        if (!o.optBoolean("hasCompute", false) && TrayItem.COMPUTE !in items) {
+            items = items + TrayItem.COMPUTE
+            ordered = ordered.filter { it != TrayItem.COMPUTE } + TrayItem.COMPUTE
             items = ordered.filter { it in items }
         }
         toolbarHidden = o.optBoolean("toolbarHidden", false) && has(TrayItem.HIDE_TOOLBAR)

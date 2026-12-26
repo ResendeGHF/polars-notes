@@ -31,6 +31,7 @@ class TrayOrderTest {
                     TrayItem.HOME, TrayItem.SIDEBAR,
                     TrayItem.CLOCK, TrayItem.TIMER, TrayItem.PREFERENCES,
                     TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SETTINGS, TrayItem.CAST,
+                    TrayItem.COMPUTE,
                 ),
                 restored.ordered,
             )
@@ -59,8 +60,8 @@ class TrayOrderTest {
             val cast = Cast(null) { error("cast not used in this test") }
             val restored = Tray(JsonStore(file), cast)
             assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), restored.ordered.take(2))
-            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.SETTINGS, TrayItem.CAST), restored.ordered.takeLast(3))
-            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.CAST), restored.items)
+            assertEquals(listOf(TrayItem.SETTINGS, TrayItem.CAST, TrayItem.COMPUTE), restored.ordered.takeLast(3))
+            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.CAST, TrayItem.COMPUTE), restored.items)
         } finally {
             dir.deleteRecursively()
         }
@@ -68,7 +69,7 @@ class TrayOrderTest {
 
     @Test fun tabBarToolsKeepTheirSideAndDefaultOrder() {
         assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), TrayItem.entries.filter { it.side == TraySide.LEFT })
-        assertEquals(listOf(TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK), TrayItem.entries.filter { it.side == TraySide.RIGHT }.takeLast(3))
+        assertEquals(listOf(TrayItem.CAST, TrayItem.CLOCK, TrayItem.COMPUTE), TrayItem.entries.filter { it.side == TraySide.RIGHT }.takeLast(3))
     }
 
     @Test fun freshInstallShowsHomeSideSettingsCastAndTimeWithBattery() {
@@ -77,7 +78,7 @@ class TrayOrderTest {
             val cast = Cast(null) { error("cast not used in this test") }
             val tray = Tray(JsonStore(java.io.File(dir, "tray.json")), cast)
             assertEquals(
-                listOf(TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK),
+                listOf(TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK, TrayItem.COMPUTE),
                 tray.items,
             )
             assertTrue(tray.showBattery)
@@ -88,6 +89,28 @@ class TrayOrderTest {
             tray.resetDefaults()
             assertEquals(TrayItem.DEFAULT_VISIBLE, tray.items)
             assertTrue(tray.showBattery)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun computeCanBeHiddenFromTrayAndComesBackOnlyWhenSelected() {
+        val dir = Files.createTempDirectory("tray-compute").toFile()
+        try {
+            val file = java.io.File(dir, "tray.json")
+            val cast = Cast(null) { error("cast not used in this test") }
+            val tray = Tray(JsonStore(file), cast)
+            assertTrue(tray.has(TrayItem.COMPUTE))
+            assertTrue(TrayItem.COMPUTE in tray.ordered)
+            tray.toggle(TrayItem.COMPUTE)
+            tray.persist()
+            val restored = Tray(JsonStore(file), cast)
+            assertFalse(restored.has(TrayItem.COMPUTE))
+            // Still an option in the + menu and Tab bar tools, so it can be turned on again.
+            assertTrue(TrayItem.COMPUTE in restored.ordered)
+            restored.toggle(TrayItem.COMPUTE)
+            restored.persist()
+            assertTrue(Tray(JsonStore(file), cast).has(TrayItem.COMPUTE))
         } finally {
             dir.deleteRecursively()
         }

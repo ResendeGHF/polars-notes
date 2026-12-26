@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +44,7 @@ import com.xnotes.R
 import com.xnotes.ui.ButtonKind
 import com.xnotes.ui.MathCard
 import com.xnotes.ui.ScanButton
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.panelColors
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -115,7 +115,7 @@ internal fun ComputeManagerPanel(
                     .background(palette.selectionBackground.toComposeColor()),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.Terminal, null, tint = palette.selectionForeground.toComposeColor(), modifier = Modifier.size(18.dp))
+                Icon(XnotesIcons.compute, null, tint = palette.selectionForeground.toComposeColor(), modifier = Modifier.size(18.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(

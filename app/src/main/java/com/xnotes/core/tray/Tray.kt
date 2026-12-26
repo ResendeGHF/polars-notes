@@ -14,13 +14,14 @@ enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
     PREFERENCES("preferences"),
     SETTINGS("settings"),
     CAST("cast"),
-    CLOCK("clock");
+    CLOCK("clock"),
+    COMPUTE("compute");
 
     val leading: Boolean get() = side == TraySide.LEFT
 
     companion object {
-        /** Tools on a fresh install: Home and Side panel before the tabs, Settings, Cast and Time + Battery after. */
-        val DEFAULT_VISIBLE: List<TrayItem> = listOf(HOME, SIDEBAR, SETTINGS, CAST, CLOCK)
+        /** Tools on a fresh install: Home and Side panel before the tabs, Settings, Cast, Time + Battery and Compute after. */
+        val DEFAULT_VISIBLE: List<TrayItem> = listOf(HOME, SIDEBAR, SETTINGS, CAST, CLOCK, COMPUTE)
 
         fun of(id: String?): TrayItem? = entries.firstOrNull { it.id == id }
 

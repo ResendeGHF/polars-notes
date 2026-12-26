@@ -167,7 +167,6 @@ internal fun TrayCells(
         }
     }
     var open by remember { mutableStateOf<TrayItem?>(null) }
-    var computeOpen by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     val items = tray.items.filter { it.side == TraySide.RIGHT }
@@ -177,6 +176,7 @@ internal fun TrayCells(
         TrayItem.HIDE_TOOLBAR -> tray.toolbarHidden
         TrayItem.PREFERENCES -> tray.preferencesOpen
         TrayItem.SETTINGS -> settingsOpen
+        TrayItem.COMPUTE -> open == item
         TrayItem.HOME, TrayItem.SIDEBAR -> false
     }
     val firstSelected = if (items.isNotEmpty()) selected(items.first()) else adding
@@ -235,19 +235,19 @@ internal fun TrayCells(
                         open = settingsOpen, onOpenChange = { settingsOpen = it },
                         leftJoin = leftJoin, rightJoin = rightJoin,
                     )
+                    TrayItem.COMPUTE -> ComputeTrayCell(
+                        open == item,
+                        wide = wide,
+                        engine = engine,
+                        activeCount = sessions.count { it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED },
+                        leftJoin = leftJoin,
+                        rightJoin = rightJoin,
+                        onOpenChange = { want -> open = if (want) item else null },
+                    )
                     TrayItem.HOME, TrayItem.SIDEBAR -> Unit
                 }
             }
         }
-        ComputeTrayCell(
-            computeOpen,
-            wide = wide,
-            engine = engine,
-            activeCount = sessions.count { it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED },
-            leftJoin = TopBarJoin.NONE,
-            rightJoin = TopBarJoin.NONE,
-            onOpenChange = { computeOpen = it },
-        )
         val plusLeft = if (!adding) TopBarJoin.NONE else if (items.isNotEmpty()) {
             if (selected(items.last())) TopBarJoin.CELL else TopBarJoin.NONE
         } else {
@@ -255,8 +255,8 @@ internal fun TrayCells(
         }
         PlusCell(tray, adding, { adding = !adding }, { adding = false }, plusLeft)
     }
-    if (!wide && computeOpen) {
-        ComputeManagerBottomSheet(onDismiss = { computeOpen = false })
+    if (!wide && open == TrayItem.COMPUTE) {
+        ComputeManagerBottomSheet(onDismiss = { open = null })
     }
 }
 
@@ -591,6 +591,7 @@ internal fun trayLabel(item: TrayItem): String = stringResource(
         TrayItem.PREFERENCES -> R.string.preferences
         TrayItem.SETTINGS -> R.string.settings
         TrayItem.CAST -> R.string.tray_cast
+        TrayItem.COMPUTE -> R.string.compute_title
     },
 )
 
@@ -605,6 +606,7 @@ internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
     TrayItem.PREFERENCES -> XnotesIcons.tune
     TrayItem.SETTINGS -> XnotesIcons.settings
     TrayItem.CAST -> XnotesIcons.cast
+    TrayItem.COMPUTE -> XnotesIcons.compute
 }
 
 // --- the popovers under the cells ---
