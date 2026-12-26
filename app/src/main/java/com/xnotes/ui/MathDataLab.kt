@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -545,7 +546,7 @@ private fun legendColor(series: DataSeriesSnap, index: Int, palette: DataPalette
     series.colorArgb ?: palette.colors[index % palette.colors.size]
 
 /** Sample [f] over [lo, hi], breaking into strokes wherever it is not finite. */
-private fun sampleFn(f: (Double) -> Double, lo: Double, hi: Double, n: Int = 160): List<FloatArray> {
+private fun sampleFn(f: (Double) -> Double, lo: Double, hi: Double, n: Int = 320): List<FloatArray> {
     val out = ArrayList<FloatArray>()
     var cur: MutableList<Float>? = null
     for (i in 0..n) {
@@ -728,7 +729,7 @@ private fun buildDataGeom(snap: DataSnap): DataGeom? {
             if (fhi > flo) {
                 val vb = fy(0.0).let { if (it.isFinite()) it.coerceIn(v0, v1) else v0 }
                 val poly = ArrayList<Float>()
-                val steps = 120
+                val steps = 240
                 for (i in 0..steps) {
                     val x = flo + (fhi - flo) * i / steps
                     val y = runCatching { df(x) }.getOrDefault(Double.NaN)
@@ -1123,15 +1124,23 @@ private fun DataPlot(state: DataState, modifier: Modifier = Modifier) {
     )
     var frame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var view by remember { mutableStateOf(androidx.compose.ui.unit.IntSize(1, 1)) }
-    LaunchedEffect(seriesKey, setupKey, theme) {
+    LaunchedEffect(seriesKey, setupKey, theme, view) {
         val snap = state.snapshot()
-        val (w, h) = cappedSize(view.width, view.height, 640)
+        val (w, h) = cappedSize(view.width, view.height, 1600)
         frame = withContext(Dispatchers.Default) {
             renderDataBitmap(snap, theme, w, h, state.title, state.xLabel, state.yLabel)
         }?.asImageBitmap()
     }
     Box(modifier.clipToBounds().onSizeChanged { view = it }) {
-        frame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+        frame?.let {
+            Image(
+                it,
+                null,
+                Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+                filterQuality = FilterQuality.High,
+            )
+        }
         if (frame == null) {
             val empty = state.series.none { it.visible && it.pointCount() > 0 }
             Text(

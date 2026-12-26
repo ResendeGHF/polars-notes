@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
@@ -218,6 +219,7 @@ internal fun GraphWorkspace(
         Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         val wide = maxWidth >= 760.dp
+        val compactActions = maxWidth < 620.dp
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val barShape = MaterialTheme.shapes.large
             Column(
@@ -229,8 +231,35 @@ internal fun GraphWorkspace(
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(verticalAlignment = Alignment.Top) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     MathToolSelector(modes, selected, Modifier.weight(1f), onSelect)
+                    if (compactActions) {
+                        if (animInsertLabel != null && onInsertAnim != null) {
+                            MathIconButton(
+                                Icons.Outlined.PlayArrow,
+                                animInsertLabel,
+                                enabled = insertEnabled && !animInserting && !inserting,
+                                tint = if (insertEnabled) palette.accent.toComposeColor() else null,
+                                onClick = onInsertAnim,
+                            )
+                        }
+                        MathIconButton(
+                            Icons.Outlined.AddPhotoAlternate,
+                            stringResource(R.string.math_insert_graph),
+                            enabled = insertEnabled && !inserting,
+                            tint = if (insertEnabled) palette.accent.toComposeColor() else null,
+                            onClick = onInsert,
+                        )
+                    } else {
+                        if (animInsertLabel != null && onInsertAnim != null) {
+                            InsertAnimButton(animInserting, animInsertLabel, onInsertAnim, insertEnabled)
+                        }
+                        InsertGraphButton(inserting, onInsert, insertEnabled)
+                    }
                     if (onToggleGrid != null && showGrid != null) {
                         MathIconButton(
                             Icons.Outlined.GridOn,
@@ -240,17 +269,6 @@ internal fun GraphWorkspace(
                         )
                     }
                     MathIconButton(Icons.Outlined.Refresh, stringResource(R.string.math_reset_view), onClick = onReset)
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (animInsertLabel != null && onInsertAnim != null) {
-                        InsertAnimButton(animInserting, animInsertLabel, onInsertAnim, insertEnabled)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    InsertGraphButton(inserting, onInsert, insertEnabled)
                 }
             }
             if (wide) {

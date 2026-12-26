@@ -67,7 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
@@ -629,7 +630,6 @@ private fun CalculatorPane(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalculatorBody(
     state: CalculatorState,
@@ -640,111 +640,301 @@ private fun CalculatorBody(
     showHistoryAction: Boolean = false,
     onOpenHistory: () -> Unit = {},
 ) {
-    val palette = LocalPalette.current
-    val focus = LocalFocusManager.current
-    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MathCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    stringResource(R.string.math_expression).uppercase(),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 10.sp,
-                    letterSpacing = 1.2.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                if (showHistoryAction) {
-                    MathIconButton(
-                        Icons.Outlined.History,
-                        stringResource(R.string.math_history),
-                        tint = palette.accent.toComposeColor(),
-                        onClick = onOpenHistory,
-                    )
-                }
-                AngleChip(state)
-            }
-            if (state.variables.isNotEmpty()) {
-                Spacer(Modifier.height(7.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for ((k, v) in state.variables) {
-                        MathChip("$k = ${Numbers.formatComplex(v)}", selected = false) { state.insert(k) }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = state.input,
-                onValueChange = { state.input = it; state.error = null; state.justEvaluated = false },
-                modifier = Modifier.fillMaxWidth().tutorialAnchor(TutorialAnchor.MATH_EXPRESSION),
-                textStyle = TextStyle(
-                    color = palette.text.toComposeColor(),
-                    fontSize = 22.sp,
-                    fontFamily = FontFamily.Monospace,
-                ),
-                minLines = 3,
-                maxLines = 6,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); state.evaluate() }),
-                colors = mathFieldColors(),
-                shape = MaterialTheme.shapes.medium,
-            )
-            if (state.error != null) {
-                Spacer(Modifier.height(7.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(palette.danger.toComposeColor().copy(alpha = 0.10f))
-                        .border(1.dp, palette.danger.toComposeColor().copy(alpha = 0.35f), MaterialTheme.shapes.medium)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        state.error.orEmpty(),
-                        color = palette.danger.toComposeColor(),
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MathPrimaryButton(stringResource(R.string.math_evaluate), Modifier.weight(1f)) {
-                    focus.clearFocus()
-                    state.evaluate()
-                }
-                MathSecondaryButton(stringResource(R.string.math_clear)) { state.clear() }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MathSecondaryButton(
-                    stringResource(R.string.math_send_to_units),
-                    Modifier.weight(1f),
-                    enabled = sendToUnitsEnabled,
-                    onClick = onSendToUnits,
-                )
-                MathSecondaryButton(
-                    stringResource(R.string.math_open_reference),
-                    Modifier.weight(1f),
-                    onClick = onOpenReference,
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            MathHint(stringResource(R.string.math_calculator_hint))
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val totalH = maxHeight
+        val pad = when {
+            totalH < 360.dp -> 4.dp
+            totalH < 520.dp -> 6.dp
+            else -> 10.dp
         }
-        CalculatorKeypad(state)
+        val gap = when {
+            totalH < 360.dp -> 3.dp
+            totalH < 520.dp -> 5.dp
+            else -> 8.dp
+        }
+        val cap = (totalH * 0.45f).coerceAtLeast(0.dp)
+        val controlsH = (totalH * if (totalH < 520.dp) 0.35f else 0.36f).coerceIn(
+            minOf(112.dp, cap),
+            minOf(250.dp, cap),
+        )
+        Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
+            CalculatorControlsCard(
+                state = state,
+                onSendToUnits = onSendToUnits,
+                sendToUnitsEnabled = sendToUnitsEnabled,
+                onOpenReference = onOpenReference,
+                showHistoryAction = showHistoryAction,
+                onOpenHistory = onOpenHistory,
+                modifier = Modifier.fillMaxWidth().height(controlsH),
+            )
+            CalculatorKeypad(state, Modifier.fillMaxWidth().weight(1f))
+        }
     }
 }
 
 @Composable
-private fun AngleChip(state: CalculatorState) {
-    val degrees = state.angle == AngleMode.DEGREES
-    MathChip(
-        if (degrees) stringResource(R.string.math_angle_deg) else stringResource(R.string.math_angle_rad),
-        selected = true,
+private fun CalculatorControlsCard(
+    state: CalculatorState,
+    onSendToUnits: () -> Unit,
+    sendToUnitsEnabled: Boolean,
+    onOpenReference: () -> Unit,
+    showHistoryAction: Boolean,
+    onOpenHistory: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    BoxWithConstraints(modifier) {
+        val cardPad = if (maxHeight < 140.dp) 5.dp else 8.dp
+        MathCard(Modifier.fillMaxSize(), padding = cardPad) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val innerH = maxHeight
+                val gap = if (innerH < 120.dp) 4.dp else 6.dp
+                val buttonH = when {
+                    innerH >= 180.dp -> 38.dp
+                    innerH >= 120.dp -> 32.dp
+                    else -> 26.dp
+                }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    if (innerH >= 62.dp) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.math_expression).uppercase(),
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = if (innerH < 150.dp) 9.sp else 10.sp,
+                                letterSpacing = 1.2.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (showHistoryAction) {
+                                CalcMiniIconButton(
+                                    Icons.Outlined.History,
+                                    stringResource(R.string.math_history),
+                                    if (innerH < 130.dp) 24.dp else 28.dp,
+                                    onOpenHistory,
+                                )
+                            }
+                            AngleChip(state, compact = innerH < 140.dp)
+                        }
+                    }
+                    if (state.variables.isNotEmpty() && innerH >= 150.dp) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for ((k, v) in state.variables) {
+                                MathChip("$k = ${Numbers.formatComplex(v)}", selected = false) { state.insert(k) }
+                            }
+                        }
+                    }
+                    CalculatorVisor(state, Modifier.fillMaxWidth().weight(1f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (innerH < 120.dp) 4.dp else 6.dp),
+                    ) {
+                        CalcActionButton(
+                            stringResource(R.string.math_evaluate),
+                            Modifier.weight(1.15f),
+                            primary = true,
+                            height = buttonH,
+                            onClick = { state.evaluate() },
+                        )
+                        CalcActionButton(
+                            stringResource(R.string.math_clear),
+                            Modifier.weight(0.75f),
+                            height = buttonH,
+                            onClick = { state.clear() },
+                        )
+                        CalcActionButton(
+                            stringResource(R.string.math_send_to_units),
+                            Modifier.weight(1.35f),
+                            height = buttonH,
+                            enabled = sendToUnitsEnabled,
+                            onClick = onSendToUnits,
+                        )
+                        CalcActionButton(
+                            stringResource(R.string.math_open_reference),
+                            Modifier.weight(1.0f),
+                            height = buttonH,
+                            onClick = onOpenReference,
+                        )
+                    }
+                    if (innerH >= 210.dp) {
+                        MathHint(stringResource(R.string.math_calculator_hint), Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Non-editable calculator visor: keypad input always works without focusing it or opening the IME. */
+@Composable
+private fun CalculatorVisor(state: CalculatorState, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    val scroll = rememberScrollState()
+    val inputText = state.input.text
+    val maxScroll = scroll.maxValue
+    LaunchedEffect(inputText, maxScroll) { scroll.scrollTo(maxScroll) }
+    BoxWithConstraints(
+        modifier
+            .clip(shape)
+            .background(panelColors().well)
+            .border(
+                1.dp,
+                if (state.error != null) palette.danger.toComposeColor().copy(alpha = 0.55f) else palette.border.toComposeColor(),
+                shape,
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .tutorialAnchor(TutorialAnchor.MATH_EXPRESSION),
     ) {
-        state.angle = if (degrees) AngleMode.RADIANS else AngleMode.DEGREES
+        val error = state.error
+        val innerH = maxHeight
+        val hSp = with(LocalDensity.current) { innerH.toSp().value }
+        val fontSize = (hSp * 0.44f).coerceIn(11f, 30f).sp
+        if (error != null && innerH < 44.dp) {
+            Text(
+                error,
+                color = palette.danger.toComposeColor(),
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+                Box(
+                    Modifier.fillMaxWidth().then(if (error != null) Modifier.weight(1f) else Modifier),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(Modifier.horizontalScroll(scroll)) {
+                        Text(
+                            inputText.ifEmpty { "0" },
+                            color = if (inputText.isEmpty()) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
+                            fontSize = fontSize,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (error != null) {
+                    Text(
+                        error,
+                        color = palette.danger.toComposeColor(),
+                        fontSize = (fontSize.value * 0.42f).coerceIn(9f, 12f).sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalcMiniIconButton(
+    icon: ImageVector,
+    description: String,
+    size: Dp,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    Box(
+        Modifier.size(size).clip(MaterialTheme.shapes.small).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = palette.accent.toComposeColor(),
+            modifier = Modifier.size(size * 0.68f),
+        )
+    }
+}
+
+@Composable
+private fun CalcActionButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    height: Dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    Box(
+        modifier
+            .height(height)
+            .clip(shape)
+            .background(
+                when {
+                    primary && enabled -> palette.accent.toComposeColor()
+                    primary -> panelColors().raised
+                    else -> panelColors().well
+                },
+            )
+            .border(
+                1.dp,
+                when {
+                    primary && enabled -> palette.accent.toComposeColor()
+                    else -> palette.border.toComposeColor()
+                },
+                shape,
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = when {
+                primary && enabled -> palette.onAccent.toComposeColor()
+                !enabled -> palette.disabled.toComposeColor()
+                else -> palette.text.toComposeColor()
+            },
+            fontSize = 12.sp,
+            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AngleChip(state: CalculatorState, compact: Boolean = false) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    val degrees = state.angle == AngleMode.DEGREES
+    Box(
+        Modifier
+            .clip(shape)
+            .background(palette.selectionBackground.toComposeColor())
+            .border(1.dp, Color.Transparent, shape)
+            .clickable {
+                state.angle = if (degrees) AngleMode.RADIANS else AngleMode.DEGREES
+            }
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 3.dp else 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            stringResource(if (degrees) R.string.math_angle_deg else R.string.math_angle_rad),
+            color = palette.selectionForeground.toComposeColor(),
+            fontSize = if (compact) 10.sp else 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 
@@ -917,27 +1107,62 @@ private val CALC_ROWS: List<List<CalcKey>> = listOf(
 )
 
 @Composable
-private fun CalculatorKeypad(state: CalculatorState) {
-    MathCard(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((rowIndex, row) in CALC_ROWS.withIndex()) {
-                if (rowIndex == 5) {
-                    Spacer(Modifier.height(1.dp))
-                    MathDivider()
-                    Spacer(Modifier.height(2.dp))
+private fun CalculatorKeypad(state: CalculatorState, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    BoxWithConstraints(modifier) {
+        val cardPad = when {
+            maxHeight < 280.dp -> 4.dp
+            maxHeight < 460.dp -> 6.dp
+            else -> 10.dp
+        }
+        MathCard(Modifier.fillMaxSize(), padding = cardPad) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // Wide, short panes put the two logical key groups side by side so keys stay large.
+                val sideBySide = maxWidth >= 560.dp && maxWidth > maxHeight * 1.25f
+                val shortest = minOf(maxWidth.value, maxHeight.value)
+                val gap = when {
+                    shortest < 260f -> 2.dp
+                    shortest < 420f -> 4.dp
+                    else -> 6.dp
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (key in row) {
-                        CalcKeyButton(key, Modifier.weight(key.weight)) {
-                            when (key.action) {
-                                KeyAction.INSERT -> state.insert(key.insert.ifEmpty { key.label })
-                                KeyAction.CLEAR -> state.clear()
-                                KeyAction.BACKSPACE -> state.backspace()
-                                KeyAction.EVALUATE -> state.evaluate()
-                            }
+                if (sideBySide) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        CalcKeyRows(state, CALC_ROWS.take(5), Modifier.weight(1f).fillMaxHeight(), gap)
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor().copy(alpha = 0.6f)))
+                        CalcKeyRows(state, CALC_ROWS.drop(5), Modifier.weight(1f).fillMaxHeight(), gap)
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        CalcKeyRows(state, CALC_ROWS.take(5), Modifier.fillMaxWidth().weight(5f), gap)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor().copy(alpha = 0.6f)))
+                        CalcKeyRows(state, CALC_ROWS.drop(5), Modifier.fillMaxWidth().weight(4f), gap)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalcKeyRows(
+    state: CalculatorState,
+    rows: List<List<CalcKey>>,
+    modifier: Modifier = Modifier,
+    gap: Dp,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        for (row in rows) {
+            Row(
+                Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                for (key in row) {
+                    CalcKeyButton(key, Modifier.weight(key.weight).fillMaxHeight()) {
+                        when (key.action) {
+                            KeyAction.INSERT -> state.insert(key.insert.ifEmpty { key.label })
+                            KeyAction.CLEAR -> state.clear()
+                            KeyAction.BACKSPACE -> state.backspace()
+                            KeyAction.EVALUATE -> state.evaluate()
                         }
                     }
                 }
@@ -974,27 +1199,36 @@ private fun CalcKeyButton(key: CalcKey, modifier: Modifier = Modifier, onClick: 
         key.kind == KeyKind.OPERATOR -> palette.accent.toComposeColor()
         else -> palette.text.toComposeColor()
     }
-    Box(
+    BoxWithConstraints(
         modifier
-            .height(48.dp)
             .clip(shape)
             .background(bg)
             .border(1.dp, border, shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
+        val density = LocalDensity.current
+        val hSp = with(density) { maxHeight.toSp().value }
+        val wSp = with(density) { maxWidth.toSp().value }
+        val base = when {
+            key.label.length > 4 -> 11f
+            key.label.length > 3 -> 12f
+            key.kind == KeyKind.NUMBER -> 20f
+            else -> 14f
+        }
+        val fontSize = minOf(
+            base,
+            hSp * 0.46f,
+            wSp / (key.label.length.coerceAtLeast(1) * 0.7f),
+        ).coerceAtLeast(7f).sp
         Text(
             key.label,
             color = fg,
-            fontSize = when {
-                key.label.length > 4 -> 11.sp
-                key.label.length > 3 -> 12.sp
-                key.kind == KeyKind.NUMBER -> 20.sp
-                else -> 14.sp
-            },
+            fontSize = fontSize,
             fontFamily = FontFamily.Monospace,
             fontWeight = if (key.kind == KeyKind.NUMBER || isEquals) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -1223,6 +1457,7 @@ private fun CatalogRow(
 @Composable
 internal fun MathCard(
     modifier: Modifier = Modifier,
+    padding: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1232,7 +1467,7 @@ internal fun MathCard(
             .clip(shape)
             .background(panelColors().card)
             .border(1.dp, palette.border.toComposeColor(), shape)
-            .padding(12.dp),
+            .padding(padding),
         content = content,
     )
 }
