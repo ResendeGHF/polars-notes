@@ -1,0 +1,65 @@
+package com.xnotes.core.model
+
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The Math Studio instance badge uses symmetric margins and a centered glyph. */
+class MathStudioInstanceIconTest {
+    private val box = Rect(10.0, 20.0, MathStudioInstanceItem.ICON_SIZE, MathStudioInstanceItem.ICON_SIZE)
+
+    @Test fun badgeBodyHasEvenMarginsOnAllSides() {
+        val body = MathStudioInstanceItem.bodyRect(box)
+        assertEquals(body.left - box.left, box.right - body.right, 1e-9)
+        assertEquals(body.top - box.top, box.bottom - body.bottom, 1e-9)
+        assertEquals(MathStudioInstanceItem.ICON_INSET, body.left - box.left, 1e-9)
+        val outline = MathStudioInstanceItem.bodyOutline(box)
+        assertEquals(box.center.x, (outline.minOf { it.x } + outline.maxOf { it.x }) / 2.0, 1e-6)
+        assertEquals(box.center.y, (outline.minOf { it.y } + outline.maxOf { it.y }) / 2.0, 1e-6)
+        // Every outline point stays inside the item box with the shadow room still available below.
+        assertTrue(outline.all { it.x >= box.left && it.x <= box.right })
+        assertTrue(outline.all { it.y >= box.top && it.y <= box.bottom - MathStudioInstanceItem.ICON_SHADOW_DY })
+    }
+
+    @Test fun outlineIsSymmetric() {
+        val outline = MathStudioInstanceItem.bodyOutline(box)
+        fun contains(x: Double, y: Double): Boolean = outline.any { kotlin.math.abs(it.x - x) < 1e-6 && kotlin.math.abs(it.y - y) < 1e-6 }
+        for (p in outline) {
+            assertTrue("mirror X missing for $p", contains(2 * box.center.x - p.x, p.y))
+            assertTrue("mirror Y missing for $p", contains(p.x, 2 * box.center.y - p.y))
+        }
+    }
+
+    @Test fun calculatorGlyphIsCenteredAndHorizontallySymmetric() {
+        val body = MathStudioInstanceItem.bodyRect(box)
+        val display = MathStudioInstanceItem.displayRect(box)
+        val keys = MathStudioInstanceItem.keyRects(box)
+        assertEquals(9, keys.size)
+        assertEquals(body.center.x, display.center.x, 1e-9)
+        // Whole glyph block (display top to last keypad row bottom) is vertically centered.
+        val top = display.top
+        val bottom = keys.maxOf { it.bottom }
+        assertEquals(body.center.y, (top + bottom) / 2.0, 1e-9)
+        // Columns and rows are evenly spaced and share the display's width.
+        assertEquals(display.left, keys.minOf { it.left }, 1e-9)
+        assertEquals(display.right, keys.maxOf { it.right }, 1e-9)
+        val xs = keys.map { it.left }.distinct().sorted()
+        val ys = keys.map { it.top }.distinct().sorted()
+        assertEquals(3, xs.size)
+        assertEquals(3, ys.size)
+        assertEquals(xs[1] - xs[0], xs[2] - xs[1], 1e-9)
+        assertEquals(ys[1] - ys[0], ys[2] - ys[1], 1e-9)
+        assertTrue(keys.all { it.left >= body.left && it.right <= body.right && it.top >= body.top && it.bottom <= body.bottom })
+        // All keys have identical size and rounded corners stay within the badge.
+        assertTrue(keys.all { kotlin.math.abs(it.w - MathStudioInstanceItem.KEY_SIZE) < 1e-9 })
+    }
+
+    @Test fun glyphContrastChoosesDarkOnlyForLightYellow() {
+        val yellow = MathStudioInstanceItem(box, color = MathStudioInstanceItem.PALETTE[3])
+        val blue = MathStudioInstanceItem(box, color = MathStudioInstanceItem.DEFAULT_COLOR)
+        assertEquals(MathStudioInstanceItem.INK_ON_LIGHT, yellow.textColor())
+        assertEquals(MathStudioInstanceItem.INK_ON_DARK, blue.textColor())
+    }
+}

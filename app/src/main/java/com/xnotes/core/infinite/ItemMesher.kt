@@ -341,63 +341,58 @@ object ItemMesher {
     private fun meshMathInstance(item: MathStudioInstanceItem, tolerance: Double): MeshedItem? {
         val parts = ArrayList<MeshPart>()
         val b = item.iconRect()
-        val outline = MathStudioInstanceItem.iconOutline(b)
-        MeshBuilder().also { body ->
-            body.polygon(outline)
-            if (!body.isEmpty) parts.add(MeshPart(body.build(), item.paperColor(), InkPass.OPAQUE, covers = true))
+        fun add(builder: MeshBuilder, color: Rgba, covers: Boolean = false) {
+            if (builder.isEmpty) return
+            parts.add(
+                MeshPart(
+                    builder.build(),
+                    color,
+                    if (color.a >= 255) InkPass.OPAQUE else InkPass.TRANSLUCENT,
+                    covers = covers,
+                ),
+            )
+        }
+        val body = MathStudioInstanceItem.bodyRect(b)
+        val radius = MathStudioInstanceItem.bodyRadius()
+        val outline = MathStudioInstanceItem.bodyOutline(b)
+        // Soft shadow under the symmetric badge.
+        MeshBuilder().also { shadow ->
+            shadow.polygon(
+                MathStudioInstanceItem.roundedOutline(
+                    Rect(body.x, body.y + MathStudioInstanceItem.ICON_SHADOW_DY, body.w, body.h),
+                    radius, 6,
+                ),
+            )
+            add(shadow, Rgba(0, 0, 0, 36))
+        }
+        MeshBuilder().also { fill ->
+            fill.polygon(outline)
+            add(fill, item.paperColor(), covers = true)
         }
         MeshBuilder().also { edge ->
             edge.polylineRibbon(outline, MathStudioInstanceItem.ICON_EDGE_WIDTH / 2.0, true, tolerance)
-            if (!edge.isEmpty) parts.add(MeshPart(edge.build(), item.edgeColor(), InkPass.OPAQUE))
+            add(edge, item.borderColor())
         }
-        val f = MathStudioInstanceItem.ICON_FOLD
-        MeshBuilder().also { fold ->
-            fold.polygon(listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f), Pt(b.right - f, b.top + f)))
-            if (!fold.isEmpty) parts.add(MeshPart(fold.build(), item.foldColor(), InkPass.OPAQUE))
-        }
-        // Calculator glyph: display bar + button grid (initial design)
-        val fg = item.textColor()
-        val cx = b.center.x
-        val cy = b.center.y
-        val s = MathStudioInstanceItem.ICON_SIZE * 0.62
-        val half = s / 2.0
-        val calcRect = com.xnotes.core.geometry.Rect(cx - half, cy - half + 2.0, s, s * 0.92)
-        MeshBuilder().also { disp ->
-            disp.polygon(
-                listOf(
-                    Pt(calcRect.left + 3, calcRect.top + 4),
-                    Pt(calcRect.right - 3, calcRect.top + 4),
-                    Pt(calcRect.right - 3, calcRect.top + 10),
-                    Pt(calcRect.left + 3, calcRect.top + 10),
-                ),
-            )
-            if (!disp.isEmpty) parts.add(MeshPart(disp.build(), fg.withAlpha(18), InkPass.OPAQUE))
-        }
-        MeshBuilder().also { dispBorder ->
-            dispBorder.polylineRibbon(
-                listOf(
-                    Pt(calcRect.left + 3, calcRect.top + 4),
-                    Pt(calcRect.right - 3, calcRect.top + 4),
-                    Pt(calcRect.right - 3, calcRect.top + 10),
-                    Pt(calcRect.left + 3, calcRect.top + 10),
+        MeshBuilder().also { rim ->
+            rim.polylineRibbon(
+                MathStudioInstanceItem.roundedOutline(
+                    Rect(body.x + 1.1, body.y + 1.1, body.w - 2.2, body.h - 2.2),
+                    (radius - 1.1).coerceAtLeast(1.0), 5,
                 ),
                 0.5, true, tolerance,
             )
-            if (!dispBorder.isEmpty) parts.add(MeshPart(dispBorder.build(), fg.withAlpha(90), InkPass.OPAQUE))
+            add(rim, Rgba(255, 255, 255, 46))
         }
-        val btnSize = 4.5
-        val gapX = (calcRect.w - 6 - btnSize * 3) / 2.0
-        val gapY = 4.0
-        val startX = calcRect.left + 3
-        val startY = calcRect.top + 14
-        for (row in 0 until 3) {
-            for (col in 0 until 3) {
-                val bx = startX + col * (btnSize + gapX)
-                val by = startY + row * (btnSize + gapY)
-                MeshBuilder().also { btn ->
-                    btn.polygon(listOf(Pt(bx, by), Pt(bx + btnSize, by), Pt(bx + btnSize, by + btnSize), Pt(bx, by + btnSize)))
-                    if (!btn.isEmpty) parts.add(MeshPart(btn.build(), fg.withAlpha(85), InkPass.OPAQUE))
-                }
+        // Symmetric display bar + 3×3 rounded keypad.
+        val fg = item.textColor()
+        MeshBuilder().also { display ->
+            display.polygon(roundedRect(MathStudioInstanceItem.displayRect(b), MathStudioInstanceItem.DISPLAY_RADIUS))
+            add(display, fg.withAlpha(246))
+        }
+        for (key in MathStudioInstanceItem.keyRects(b)) {
+            MeshBuilder().also { chip ->
+                chip.polygon(roundedRect(key, MathStudioInstanceItem.KEY_RADIUS))
+                add(chip, fg.withAlpha(218))
             }
         }
         // Label under icon — meshed for GL so infinite canvas shows it without needing a zoom.
@@ -408,7 +403,6 @@ object ItemMesher {
             val labelBox = com.xnotes.core.geometry.Rect(b.left - 12, b.bottom + 2, b.w + 24, 12.0)
             val labelColor = Rgba(35, 35, 35, 255)
             val haloColor = Rgba(255, 255, 255, 220)
-            // Halo for contrast (inverse of page colour effect via dark/light)
             for (dx in -1..1) {
                 for (dy in -1..1) {
                     if (dx == 0 && dy == 0) continue

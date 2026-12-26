@@ -57,61 +57,32 @@ class MathStudioInstanceItem(
 
     override fun paint(r: Renderer) {
         val b = iconRect()
-        val paper = paperColor()
-        val body = iconOutline(b)
-        r.fillPolygon(body, paper)
-        r.strokePolygon(body, com.xnotes.core.pal.Pen(edgeColor(), ICON_EDGE_WIDTH, cosmetic = false))
-        // Folded corner
-        val f = ICON_FOLD
+        val body = bodyRect(b)
+        val outline = bodyOutline(b)
+        // Soft offset shadow keeps the button lifted off both light and dark pages.
         r.fillPolygon(
-            listOf(Pt(b.right - f, b.top), Pt(b.right, b.top + f), Pt(b.right - f, b.top + f)),
-            foldColor(),
+            roundedOutline(Rect(body.x, body.y + ICON_SHADOW_DY, body.w, body.h), bodyRadius(), 6),
+            Rgba(0, 0, 0, 36),
         )
-        // Calculator glyph — simple centered rectangle with display and buttons.
-        val fg = textColor()
-        val cx = b.center.x
-        val cy = b.center.y
-        val s = ICON_SIZE * 0.62
-        val half = s / 2.0
-        // Outer calculator body (inset)
-        val calcRect = Rect(cx - half, cy - half + 2.0, s, s * 0.92)
-        // Display bar
-        r.fillPolygon(
-            listOf(
-                Pt(calcRect.left + 3, calcRect.top + 4),
-                Pt(calcRect.right - 3, calcRect.top + 4),
-                Pt(calcRect.right - 3, calcRect.top + 10),
-                Pt(calcRect.left + 3, calcRect.top + 10),
-            ),
-            fg.withAlpha(18),
-        )
+        r.fillPolygon(outline, paperColor())
+        r.strokePolygon(outline, com.xnotes.core.pal.Pen(borderColor(), ICON_EDGE_WIDTH, cosmetic = false))
+        // Subtle inset rim gives the rounded badge a crisp, even edge at every zoom.
         r.strokePolygon(
-            listOf(
-                Pt(calcRect.left + 3, calcRect.top + 4),
-                Pt(calcRect.right - 3, calcRect.top + 4),
-                Pt(calcRect.right - 3, calcRect.top + 10),
-                Pt(calcRect.left + 3, calcRect.top + 10),
-            ),
-            com.xnotes.core.pal.Pen(fg.withAlpha(90), 1.0, cosmetic = false),
+            roundedOutline(Rect(body.x + 1.1, body.y + 1.1, body.w - 2.2, body.h - 2.2), (bodyRadius() - 1.1).coerceAtLeast(1.0), 5),
+            com.xnotes.core.pal.Pen(Rgba(255, 255, 255, 46), 1.0, cosmetic = false),
         )
-        // Button grid 3x3
-        val btnSize = 4.5
-        val gapX = (calcRect.w - 6 - btnSize * 3) / 2.0
-        val gapY = 4.0
-        val startX = calcRect.left + 3
-        val startY = calcRect.top + 14
-        for (row in 0 until 3) {
-            for (col in 0 until 3) {
-                val bx = startX + col * (btnSize + gapX)
-                val by = startY + row * (btnSize + gapY)
-                r.fillPolygon(
-                    listOf(
-                        Pt(bx, by), Pt(bx + btnSize, by),
-                        Pt(bx + btnSize, by + btnSize), Pt(bx, by + btnSize),
-                    ),
-                    fg.withAlpha(85),
-                )
-            }
+
+        // Symmetric calculator glyph: a rounded display bar over an evenly spaced 3×3 keypad.
+        val fg = textColor()
+        r.fillPolygon(
+            roundedOutline(displayRect(b), DISPLAY_RADIUS, 4),
+            fg.withAlpha(246),
+        )
+        for (key in keyRects(b)) {
+            r.fillPolygon(
+                roundedOutline(key, KEY_RADIUS, 3),
+                fg.withAlpha(218),
+            )
         }
 
         // Name label below icon — inverse of page colour (dark on light, light on dark via inversion).
@@ -134,9 +105,10 @@ class MathStudioInstanceItem(
     }
 
     fun paperColor(): Rgba = color.withAlpha(255)
-    fun edgeColor(): Rgba = paperColor()
+    fun edgeColor(): Rgba = borderColor()
+    fun borderColor(): Rgba = shade(color, 0.16)
     fun foldColor(): Rgba = shade(color, 0.16)
-    fun textColor(): Rgba = if (color.luminance() > 0.45) INK_ON_LIGHT else INK_ON_DARK
+    fun textColor(): Rgba = if (color.luminance() > 0.72) INK_ON_LIGHT else INK_ON_DARK
 
     private fun shade(c: Rgba, toBlack: Double): Rgba {
         val f = toBlack.coerceIn(0.0, 1.0)
@@ -197,9 +169,19 @@ class MathStudioInstanceItem(
         )
 
         const val ICON_SIZE = 48.0
-        const val ICON_RADIUS = 10.0
-        const val ICON_FOLD = 9.0
-        const val ICON_EDGE_WIDTH = 2.0
+        const val ICON_RADIUS = 12.0
+        const val ICON_FOLD = 9.0 // retained for old snapshots/tests; the new badge is symmetric
+        const val ICON_EDGE_WIDTH = 1.4
+        const val ICON_INSET = 2.0
+        const val ICON_SHADOW_DY = 1.2
+        const val GLYPH_WIDTH = 21.2
+        const val DISPLAY_HEIGHT = 5.4
+        const val DISPLAY_RADIUS = 2.5
+        const val DISPLAY_GAP = 3.8
+        const val KEY_SIZE = 4.4
+        const val KEY_GAP_X = 4.0
+        const val KEY_GAP_Y = 2.8
+        const val KEY_RADIUS = 1.25
 
         val INK_ON_LIGHT = Rgba(35, 35, 35, 255)
         val INK_ON_DARK = Rgba(245, 245, 245, 255)
@@ -207,24 +189,66 @@ class MathStudioInstanceItem(
         fun boxAt(center: Pt, name: String = DEFAULT_NAME, color: Rgba = DEFAULT_COLOR, json: String = ""): Rect =
             Rect(center.x - ICON_SIZE / 2.0, center.y - ICON_SIZE / 2.0, ICON_SIZE, ICON_SIZE)
 
-        fun iconOutline(b: Rect): List<Pt> {
-            val radius = ICON_RADIUS.coerceIn(0.0, minOf(b.w, b.h) / 2.0)
-            val f = ICON_FOLD
-            val seg = 5
-            val out = ArrayList<Pt>(3 * (seg + 1) + 2)
-            out.add(Pt(b.left + radius, b.top))
-            out.add(Pt(b.right - f, b.top))
-            out.add(Pt(b.right, b.top + f))
-            out.add(Pt(b.right, b.bottom - radius))
-            fun arc(cx: Double, cy: Double, from: Double, to: Double) {
-                for (i in 0..seg) {
-                    val a = from + (to - from) * i / seg
-                    out.add(Pt(cx + radius * kotlin.math.cos(a), cy + radius * kotlin.math.sin(a)))
+        /** The rounded-square badge inside the 48 px item box (2 px even margin on every side). */
+        fun bodyRect(b: Rect): Rect = Rect(
+            b.x + ICON_INSET,
+            b.y + ICON_INSET,
+            (b.w - ICON_INSET * 2.0).coerceAtLeast(1.0),
+            (b.h - ICON_INSET * 2.0).coerceAtLeast(1.0),
+        )
+
+        fun bodyRadius(): Double = ICON_RADIUS.coerceAtMost((ICON_SIZE - ICON_INSET * 2.0) / 2.0)
+
+        fun iconOutline(b: Rect): List<Pt> = bodyOutline(b)
+
+        fun bodyOutline(b: Rect): List<Pt> = roundedOutline(bodyRect(b), bodyRadius(), 6)
+
+        fun displayRect(b: Rect): Rect {
+            val body = bodyRect(b)
+            val gridHeight = KEY_SIZE * 3.0 + KEY_GAP_Y * 2.0
+            val totalHeight = DISPLAY_HEIGHT + DISPLAY_GAP + gridHeight
+            val top = body.center.y - totalHeight / 2.0
+            return Rect(body.center.x - GLYPH_WIDTH / 2.0, top, GLYPH_WIDTH, DISPLAY_HEIGHT)
+        }
+
+        fun keyRects(b: Rect): List<Rect> {
+            val disp = displayRect(b)
+            val left = disp.left
+            val top = disp.bottom + DISPLAY_GAP
+            val out = ArrayList<Rect>(9)
+            for (row in 0 until 3) {
+                for (col in 0 until 3) {
+                    val x = left + col * (KEY_SIZE + KEY_GAP_X)
+                    val y = top + row * (KEY_SIZE + KEY_GAP_Y)
+                    out.add(Rect(x, y, KEY_SIZE, KEY_SIZE))
                 }
             }
-            arc(b.right - radius, b.bottom - radius, 0.0, Math.PI / 2.0)
-            arc(b.left + radius, b.bottom - radius, Math.PI / 2.0, Math.PI)
-            arc(b.left + radius, b.top + radius, Math.PI, 3.0 * Math.PI / 2.0)
+            return out
+        }
+
+        /** A closed rounded rectangle with [segments] samples per corner, clockwise from top-left. */
+        fun roundedOutline(b: Rect, radius: Double, segments: Int = 6): List<Pt> {
+            val r = radius.coerceIn(0.0, minOf(b.w, b.h) / 2.0)
+            if (r <= 0.01) {
+                return listOf(Pt(b.left, b.top), Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom))
+            }
+            val seg = segments.coerceAtLeast(2)
+            val out = ArrayList<Pt>(4 * seg + 4)
+            out.add(Pt(b.left + r, b.top))
+            out.add(Pt(b.right - r, b.top))
+            fun arc(cx: Double, cy: Double, from: Double, to: Double, skipFirst: Boolean, skipLast: Boolean = false) {
+                val first = if (skipFirst) 1 else 0
+                val last = if (skipLast) seg - 1 else seg
+                for (i in first..last) {
+                    val a = from + (to - from) * i / seg
+                    out.add(Pt(cx + r * kotlin.math.cos(a), cy + r * kotlin.math.sin(a)))
+                }
+            }
+            // Top-right, bottom-right, bottom-left then top-left; straight edges bridge arcs.
+            arc(b.right - r, b.top + r, -Math.PI / 2.0, 0.0, skipFirst = true)
+            arc(b.right - r, b.bottom - r, 0.0, Math.PI / 2.0, skipFirst = false)
+            arc(b.left + r, b.bottom - r, Math.PI / 2.0, Math.PI, skipFirst = false)
+            arc(b.left + r, b.top + r, Math.PI, 3.0 * Math.PI / 2.0, skipFirst = false, skipLast = true)
             return out
         }
     }
