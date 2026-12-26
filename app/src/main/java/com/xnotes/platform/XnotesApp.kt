@@ -17,6 +17,12 @@ import android.content.Context
  */
 class XnotesApp : Application() {
 
+    override fun onCreate() {
+        super.onCreate()
+        // Only stores the application context and preferences: Python stays dormant until used.
+        com.xnotes.python.ComputeManager.init(this)
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         initHiddenApiBypass()

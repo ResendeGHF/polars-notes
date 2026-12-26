@@ -29,6 +29,13 @@
 # The native library calls back into its Java classes through JNI by name.
 -keep class ai.onnxruntime.** { *; }
 
+# --- Chaquopy / Python runtime --------------------------------------------------------------------
+# The Python bridge is loaded reflectively from PythonRuntime.kt so host JVM tests can avoid
+# loading the native runtime; keep the bridge and PyObject attribute-call surface unrenamed.
+-keep class com.chaquo.python.** { *; }
+-keep class com.xnotes.python.** { *; }
+-dontwarn com.chaquo.python.**
+
 # --- PDFium JNI ---------------------------------------------------------------------------------
 # pdf_jni.cpp reads CancelToken.isCancelled by name while a render runs.
 -keepclassmembers class com.xnotes.platform.CancelToken { boolean isCancelled; }

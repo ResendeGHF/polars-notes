@@ -1,0 +1,784 @@
+"""In-process scientific Python kernel used by Polars Notes.
+
+There is one Chaquopy Python VM per app process.  Every note gets an isolated logical
+session (namespace, execution counter, working directory and path sandbox) in
+``_SESSIONS``.  The Java side serialises access through a single scheduler, so Python
+code is only ever executing for one note at a time, but namespaces and variables never
+leak between notes.
+
+The module deliberately has no hard dependency on NumPy/SciPy/SymPy/Matplotlib or
+Pillow at import time.  They are imported lazily by user cells; if a package is present
+the rich-output renderer recognises its objects.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import builtins
+import contextlib
+import gc
+import io
+import json
+import os
+import stat
+import sys
+import threading
+import time
+import traceback
+import types
+
+_SESSIONS = {}
+_INTERNAL_DIRS = {"config": "", "cache": ""}
+_MAX_TEXT = 60000
+_MAX_TABLE_ROWS = 50
+_MAX_OUTPUTS = 16
+_MAX_VARIABLES = 80
+
+# Keep the real functions before installing the sandbox wrappers.
+_real_builtins_open = builtins.open
+_real_io_open = io.open
+_real_os_open = os.open
+_real_listdir = os.listdir
+_real_scandir = os.scandir
+_real_chdir = os.chdir
+_real_getcwd = os.getcwd
+_real_mkdir = os.mkdir
+_real_makedirs = os.makedirs
+_real_remove = os.remove
+_real_unlink = os.unlink
+_real_rename = os.rename
+_real_replace = os.replace
+_real_rmdir = os.rmdir
+_real_stat = os.stat
+_real_lstat = os.lstat
+_real_access = os.access
+_real_symlink = os.symlink
+_real_link = os.link
+_real_abspath = os.path.abspath
+_real_realpath = os.path.realpath
+_real_normpath = os.path.normpath
+_real_join = os.path.join
+_real_commonpath = os.path.commonpath
+
+_guard = threading.local()
+_PATCHED = False
+_ALLOWED_READ_PREFIXES = []
+
+
+def configure(config_dir: str = "", cache_dir: str = "") -> None:
+    """Called by the Android host once when the engine boots."""
+    if config_dir:
+        _INTERNAL_DIRS["config"] = _real_realpath(config_dir)
+        try:
+            _real_makedirs(config_dir, exist_ok=True)
+        except OSError:
+            pass
+        os.environ["MPLCONFIGDIR"] = config_dir
+        os.environ["XDG_CACHE_HOME"] = config_dir
+        os.environ["XDG_CONFIG_HOME"] = config_dir
+    # Headless Agg backend for every notebook session.
+    os.environ["MPLBACKEND"] = "Agg"
+    if cache_dir:
+        _INTERNAL_DIRS["cache"] = _real_realpath(cache_dir)
+        try:
+            _real_makedirs(cache_dir, exist_ok=True)
+        except OSError:
+            pass
+    _collect_allowed_read_prefixes()
+
+
+def _collect_allowed_read_prefixes() -> None:
+    global _ALLOWED_READ_PREFIXES
+    roots = set()
+    candidates = [sys.prefix, os.path.dirname(__file__ or "")]
+    try:
+        import site
+
+        if site.getsitepackages:
+            candidates.extend(site.getsitepackages())
+    except Exception:
+        pass
+    for entry in list(sys.path):
+        if entry:
+            candidates.append(entry)
+    for path in candidates:
+        if not path:
+            continue
+        try:
+            real = _real_realpath(path)
+        except Exception:
+            continue
+        # Never whitelist the application's private data or the session sandboxes.
+        if any(tag in real for tag in ("/python_notes", "/app_python")):
+            continue
+        roots.add(real)
+    for key in ("config", "cache"):
+        path = _INTERNAL_DIRS.get(key)
+        if path:
+            roots.add(path)
+    # Matplotlib/Matplotlib font cache also reads/writes via MPLCONFIGDIR; it always points
+    # at the configured engine directory, which is included above.
+    _ALLOWED_READ_PREFIXES = sorted(roots)
+
+
+def _current_session():
+    sid = getattr(_guard, "session", None)
+    return _SESSIONS.get(sid) if sid else None
+
+
+def _mode_writes(mode) -> bool:
+    if isinstance(mode, int):
+        return bool(mode & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC))
+    return any(c in str(mode) for c in ("w", "a", "x", "+"))
+
+
+def _allowed_internal_read(path: str) -> bool:
+    try:
+        real = _real_realpath(path)
+    except Exception:
+        return False
+    for prefix in _ALLOWED_READ_PREFIXES:
+        if real == prefix or real.startswith(prefix + os.sep):
+            return True
+    return False
+
+
+def _caller_is_library() -> bool:
+    """True when the guarded call originates inside a scientific package (font caches etc.)."""
+    try:
+        frame = sys._getframe(2)
+        depth = 0
+        library_roots = (
+            "matplotlib", "mpl_toolkits", "PIL", "fontTools", "numpy", "scipy", "sympy", "polars",
+            "dateutil", "kiwisolver", "contourpy", "cycler", "packaging", "pyparsing", "mpmath",
+            "importlib", "zipimport", "pkgutil", "genericpath", "linecache", "tokenize", "inspect",
+        )
+        while frame is not None and depth < 48:
+            name = frame.f_globals.get("__name__", "") or ""
+            root = name.split(".", 1)[0]
+            if root in library_roots or "importlib" in name:
+                return True
+            frame = frame.f_back
+            depth += 1
+    except Exception:
+        pass
+    return False
+
+
+def _safe_path(path, write: bool = False):
+    """Validate a user supplied path.  Raises PermissionError on escapes."""
+    if isinstance(path, int):
+        return path
+    try:
+        raw = os.fspath(path)
+    except TypeError:
+        return path
+    if isinstance(raw, bytes):
+        raw = os.fsdecode(raw)
+    # Treat both separators as path separators and reject Windows-style drive roots.
+    raw = raw.replace("\\", "/")
+    if len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha():
+        raise PermissionError("Access denied: absolute paths are not allowed in the notebook sandbox")
+    root = getattr(_guard, "root", None)
+    if not root:
+        return path
+    session = _current_session()
+    if write and not root:
+        raise PermissionError("Access denied: no active sandbox")
+
+    if os.path.isabs(raw):
+        # Library internals (Matplotlib fonts, SciPy resources) may read their own files.
+        if not write and _caller_is_library() and _allowed_internal_read(raw):
+            return raw
+        if write and _caller_is_library():
+            real = _real_realpath(raw)
+            for key in ("config", "cache"):
+                internal = _INTERNAL_DIRS.get(key, "")
+                if internal and (real == internal or real.startswith(internal + os.sep)):
+                    return raw
+        raise PermissionError(
+            "Access denied: absolute paths are not allowed in the notebook sandbox; use a relative path"
+        )
+
+    root_real = getattr(_guard, "root_real", _real_realpath(root))
+    try:
+        current = _real_realpath(_real_getcwd())
+    except Exception:
+        current = root_real
+    if not (current == root_real or current.startswith(root_real + os.sep)):
+        current = root_real
+    target = _real_normpath(_real_join(current, raw))
+    target_real = _real_realpath(target)
+    try:
+        common = _real_commonpath([root_real, target_real])
+    except ValueError:
+        common = ""
+    if common != root_real:
+        raise PermissionError("Access denied: path escapes the notebook sandbox")
+    # Keep relative paths relative so scandir/glob/pathlib results stay relative and usable.
+    return raw
+
+
+def _guarded_open(file, mode="r", *args, **kwargs):
+    path = _safe_path(file, write=_mode_writes(mode))
+    if isinstance(path, int):
+        return _real_builtins_open(path, mode, *args, **kwargs)
+    return _real_builtins_open(path, mode, *args, **kwargs)
+
+
+def _guarded_io_open(file, mode="r", *args, **kwargs):
+    path = _safe_path(file, write=_mode_writes(mode))
+    if isinstance(path, int):
+        return _real_io_open(path, mode, *args, **kwargs)
+    return _real_io_open(path, mode, *args, **kwargs)
+
+
+def _guard_os_unary(real, write=True):
+    def wrapped(path, *args, **kwargs):
+        safe = _safe_path(path, write=write)
+        return real(safe, *args, **kwargs)
+
+    return wrapped
+
+
+def _guard_os_open(path, flags, *args, **kwargs):
+    write = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC))
+    safe = _safe_path(path, write=write)
+    return _real_os_open(safe, flags, *args, **kwargs)
+
+
+def _guard_rename(real):
+    def wrapped(src, dst, *args, **kwargs):
+        return real(_safe_path(src, write=True), _safe_path(dst, write=True), *args, **kwargs)
+
+    return wrapped
+
+
+def _guarded_makedirs(name, mode=0o777, exist_ok=False):
+    safe = _safe_path(name, write=True)
+    root_real = getattr(_guard, "root_real", None)
+    if not root_real:
+        return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
+    if isinstance(safe, int):
+        return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
+    try:
+        target = _real_realpath(safe if os.path.isabs(safe) else _real_join(_real_getcwd(), safe))
+        rel = os.path.relpath(target, root_real)
+    except ValueError:
+        raise PermissionError("Access denied: path escapes the notebook sandbox")
+    current = root_real
+    for part in rel.split(os.sep):
+        if part in ("", "."):
+            continue
+        current = _real_join(current, part)
+        try:
+            _real_mkdir(current, mode)
+        except FileExistsError:
+            if not exist_ok:
+                raise
+            try:
+                if not stat.S_ISDIR(_real_stat(current).st_mode):
+                    raise FileExistsError(current)
+            except OSError:
+                raise
+    return None
+
+
+def _guarded_chdir(path):
+    return _real_chdir(_safe_path(path, write=False))
+
+
+def _guarded_getcwd():
+    root = getattr(_guard, "root_real", None)
+    if not root:
+        return _real_getcwd()
+    current = _real_realpath(_real_getcwd())
+    if current == root:
+        return "/sandbox"
+    if current.startswith(root + os.sep):
+        return "/sandbox/" + current[len(root) + 1 :].replace(os.sep, "/")
+    return "/sandbox"
+
+
+def _install_guard() -> None:
+    global _PATCHED
+    if _PATCHED:
+        return
+    _collect_allowed_read_prefixes()
+    builtins.open = _guarded_open
+    io.open = _guarded_io_open
+    os.open = _guard_os_open
+    os.listdir = _guard_os_unary(_real_listdir, write=False)
+    os.scandir = _guard_os_unary(_real_scandir, write=False)
+    os.mkdir = _guard_os_unary(_real_mkdir, write=True)
+    os.makedirs = _guarded_makedirs
+    os.remove = _guard_os_unary(_real_remove, write=True)
+    os.unlink = _guard_os_unary(_real_unlink, write=True)
+    os.rmdir = _guard_os_unary(_real_rmdir, write=True)
+    os.rename = _guard_rename(_real_rename)
+    os.replace = _guard_rename(_real_replace)
+    os.stat = _guard_os_unary(_real_stat, write=False)
+    os.lstat = _guard_os_unary(_real_lstat, write=False)
+    os.access = _guard_os_unary(_real_access, write=False)
+    os.symlink = _guard_rename(_real_symlink)
+    os.link = _guard_rename(_real_link)
+    os.chdir = _guarded_chdir
+    os.getcwd = _guarded_getcwd
+    _PATCHED = True
+
+
+@contextlib.contextmanager
+def _sandbox(session_id: str):
+    session = _SESSIONS[session_id]
+    root = session["root"]
+    try:
+        _real_makedirs(root, exist_ok=True)
+    except OSError:
+        pass
+    root_real = _real_realpath(root)
+    old_session = getattr(_guard, "session", None)
+    old_root = getattr(_guard, "root", None)
+    old_root_real = getattr(_guard, "root_real", None)
+    previous_cwd = _real_getcwd()
+    _install_guard()
+    _guard.session = session_id
+    _guard.root = root
+    _guard.root_real = root_real
+    try:
+        _real_chdir(root_real)
+        try:
+            yield session
+        finally:
+            try:
+                _real_chdir(previous_cwd)
+            except OSError:
+                pass
+    finally:
+        _guard.session = old_session
+        _guard.root = old_root
+        _guard.root_real = old_root_real
+
+
+def _session(session_id: str, root: str):
+    s = _SESSIONS.get(session_id)
+    if s is None:
+        s = {
+            "id": session_id,
+            "root": root,
+            "ns": {},
+            "count": 0,
+            "thread_id": None,
+            "running": False,
+            "created": time.time(),
+            "last_used": time.time(),
+        }
+        _SESSIONS[session_id] = s
+    elif root and s["root"] != root:
+        s["root"] = root
+    return s
+
+
+def _json_value(value):
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) < 10**18 else str(value)
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            return str(value)
+        return value
+    if isinstance(value, complex):
+        return str(value)
+    try:
+        # numpy scalar
+        item = getattr(value, "item", None)
+        if callable(item) and not isinstance(value, (bytes, bytearray)):
+            converted = item()
+            if converted is not value and isinstance(converted, (int, float, bool, str, type(None))):
+                return _json_value(converted)
+    except Exception:
+        pass
+    text = str(value)
+    return text if len(text) <= 400 else text[:400] + "…"
+
+
+def _truncate(text: str, limit: int = _MAX_TEXT) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n… output truncated ({len(text) - limit} characters hidden)"
+
+
+def _capture_figures(outputs: list) -> None:
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is None:
+        return
+    try:
+        nums = list(plt.get_fignums())
+    except Exception:
+        return
+    for num in nums:
+        if len(outputs) >= _MAX_OUTPUTS:
+            break
+        try:
+            fig = plt.figure(num)
+            buf = io.BytesIO()
+            dpi = 180
+            fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor=fig.get_facecolor())
+            data = buf.getvalue()
+            width = fig.get_figwidth() * dpi
+            height = fig.get_figheight() * dpi
+            outputs.append({
+                "type": "image",
+                "mime": "image/png",
+                "data": base64.b64encode(data).decode("ascii"),
+                "width": int(width),
+                "height": int(height),
+                "source": "matplotlib",
+            })
+        except Exception:
+            pass
+        finally:
+            try:
+                plt.close(num)
+            except Exception:
+                pass
+
+
+def _result_outputs(result, outputs: list) -> None:
+    if result is None or len(outputs) >= _MAX_OUTPUTS:
+        return
+    module = type(result).__module__ or ""
+    # SymPy expression -> LaTeX + plain text.
+    if module.split(".", 1)[0] == "sympy" or type(result).__name__ in ("Basic", "Expr", "Symbol", "Integer", "Float", "Rational"):
+        try:
+            sympy = sys.modules.get("sympy")
+            if sympy is not None and isinstance(result, sympy.Basic):
+                outputs.append({
+                    "type": "latex",
+                    "latex": sympy.latex(result),
+                    "text": _truncate(str(result), 4000),
+                })
+                return
+        except Exception:
+            pass
+
+    # Headless Matplotlib figure as the final expression.
+    if module.startswith("matplotlib.figure") or hasattr(result, "savefig") and module.startswith("matplotlib"):
+        try:
+            plt = sys.modules.get("matplotlib.pyplot")
+            if plt is not None:
+                _capture_figures(outputs)
+            return
+        except Exception:
+            pass
+
+    # Pillow images -> PNG.
+    if module.startswith("PIL") and hasattr(result, "save") and hasattr(result, "size"):
+        try:
+            buf = io.BytesIO()
+            result.save(buf, format="PNG")
+            outputs.append({
+                "type": "image",
+                "mime": "image/png",
+                "data": base64.b64encode(buf.getvalue()).decode("ascii"),
+                "width": int(getattr(result, "width", 0) or 0),
+                "height": int(getattr(result, "height", 0) or 0),
+                "source": "pillow",
+            })
+            return
+        except Exception:
+            pass
+
+    # Polars DataFrame/Series -> table preview (capped at 50 rows).
+    if module.startswith("polars"):
+        try:
+            if hasattr(result, "columns") and hasattr(result, "to_dicts"):
+                columns = [str(c) for c in result.columns]
+                total = int(result.height) if hasattr(result, "height") else None
+                records = result.head(_MAX_TABLE_ROWS).to_dicts()
+                rows = [[_json_value(r.get(c)) for c in result.columns] for r in records]
+                outputs.append({
+                    "type": "table",
+                    "columns": columns,
+                    "rows": rows,
+                    "totalRows": total if total is not None else len(rows),
+                })
+                return
+            if hasattr(result, "to_list") and hasattr(result, "name"):
+                values = result.head(_MAX_TABLE_ROWS).to_list()
+                outputs.append({
+                    "type": "table",
+                    "columns": [str(result.name)],
+                    "rows": [[_json_value(v)] for v in values],
+                    "totalRows": len(result),
+                })
+                return
+        except Exception:
+            pass
+
+    # A generic table-like object (pandas-like), kept defensive.
+    if hasattr(result, "columns") and hasattr(result, "head") and hasattr(result, "to_dict"):
+        try:
+            frame = result.head(_MAX_TABLE_ROWS)
+            columns = [str(c) for c in list(frame.columns)]
+            rows = [[_json_value(v) for v in row] for row in frame.values.tolist()]
+            outputs.append({
+                "type": "table",
+                "columns": columns,
+                "rows": rows,
+                "totalRows": int(getattr(result, "__len__", lambda: len(rows))()),
+            })
+            return
+        except Exception:
+            pass
+
+    # NumPy arrays / scalars and everything else display as text.
+    text = _truncate(str(result), 10000)
+    outputs.append({"type": "text", "text": text, "result": True})
+
+
+def _summarise(value) -> dict:
+    tname = type(value).__name__
+    module = type(value).__module__ or ""
+    info = {"type": tname, "module": module}
+    try:
+        if hasattr(value, "shape"):
+            shape = getattr(value, "shape")
+            if isinstance(shape, tuple):
+                info["shape"] = "×".join(str(int(x)) for x in shape if isinstance(x, (int, float)))
+                if not info["shape"]:
+                    info["shape"] = "()"
+        elif hasattr(value, "__len__") and not isinstance(value, (str, bytes)):
+            info["shape"] = f"len {len(value)}"
+        if module.startswith("polars") and hasattr(value, "height") and hasattr(value, "width"):
+            info["shape"] = f"{value.height}×{value.width}"
+        if isinstance(value, (int, float, complex, bool, str)):
+            preview = repr(value)
+        elif module.startswith("sympy"):
+            preview = str(value)
+        elif hasattr(value, "shape"):
+            preview = "array"
+        elif isinstance(value, (list, tuple, dict, set)):
+            preview = repr(value)
+        else:
+            preview = str(value)
+        preview = preview.replace("\n", " ")
+        if len(preview) > 64:
+            preview = preview[:63] + "…"
+        info["preview"] = preview
+    except Exception:
+        info["preview"] = ""
+    return info
+
+
+def _variables(ns: dict) -> list:
+    out = []
+    skip = (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType)
+    for name, value in ns.items():
+        if name.startswith("_") or name in ("In", "Out"):
+            continue
+        if isinstance(value, skip) or isinstance(value, type):
+            continue
+        out.append({"name": name, **_summarise(value)})
+        if len(out) >= _MAX_VARIABLES:
+            break
+    out.sort(key=lambda v: v["name"].lower())
+    return out
+
+
+def _error_payload(exc: BaseException, count: int, tb: str) -> dict:
+    return {
+        "ok": False,
+        "execCount": count,
+        "error": f"{type(exc).__name__}: {exc}",
+        "errorType": type(exc).__name__,
+        "traceback": _truncate(tb, 16000),
+        "stdout": "",
+        "stderr": "",
+        "outputs": [],
+        "variables": [],
+    }
+
+
+def execute(session_id: str, code: str, root: str) -> str:
+    """Execute one notebook cell in the logical session ``session_id``.
+
+    Returns a JSON string consumed by ``KernelSessionRunner`` on the Kotlin side.
+    """
+    session = _session(session_id, root)
+    session["last_used"] = time.time()
+    session["count"] += 1
+    count = session["count"]
+    started = time.time()
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    outputs = []
+
+    try:
+        with _sandbox(session_id):
+            session["thread_id"] = threading.get_ident()
+            session["running"] = True
+            try:
+                try:
+                    tree = ast.parse(code, "<cell>", "exec")
+                except SyntaxError as exc:
+                    return json.dumps(_error_payload(exc, count, traceback.format_exc(limit=3)), ensure_ascii=False)
+
+                last_expr = None
+                if tree.body and isinstance(tree.body[-1], ast.Expr):
+                    last_expr = tree.body[-1].value
+                    tree.body = tree.body[:-1]
+
+                ns = session["ns"]
+                if not ns:
+                    ns["__name__"] = "__main__"
+                    ns["__doc__"] = None
+                    ns["__package__"] = None
+
+                result = None
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    if tree.body:
+                        exec(compile(tree, "<cell>", "exec"), ns, ns)
+                    if last_expr is not None:
+                        expr = ast.Expression(body=last_expr)
+                        ast.fix_missing_locations(expr)
+                        result = eval(compile(expr, "<cell>", "eval"), ns, ns)
+                        if result is not None:
+                            ns["_"] = result
+                    before_plots = len(outputs)
+                    _capture_figures(outputs)
+                    captured_plots = len(outputs) > before_plots
+                if result is not None:
+                    result_module = type(result).__module__ or ""
+                    if not (captured_plots and result_module.startswith("matplotlib")):
+                        _result_outputs(result, outputs)
+
+                out_text = _truncate(stdout.getvalue())
+                err_text = _truncate(stderr.getvalue())
+                # Keep the error text as a rich output too when stderr was used interactively.
+                return json.dumps({
+                    "ok": True,
+                    "execCount": count,
+                    "stdout": out_text,
+                    "stderr": err_text,
+                    "outputs": outputs[:_MAX_OUTPUTS],
+                    "variables": _variables(ns),
+                    "durationMs": int((time.time() - started) * 1000),
+                }, ensure_ascii=False)
+            except BaseException as exc:
+                _capture_figures(outputs)
+                payload = _error_payload(exc, count, traceback.format_exc(limit=12))
+                payload["stdout"] = _truncate(stdout.getvalue())
+                payload["stderr"] = _truncate(stderr.getvalue())
+                payload["outputs"] = outputs[:_MAX_OUTPUTS]
+                payload["variables"] = _variables(session["ns"])
+                payload["durationMs"] = int((time.time() - started) * 1000)
+                return json.dumps(payload, ensure_ascii=False)
+            finally:
+                session["running"] = False
+                session["thread_id"] = None
+                try:
+                    gc.collect(0)
+                except Exception:
+                    pass
+    except BaseException as exc:
+        # Guard setup / JSON serialisation failures.
+        try:
+            return json.dumps(_error_payload(exc, count, traceback.format_exc(limit=6)), ensure_ascii=False)
+        except Exception:
+            return json.dumps({"ok": False, "execCount": count, "error": str(exc), "outputs": [], "variables": []})
+
+
+def cancel(session_id: str) -> bool:
+    """Raise KeyboardInterrupt in the Python thread currently executing ``session_id``."""
+    session = _SESSIONS.get(session_id)
+    if not session or not session.get("running"):
+        return False
+    tid = session.get("thread_id")
+    if not tid or tid == threading.get_ident():
+        return False
+    try:
+        import ctypes
+
+        pystate = ctypes.pythonapi.PyThreadState_SetAsyncExc
+        pystate.argtypes = [ctypes.c_ulong, ctypes.py_object]
+        pystate.restype = ctypes.c_int
+        res = pystate(ctypes.c_ulong(tid), ctypes.py_object(KeyboardInterrupt))
+        if res > 1:
+            pystate(ctypes.c_ulong(tid), ctypes.py_object(None))
+            return False
+        return res == 1
+    except Exception:
+        return False
+
+
+def reset_session(session_id: str, root: str = "") -> str:
+    s = _SESSIONS.get(session_id)
+    if s is not None:
+        s["ns"] = {}
+        s["count"] = 0
+        # Remove session-owned files but keep the directory for reimports? The Kotlin
+        # side owns the directory; only cached variables are dropped here.
+        if root:
+            s["root"] = root
+    try:
+        gc.collect()
+    except Exception:
+        pass
+    return json.dumps({"ok": True})
+
+
+def drop_session(session_id: str) -> str:
+    s = _SESSIONS.pop(session_id, None)
+    if s is not None:
+        s["ns"].clear()
+    _close_all_figures()
+    gc.collect()
+    return json.dumps({"ok": True, "remaining": len(_SESSIONS)})
+
+
+def _close_all_figures() -> None:
+    try:
+        plt = sys.modules.get("matplotlib.pyplot")
+        if plt is not None:
+            plt.close("all")
+    except Exception:
+        pass
+
+
+def memory_info() -> str:
+    rss = 0
+    try:
+        with _real_builtins_open("/proc/self/statm", "r") as f:
+            parts = f.read().split()
+        if len(parts) > 1:
+            rss = int(parts[1]) * os.sysconf("SC_PAGE_SIZE") // 1024
+    except Exception:
+        pass
+    variables = 0
+    for s in _SESSIONS.values():
+        variables += len(s.get("ns", {}))
+    return json.dumps({
+        "sessions": len(_SESSIONS),
+        "variables": variables,
+        "rssKb": rss,
+        "objects": len(gc.get_objects()),
+    })
+
+
+def shutdown_all() -> str:
+    _close_all_figures()
+    for s in list(_SESSIONS.values()):
+        try:
+            s["ns"].clear()
+        except Exception:
+            pass
+    _SESSIONS.clear()
+    # Drop commonly heavy optional modules so a later engine start re-imports lazily.
+    for name in list(sys.modules):
+        root = name.split(".", 1)[0]
+        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars"):
+            sys.modules.pop(name, None)
+    gc.collect()
+    return json.dumps({"ok": True})

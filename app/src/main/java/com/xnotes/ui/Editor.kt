@@ -2,6 +2,7 @@ package com.xnotes.ui
 
 import com.xnotes.share.companion.CompanionService
 import com.xnotes.ui.theme.audioLook
+import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.forExport
 import android.content.Context
 import android.util.LruCache
@@ -1639,6 +1640,10 @@ class Editor(
         if (expr.isBlank()) {
             say("Could not read an expression from the selection")
             return
+        }
+        if (destination == MathStudioDestination.PYTHON) {
+            // A canvas/VLM calculation routed to Python wakes the shared runtime on demand.
+            com.xnotes.python.ComputeManager.ensureEngineStartedForCalculation()
         }
         onMathStudioRequest?.invoke(MathStudioRequest(destination.tab, expr))
     }
@@ -4402,6 +4407,72 @@ class Editor(
         state.document.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(box))
+        view.requestRender()
+        return true
+    }
+
+    /**
+     * Place a Python Notebook rich output as a native page/canvas object: text and LaTeX as
+     * editable text boxes, tables as native TableItems and plots/images as resizable ImageItems.
+     */
+    fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
+        if (canvasOpen) return infinite.placePythonOutput(output)
+        val doc = state.document
+        if (doc.pages.isEmpty()) return false
+        val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val local = state.toPageSpace(index, centre)
+        if (output.type == "latex") return placeMathResult(output.latex)
+        if (output.type == "image") {
+            val bytes = runCatching { java.util.Base64.getDecoder().decode(output.imageBase64) }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) return false
+            insertImage(bytes)
+            return true
+        }
+        if (output.type == "table") {
+            if (output.columns.isEmpty()) return false
+            val rows = (listOf(output.columns) + output.rows).take(TableItem.MAX_LINES)
+            val cols = rows.maxOfOrNull { it.size }?.coerceIn(1, TableItem.MAX_LINES) ?: return false
+            val grid = rows.map { row -> List(cols) { c -> row.getOrElse(c) { "" }.take(80) } }
+            val w = ((cover.right - cover.left) * 0.9).coerceAtLeast(24.0)
+            val maxH = ((cover.bottom - cover.top) * 0.85).coerceAtLeast(24.0)
+            val minH = (TableItem.MIN_CELL * grid.size).coerceAtMost(maxH)
+            val h = (grid.size * 22.0).coerceIn(minH, maxH)
+            val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
+            val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
+            val item = TableItem.create(com.xnotes.core.geometry.Rect(x, y, w, h), cols, grid.size, controller.inkColor, 1.6)
+            item.setCells(grid)
+            page.items.add(item)
+            state.appendToCache(page, item)
+            history.push(AddItem(page, item))
+            doc.dirty = true
+            refreshContent()
+            controller.selectPlaced(index, listOf(item))
+            view.requestRender()
+            return true
+        }
+        if (output.type != "text" && output.type != "latex") return false
+        val text = output.text.take(4000).ifBlank { output.latex.take(4000) }
+        if (text.isEmpty()) return false
+        val w = (cover.right - cover.left) * 0.72
+        val charsPerLine = (w / (controller.textPointSize * 0.55)).toInt().coerceAtLeast(12)
+        val lines = text.split('\n').sumOf { (it.length / charsPerLine) + 1 }.coerceAtLeast(1)
+        val h = (lines * controller.textPointSize * 1.45).coerceAtMost(cover.bottom - cover.top)
+        val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
+        val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
+        val item = TextItem(
+            com.xnotes.core.geometry.Pt(x, y), w,
+            text = text, rgba = controller.inkColor, pointSize = controller.textPointSize,
+            face = controller.textFace, measurer = textMeasurer, math = false,
+        )
+        page.items.add(item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item))
+        doc.dirty = true
+        refreshContent()
+        controller.selectPlaced(index, listOf(item))
         view.requestRender()
         return true
     }

@@ -95,6 +95,7 @@ enum class MathStudioDestination(val tab: String) {
     PLOT_2D("GRAPH_2D"),
     PLOT_3D("GRAPH_3D"),
     DATA("DATA"),
+    PYTHON("PYTHON"),
 }
 
 /**
@@ -739,6 +740,7 @@ internal fun MathSendDialog(onPick: (MathStudioDestination) -> Unit, onDismiss: 
                 MathSendRow("Advanced solver", "Full keyboard, numeric + symbolic", { onPick(MathStudioDestination.SOLVER) })
                 MathSendRow("Plot 2D", "Graph it as y = f(x)", { onPick(MathStudioDestination.PLOT_2D) })
                 MathSendRow("Plot 3D", "Graph it as z = f(x, y)", { onPick(MathStudioDestination.PLOT_3D) })
+                MathSendRow("Python Notebook", "Evaluate or compute in an isolated Python kernel", { onPick(MathStudioDestination.PYTHON) })
             }
         },
         confirmButton = {},

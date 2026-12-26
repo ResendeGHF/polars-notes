@@ -25,6 +25,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
+import com.xnotes.python.ComputeManager
+import com.xnotes.python.ComputeManagerBottomSheet
+import com.xnotes.python.ComputeManagerPanel
+import com.xnotes.python.KernelStatus
+import com.xnotes.python.PythonEngineState
+import com.xnotes.python.engineBadgeColor
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -157,6 +167,7 @@ internal fun TrayCells(
         }
     }
     var open by remember { mutableStateOf<TrayItem?>(null) }
+    var computeOpen by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     val items = tray.items.filter { it.side == TraySide.RIGHT }
@@ -169,6 +180,9 @@ internal fun TrayCells(
         TrayItem.HOME, TrayItem.SIDEBAR -> false
     }
     val firstSelected = if (items.isNotEmpty()) selected(items.first()) else adding
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val engine by ComputeManager.engine.collectAsState()
+    val sessions by ComputeManager.sessions.collectAsState()
     SideEffect { links?.rightTraySelected = firstSelected }
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         items.forEachIndexed { index, item ->
@@ -225,12 +239,24 @@ internal fun TrayCells(
                 }
             }
         }
+        ComputeTrayCell(
+            computeOpen,
+            wide = wide,
+            engine = engine,
+            activeCount = sessions.count { it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED },
+            leftJoin = TopBarJoin.NONE,
+            rightJoin = TopBarJoin.NONE,
+            onOpenChange = { computeOpen = it },
+        )
         val plusLeft = if (!adding) TopBarJoin.NONE else if (items.isNotEmpty()) {
             if (selected(items.last())) TopBarJoin.CELL else TopBarJoin.NONE
         } else {
             if (links?.tabTouchesRight == true) TopBarJoin.TAB else TopBarJoin.NONE
         }
         PlusCell(tray, adding, { adding = !adding }, { adding = false }, plusLeft)
+    }
+    if (!wide && computeOpen) {
+        ComputeManagerBottomSheet(onDismiss = { computeOpen = false })
     }
 }
 
@@ -593,6 +619,55 @@ private fun Popover(open: Boolean, onDismiss: () -> Unit, width: androidx.compos
                 Modifier.width(width).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) { content() }
+        }
+    }
+}
+
+@Composable
+private fun ComputeTrayCell(
+    open: Boolean,
+    wide: Boolean,
+    engine: com.xnotes.python.PythonEngineInfo,
+    activeCount: Int,
+    leftJoin: TopBarJoin,
+    rightJoin: TopBarJoin,
+    onOpenChange: (Boolean) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val color = engineBadgeColor(engine.state)
+    val description = stringResource(R.string.compute_title)
+    Cell(
+        description,
+        lit = open || engine.state == PythonEngineState.RUNNING,
+        held = open,
+        leftJoin = leftJoin,
+        rightJoin = rightJoin,
+        onClick = { onOpenChange(!open) },
+        popup = {
+            if (wide) Popover(open, { onOpenChange(false) }, width = 420.dp) { ComputeManagerPanel() }
+        },
+    ) {
+        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            CellIcon(XnotesIcons.compute, lit = open || engine.state == PythonEngineState.RUNNING)
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(if (activeCount > 0) 12.dp else 8.dp)
+                    .clip(CircleShape)
+                    .background(color)
+                    .border(1.dp, panelColors().sheet, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (activeCount > 0) {
+                    Text(
+                        activeCount.toString(),
+                        color = Color.White,
+                        fontSize = 7.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 8.sp,
+                    )
+                }
+            }
         }
     }
 }

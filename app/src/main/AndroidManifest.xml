@@ -334,6 +334,10 @@
             android:name=".platform.PdfExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".python.KernelForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".platform.sync.SyncService"

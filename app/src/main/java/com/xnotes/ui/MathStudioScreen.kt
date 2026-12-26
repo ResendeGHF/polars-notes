@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.ScatterPlot
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Icon
@@ -87,6 +88,8 @@ import com.xnotes.math.Evaluator
 import com.xnotes.math.ExpressionParser
 import com.xnotes.math.MathCatalog
 import com.xnotes.math.Numbers
+import com.xnotes.python.PythonNotebookState
+import com.xnotes.python.PythonOutput
 import com.xnotes.ui.icons.XnotesIcons
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -104,6 +107,7 @@ internal enum class MathTab(val labelRes: Int, val icon: ImageVector) {
     CALCULUS(R.string.math_tab_calculus, Icons.Outlined.Insights),
     DATA(R.string.math_tab_data, Icons.Outlined.TableChart),
     MATRIX(R.string.math_tab_matrix, XnotesIcons.table),
+    PYTHON(R.string.math_tab_python, Icons.Outlined.Terminal),
     SYMBOLIC(R.string.math_tab_symbolic, Icons.Outlined.Functions),
     UNITS(R.string.math_tab_units, Icons.Outlined.Straighten),
     CATALOG(R.string.math_tab_catalog, Icons.AutoMirrored.Outlined.MenuBook),
@@ -231,6 +235,9 @@ internal fun MathStudioScreen(
     initialAnim: MathAnimSpec? = null,
     initialRequest: MathStudioRequest? = null,
     initialData: String? = null,
+    computeKey: String? = null,
+    computeTitle: String? = null,
+    onPlacePython: (PythonOutput) -> Unit = {},
     onPersist: ((String) -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
@@ -247,9 +254,10 @@ internal fun MathStudioScreen(
     val units = remember { UnitState() }
     val data = remember { DataState() }
     val matrix = remember { MatrixState() }
+    val python = remember { PythonNotebookState() }
 
     fun snapshotNow(): String = MathStudioData.capture(
-        tabName, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix,
+        tabName, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix, python,
     )
 
     // Every exit path funnels through here so the note's workspace is stored before it closes.
@@ -281,7 +289,7 @@ internal fun MathStudioScreen(
         if (initialData != null && initialData != appliedData) {
             appliedData = initialData
             val tab = MathStudioData.restore(
-                initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix,
+                initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix, python,
             )
             if (tab != null) tabName = tab
         }
@@ -301,7 +309,7 @@ internal fun MathStudioScreen(
     LaunchedEffect(initialRequest) {
         if (initialRequest != null && initialRequest != appliedRequest) {
             appliedRequest = initialRequest
-            applyMathStudioRequest(initialRequest, plot2d, plot3d, symbolic, solver, data, matrix)
+            applyMathStudioRequest(initialRequest, plot2d, plot3d, symbolic, solver, data, matrix, python)
             tabName = initialRequest.tab
         }
     }
@@ -381,6 +389,16 @@ internal fun MathStudioScreen(
                 MathTab.CALCULUS -> CalculusPane(calculus)
                 MathTab.DATA -> DataPane(data, onInsertGraph)
                 MathTab.MATRIX -> MatrixPane(matrix)
+                MathTab.PYTHON -> {
+                    val fallbackTitle = stringResource(R.string.python_notebook)
+                    val key = computeKey ?: remember(python) { "studio-" + System.identityHashCode(python) }
+                    PythonPane(
+                        python = python,
+                        noteKey = key,
+                        noteTitle = computeTitle ?: fallbackTitle,
+                        onPlaceOutput = onPlacePython,
+                    )
+                }
                 MathTab.SYMBOLIC -> SymbolicPane(symbolic)
                 MathTab.UNITS -> UnitPane(units, onTakeResult = { v ->
                     val text = Numbers.format(v)
@@ -412,7 +430,14 @@ private fun applyMathStudioRequest(
     solver: SolverState,
     data: DataState,
     matrix: MatrixState,
+    python: PythonNotebookState,
 ) {
+    if (req.tab == MathTab.PYTHON.name) {
+        python.ensureCell()
+        val expr = req.expression.trim()
+        if (expr.isNotEmpty()) python.addCell(code = expr) else python.ensureCell()
+        return
+    }
     if (req.tab == MathTab.DATA.name) {
         val csv = req.tableCsv?.takeIf { it.isNotBlank() } ?: req.expression
         if (csv.isNotBlank()) data.importCsv(csv, DataImportMode.TABLE, "Table")

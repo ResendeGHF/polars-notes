@@ -57,6 +57,7 @@ import com.xnotes.core.infinite.textBitmapScale
 import com.xnotes.core.infinite.textRasterZoomTier
 import com.xnotes.core.infinite.shouldRefineTextBitmap
 import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.BoxDefaults
 import com.xnotes.core.model.BoxStyle
 import com.xnotes.core.model.CanvasItem
@@ -3382,6 +3383,61 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         selection.select(listOf(item))
         publishOverlay()
         return item
+    }
+
+    /**
+     * Place a Python Notebook result as a native canvas item: text/LaTeX formulas, a real table
+     * grid or a resizable image. Returns false when the result has nothing placeable.
+     */
+    fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
+        if (output.type == "image") {
+            val bytes = runCatching { java.util.Base64.getDecoder().decode(output.imageBase64) }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) return false
+            return insertImage(bytes)
+        }
+        if (output.type == "latex") return placeMathResult(output.latex)
+        val visible = viewport.visibleContentRect()
+        if (output.type == "table") {
+            if (output.columns.isEmpty()) return false
+            val rows = (listOf(output.columns) + output.rows).take(TableItem.MAX_LINES)
+            val cols = rows.maxOfOrNull { it.size }?.coerceIn(1, TableItem.MAX_LINES) ?: return false
+            val grid = rows.map { row -> List(cols) { c -> row.getOrElse(c) { "" }.take(80) } }
+            val w = visible.w * 0.6
+            val h = (grid.size * 20.0).coerceAtMost(visible.h * 0.6)
+            val centre = viewport.centerContent
+            val item = TableItem.create(
+                Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h),
+                cols, grid.size, inkColor, 1.6,
+            )
+            item.setCells(grid)
+            document.add(item)
+            history.push(AddCanvasItem(document, item))
+            selection.select(listOf(item))
+            markDirty()
+            refresh()
+            publishOverlay()
+            return true
+        }
+        if (output.type != "text") return false
+        val text = output.text.take(4000)
+        if (text.isEmpty()) return false
+        val w = visible.w * 0.52
+        val charsPerLine = (w / (textPointSize * 0.55)).toInt().coerceAtLeast(12)
+        val lines = text.split('\n').sumOf { (it.length / charsPerLine) + 1 }.coerceAtLeast(1)
+        val h = (lines * textPointSize * 1.45).coerceAtMost(visible.h * 0.7)
+        val centre = viewport.centerContent
+        val item = TextItem(
+            Pt(centre.x - w / 2.0, centre.y - h / 2.0), w,
+            text = text, rgba = inkColor, pointSize = textPointSize, face = textFace,
+            measurer = textMeasurer, math = false,
+        )
+        document.add(item)
+        history.push(AddCanvasItem(document, item))
+        selection.select(listOf(item))
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
     }
 
     /** Collapse or expand [item], wherever it sits, as one undo step. */

@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.chaquopy)
 }
 
 // Release signing is read from an optional, gitignored keystore.properties.
@@ -128,6 +129,27 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+// On-demand scientific Python runtime. Only arm64-v8a is built (defaultConfig abiFilters),
+// matching the app's single supported ABI; all packages are pinned and cached for offline
+// Gradle builds after the first dependency resolution.
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+        val buildPy = providers.environmentVariable("CHAQUOPY_BUILD_PYTHON")
+            .orElse("/tmp/opencode/py310/bin/python3")
+            .get()
+        buildPython(buildPy)
+        pip {
+            install("numpy==1.23.3")
+            install("scipy==1.8.1")
+            install("sympy==1.12.1")
+            install("matplotlib==3.6.0")
+            install("pillow==11.0.0")
+        }
+        extractPackages("matplotlib")
     }
 }
 

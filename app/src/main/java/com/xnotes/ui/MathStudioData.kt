@@ -3,6 +3,7 @@ package com.xnotes.ui
 import androidx.compose.ui.text.input.TextFieldValue
 import com.xnotes.math.AngleMode
 import com.xnotes.math.Complex
+import com.xnotes.python.PythonNotebookState
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +27,7 @@ internal object MathStudioData {
         units: UnitState,
         data: DataState = DataState(),
         matrix: MatrixState = MatrixState(),
+        python: PythonNotebookState = PythonNotebookState(),
     ): String = JSONObject()
         .put("v", 1)
         .put("tab", tab)
@@ -201,6 +203,7 @@ internal object MathStudioData {
                     .put("cols", e.cols)
                     .put("cells", JSONArray(e.cells.map { row -> JSONArray(row) }))
             })))
+        .put("python", python.toJson())
         .toString()
 
     /** Restores every pane from [json]; returns the tab to select, or null when unreadable. */
@@ -216,6 +219,7 @@ internal object MathStudioData {
         units: UnitState,
         data: DataState = DataState(),
         matrix: MatrixState = MatrixState(),
+        python: PythonNotebookState = PythonNotebookState(),
     ): String? = runCatching {
         val o = JSONObject(json)
         if (o.optInt("v", 1) != 1) return null
@@ -475,6 +479,7 @@ internal object MathStudioData {
             matrix.busy = false
             if (matrix.input.text.isNotBlank()) matrix.evaluateNow()
         }
+        python.restore(o.optJSONObject("python"))
         if (o.has("tab")) o.optString("tab") else null
     }.getOrNull()
 

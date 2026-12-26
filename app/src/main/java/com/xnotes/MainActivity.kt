@@ -2201,6 +2201,17 @@ private fun EditorScreen(
                                 if (ok) target.say(context.getString(R.string.math_result_inserted))
                                 else target.say(context.getString(R.string.math_insert_failed))
                             },
+                            computeKey = mathInstanceItem?.let { item ->
+                                "instance:${mathStudioUri ?: "unsaved"}:${System.identityHashCode(item)}"
+                            } ?: ("note:" + (mathStudioUri ?: "doc-${System.identityHashCode(mathStudioDoc)}")),
+                            computeTitle = mathInstanceItem?.let { "${it.name} · Python" }
+                                ?: (mathStudioPane?.openDocumentTitle ?: context.getString(R.string.python_notebook)),
+                            onPlacePython = { output ->
+                                val target = editor.active
+                                val ok = target.placePythonOutput(output)
+                                if (ok) target.say(context.getString(R.string.math_result_inserted))
+                                else target.say(context.getString(R.string.math_insert_failed))
+                            },
                         )
                     }
 
