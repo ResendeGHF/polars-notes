@@ -135,6 +135,87 @@ interface Renderer {
     fun fillBackground(rect: Rect, color: Rgba)
     fun fillRect(rect: Rect, color: Rgba)
     fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule = FillRule.NONZERO)
+
+    /**
+     * Fill [points] with an opaque two-colour linear gradient from [start] at [from] to [end] at
+     * [to]. Backends with native gradients paint them directly; the default implementation clips
+     * to the polygon and lays down overlapping gradient bands, so PDF export and wrappers still
+     * get the same look without knowing about shaders.
+     */
+    fun fillPolygonGradient(
+        points: List<Pt>,
+        start: Rgba,
+        end: Rgba,
+        from: Pt,
+        to: Pt,
+        rule: FillRule = FillRule.NONZERO,
+    ) {
+        if (points.size < 3) return
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val len2 = dx * dx + dy * dy
+        if (len2 < 1e-9) {
+            fillPolygon(points, start, rule)
+            return
+        }
+        val len = kotlin.math.sqrt(len2)
+        var minT = Double.POSITIVE_INFINITY
+        var maxT = Double.NEGATIVE_INFINITY
+        val ux = dx / len
+        val uy = dy / len
+        val px = -uy
+        val py = ux
+        var minP = Double.POSITIVE_INFINITY
+        var maxP = Double.NEGATIVE_INFINITY
+        for (p in points) {
+            val rx = p.x - from.x
+            val ry = p.y - from.y
+            val t = (rx * dx + ry * dy) / len2
+            if (t < minT) minT = t
+            if (t > maxT) maxT = t
+            val q = rx * px + ry * py
+            if (q < minP) minP = q
+            if (q > maxP) maxP = q
+        }
+        val range = maxT - minT
+        if (range < 1e-9) {
+            fillPolygon(points, start, rule)
+            return
+        }
+        val steps = 32
+        val band = range * len / steps
+        save()
+        clipPolygon(points)
+        for (i in 0 until steps) {
+            val ta = minT + range * i / steps
+            val tb = minT + range * (i + 1) / steps
+            val mid = ((ta + tb) / 2.0).coerceIn(0.0, 1.0)
+            val a = ta * len - band * 0.015
+            val b = tb * len + band * 0.015
+            val ax = from.x + ux * a
+            val ay = from.y + uy * a
+            val bx = from.x + ux * b
+            val by = from.y + uy * b
+            val color = Rgba(
+                (start.r + (end.r - start.r) * mid).toInt().coerceIn(0, 255),
+                (start.g + (end.g - start.g) * mid).toInt().coerceIn(0, 255),
+                (start.b + (end.b - start.b) * mid).toInt().coerceIn(0, 255),
+                255,
+            )
+            fillPolygon(
+                listOf(
+                    Pt(ax + px * minP, ay + py * minP),
+                    Pt(bx + px * minP, by + py * minP),
+                    Pt(bx + px * maxP, by + py * maxP),
+                    Pt(ax + px * maxP, ay + py * maxP),
+                ),
+                color,
+                rule,
+            )
+        }
+        restore()
+    }
+
     fun fillCircle(center: Pt, radius: Double, color: Rgba)
     fun fillEllipse(center: Pt, rx: Double, ry: Double, color: Rgba)
 
@@ -514,6 +595,14 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
     override fun fillRect(rect: Rect, color: Rgba) = next.fillRect(rect, color.inverted())
     override fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule) =
         next.fillPolygon(points, color.inverted(), rule)
+    override fun fillPolygonGradient(
+        points: List<Pt>,
+        start: Rgba,
+        end: Rgba,
+        from: Pt,
+        to: Pt,
+        rule: FillRule,
+    ) = next.fillPolygonGradient(points, start.inverted(), end.inverted(), from, to, rule)
     override fun fillCircle(center: Pt, radius: Double, color: Rgba) =
         next.fillCircle(center, radius, color.inverted())
     override fun fillEllipse(center: Pt, rx: Double, ry: Double, color: Rgba) =

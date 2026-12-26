@@ -4,6 +4,7 @@ import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.pal.FontFace
+import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.Pen
@@ -67,6 +68,10 @@ class NoteLinkItem(
             field = value.filter { it >= 0 }.distinct().sorted()
         }
 
+    /** The card's fixed aspect ratio: resizing scales it uniformly so the text layout never distorts. */
+    val aspectRatio: Double =
+        if (rect.w > 0.0 && rect.h > 0.0) rect.w / rect.h else DEFAULT_WIDTH / DEFAULT_HEIGHT
+
     /** True when this links within its own document (tap jumps instead of opening a tab). */
     val isSelf: Boolean get() = targetUri.isBlank()
 
@@ -86,8 +91,13 @@ class NoteLinkItem(
 
     override fun paint(r: Renderer) {
         val outline = outline()
-        r.fillPolygon(outline, Rgba(color.r, color.g, color.b, FILL_ALPHA))
-        r.strokePolygon(outline, Pen(color, width = BORDER_WIDTH, cosmetic = false))
+        val look = NoteLinkLook.current
+        // Solid, opaque theme gradient card with the user's chosen colour as a solid border.
+        r.fillPolygonGradient(
+            outline, look.gradientStart, look.gradientEnd,
+            Pt(rect.left, rect.top), Pt(rect.right, rect.bottom), FillRule.NONZERO,
+        )
+        r.strokePolygon(outline, Pen(color.withAlpha(255), width = BORDER_WIDTH, cosmetic = false))
         val layout = layoutText { text, font, width, flags -> r.textHeight(text, font, width, flags) } ?: return
         if (layout.blocks.isEmpty()) return
         val clip = Rect(
@@ -100,9 +110,7 @@ class NoteLinkItem(
         r.save()
         r.clipRect(clip)
         for (block in layout.blocks) {
-            val ink = if (block.secondary) {
-                color.copy(a = (color.a * SECONDARY_ALPHA).toInt().coerceIn(1, 255))
-            } else color
+            val ink = if (block.secondary) look.secondaryText else look.text
             r.drawText(block.text, block.box, block.font, ink, layout.flags)
         }
         r.restore()
@@ -136,11 +144,19 @@ class NoteLinkItem(
         } else {
             var lo = MIN_FIT_SCALE
             var hi = 1.0
-            repeat(7) {
+            repeat(10) {
                 val mid = (lo + hi) / 2.0
                 if (heightAt(mid) <= availH) lo = mid else hi = mid
             }
-            lo
+            // Even absurdly long labels must stay whole: if the initial floor still
+            // overflows, shrink further so the clipping guard never removes glyphs.
+            var fit = lo
+            var guard = 0
+            while (fit > 1e-5 && heightAt(fit) > availH + 0.01 && guard < 8) {
+                fit *= (availH / heightAt(fit)).coerceIn(0.05, 0.95)
+                guard++
+            }
+            fit
         }
         val (labelFont, pagesFont) = fonts(scale)
         val labelH = measure(labelText, labelFont, availW, flags).coerceAtLeast(0.0)
@@ -200,7 +216,13 @@ class NoteLinkItem(
     override fun geometry(): GeoHandle = RectHandle(rect)
 
     override fun setGeometry(handle: GeoHandle) {
-        if (handle is RectHandle) rect = handle.rect
+        if (handle !is RectHandle) return
+        // Uniformly scale around the requested centre, keeping the fixed aspect ratio and minimum size.
+        val target = handle.rect
+        val minW = max(MIN_WIDTH, MIN_HEIGHT * aspectRatio)
+        val w = target.w.coerceAtLeast(minW)
+        val h = w / aspectRatio
+        rect = Rect(target.centerX - w / 2.0, target.centerY - h / 2.0, w, h)
     }
 
     override fun snapshotGeometry(): GeometrySnapshot = NoteLinkSnapshot(rect)
@@ -210,18 +232,26 @@ class NoteLinkItem(
     }
 
     override fun applyTransform(t: Affine) {
-        // Upright box like an image: no rotation support, just re-fit the corners.
+        // Upright box like an image: no rotation support; preserve the fixed proportions under
+        // group/box transforms by applying one uniform scale about the transformed centre.
+        val old = rect
         val corners = listOf(
-            t.apply(Pt(rect.left, rect.top)), t.apply(Pt(rect.right, rect.top)),
-            t.apply(Pt(rect.right, rect.bottom)), t.apply(Pt(rect.left, rect.bottom)),
+            t.apply(Pt(old.left, old.top)), t.apply(Pt(old.right, old.top)),
+            t.apply(Pt(old.right, old.bottom)), t.apply(Pt(old.left, old.bottom)),
         )
-        rect = Rect.bounding(corners)
+        val target = Rect.bounding(corners)
+        val minScale = max(MIN_WIDTH / old.w, MIN_HEIGHT / old.h)
+        val s = t.linearScale.coerceAtLeast(minScale).coerceAtLeast(0.0001)
+        val w = old.w * s
+        val h = old.h * s
+        rect = Rect(target.centerX - w / 2.0, target.centerY - h / 2.0, w, h)
     }
 
     companion object {
         const val KIND = "notelink"
         val DEFAULT_COLOR = Rgba(64, 156, 255)
-        const val FILL_ALPHA = 28
+        /** Legacy constant kept for API compatibility; cards now use an opaque theme gradient. */
+        const val FILL_ALPHA = 255
         const val BORDER_WIDTH = 2.5
 
         const val DEFAULT_WIDTH = 220.0

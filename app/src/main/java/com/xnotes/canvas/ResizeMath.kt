@@ -254,13 +254,21 @@ object ResizeMath {
         else -> Pt(box.left, box.top) // BR
     }
 
-    /** Aspect-locked image resize (page-local pointer). */
-    fun resizeImage(old: Rect, handle: HandleId, pointer: Pt): Rect {
+    /** Aspect-locked image/card resize (page-local pointer), optionally with per-item minimums. */
+    fun resizeImage(
+        old: Rect,
+        handle: HandleId,
+        pointer: Pt,
+        minWidth: Double = MIN_SIZE,
+        minHeight: Double = MIN_SIZE,
+    ): Rect {
         val anchor = cornerAnchor(old, handle)
         val rawW = abs(pointer.x - anchor.x)
         val rawH = abs(pointer.y - anchor.y)
         var scale = max(rawW / old.w, rawH / old.h)
-        scale = max(scale, max(MIN_SIZE / old.w, MIN_SIZE / old.h))
+        val floorW = max(MIN_SIZE, minWidth)
+        val floorH = max(MIN_SIZE, minHeight)
+        scale = max(scale, max(floorW / old.w, floorH / old.h))
         val newW = old.w * scale
         val newH = old.h * scale
         val left = if (handle == HandleId.TL || handle == HandleId.BL) anchor.x - newW else anchor.x

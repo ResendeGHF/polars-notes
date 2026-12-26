@@ -4,10 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import com.xnotes.core.geometry.Flip
 import com.xnotes.core.geometry.Geometry
@@ -184,6 +186,28 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
         if (points.size < 3) return
         fillPaint.color = color.toArgb()
         canvas.drawPath(buildPath(points, close = true, rule), fillPaint)
+    }
+
+    override fun fillPolygonGradient(
+        points: List<Pt>,
+        start: Rgba,
+        end: Rgba,
+        from: Pt,
+        to: Pt,
+        rule: FillRule,
+    ) {
+        if (points.size < 3) return
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        if (dx * dx + dy * dy < 1e-9) return fillPolygon(points, start, rule)
+        fillPaint.color = android.graphics.Color.WHITE
+        fillPaint.alpha = 255
+        fillPaint.shader = LinearGradient(
+            from.x.toFloat(), from.y.toFloat(), to.x.toFloat(), to.y.toFloat(),
+            start.toArgb(), end.toArgb(), Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(buildPath(points, close = true, rule), fillPaint)
+        fillPaint.shader = null
     }
 
     override fun fillCircle(center: Pt, radius: Double, color: Rgba) {

@@ -1,8 +1,14 @@
 package com.xnotes.core.model
 
+import com.xnotes.core.FakeRenderer
+import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.pal.FillRule
+import com.xnotes.core.pal.Pen
+import com.xnotes.core.pal.Renderer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,6 +144,18 @@ class NoteLinkItemTest {
         assertEquals(item.rect.x + small.pad, small.blocks.first().box.x, 1e-6)
     }
 
+    @Test fun veryLongTextStaysWholeInsideTheCard() {
+        val huge = "Very long note title ".repeat(80)
+        val item = NoteLinkItem(Rect(0.0, 0.0, 110.0, 32.0), huge, "u", "Other", listOf(0, 2, 3, 4))
+        val layout = item.layoutText(measureHeight)!!
+        assertEquals(huge, layout.blocks[0].text)
+        assertEquals("pp. 1, 3-5", layout.blocks[1].text)
+        val innerTop = item.rect.y + layout.pad
+        val innerBottom = item.rect.bottom - layout.pad
+        assertTrue(layout.blocks.first().box.y >= innerTop - 1e-6)
+        assertTrue(layout.blocks.last().box.bottom <= innerBottom + 1e-6)
+    }
+
     @Test fun layoutWithoutPagesCentresOnlyTheLabel() {
         val item = NoteLinkItem(Rect(0.0, 0.0, 160.0, 48.0), "Note", "", "", emptyList())
         val layout = item.layoutText(measureHeight)!!
@@ -146,6 +164,70 @@ class NoteLinkItemTest {
         val box = layout.blocks[0].box
         assertEquals(item.rect.centerY, box.centerY, 1e-6)
         assertEquals(item.rect.centerX, box.centerX, 1e-6)
+    }
+
+    @Test fun cardPaintsOpaqueThemeGradientWithChosenSolidBorderAndReadableText() {
+        val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "Go", "u", "Other", listOf(4), color = Rgba(244, 67, 54))
+        var gradient: Pair<Rgba, Rgba>? = null
+        var border: Rgba? = null
+        val inks = ArrayList<Rgba>()
+        val probe = object : Renderer by FakeRenderer() {
+            override fun fillPolygonGradient(points: List<Pt>, start: Rgba, end: Rgba, from: Pt, to: Pt, rule: FillRule) {
+                gradient = start to end
+            }
+            override fun strokePolygon(points: List<Pt>, pen: Pen) {
+                if (border == null) border = pen.color
+            }
+            override fun textHeight(text: String, font: com.xnotes.core.pal.FontSpec, wrapWidth: Double, flags: com.xnotes.core.pal.TextFlags): Double = 16.0
+            override fun drawText(text: String, rect: Rect, font: com.xnotes.core.pal.FontSpec, color: Rgba, flags: com.xnotes.core.pal.TextFlags) {
+                inks += color
+            }
+        }
+        item.paint(probe)
+        assertNotNull("expected a gradient fill", gradient)
+        assertEquals(NoteLinkLook.current.gradientStart, gradient!!.first)
+        assertEquals(NoteLinkLook.current.gradientEnd, gradient!!.second)
+        assertEquals(255, gradient!!.first.a)
+        assertEquals(255, gradient!!.second.a)
+        assertEquals(Rgba(244, 67, 54, 255), border)
+        assertEquals(2, inks.size)
+        assertTrue("all text uses the high-contrast look ink", inks.all { it == NoteLinkLook.current.text && it.a == 255 })
+    }
+
+    @Test fun resizingAndTransformsLockAspectRatioAndKeepWholeText() {
+        val label = "A very long note title that must stay complete"
+        val pages = listOf(0, 1, 2)
+        val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), label, "u", "Other", pages)
+        val ratio = item.aspectRatio
+        // A stretched arbitrary geometry is normalized back to the locked proportion.
+        item.setGeometry(RectHandle(Rect(50.0, 60.0, 300.0, 22.0)))
+        assertEquals(ratio, item.rect.w / item.rect.h, 1e-9)
+        assertTrue(item.rect.w >= NoteLinkItem.MIN_WIDTH)
+        assertTrue(item.rect.h >= NoteLinkItem.MIN_HEIGHT)
+        var layout = item.layoutText(measureHeight)!!
+        assertEquals(label, layout.blocks[0].text)
+        assertEquals("pp. 1-3", layout.blocks[1].text)
+        assertTrue(layout.blocks.all { it.box.x >= item.rect.x && it.box.right <= item.rect.right + 1e-6 })
+        assertTrue(layout.blocks.all { it.box.y >= item.rect.y && it.box.bottom <= item.rect.bottom + 1e-6 })
+        // A non-uniform group transform still scales the card uniformly.
+        val beforeArea = item.rect.w * item.rect.h
+        item.applyTransform(Affine(3.0, 0.0, 0.0, 0.5, 5.0, -3.0))
+        assertEquals(ratio, item.rect.w / item.rect.h, 1e-9)
+        assertTrue("transform should scale the card", item.rect.w * item.rect.h != beforeArea)
+        layout = item.layoutText(measureHeight)!!
+        assertEquals(label, layout.blocks[0].text)
+        assertEquals("pp. 1-3", layout.blocks[1].text)
+    }
+
+    @Test fun canvasResizeHelperHonoursCardMinimumsWithoutDistorting() {
+        val old = Rect(10.0, 20.0, 220.0, 64.0)
+        val tiny = com.xnotes.canvas.ResizeMath.resizeImage(
+            old, com.xnotes.canvas.HandleId.TL, Pt(219.0, 83.0),
+            NoteLinkItem.MIN_WIDTH, NoteLinkItem.MIN_HEIGHT,
+        )
+        assertEquals(old.w / old.h, tiny.w / tiny.h, 1e-9)
+        assertTrue(tiny.w >= NoteLinkItem.MIN_WIDTH)
+        assertTrue(tiny.h >= NoteLinkItem.MIN_HEIGHT)
     }
 
     @Test fun containsAndTranslateFollowTheBox() {

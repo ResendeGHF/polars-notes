@@ -2,6 +2,7 @@ package com.xnotes.ui
 
 import com.xnotes.share.companion.CompanionService
 import com.xnotes.ui.theme.audioLook
+import com.xnotes.ui.theme.noteLinkLook
 import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.forExport
 import android.content.Context
@@ -5041,6 +5042,7 @@ class Editor(
         // Boxes following the theme take its text colour afresh.
         for (page in state.document.pages) for (item in page.items) if (item is TextItem) item.reflow()
         com.xnotes.core.model.AudioLook.current = palette.audioLook()
+        com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook()
         infiniteOrNull?.applyPalette(palette)
         infiniteOrNull?.applyInputPrefs(
             p.fingerDraws,

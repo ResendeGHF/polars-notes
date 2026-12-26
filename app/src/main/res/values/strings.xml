@@ -2224,7 +2224,7 @@
     <string name="note_link_choose_file">Choose file…</string>
     <string name="note_link_pages">Pages (e.g. 1, 3-5)</string>
     <string name="note_link_pages_hint">1-based page numbers</string>
-    <string name="note_link_color">Color</string>
+    <string name="note_link_color">Border color</string>
     <string name="note_link_shape">Shape</string>
     <string name="note_link_shape_rect">Rectangle</string>
     <string name="note_link_shape_rounded">Rounded</string>

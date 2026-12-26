@@ -3287,7 +3287,8 @@ class InteractionController(
         // Nor does a text box have a height to drag: its text decides that.
         if (selection.all { it.item is AudioItem } || selection.all { it.item is TextItem }) return all.filter { it.id != HandleId.T && it.id != HandleId.B }
         val square = (selection.singleOrNull()?.item as? ShapeItem)?.shape?.keepsAspect == true
-        return if (square || loneTapeBox() != null) all.filter { it.id in CORNER_HANDLES } else all
+        val link = selection.singleOrNull()?.item is NoteLinkItem
+        return if (square || link || loneTapeBox() != null) all.filter { it.id in CORNER_HANDLES } else all
     }
 
     /** The lone selected connector, whose chrome is its own handles rather than a box. */
@@ -3788,11 +3789,9 @@ class InteractionController(
         when (item) {
             is ImageItem -> item.setGeometry(RectHandle(ResizeMath.resizeImage(item.rect, handle, local)))
             is NoteLinkItem -> {
-                var r = ResizeMath.resizeImage(item.rect, handle, local)
-                r = com.xnotes.core.geometry.Rect(
-                    r.x, r.y,
-                    r.w.coerceAtLeast(NoteLinkItem.MIN_WIDTH),
-                    r.h.coerceAtLeast(NoteLinkItem.MIN_HEIGHT),
+                // Note-link cards scale uniformly so their proportion (and text layout) never changes.
+                val r = ResizeMath.resizeImage(
+                    item.rect, handle, local, NoteLinkItem.MIN_WIDTH, NoteLinkItem.MIN_HEIGHT,
                 )
                 item.setGeometry(RectHandle(r))
             }

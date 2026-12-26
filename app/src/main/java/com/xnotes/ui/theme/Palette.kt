@@ -1,6 +1,7 @@
 package com.xnotes.ui.theme
 
 import com.xnotes.core.model.AudioLook
+import com.xnotes.core.model.NoteLinkLook
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.Preferences
 import kotlin.math.abs
@@ -131,6 +132,23 @@ data class Palette(
 /** The audio pill's colours: this theme's accent over its paper. */
 fun Palette.audioLook(): AudioLook = with(materialColors) {
     AudioLook.of(primary, onPrimary, primaryContainer, onPrimaryContainer, paper)
+}
+
+/** The note-link card's gradient and text: two Material container tones with maximum-contrast ink. */
+fun Palette.noteLinkLook(): NoteLinkLook {
+    val m = materialColors
+    val start = m.primaryContainer.withAlpha(255)
+    val end = m.tertiaryContainer.withAlpha(255)
+    val candidates = listOf(
+        m.onPrimaryContainer, m.onTertiaryContainer, m.onSecondaryContainer,
+        m.onSurface, Rgba(255, 255, 255, 255), Rgba(20, 20, 20, 255),
+    ).map { it.withAlpha(255) }
+    fun score(c: Rgba): Double = minOf(
+        ColorMath.contrastRatio(c, start),
+        ColorMath.contrastRatio(c, end),
+    )
+    val ink = candidates.maxByOrNull { score(it) } ?: m.onSurface.withAlpha(255)
+    return NoteLinkLook(start, end, ink, ink)
 }
 
 /** Small pure colour math for accent derivations (spec 11 §1). */
