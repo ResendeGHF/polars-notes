@@ -98,6 +98,11 @@ class GlRenderer : GLSurfaceView.Renderer {
     var contextGen: Int = 0
         private set
 
+    /** Bumped after every drawn frame, so observers can tell when a new canvas image exists. */
+    @Volatile
+    var frameStamp: Long = 0L
+        private set
+
     /** Set when a shader would not build, so the host can show a message rather than a black view. */
     @Volatile
     var failure: String? = null
@@ -193,6 +198,7 @@ class GlRenderer : GLSurfaceView.Renderer {
         // After the draw and before the swap, which is the earliest point at which this frame's
         // pixels are certain to be the next thing the compositor latches for this layer.
         for (action in after) action()
+        frameStamp++
     }
 
     /** Record one drawn frame and republish the stats. */

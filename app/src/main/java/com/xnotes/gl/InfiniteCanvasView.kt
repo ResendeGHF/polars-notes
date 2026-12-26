@@ -85,6 +85,9 @@ class InfiniteCanvasView @JvmOverloads constructor(
     /** What the last frame did. Read on the main thread; written whole on the GL thread. */
     val stats: GlStats get() = glRenderer.stats
 
+    /** Counts drawn canvas frames, so screen capture can skip unchanged frames. */
+    val frameStamp: Long get() = glRenderer.frameStamp
+
     /** Fired on a clean four-finger tap, the same gesture that toggles the paged canvas's HUD. */
     var onFourFingerTap: (() -> Unit)? = null
 

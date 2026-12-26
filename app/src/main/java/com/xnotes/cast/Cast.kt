@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -21,9 +22,13 @@ import com.xnotes.R
 import com.xnotes.core.model.Page
 import com.xnotes.platform.AndroidRenderer
 import com.xnotes.ui.Editor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -90,90 +95,333 @@ class Cast internal constructor(private val context: Context?, private val pane:
         viewers = 0
         lastPage = null
         pageBitmap = null
-        liveBitmap = null
+        detachWindowObserver()
     }
 
-    private suspend fun run(server: CastServer) {
-        val buffer = ByteArrayOutputStream(128 * 1024)
-        var shownShot: ScreenShot? = null
-        var spareShot: ScreenShot? = null
+    /** One compressed JPEG waiting to be handed to the server, or null when compression failed. */
+    private class Encoded(val bytes: ByteArray?)
+
+    /**
+     * Single background encoder. Two capture buffers let the next frame be copied while the
+     * previous one compresses; the buffer is only reset once that job has finished reading it.
+     */
+    private class Encoder(private val scope: CoroutineScope, private val quality: Int) {
+        private val buffer = ByteArrayOutputStream(256 * 1024)
+        private var active: Deferred<ByteArray?>? = null
+
+        fun start(bitmap: Bitmap) {
+            check(active == null)
+            active = scope.async(Dispatchers.Default) {
+                try {
+                    buffer.reset()
+                    if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, buffer)) buffer.toByteArray() else null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+
+        /** Returns the finished encode exactly once, or null while still working (or idle). */
+        suspend fun poll(): Encoded? {
+            val job = active ?: return null
+            if (!job.isCompleted) return null
+            active = null
+            val bytes = try {
+                job.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            return Encoded(bytes)
+        }
+
+        /** Wait out a stale in-flight encode (on a mode switch) and drop its result. */
+        suspend fun discard() {
+            val job = active ?: return
+            active = null
+            try {
+                job.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // A dropped frame is not an error; the next capture publishes the newest state.
+            }
+        }
+    }
+
+    private class ScreenStamp(val window: Long, val canvas: Long, val ink: Long)
+
+    private var windowObserverRoot: View? = null
+    private var windowObserver: ViewTreeObserver? = null
+    private var windowFrames = 0L
+    private val onWindowDraw = ViewTreeObserver.OnDrawListener { windowFrames++ }
+
+    /** Note every software/compose window draw. GL and wet-ink surfaces report their own stamps. */
+    private fun watchWindow(root: View) {
+        val observer = root.viewTreeObserver
+        if (windowObserver === observer && windowObserverRoot === root && observer.isAlive) return
+        detachWindowObserver()
+        if (!observer.isAlive) return
+        observer.addOnDrawListener(onWindowDraw)
+        windowObserver = observer
+        windowObserverRoot = root
+        // The first capture after attaching must run even if no draw has happened since the cast started.
+        windowFrames++
+    }
+
+    private fun detachWindowObserver() {
+        windowObserver?.takeIf { it.isAlive }?.let { observer ->
+            runCatching { observer.removeOnDrawListener(onWindowDraw) }
+        }
+        windowObserver = null
+        windowObserverRoot = null
+    }
+
+    private suspend fun run(server: CastServer) = coroutineScope {
+        val encoder = Encoder(this, JPEG_QUALITY)
+        var encodeKind = ENCODE_NONE
+
+        // Screen capture keeps two reusable surfaces. The newest accepted frame may be compressing
+        // in the background while the other captures the next shot; if that next shot differs it is
+        // held as pending until the encoder frees up.
+        var screenShown: ScreenShot? = null
+        var screenSpare: ScreenShot? = null
+        var screenPending = false
+        var serverHasScreen = false
+        var lastScreenStamp: ScreenStamp? = null
+
+        // Whole-page capture similarly double-buffers its composited output while encoding.
+        var pageShown: Bitmap? = null
+        var pageSpare: Bitmap? = null
+        var pagePending = false
+
         while (true) {
             val started = SystemClock.elapsedRealtime()
-            val editor = pane()
-            if (viewers > 0 && !covered && editor.noteOpen) {
-                if (wholePage && !editor.canvasOpen) {
-                    val frame = page(editor)
-                    if (frame != null) {
-                        val jpeg = withContext(Dispatchers.Default) {
-                            buffer.reset()
-                            frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, buffer)
-                            buffer.toByteArray()
+
+            val finished = encoder.poll()
+            if (finished != null) {
+                when (encodeKind) {
+                    ENCODE_SCREEN -> {
+                        val bytes = finished.bytes
+                        if (bytes != null) {
+                            server.show(bytes)
+                            serverHasScreen = true
+                        } else {
+                            serverHasScreen = false
+                            lastScreenStamp = null
                         }
-                        server.show(jpeg)
-                    }
-                } else {
-                    val shot = captureScreen(editor, spareShot)
-                    if (shot != null) {
-                        spareShot = null
-                        val (same, jpeg) = withContext(Dispatchers.Default) {
-                            val same = shownShot?.out?.sameAs(shot.out) == true
-                            if (same) true to null else {
-                                buffer.reset()
-                                shot.out.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, buffer)
-                                false to buffer.toByteArray()
+                        encodeKind = ENCODE_NONE
+                        if (screenPending) {
+                            val old = screenShown
+                            screenShown = screenSpare
+                            screenSpare = old
+                            screenPending = false
+                            val next = screenShown
+                            if (next != null) {
+                                encoder.start(next.out)
+                                encodeKind = ENCODE_SCREEN
                             }
                         }
-                        if (same) {
-                            spareShot = shot
+                    }
+                    ENCODE_PAGE -> {
+                        val bytes = finished.bytes
+                        if (bytes != null) {
+                            server.show(bytes)
+                            serverHasScreen = false
                         } else {
-                            server.show(jpeg!!)
-                            val old = shownShot
-                            shownShot = shot
-                            spareShot = old?.takeIf { it.matches(shot.width, shot.height, shot.layered) }
+                            lastPage = null
+                        }
+                        encodeKind = ENCODE_NONE
+                        if (pagePending) {
+                            val old = pageShown
+                            pageShown = pageSpare
+                            pageSpare = old
+                            pagePending = false
+                            val next = pageShown
+                            if (next != null) {
+                                encoder.start(next)
+                                encodeKind = ENCODE_PAGE
+                            }
                         }
                     }
                 }
             }
+
+            val editor = pane()
+            val streaming = viewers > 0 && !covered && editor.noteOpen
+            val pageMode = streaming && wholePage && !editor.canvasOpen
+            val screenMode = streaming && !pageMode
+
+            if (!streaming || pageMode) {
+                if (encodeKind == ENCODE_SCREEN) {
+                    encoder.discard()
+                    encodeKind = ENCODE_NONE
+                    screenPending = false
+                    serverHasScreen = false
+                    lastScreenStamp = null
+                }
+            }
+            if (!streaming || screenMode) {
+                if (encodeKind == ENCODE_PAGE) {
+                    encoder.discard()
+                    encodeKind = ENCODE_NONE
+                    pagePending = false
+                    lastPage = null
+                }
+            }
+            if (!streaming) {
+                screenPending = false
+                pagePending = false
+                lastScreenStamp = null
+                serverHasScreen = false
+                lastPage = null
+            }
+            // Drop the other mode's capture surfaces when switching, so casting does not hold both
+            // page bitmaps and screen pairs in memory at once.
+            if (pageMode && screenShown != null) {
+                screenShown = null
+                screenSpare = null
+                screenPending = false
+                lastScreenStamp = null
+                serverHasScreen = false
+            }
+            if (screenMode && pageShown != null) {
+                pageShown = null
+                pageSpare = null
+                pagePending = false
+            }
+
+            if (pageMode) {
+                if (!pagePending) {
+                    val frame = page(editor, if (pageShown == null) null else pageSpare)
+                    if (frame != null) {
+                        if (pageShown == null) {
+                            pageShown = frame
+                            encoder.start(frame)
+                            encodeKind = ENCODE_PAGE
+                        } else {
+                            pageSpare = frame
+                            if (encodeKind == ENCODE_NONE) {
+                                val old = pageShown
+                                pageShown = pageSpare
+                                pageSpare = old
+                                encoder.start(pageShown!!)
+                                encodeKind = ENCODE_PAGE
+                            } else {
+                                pagePending = true
+                            }
+                        }
+                    }
+                }
+            } else if (screenMode) {
+                lastPage = null
+                pageBitmap = null
+                if (!screenPending) {
+                    val canvas = editor.castCanvas?.takeIf { editor.canvasOpen }
+                    val area: View = canvas?.surfaces ?: editor.surfaces
+                    watchWindow(area.rootView)
+                    val stamp = ScreenStamp(
+                        window = windowFrames,
+                        canvas = canvas?.view?.frameStamp ?: 0L,
+                        ink = canvas?.pad?.frameStamp ?: 0L,
+                    )
+                    val changed = stamp != lastScreenStamp
+                    val needsPublish = !serverHasScreen && encodeKind != ENCODE_SCREEN
+                    if (changed || needsPublish) {
+                        val reuse = if (screenShown == null) null else screenSpare
+                        val shot = captureScreen(editor, reuse)
+                        if (shot != null) {
+                            lastScreenStamp = stamp
+                            val compare = screenShown != null && (serverHasScreen || encodeKind == ENCODE_SCREEN)
+                            val same = if (compare) {
+                                withContext(Dispatchers.Default) { screenShown!!.out.sameAs(shot.out) }
+                            } else false
+                            if (same) {
+                                screenSpare = shot
+                            } else if (screenShown == null) {
+                                screenShown = shot
+                                screenSpare = null
+                                encoder.start(shot.out)
+                                encodeKind = ENCODE_SCREEN
+                            } else if (encodeKind == ENCODE_NONE) {
+                                screenSpare = shot
+                                val old = screenShown
+                                screenShown = screenSpare
+                                screenSpare = old
+                                val next = screenShown!!
+                                encoder.start(next.out)
+                                encodeKind = ENCODE_SCREEN
+                            } else {
+                                screenSpare = shot
+                                screenPending = true
+                            }
+                        }
+                    }
+                }
+            } else {
+                lastPage = null
+            }
+
             // Pace by frame start so capture and encoding time is part of the budget; a slow frame
             // drops straight into the next latest one instead of accumulating lag.
             val elapsed = SystemClock.elapsedRealtime() - started
-            delay((FRAME_MS - elapsed).coerceAtLeast(1L))
+            val budget = if (streaming) FRAME_MS else IDLE_MS
+            delay((budget - elapsed).coerceAtLeast(1L))
         }
     }
 
     // --- the whole page ---
 
     /** What the last page frame was of; the same again needs no new one. */
-    private data class PageShot(val page: Page, val content: Int, val thumbs: Int, val rotation: Int, val inkPoints: Int)
+    private data class PageShot(
+        val page: Page,
+        val content: Int,
+        val thumbs: Int,
+        val rotation: Int,
+        val inkPoints: Int,
+        val tipX: Double,
+        val tipY: Double,
+    )
 
     private var lastPage: PageShot? = null
     private var pageBitmap: Bitmap? = null
-    private var liveBitmap: Bitmap? = null
 
-    private suspend fun page(editor: Editor): Bitmap? {
+    private suspend fun page(editor: Editor, reuse: Bitmap?): Bitmap? {
         val state = editor.state
         val index = state.currentPageIndex()
         val page = state.document.pages.getOrNull(index) ?: return null
         val live = editor.controller.liveStrokeForCast()?.takeIf { it.first == index }?.second
-        val shot = PageShot(page, editor.contentVersion, editor.pdfThumbTick, state.rotationDeg, live?.sampleCount ?: 0)
-        val last = lastPage
-        if (shot == last) return null
-        val base = pageBitmap?.takeIf { shot.copy(inkPoints = 0) == last?.copy(inkPoints = 0) }
-            ?: editor.castPage(page, LONG_PX) ?: return null
+        val tip = live?.tip
+        val shot = PageShot(
+            page = page,
+            content = editor.contentVersion,
+            thumbs = editor.pdfThumbTick,
+            rotation = state.rotationDeg,
+            inkPoints = live?.sampleCount ?: 0,
+            tipX = tip?.x ?: 0.0,
+            tipY = tip?.y ?: 0.0,
+        )
+        if (shot == lastPage) return null
+        val baseKey = shot.copy(inkPoints = 0, tipX = 0.0, tipY = 0.0)
+        val lastBaseKey = lastPage?.copy(inkPoints = 0, tipX = 0.0, tipY = 0.0)
+        val base = pageBitmap?.takeIf { baseKey == lastBaseKey } ?: editor.castPage(page, LONG_PX) ?: return null
         pageBitmap = base
         lastPage = shot
-        if (live == null) return base
-        val scale = base.width / state.displayW(page)
         return withContext(Dispatchers.Default) {
-            val out = liveBitmap?.takeIf {
-                !it.isRecycled && it.width == base.width && it.height == base.height
-            } ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { liveBitmap = it }
+            val out = reuse?.takeIf { !it.isRecycled && it.width == base.width && it.height == base.height }
+                ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             canvas.drawBitmap(base, 0f, 0f, null)
-            val r = AndroidRenderer(canvas)
-            r.scale(scale, scale)
-            state.applyPageTransform(r, page)
-            live.paint(r)
+            if (live != null) {
+                val scale = base.width / state.displayW(page)
+                val r = AndroidRenderer(canvas)
+                r.scale(scale, scale)
+                state.applyPageTransform(r, page)
+                live.paint(r)
+            }
             out
         }
     }
@@ -189,7 +437,6 @@ class Cast internal constructor(private val context: Context?, private val pane:
     }
 
     private suspend fun captureScreen(editor: Editor, reuse: ScreenShot?): ScreenShot? {
-        lastPage = null
         val canvas = editor.castCanvas?.takeIf { editor.canvasOpen }
         val area: View = canvas?.surfaces ?: editor.surfaces
         val window = window() ?: return null
@@ -205,11 +452,20 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val h = (clear.height() * scale).roundToInt().coerceAtLeast(1)
         val layered = canvas != null
         val shot = reuse?.takeIf { it.matches(w, h, layered) } ?: ScreenShot(w, h, layered)
-        if (!copied { PixelCopy.request(window, inWindow, shot.top, it, main) }) return null
         if (layered) {
             val under = shot.under ?: return null
-            if (!copied { PixelCopy.request(canvas!!.view, clear, under, it, main) }) return null
-            Canvas(under).drawBitmap(shot.top, 0f, 0f, null)
+            // The auto canvas is a surface of its own showing through the window's hole: read both
+            // layers at once instead of paying two serial round trips through SurfaceFlinger.
+            val copied = copiedPair(
+                first = { PixelCopy.request(window, inWindow, shot.top, it, main) },
+                second = { PixelCopy.request(canvas!!.view, clear, under, it, main) },
+            )
+            if (!copied) return null
+            withContext(Dispatchers.Default) {
+                Canvas(under).drawBitmap(shot.top, 0f, 0f, null)
+            }
+        } else {
+            if (!copied { PixelCopy.request(window, inWindow, shot.top, it, main) }) return null
         }
         return shot
     }
@@ -217,11 +473,50 @@ class Cast internal constructor(private val context: Context?, private val pane:
     private fun clear(area: View, left: Double, top: Double, right: Double, bottom: Double) =
         Rect(left.roundToInt(), top.roundToInt(), area.width - right.roundToInt(), area.height - bottom.roundToInt())
 
-    private suspend fun copied(request: (PixelCopy.OnPixelCopyFinishedListener) -> Unit): Boolean = suspendCancellableCoroutine { done ->
+    private suspend fun copied(request: (PixelCopy.OnPixelCopyFinishedListener) -> Unit): Boolean =
+        suspendCancellableCoroutine { done ->
+            var finished = false
+            done.invokeOnCancellation { finished = true }
+            try {
+                request { result ->
+                    if (!finished) {
+                        finished = true
+                        done.resume(result == PixelCopy.SUCCESS)
+                    }
+                }
+            } catch (_: IllegalArgumentException) { // the window or the surface is gone
+                if (!finished) {
+                    finished = true
+                    done.resume(false)
+                }
+            }
+        }
+
+    private suspend fun copiedPair(
+        first: (PixelCopy.OnPixelCopyFinishedListener) -> Unit,
+        second: (PixelCopy.OnPixelCopyFinishedListener) -> Unit,
+    ): Boolean = suspendCancellableCoroutine { done ->
+        var left = 2
+        var ok = true
+        var finished = false
+        done.invokeOnCancellation { finished = true }
+        fun finish(result: Int) {
+            if (finished) return
+            if (result != PixelCopy.SUCCESS) ok = false
+            left--
+            if (left == 0) {
+                finished = true
+                done.resume(ok)
+            }
+        }
         try {
-            request { done.resume(it == PixelCopy.SUCCESS) }
-        } catch (_: IllegalArgumentException) { // the window or the surface is gone
-            done.resume(false)
+            first(::finish)
+            second(::finish)
+        } catch (_: IllegalArgumentException) { // either surface went away
+            if (!finished) {
+                finished = true
+                done.resume(false)
+            }
         }
     }
 
@@ -235,9 +530,13 @@ class Cast internal constructor(private val context: Context?, private val pane:
     }
 
     private companion object {
-        const val LONG_PX = 1280
-        const val JPEG_QUALITY = 80
-        const val FRAME_MS = 50L
+        const val LONG_PX = 1920
+        const val JPEG_QUALITY = 86
+        const val FRAME_MS = 33L
+        const val IDLE_MS = 120L
+        const val ENCODE_NONE = 0
+        const val ENCODE_SCREEN = 1
+        const val ENCODE_PAGE = 2
 
         /** This device's address on the network it shares with others, Wi-Fi before any other. */
         fun localAddress(): InetAddress? = runCatching {

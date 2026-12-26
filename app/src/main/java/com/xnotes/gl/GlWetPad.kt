@@ -86,6 +86,11 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
     /** Presents that wrote pixels, so the host can tell live ink is reaching the glass. */
     fun drawnPresents(): Long = ink.drawnPresents
 
+    /** Counts live-ink draws, so screen capture notices wet strokes between canvas frames. */
+    @Volatile
+    var frameStamp: Long = 0L
+        private set
+
     /**
      * Told on the main thread when every pixel on the pad has gone.
      *
@@ -774,6 +779,7 @@ class GlWetPad(context: Context, onTop: Boolean = false) : SurfaceView(context),
         }
         surfaceClean = false
         samplePresent()
+        frameStamp++
         // The whole publish step: nothing is queued and nobody is waited on.
         GLES30.glFlush()
         val nowNs = System.nanoTime()
