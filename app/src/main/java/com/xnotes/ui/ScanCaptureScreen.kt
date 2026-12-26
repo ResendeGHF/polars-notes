@@ -5,31 +5,16 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.FilterQuality
@@ -52,16 +35,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.scan.DocScan
 import com.xnotes.scan.InkVectorizer
@@ -95,10 +74,6 @@ fun ScanCaptureDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val palette = LocalPalette.current
-    val text = palette.text.toComposeColor()
-    val dim = palette.textDim.toComposeColor()
-
     var editBmp by remember { mutableStateOf<Bitmap?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     // Page corners as fractions of the photo (TL,TR,BR,BL), resolution-independent.
@@ -301,70 +276,70 @@ fun ScanCaptureDialog(
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.fillMaxSize().background(palette.panel.toComposeColor()),
-            color = palette.panel.toComposeColor(),
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { if (!busy) onClose() }) {
-                        Icon(XnotesIcons.close, stringResource(R.string.close), tint = text)
-                    }
-                    Text(stringResource(R.string.scan_title), color = text, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    if (busy) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-                if (loadError != null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(loadError ?: "", color = palette.danger.toComposeColor())
-                    }
-                    return@Column
-                }
-                val bmp = editBmp
-                val quad = quadF
-                if (bmp == null || quad == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    return@Column
-                }
-                QuadEditorHost(
-                    bmp = previewBmp ?: bmp,
-                    quadF = quad,
-                    onMoveCorner = ::moveCorner,
-                    dragIdx = dragIdx,
-                    onDragIdx = { dragIdx = it },
-                    loupeAt = loupeAt,
-                    onLoupeAt = { loupeAt = it },
-                    hint = stringResource(R.string.scan_hint),
-                    modifier = Modifier.weight(1f),
-                    controls = {
-                        ScanControls(
-                            filterIdx = filterIdx,
-                            onFilter = { filterIdx = it },
-                            noteName = noteName,
-                            onName = { noteName = it },
-                            onAuto = ::autoCorners,
-                            onReset = {
-                                quadF = DocScan.Quad.inset(bmp.width, bmp.height).toFractions(bmp.width, bmp.height)
-                            },
-                            error = error,
-                        )
+    ScanWorkspace(
+        title = stringResource(R.string.scan_title),
+        subtitle = stringResource(R.string.trace_from_camera),
+        icon = XnotesIcons.camera,
+        progress = busy,
+        locked = busy,
+        onClose = onClose,
+        footer = {
+            ScanButton(
+                label = stringResource(R.string.scan_retake),
+                modifier = Modifier.weight(0.9f),
+                kind = ButtonKind.PLAIN,
+                enabled = !busy,
+                onClick = onRetake,
+            )
+            ScanButton(
+                label = stringResource(R.string.scan_save),
+                modifier = Modifier.weight(1f),
+                kind = ButtonKind.PLAIN,
+                enabled = !busy,
+                onClick = { confirm(false) },
+            )
+            ScanButton(
+                label = stringResource(R.string.scan_trace),
+                modifier = Modifier.weight(1.25f),
+                kind = ButtonKind.CONFIRM,
+                enabled = !busy,
+                icon = XnotesIcons.traceScan,
+                onClick = { confirm(true) },
+            )
+        },
+    ) {
+        val bmp = editBmp
+        val quad = quadF
+        when {
+            loadError != null -> ScanMessageCard(
+                text = loadError ?: "",
+                danger = true,
+                icon = XnotesIcons.info,
+                modifier = Modifier.fillMaxSize(),
+            )
+            bmp == null || quad == null -> ScanLoadingState()
+            else -> QuadEditorHost(
+                bmp = previewBmp ?: bmp,
+                quadF = quad,
+                onMoveCorner = ::moveCorner,
+                dragIdx = dragIdx,
+                onDragIdx = { dragIdx = it },
+                loupeAt = loupeAt,
+                onLoupeAt = { loupeAt = it },
+                hint = stringResource(R.string.scan_hint),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                ScanControls(
+                    filterIdx = filterIdx,
+                    onFilter = { filterIdx = it },
+                    noteName = noteName,
+                    onName = { noteName = it },
+                    onAuto = ::autoCorners,
+                    onReset = {
+                        quadF = DocScan.Quad.inset(bmp.width, bmp.height).toFractions(bmp.width, bmp.height)
                     },
+                    error = error,
                 )
-                Row(
-                    Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { if (!busy) onRetake() }) { Text(stringResource(R.string.scan_retake)) }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { confirm(trace = false) }, enabled = !busy) { Text(stringResource(R.string.scan_save)) }
-                    Button(onClick = { confirm(trace = true) }, enabled = !busy) { Text(stringResource(R.string.scan_trace)) }
-                }
             }
         }
     }
@@ -373,12 +348,9 @@ fun ScanCaptureDialog(
 /** Longest side of the photo decoded for corner editing. */
 private const val SCAN_EDIT_SIDE = 1200
 
-/** Screen width at or above which the editor and controls sit side by side. */
-private const val SCAN_WIDE_DP = 720
-
 /**
- * Preview + controls in one responsive block: side by side on wide screens,
- * stacked on narrow ones. Shared with the multi-page scan dialog.
+ * Preview and controls in one responsive Sponka block: side by side on wide screens, stacked on
+ * narrow ones. Shared with the multi-page scan dialog.
  */
 @Composable
 internal fun QuadEditorHost(
@@ -391,58 +363,30 @@ internal fun QuadEditorHost(
     onLoupeAt: (Offset?) -> Unit,
     hint: String,
     modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
     controls: @Composable () -> Unit,
 ) {
-    val dim = LocalPalette.current.textDim.toComposeColor()
     // Live reads for the gesture callbacks; the pointerInput keys stay stable mid-drag.
     val latestQuad by rememberUpdatedState(quadF)
     val latestDrag by rememberUpdatedState(dragIdx)
-    if (LocalConfiguration.current.screenWidthDp >= SCAN_WIDE_DP) {
-        Row(modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1.15f).fillMaxHeight()) {
-                QuadEditor(
-                    bmp = bmp,
-                    latestQuad = latestQuad,
-                    latestDrag = latestDrag,
-                    onDragIdx = onDragIdx,
-                    onMoveCorner = onMoveCorner,
-                    loupeAt = loupeAt,
-                    onLoupeAt = onLoupeAt,
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(start = 12.dp, end = 6.dp),
-                )
-                Text(
-                    hint, color = dim, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-            Column(
-                Modifier.weight(1f).fillMaxHeight()
-                    .verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 16.dp),
-            ) {
-                controls()
-            }
-        }
-    } else {
-        Column(modifier.fillMaxWidth()) {
-        QuadEditor(
-            bmp = bmp,
-            latestQuad = latestQuad,
-            latestDrag = latestDrag,
-            onDragIdx = onDragIdx,
-            onMoveCorner = onMoveCorner,
-            loupeAt = loupeAt,
-            onLoupeAt = onLoupeAt,
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp),
-        )
-        Text(
-            hint, color = dim, fontSize = 13.sp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        )
-        Column(Modifier.fillMaxWidth().weight(1.1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            controls()
-        }
-        }
-    }
+    ScanStageHost(
+        modifier = modifier,
+        header = header,
+        hint = hint,
+        preview = {
+            QuadEditor(
+                bmp = bmp,
+                latestQuad = latestQuad,
+                latestDrag = latestDrag,
+                onDragIdx = onDragIdx,
+                onMoveCorner = onMoveCorner,
+                loupeAt = loupeAt,
+                onLoupeAt = onLoupeAt,
+                modifier = Modifier.fillMaxSize(),
+            )
+        },
+        controls = controls,
+    )
 }
 
 /**
@@ -465,7 +409,7 @@ private fun QuadEditor(
     val dimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f)
     val lineColor = androidx.compose.ui.graphics.Color.White
     val accentColor = LocalPalette.current.accent.toComposeColor()
-    BoxWithConstraints(modifier.clip(RoundedCornerShape(8.dp))) {
+    BoxWithConstraints(modifier) {
         val boxWpx = with(density) { maxWidth.toPx() }
         val boxHpx = with(density) { maxHeight.toPx() }
         val imgAspect = bmp.width.toFloat() / bmp.height
@@ -491,8 +435,6 @@ private fun QuadEditor(
 
         Canvas(
             Modifier.fillMaxSize()
-                .background(LocalPalette.current.menuBg.toComposeColor())
-                .border(1.dp, LocalPalette.current.border.toComposeColor(), RoundedCornerShape(8.dp))
                 .pointerInput(bmp) {
                     detectDragGestures(
                         onDragStart = { at ->
@@ -554,9 +496,15 @@ private fun QuadEditor(
                 fillType = PathFillType.EvenOdd
             }
             drawPath(outside, dimColor)
+            drawPath(
+                quadPath,
+                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f),
+                style = Stroke(width = 4.dp.toPx()),
+            )
             drawPath(quadPath, lineColor, style = Stroke(width = 2.dp.toPx()))
             for (i in 0 until 4) {
                 val p = handlePx(i, q)
+                drawCircle(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.28f), radius = 13.5.dp.toPx(), center = p)
                 drawCircle(lineColor, radius = 11.dp.toPx(), center = p)
                 drawCircle(
                     if (i == latestDrag) accentColor else lineColor,
@@ -602,12 +550,14 @@ private fun QuadEditor(
                     drawLine(accentColor, c + Offset(0f, -14.dp.toPx()), c + Offset(0f, 14.dp.toPx()), strokeWidth = 2.dp.toPx())
                 }
                 drawCircle(lineColor, radius = loupeR, center = center, style = Stroke(width = 3.dp.toPx()))
+                drawCircle(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.24f), radius = loupeR + 1.5.dp.toPx(), center = center, style = Stroke(width = 1.dp.toPx()))
             }
         }
     }
 }
 
 /** Filter picker, name field, auto/reset and errors for the scan dialog. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScanControls(
     filterIdx: Int,
@@ -618,27 +568,40 @@ private fun ScanControls(
     onReset: () -> Unit,
     error: String?,
 ) {
-    val palette = LocalPalette.current
-    val dim = palette.textDim.toComposeColor()
-    Text(stringResource(R.string.scan_filter), color = dim, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModeChip(stringResource(R.string.scan_filter_original), filterIdx == 0) { onFilter(0) }
-        ModeChip(stringResource(R.string.scan_filter_gray), filterIdx == 1) { onFilter(1) }
-        ModeChip(stringResource(R.string.scan_filter_ink), filterIdx == 2) { onFilter(2) }
-    }
-    Text(stringResource(R.string.scan_filter_hint), color = dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-        TextButton(onClick = onAuto) { Text(stringResource(R.string.scan_auto)) }
-        TextButton(onClick = onReset) { Text(stringResource(R.string.reset)) }
-    }
-    OutlinedTextField(
-        value = noteName,
-        onValueChange = onName,
-        label = { Text(stringResource(R.string.trace_note_name)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    )
-    if (error != null) {
-        Text(error, color = palette.danger.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScanSection(stringResource(R.string.scan_filter), icon = XnotesIcons.crop) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ScanChoiceChip(stringResource(R.string.scan_filter_original), filterIdx == 0) { onFilter(0) }
+                ScanChoiceChip(stringResource(R.string.scan_filter_gray), filterIdx == 1) { onFilter(1) }
+                ScanChoiceChip(stringResource(R.string.scan_filter_ink), filterIdx == 2) { onFilter(2) }
+            }
+            ScanHint(stringResource(R.string.scan_filter_hint))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScanButton(
+                    label = stringResource(R.string.scan_auto),
+                    modifier = Modifier.weight(1f),
+                    kind = ButtonKind.PLAIN,
+                    onClick = onAuto,
+                )
+                ScanButton(
+                    label = stringResource(R.string.reset),
+                    modifier = Modifier.weight(1f),
+                    kind = ButtonKind.PLAIN,
+                    onClick = onReset,
+                )
+            }
+        }
+        ScanSheet(Modifier.fillMaxWidth()) {
+            DialogField(
+                value = noteName,
+                onValueChange = onName,
+                label = stringResource(R.string.trace_note_name),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (error != null) ScanInlineError(error)
     }
 }

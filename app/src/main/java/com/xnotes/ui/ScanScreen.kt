@@ -14,9 +14,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,15 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,14 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.xnotes.R
 import com.xnotes.core.geometry.Pt
@@ -267,9 +267,6 @@ fun ScanSessionDialog(session: ScanSession, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
-    val text = palette.text.toComposeColor()
-    val dim = palette.textDim.toComposeColor()
-    val accent = palette.accent.toComposeColor()
 
     var selId by remember { mutableStateOf<Long?>(null) }
     var cropping by remember { mutableStateOf(false) }
@@ -474,202 +471,250 @@ fun ScanSessionDialog(session: ScanSession, onClose: () -> Unit) {
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.fillMaxSize().background(palette.panel.toComposeColor()),
-            color = palette.panel.toComposeColor(),
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { if (!busy) onClose() }) {
-                        Icon(XnotesIcons.close, stringResource(R.string.close), tint = text)
-                    }
-                    Text(stringResource(R.string.scan_pages_title), color = text, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = ::shoot, enabled = !busy) {
-                        Icon(XnotesIcons.camera, stringResource(R.string.scan_add_photo), tint = text)
-                    }
-                    IconButton(onClick = { importLauncher.launch(arrayOf("image/*")) }, enabled = !busy) {
-                        Icon(XnotesIcons.importDoc, stringResource(R.string.scan_import), tint = text)
-                    }
-                    if (busy) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-                // Page strip: thumbnails in order; tap to edit, "+" appends.
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for ((i, page) in session.pages.withIndex()) {
-                        val on = page.id == selected?.id
-                        Box(
-                            Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
-                                .background(palette.menuBg.toComposeColor())
-                                .border(if (on) 2.dp else 1.dp, if (on) accent else palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                                .clickable { selId = page.id },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val tb = thumbs[page.id]
-                            if (tb != null) {
-                                Image(
-                                    tb.asImageBitmap(), contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                                )
-                            } else {
-                                Text("${i + 1}", color = dim, fontSize = 16.sp)
-                            }
-                        }
-                    }
+    fun autoDetect(page: ScanPage) {
+        val bmp = editBmp ?: return
+        scope.launch {
+            busy = true
+            val q = withContext(Dispatchers.Default) {
+                val lum = TracePreprocess.toLuminance(bmp)
+                runCatching { DocScan.detectQuad(lum, bmp.width, bmp.height) }.getOrNull()
+            }
+            busy = false
+            if (q != null) {
+                page.quadF = q.toFractions(bmp.width, bmp.height)
+                error = null
+            } else {
+                error = context.getString(R.string.scan_no_edges)
+            }
+        }
+    }
+
+    fun resetCorners(page: ScanPage) {
+        val bmp = editBmp ?: return
+        page.quadF = DocScan.Quad.inset(bmp.width, bmp.height).toFractions(bmp.width, bmp.height)
+    }
+
+    @Composable
+    fun PageStrip(tile: Dp) {
+        ScanSheet(Modifier.fillMaxWidth(), padding = PaddingValues(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((i, page) in session.pages.withIndex()) {
+                    val on = page.id == selected?.id
+                    val shape = MaterialTheme.shapes.medium
                     Box(
-                        Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                            .clickable(enabled = !busy) { shoot() },
+                        Modifier.size(tile)
+                            .clip(shape)
+                            .background(panelColors().card)
+                            .border(
+                                if (on) 2.dp else 1.dp,
+                                (if (on) palette.accent else palette.border).toComposeColor(),
+                                shape,
+                            )
+                            .clickable { selId = page.id },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(XnotesIcons.plus, stringResource(R.string.scan_add_photo), tint = dim)
-                    }
-                }
-                if (selected == null) {
-                    Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(R.string.scan_empty), color = dim, fontSize = 14.sp)
-                            if (error != null) {
-                                Text(error ?: "", color = palette.danger.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                            }
-                        }
-                    }
-                } else {
-                    val page = selected
-                    val quad = page.quadF
-                    val eb = editBmp
-                    if (eb == null || quad == null) {
-                        Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else if (cropping) {
-                        QuadEditorHost(
-                            bmp = eb,
-                            quadF = quad,
-                            onMoveCorner = ::moveCorner,
-                            dragIdx = dragIdx,
-                            onDragIdx = { dragIdx = it },
-                            loupeAt = loupeAt,
-                            onLoupeAt = { loupeAt = it },
-                            hint = stringResource(R.string.scan_hint),
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            controls = {
-                                ScanPageControls(
-                                    page = page,
-                                    index = session.pages.indexOf(page),
-                                    pageCount = session.pages.size,
-                                    onDelete = { session.remove(page) },
-                                    onMove = { session.move(page, it) },
-                                    onAuto = {
-                                        scope.launch {
-                                            busy = true
-                                            val q = withContext(Dispatchers.Default) {
-                                                val lum = TracePreprocess.toLuminance(eb)
-                                                runCatching { DocScan.detectQuad(lum, eb.width, eb.height) }.getOrNull()
-                                            }
-                                            busy = false
-                                            if (q != null) {
-                                                page.quadF = q.toFractions(eb.width, eb.height)
-                                                error = null
-                                            } else {
-                                                error = context.getString(R.string.scan_no_edges)
-                                            }
-                                        }
-                                    },
-                                    onReset = {
-                                        page.quadF = DocScan.Quad.inset(eb.width, eb.height).toFractions(eb.width, eb.height)
-                                    },
-                                    onCropToggle = { cropping = false },
-                                    cropping = true,
-                                    error = error,
-                                )
-                            },
-                        )
-                    } else {
-                        Row(Modifier.fillMaxWidth().weight(1f)) {
-                            Box(
-                                Modifier.weight(1.15f).fillMaxSize().padding(start = 12.dp, end = 6.dp)
-                                    .clip(RoundedCornerShape(8.dp)).background(palette.menuBg.toComposeColor())
-                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val rb = resultBmp
-                                if (rb != null) {
-                                    Image(
-                                        rb.asImageBitmap(), contentDescription = null,
-                                        modifier = Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit,
-                                    )
-                                } else {
-                                    CircularProgressIndicator()
-                                }
-                            }
-                            Column(
-                                Modifier.weight(1f).fillMaxSize()
-                                    .verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 16.dp),
-                            ) {
-                                ScanPageControls(
-                                    page = page,
-                                    index = session.pages.indexOf(page),
-                                    pageCount = session.pages.size,
-                                    onDelete = { session.remove(page) },
-                                    onMove = { session.move(page, it) },
-                                    onAuto = {
-                                        scope.launch {
-                                            busy = true
-                                            val q = withContext(Dispatchers.Default) {
-                                                val lum = TracePreprocess.toLuminance(eb)
-                                                runCatching { DocScan.detectQuad(lum, eb.width, eb.height) }.getOrNull()
-                                            }
-                                            busy = false
-                                            if (q != null) {
-                                                page.quadF = q.toFractions(eb.width, eb.height)
-                                                error = null
-                                            } else {
-                                                error = context.getString(R.string.scan_no_edges)
-                                            }
-                                        }
-                                    },
-                                    onReset = {
-                                        page.quadF = DocScan.Quad.inset(eb.width, eb.height).toFractions(eb.width, eb.height)
-                                    },
-                                    onCropToggle = { cropping = true },
-                                    cropping = false,
-                                    error = error,
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = { if (!busy) onClose() }) { Text(stringResource(R.string.close)) }
-                    Spacer(Modifier.weight(1f))
-                    if (busy && insertProgress.isNotEmpty()) Text(insertProgress, color = dim, fontSize = 13.sp)
-                    Button(onClick = ::insertAll, enabled = !busy && session.pages.isNotEmpty()) {
-                        if (busy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (insertProgress.isNotEmpty()) insertProgress else stringResource(R.string.trace_working))
+                        val tb = thumbs[page.id]
+                        if (tb != null) {
+                            Image(
+                                tb.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
                         } else {
-                            Text(context.getString(R.string.scan_insert, session.pages.size))
+                            Text("${i + 1}", color = palette.textDim.toComposeColor(), fontSize = 16.sp)
+                        }
+                        Box(
+                            Modifier.align(Alignment.BottomStart).padding(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.58f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text("${i + 1}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                         }
                     }
+                }
+                val shape = MaterialTheme.shapes.medium
+                Box(
+                    Modifier.size(tile)
+                        .clip(shape)
+                        .background(panelColors().card)
+                        .border(1.dp, palette.border.toComposeColor(), shape)
+                        .clickable(enabled = !busy) { shoot() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        XnotesIcons.plus,
+                        contentDescription = stringResource(R.string.scan_add_photo),
+                        tint = palette.accent.toComposeColor(),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    val currentIndex = session.pages.indexOfFirst { it.id == selected?.id }
+    ScanWorkspace(
+        title = stringResource(R.string.scan_pages_title),
+        subtitle = if (selected != null && currentIndex >= 0) {
+            context.getString(R.string.trace_page_of, currentIndex + 1, session.pages.size)
+        } else "",
+        icon = XnotesIcons.traceScan,
+        progress = busy,
+        locked = busy,
+        onClose = onClose,
+        actions = {
+            ScanIconButton(XnotesIcons.camera, stringResource(R.string.scan_add_photo), enabled = !busy, onClick = ::shoot)
+            ScanIconButton(XnotesIcons.importDoc, stringResource(R.string.scan_import), enabled = !busy) {
+                importLauncher.launch(arrayOf("image/*"))
+            }
+        },
+        footer = {
+            ScanButton(
+                label = stringResource(R.string.close),
+                modifier = Modifier.weight(1f),
+                kind = ButtonKind.PLAIN,
+                enabled = !busy,
+                onClick = onClose,
+            )
+            ScanButton(
+                label = if (busy) {
+                    insertProgress.ifEmpty { stringResource(R.string.scan_inserting) }
+                } else {
+                    stringResource(R.string.scan_insert)
+                },
+                modifier = Modifier.weight(1.5f),
+                kind = ButtonKind.CONFIRM,
+                enabled = !busy && session.pages.isNotEmpty(),
+                loading = busy,
+                onClick = ::insertAll,
+            )
+        },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 440.dp
+            val tile = if (compact) 52.dp else 68.dp
+            val page = selected
+            val eb = editBmp
+            val quad = page?.quadF
+            when {
+                page == null -> {
+                    val pad = if (maxWidth >= 600.dp) 16.dp else 12.dp
+                    Column(
+                        Modifier.fillMaxSize().padding(pad),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PageStrip(tile)
+                        ScanMessageCard(
+                            text = stringResource(R.string.scan_empty),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            detail = error,
+                            danger = error != null,
+                            icon = XnotesIcons.traceScan,
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ScanButton(
+                                    label = stringResource(R.string.scan_add_photo),
+                                    modifier = Modifier.weight(1f),
+                                    kind = ButtonKind.CONFIRM,
+                                    enabled = !busy,
+                                    icon = XnotesIcons.camera,
+                                    onClick = ::shoot,
+                                )
+                                ScanButton(
+                                    label = stringResource(R.string.scan_import),
+                                    modifier = Modifier.weight(1f),
+                                    kind = ButtonKind.PLAIN,
+                                    enabled = !busy,
+                                    icon = XnotesIcons.importDoc,
+                                    onClick = { importLauncher.launch(arrayOf("image/*")) },
+                                )
+                            }
+                        }
+                    }
+                }
+                eb == null || quad == null -> {
+                    val pad = if (maxWidth >= 600.dp) 16.dp else 12.dp
+                    Column(
+                        Modifier.fillMaxSize().padding(pad),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PageStrip(tile)
+                        ScanLoadingState(Modifier.fillMaxWidth().weight(1f))
+                    }
+                }
+                cropping -> {
+                    QuadEditorHost(
+                        bmp = eb,
+                        quadF = quad,
+                        onMoveCorner = ::moveCorner,
+                        dragIdx = dragIdx,
+                        onDragIdx = { dragIdx = it },
+                        loupeAt = loupeAt,
+                        onLoupeAt = { loupeAt = it },
+                        hint = stringResource(R.string.scan_hint),
+                        modifier = Modifier.fillMaxSize(),
+                        header = { PageStrip(tile) },
+                    ) {
+                        ScanPageControls(
+                            page = page,
+                            index = session.pages.indexOf(page),
+                            pageCount = session.pages.size,
+                            onDelete = { session.remove(page) },
+                            onMove = { session.move(page, it) },
+                            onAuto = { autoDetect(page) },
+                            onReset = { resetCorners(page) },
+                            onCropToggle = { cropping = false },
+                            cropping = true,
+                            error = error,
+                        )
+                    }
+                }
+                else -> {
+                    val rb = resultBmp
+                    ScanStageHost(
+                        modifier = Modifier.fillMaxSize(),
+                        header = { PageStrip(tile) },
+                        preview = {
+                            if (rb != null) {
+                                Image(
+                                    rb.asImageBitmap(),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            } else {
+                                CircularProgressIndicator(color = palette.accent.toComposeColor())
+                            }
+                        },
+                        controls = {
+                            ScanPageControls(
+                                page = page,
+                                index = session.pages.indexOf(page),
+                                pageCount = session.pages.size,
+                                onDelete = { session.remove(page) },
+                                onMove = { session.move(page, it) },
+                                onAuto = { autoDetect(page) },
+                                onReset = { resetCorners(page) },
+                                onCropToggle = { cropping = true },
+                                cropping = false,
+                                error = error,
+                            )
+                        },
+                    )
                 }
             }
         }
     }
 }
 
-/** Filters, tune sliders, rotation, crop toggle and page actions for one scan page. */
+/** Filters, tune sliders, rotation, crop mode and page actions for one scan page. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScanPageControls(
     page: ScanPage,
@@ -685,59 +730,93 @@ private fun ScanPageControls(
 ) {
     val palette = LocalPalette.current
     val text = palette.text.toComposeColor()
-    val dim = palette.textDim.toComposeColor()
-    Text(
-        stringResource(R.string.trace_page_of, index + 1, pageCount),
-        color = dim, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 4.dp)) {
-        TextButton(onClick = { onMove(-1) }, enabled = index > 0) { Text("‹") }
-        TextButton(onClick = { onMove(1) }, enabled = index < pageCount - 1) { Text("›") }
-        TextButton(onClick = onDelete) { Text(stringResource(R.string.scan_delete)) }
-    }
-    TextButton(onClick = onCropToggle) {
-        Text(if (cropping) stringResource(R.string.scan_preview) else stringResource(R.string.scan_crop))
-    }
-    Text(stringResource(R.string.scan_filter), color = dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModeChip(stringResource(R.string.scan_filter_original), page.filter == SCAN_FILTER_ORIGINAL) { page.filter = SCAN_FILTER_ORIGINAL }
-        ModeChip(stringResource(R.string.scan_filter_gray), page.filter == SCAN_FILTER_GREY) { page.filter = SCAN_FILTER_GREY }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-        ModeChip(stringResource(R.string.scan_filter_ink), page.filter == SCAN_FILTER_INK) { page.filter = SCAN_FILTER_INK }
-        ModeChip(stringResource(R.string.scan_filter_enhanced), page.filter == SCAN_FILTER_ENHANCED) { page.filter = SCAN_FILTER_ENHANCED }
-    }
-    Text(stringResource(R.string.scan_filter_hint), color = dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-    ScanSlider(stringResource(R.string.trace_brightness), page.brightness.toFloat(), -100f, 100f, "%.0f") { page.brightness = it.toInt() }
-    ScanSlider(stringResource(R.string.trace_contrast), page.contrast.toFloat(), 50f, 200f, "%.0f%%") { page.contrast = it.toInt() }
-    Text(stringResource(R.string.trace_rotation), color = dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (q in 0..3) {
-            val on = page.rotation == q
-            Text(
-                stringResource(R.string.trace_degrees, q * 90), color = if (on) text else dim,
-                fontSize = 14.sp,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp))
-                    .background(if (on) palette.selectionBackground.toComposeColor() else palette.menuBg.toComposeColor())
-                    .clickable { page.rotation = q }.padding(horizontal = 12.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScanSection(stringResource(R.string.scan_title), icon = XnotesIcons.file) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RoundButton(XnotesIcons.prev, stringResource(R.string.previous_page), 40.dp, enabled = index > 0) { onMove(-1) }
+                Text(
+                    stringResource(R.string.trace_page_of, index + 1, pageCount),
+                    color = text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+                RoundButton(XnotesIcons.next, stringResource(R.string.next_page), 40.dp, enabled = index < pageCount - 1) { onMove(1) }
+            }
+            PanelSegmented(
+                options = listOf(stringResource(R.string.scan_crop), stringResource(R.string.scan_preview)),
+                selected = if (cropping) 0 else 1,
+                onSelect = { if ((it == 0) != cropping) onCropToggle() },
+                height = 36.dp,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScanButton(
+                    label = stringResource(R.string.scan_auto),
+                    modifier = Modifier.weight(1f),
+                    kind = ButtonKind.PLAIN,
+                    onClick = onAuto,
+                )
+                ScanButton(
+                    label = stringResource(R.string.reset),
+                    modifier = Modifier.weight(1f),
+                    kind = ButtonKind.PLAIN,
+                    onClick = onReset,
+                )
+            }
+            ScanButton(
+                label = stringResource(R.string.scan_delete),
+                modifier = Modifier.fillMaxWidth(),
+                kind = ButtonKind.DISCARD,
+                icon = XnotesIcons.trash,
+                onClick = onDelete,
             )
         }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-        TextButton(onClick = onAuto) { Text(stringResource(R.string.scan_auto)) }
-        TextButton(onClick = onReset) { Text(stringResource(R.string.reset)) }
-    }
-    if (error != null) {
-        Text(error, color = palette.danger.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-    }
-    Spacer(Modifier.height(8.dp))
-}
-
-@Composable
-private fun ScanSlider(label: String, value: Float, min: Float, max: Float, format: String, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.width(110.dp))
-        Slider(value = value, onValueChange = onChange, valueRange = min..max, modifier = Modifier.weight(1f))
-        Text(format.format(value), fontSize = 12.sp, color = LocalPalette.current.textDim.toComposeColor(), modifier = Modifier.width(52.dp))
+        ScanSection(stringResource(R.string.scan_filter), icon = XnotesIcons.tune) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ScanChoiceChip(stringResource(R.string.scan_filter_original), page.filter == SCAN_FILTER_ORIGINAL) {
+                    page.filter = SCAN_FILTER_ORIGINAL
+                }
+                ScanChoiceChip(stringResource(R.string.scan_filter_gray), page.filter == SCAN_FILTER_GREY) {
+                    page.filter = SCAN_FILTER_GREY
+                }
+                ScanChoiceChip(stringResource(R.string.scan_filter_ink), page.filter == SCAN_FILTER_INK) {
+                    page.filter = SCAN_FILTER_INK
+                }
+                ScanChoiceChip(stringResource(R.string.scan_filter_enhanced), page.filter == SCAN_FILTER_ENHANCED) {
+                    page.filter = SCAN_FILTER_ENHANCED
+                }
+            }
+            ScanHint(stringResource(R.string.scan_filter_hint))
+            ScanSlider(
+                label = stringResource(R.string.trace_brightness),
+                value = page.brightness.toFloat(),
+                valueText = "%.0f".format(page.brightness.toFloat()),
+                range = -100f..100f,
+            ) { page.brightness = it.toInt() }
+            ScanSlider(
+                label = stringResource(R.string.trace_contrast),
+                value = page.contrast.toFloat(),
+                valueText = "%.0f%%".format(page.contrast.toFloat()),
+                range = 50f..200f,
+            ) { page.contrast = it.toInt() }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScanCaption(stringResource(R.string.trace_rotation))
+                PanelSegmented(
+                    options = (0..3).map { stringResource(R.string.trace_degrees, it * 90) },
+                    selected = page.rotation,
+                    onSelect = { page.rotation = it },
+                    height = 36.dp,
+                )
+            }
+        }
+        if (error != null) ScanInlineError(error)
     }
 }

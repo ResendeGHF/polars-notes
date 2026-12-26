@@ -3,11 +3,11 @@ package com.xnotes.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,20 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,16 +35,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.text.VlmLatex
@@ -100,9 +89,6 @@ fun TraceScanDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
-    val text = palette.text.toComposeColor()
-    val dim = palette.textDim.toComposeColor()
-    val accent = palette.accent.toComposeColor()
 
     var staged by remember { mutableStateOf<File?>(null) }
     var kind by remember { mutableStateOf<TracePreprocess.TraceKind?>(null) }
@@ -627,302 +613,290 @@ fun TraceScanDialog(
         }
     }
 
-    Dialog(onDismissRequest = { if (!converting) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.fillMaxSize().background(palette.panel.toComposeColor()),
-            color = palette.panel.toComposeColor(),
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { if (!converting) onClose() }) {
-                        Icon(XnotesIcons.close, stringResource(R.string.close), tint = text)
-                    }
-                    Text(stringResource(R.string.trace_scan_title), color = text, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    if (working) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-                if (loadError != null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(loadError ?: "", color = palette.danger.toComposeColor())
-                    }
-                    return@Column
-                }
-                if (staged == null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    return@Column
-                }
-                // Wide screens (landscape/tablet): the preview sits on the left and the
-                // parameters on the right, so every slider drag shows at full size.
-                // Narrow screens keep the stacked layout: preview above, parameters below.
-                val wide = LocalConfiguration.current.screenWidthDp >= WIDE_TRACE_DP
+    val total = estimate?.paths?.size ?: 0
+    val pageSummary = if (kind == TracePreprocess.TraceKind.PDF && pageCount > 1) {
+        context.getString(R.string.trace_page_of, pageIndex + 1, pageCount)
+    } else ""
+
+    ScanWorkspace(
+        title = stringResource(R.string.trace_scan_title),
+        subtitle = pageSummary,
+        icon = XnotesIcons.traceScan,
+        progress = working || converting,
+        locked = converting,
+        onClose = onClose,
+        footer = {
+            ScanButton(
+                label = if (converting) {
+                    convertProgress.ifEmpty { context.getString(R.string.trace_working) }
+                } else {
+                    context.getString(R.string.trace_convert, total)
+                },
+                modifier = Modifier.weight(1f),
+                kind = ButtonKind.CONFIRM,
+                enabled = !converting && estimate != null,
+                icon = if (!converting) XnotesIcons.traceScan else null,
+                loading = converting,
+                onClick = ::convert,
+            )
+        },
+    ) {
+        when {
+            loadError != null -> ScanMessageCard(
+                text = loadError ?: "",
+                modifier = Modifier.fillMaxSize(),
+                danger = true,
+                icon = XnotesIcons.info,
+            )
+            staged == null -> ScanLoadingState(text = stringResource(R.string.trace_working))
+            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val pad = if (maxWidth >= 600.dp) 16.dp else 12.dp
+                val wide = scanWide(maxWidth, maxHeight)
 
                 @Composable
-                fun PreviewBox(modifier: Modifier) {
-                    // Preview: binary (what the tracer sees) or the adjusted photo.
+                fun PreviewCard(modifier: Modifier) {
                     val shown: Bitmap? = if (showBinary) binaryBmp ?: sourceBmp else sourceBmp
-                    Box(
-                        modifier.clip(RoundedCornerShape(8.dp)).background(palette.menuBg.toComposeColor())
-                            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (shown != null) {
-                            Image(
-                                shown.asImageBitmap(), contentDescription = null,
-                                modifier = Modifier.fillMaxSize().padding(8.dp), contentScale = ContentScale.Fit,
-                            )
-                        } else {
-                            CircularProgressIndicator()
-                        }
-                    }
-                }
-
-                @Composable
-                fun PreviewBar(modifier: Modifier) {
-                    Column(modifier) {
+                    val strokes = estimate?.paths?.size ?: 0
+                    ScanSheet(modifier, padding = PaddingValues(10.dp)) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (kind == TracePreprocess.TraceKind.PDF && pageCount > 1) {
-                                TextButton(onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) }, enabled = pageIndex > 0) { Text("‹") }
+                                RoundButton(
+                                    XnotesIcons.prev,
+                                    stringResource(R.string.previous_page),
+                                    38.dp,
+                                    enabled = pageIndex > 0,
+                                ) { pageIndex = (pageIndex - 1).coerceAtLeast(0) }
                                 Text(
                                     context.getString(R.string.trace_page_of, pageIndex + 1, pageCount),
-                                    color = dim, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                                    color = palette.text.toComposeColor(),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) }, enabled = pageIndex < pageCount - 1) { Text("›") }
+                                RoundButton(
+                                    XnotesIcons.next,
+                                    stringResource(R.string.next_page),
+                                    38.dp,
+                                    enabled = pageIndex < pageCount - 1,
+                                ) { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) }
                             } else {
-                                val n = estimate?.paths?.size ?: 0
                                 Text(
-                                    if (showBinary) context.getString(R.string.trace_strokes_found, n)
+                                    if (showBinary) context.getString(R.string.trace_strokes_found, strokes)
                                     else stringResource(R.string.trace_photo_preview),
-                                    color = dim, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f).padding(start = 4.dp),
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { showBinary = !showBinary }) {
-                                Switch(checked = showBinary, onCheckedChange = { showBinary = it })
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.trace_show_edges), color = dim, fontSize = 13.sp)
+                        }
+                        ScanPreviewFrame(Modifier.fillMaxWidth().weight(1f)) {
+                            if (shown != null) {
+                                Image(
+                                    shown.asImageBitmap(),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            } else {
+                                CircularProgressIndicator(color = palette.accent.toComposeColor())
                             }
                         }
-                        // Per-page scope: on = this page follows the dialog sliders
-                        // like every image; off = it keeps its own recipe.
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.trace_apply_all),
-                                color = text, fontSize = 13.sp, modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = !isCustom(pageIndex),
-                                onCheckedChange = { global ->
-                                    if (global) pageCustom.remove(pageIndex)
-                                    else if (!isCustom(pageIndex)) pageCustom[pageIndex] = effectiveFor(pageIndex)
-                                },
-                            )
-                        }
+                        PanelSegmented(
+                            options = listOf(
+                                stringResource(R.string.trace_photo_preview),
+                                stringResource(R.string.trace_show_edges),
+                            ),
+                            selected = if (showBinary) 1 else 0,
+                            onSelect = { showBinary = it == 1 },
+                            height = 36.dp,
+                        )
                     }
                 }
 
                 @Composable
                 fun ParamsContent() {
-                    // Displayed values resolve through the page recipe; writes go
-                    // to the recipe in custom mode, to the globals otherwise.
                     val eff = effectiveFor(pageIndex)
                     val custom = isCustom(pageIndex)
-                    TraceSection(stringResource(R.string.trace_section_paper)) {
-                        if (kind == TracePreprocess.TraceKind.PDF && pageCount > 1) {
-                            Text(
-                                context.getString(R.string.trace_all_pages_note, pageCount),
-                                color = dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
-                            )
-                        }
-                        Text(stringResource(R.string.trace_rotation), color = dim, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (q in 0..3) {
-                                val on = eff.quarterTurns == q
-                                Text(
-                                    stringResource(R.string.trace_degrees, q * 90), color = if (on) accent else dim,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
-                                        .background(if (on) palette.selectionBackground.toComposeColor() else palette.menuBg.toComposeColor())
-                                        .clickable {
-                                            if (custom) pageCustom[pageIndex] = eff.copy(quarterTurns = q)
-                                            else quarterTurns = q
-                                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ScanSection(stringResource(R.string.trace_section_paper), icon = XnotesIcons.crop) {
+                            if (kind == TracePreprocess.TraceKind.PDF && pageCount > 1) {
+                                ScanHint(context.getString(R.string.trace_all_pages_note, pageCount))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ScanCaption(stringResource(R.string.trace_rotation))
+                                PanelSegmented(
+                                    options = (0..3).map { stringResource(R.string.trace_degrees, it * 90) },
+                                    selected = eff.quarterTurns,
+                                    onSelect = { q ->
+                                        if (custom) pageCustom[pageIndex] = eff.copy(quarterTurns = q)
+                                        else quarterTurns = q
+                                    },
+                                    height = 36.dp,
                                 )
                             }
+                            TraceSlider(stringResource(R.string.trace_fine_angle), fineDegrees, -15f, 15f, "%.0f°") { fineDegrees = it }
+                            TraceSlider(stringResource(R.string.trace_margin_left), cropL, 0f, 25f, "%.0f%%") { cropL = it }
+                            TraceSlider(stringResource(R.string.trace_margin_top), cropT, 0f, 25f, "%.0f%%") { cropT = it }
+                            TraceSlider(stringResource(R.string.trace_margin_right), cropR, 0f, 25f, "%.0f%%") { cropR = it }
+                            TraceSlider(stringResource(R.string.trace_margin_bottom), cropB, 0f, 25f, "%.0f%%") { cropB = it }
                         }
-                        TraceSlider(stringResource(R.string.trace_fine_angle), fineDegrees, -15f, 15f, "%.0f°") { fineDegrees = it }
-                        TraceSlider(stringResource(R.string.trace_margin_left), cropL, 0f, 25f, "%.0f%%") { cropL = it }
-                        TraceSlider(stringResource(R.string.trace_margin_top), cropT, 0f, 25f, "%.0f%%") { cropT = it }
-                        TraceSlider(stringResource(R.string.trace_margin_right), cropR, 0f, 25f, "%.0f%%") { cropR = it }
-                        TraceSlider(stringResource(R.string.trace_margin_bottom), cropB, 0f, 25f, "%.0f%%") { cropB = it }
-                    }
-                    TraceSection(stringResource(R.string.trace_section_filters)) {
-                        Button(
-                            onClick = ::autoTune,
-                            enabled = !tuning && !converting && sourceBmp != null,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (tuning) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.trace_ai_tuning))
-                            } else {
-                                Icon(XnotesIcons.magicWand, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.trace_ai_tune))
-                            }
-                        }
-                        Text(stringResource(R.string.trace_ai_hint), color = dim, fontSize = 12.sp)
-                        if (tuneMessage != null) {
-                            Text(
-                                tuneMessage ?: "",
-                                color = if (tuneIsError) palette.danger.toComposeColor() else dim,
-                                fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp),
+                        ScanSection(stringResource(R.string.trace_section_filters), icon = XnotesIcons.tune) {
+                            ScanToggle(
+                                label = stringResource(R.string.trace_apply_all),
+                                checked = !custom,
+                                onChange = { global ->
+                                    if (global) pageCustom.remove(pageIndex)
+                                    else if (!isCustom(pageIndex)) pageCustom[pageIndex] = effectiveFor(pageIndex)
+                                },
                             )
-                        }
-                        Text(stringResource(R.string.trace_content), color = dim, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((label, print) in listOf(
-                                stringResource(R.string.trace_content_hand) to false,
-                                stringResource(R.string.trace_content_print) to true,
-                            )) {
-                                val on = eff.printedText == print
+                            ScanButton(
+                                label = if (tuning) stringResource(R.string.trace_ai_tuning)
+                                else stringResource(R.string.trace_ai_hint),
+                                modifier = Modifier.fillMaxWidth(),
+                                kind = ButtonKind.PLAIN,
+                                enabled = !tuning && !converting && sourceBmp != null,
+                                icon = XnotesIcons.magicWand,
+                                loading = tuning,
+                                onClick = ::autoTune,
+                            )
+                            if (tuneMessage != null) {
+                                val color = if (tuneIsError) palette.danger.toComposeColor()
+                                else palette.textDim.toComposeColor()
                                 Text(
-                                    label, color = if (on) accent else dim,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
-                                        .background(if (on) palette.selectionBackground.toComposeColor() else palette.menuBg.toComposeColor())
-                                        .clickable {
-                                            if (custom) pageCustom[pageIndex] = eff.copy(printedText = print)
-                                            else printedText = print
-                                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    tuneMessage ?: "",
+                                    color = color,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                             }
-                        }
-                        Text(stringResource(R.string.trace_content_hint), color = dim, fontSize = 12.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.trace_auto_enhance), color = text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Switch(
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ScanCaption(stringResource(R.string.trace_content))
+                                PanelSegmented(
+                                    options = listOf(
+                                        stringResource(R.string.trace_content_hand),
+                                        stringResource(R.string.trace_content_print),
+                                    ),
+                                    selected = if (eff.printedText) 1 else 0,
+                                    onSelect = { print ->
+                                        val isPrint = print == 1
+                                        if (custom) pageCustom[pageIndex] = eff.copy(printedText = isPrint)
+                                        else printedText = isPrint
+                                    },
+                                    height = 36.dp,
+                                )
+                            }
+                            ScanHint(stringResource(R.string.trace_content_hint))
+                            ScanToggle(
+                                label = stringResource(R.string.trace_auto_enhance),
                                 checked = eff.enhance,
-                                onCheckedChange = { if (custom) pageCustom[pageIndex] = eff.copy(enhance = it) else enhance = it },
+                                hint = stringResource(R.string.trace_auto_enhance_hint),
+                                onChange = { if (custom) pageCustom[pageIndex] = eff.copy(enhance = it) else enhance = it },
                             )
-                        }
-                        Text(stringResource(R.string.trace_auto_enhance_hint), color = dim, fontSize = 12.sp)
-                        TraceSlider(stringResource(R.string.trace_brightness), eff.brightness.toFloat(), -100f, 100f, "%.0f") {
-                            if (custom) pageCustom[pageIndex] = eff.copy(brightness = it.toInt()) else brightness = it
-                        }
-                        TraceSlider(stringResource(R.string.trace_contrast), eff.contrast.toFloat(), 50f, 200f, "%.0f%%") {
-                            if (custom) pageCustom[pageIndex] = eff.copy(contrast = it.toInt()) else contrast = it
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.trace_auto_threshold), color = text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Switch(
+                            TraceSlider(stringResource(R.string.trace_brightness), eff.brightness.toFloat(), -100f, 100f, "%.0f") {
+                                if (custom) pageCustom[pageIndex] = eff.copy(brightness = it.toInt()) else brightness = it
+                            }
+                            TraceSlider(stringResource(R.string.trace_contrast), eff.contrast.toFloat(), 50f, 200f, "%.0f%%") {
+                                if (custom) pageCustom[pageIndex] = eff.copy(contrast = it.toInt()) else contrast = it
+                            }
+                            ScanToggle(
+                                label = stringResource(R.string.trace_auto_threshold),
                                 checked = eff.autoThreshold,
-                                onCheckedChange = { if (custom) pageCustom[pageIndex] = eff.copy(autoThreshold = it) else autoThreshold = it },
+                                onChange = { if (custom) pageCustom[pageIndex] = eff.copy(autoThreshold = it) else autoThreshold = it },
                             )
-                        }
-                        if (!eff.autoThreshold) {
-                            TraceSlider(stringResource(R.string.trace_threshold), eff.threshold.toFloat(), 1f, 254f, "%.0f") {
-                                if (custom) pageCustom[pageIndex] = eff.copy(threshold = it.toInt()) else threshold = it
+                            if (!eff.autoThreshold) {
+                                TraceSlider(stringResource(R.string.trace_threshold), eff.threshold.toFloat(), 1f, 254f, "%.0f") {
+                                    if (custom) pageCustom[pageIndex] = eff.copy(threshold = it.toInt()) else threshold = it
+                                }
+                            } else if (!eff.invert) {
+                                ScanHint(stringResource(R.string.trace_auto_local))
+                            } else {
+                                ScanHint(context.getString(R.string.trace_auto_level, usedLevel))
                             }
-                        } else if (!eff.invert) {
-                            Text(
-                                stringResource(R.string.trace_auto_local),
-                                color = dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
-                            )
-                        } else {
-                            Text(
-                                context.getString(R.string.trace_auto_level, usedLevel),
-                                color = dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.trace_invert), color = text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Switch(
+                            ScanToggle(
+                                label = stringResource(R.string.trace_invert),
                                 checked = eff.invert,
-                                onCheckedChange = { if (custom) pageCustom[pageIndex] = eff.copy(invert = it) else invert = it },
+                                hint = stringResource(R.string.trace_invert_hint),
+                                onChange = { if (custom) pageCustom[pageIndex] = eff.copy(invert = it) else invert = it },
                             )
-                        }
-                        Text(stringResource(R.string.trace_invert_hint), color = dim, fontSize = 12.sp)
-                        TraceSlider(stringResource(R.string.trace_cleanup), eff.denoise.toFloat(), 0f, 60f, "%.0f") {
-                            if (custom) pageCustom[pageIndex] = eff.copy(denoise = it.toInt()) else denoise = it
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.trace_remove_lines), color = text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Switch(
-                                checked = eff.removeLines,
-                                onCheckedChange = { if (custom) pageCustom[pageIndex] = eff.copy(removeLines = it) else removeLines = it },
-                            )
-                        }
-                        Text(stringResource(R.string.trace_remove_lines_hint), color = dim, fontSize = 12.sp)
-                    }
-                    TraceSection(stringResource(R.string.trace_section_ink)) {
-                        TraceSlider(stringResource(R.string.trace_stroke_width), inkWidth, 1f, 12f, "%.1f") { inkWidth = it }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.trace_ink_colour), color = dim, fontSize = 13.sp)
-                            for ((i, c) in inks.withIndex()) {
-                                ColorDot(c.toComposeColor(), i == inkIndex) { inkIndex = i }
+                            TraceSlider(stringResource(R.string.trace_cleanup), eff.denoise.toFloat(), 0f, 60f, "%.0f") {
+                                if (custom) pageCustom[pageIndex] = eff.copy(denoise = it.toInt()) else denoise = it
                             }
+                            ScanToggle(
+                                label = stringResource(R.string.trace_remove_lines),
+                                checked = eff.removeLines,
+                                hint = stringResource(R.string.trace_remove_lines_hint),
+                                onChange = { if (custom) pageCustom[pageIndex] = eff.copy(removeLines = it) else removeLines = it },
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = noteName,
-                            onValueChange = { noteName = it },
-                            label = { Text(stringResource(R.string.trace_note_name)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        ScanSection(stringResource(R.string.trace_section_ink), icon = XnotesIcons.sliders) {
+                            TraceSlider(stringResource(R.string.trace_stroke_width), inkWidth, 1f, 12f, "%.1f") { inkWidth = it }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ScanCaption(stringResource(R.string.trace_ink_colour))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    for ((i, c) in inks.withIndex()) {
+                                        ScanSwatch(
+                                            color = c.toComposeColor(),
+                                            selected = i == inkIndex,
+                                            description = Rgba.toHex(c),
+                                            onClick = { inkIndex = i },
+                                        )
+                                    }
+                                }
+                            }
+                            DialogField(
+                                value = noteName,
+                                onValueChange = { noteName = it },
+                                label = stringResource(R.string.trace_note_name),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (convertError != null) {
+                            ScanInlineError(convertError ?: "")
+                        } else if (outOfMemory) {
+                            ScanInlineError(stringResource(R.string.trace_too_big))
+                        }
                     }
-                    if (convertError != null) {
-                        Text(convertError ?: "", color = palette.danger.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-                    } else if (outOfMemory) {
-                        Text(stringResource(R.string.trace_too_big), color = palette.danger.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-                    }
-                    Spacer(Modifier.height(8.dp))
                 }
 
                 if (wide) {
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        Column(Modifier.weight(1.15f).fillMaxHeight()) {
-                            PreviewBox(Modifier.fillMaxWidth().weight(1f).padding(start = 12.dp, end = 6.dp))
-                            PreviewBar(Modifier.fillMaxWidth())
-                        }
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight()
-                                .verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 16.dp),
+                    Box(
+                        Modifier.fillMaxSize().padding(pad),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Row(
+                            Modifier.widthIn(max = 1280.dp).fillMaxWidth().fillMaxHeight(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            ParamsContent()
+                            PreviewCard(Modifier.weight(1.12f).fillMaxHeight())
+                            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                                ParamsContent()
+                                Spacer(Modifier.height(4.dp))
+                            }
                         }
                     }
                 } else {
-                    PreviewBox(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp))
-                    PreviewBar(Modifier.fillMaxWidth())
-                    Column(Modifier.fillMaxWidth().weight(1.4f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                        ParamsContent()
-                    }
-                }
-                val total = estimate?.paths?.size ?: 0
-                Button(
-                    onClick = ::convert,
-                    enabled = !converting && estimate != null,
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                ) {
-                    if (converting) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (convertProgress.isNotEmpty()) convertProgress else stringResource(R.string.trace_working))
-                    } else {
-                        Text(context.getString(R.string.trace_convert, total))
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = pad, vertical = pad),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PreviewCard(Modifier.fillMaxWidth().weight(0.95f))
+                        Column(Modifier.fillMaxWidth().weight(1.15f).verticalScroll(rememberScrollState())) {
+                            ParamsContent()
+                            Spacer(Modifier.height(4.dp))
+                        }
                     }
                 }
             }
@@ -950,23 +924,10 @@ private data class EffectiveTraceParams(
 /** Max PDF pages traced in one run (memory + note-size bound). */
 private const val MAX_TRACE_PAGES = 30
 
-/** Screen width at or above which the preview and parameters sit side by side. */
-private const val WIDE_TRACE_DP = 720
-
 /** Longest side of the on-screen preview + estimate (convert re-renders full-size). */
 private const val PREVIEW_MAX_SIDE = 1100
 
 @Composable
-private fun TraceSection(title: String, content: @Composable () -> Unit) {
-    Text(title, color = LocalPalette.current.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    content()
-}
-
-@Composable
 private fun TraceSlider(label: String, value: Float, min: Float, max: Float, format: String, onChange: (Float) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, color = LocalPalette.current.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.width(110.dp))
-        Slider(value = value, onValueChange = onChange, valueRange = min..max, modifier = Modifier.weight(1f))
-        Text(format.format(value), fontSize = 12.sp, color = LocalPalette.current.textDim.toComposeColor(), modifier = Modifier.width(52.dp))
-    }
+    ScanSlider(label, value, format.format(value), min..max, onChange = onChange)
 }
