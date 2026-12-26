@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,8 +70,13 @@ internal fun CanvasSettingsButton(
     tabsVisible: Boolean = owner.tabsVisible,
     onToggleTabs: () -> Unit = owner::toggleTabs,
     trigger: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
+    onOpenChange: (Boolean) -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
+    DisposableEffect(open) {
+        onOpenChange(open)
+        onDispose { if (open) onOpenChange(false) }
+    }
     SettingsButton(open, { open = it }, trigger = trigger) {
         var page by remember { mutableStateOf(CanvasPage.HOME) }
         PanelPages(page, { it.depth }) { p ->

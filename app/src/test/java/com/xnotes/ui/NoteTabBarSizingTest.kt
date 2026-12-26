@@ -25,18 +25,28 @@ class NoteTabBarSizingTest {
         assertEquals(800f / 3f - 4f, afterClose.second, 0.01f)
     }
 
-    @Test fun selectedTabMergesTowardItsNeighbour() {
-        assertEquals(TopBarMerge.RIGHT, topBarTabMerge(0, 3))
-        assertEquals(TopBarMerge.LEFT, topBarTabMerge(1, 3))
-        assertEquals(TopBarMerge.LEFT, topBarTabMerge(2, 3))
-        assertEquals(TopBarMerge.NONE, topBarTabMerge(0, 1))
-        assertEquals(TopBarMerge.NONE, topBarTabMerge(-1, 3))
-        val first = tabSelectionBounds(200f, 0, 3)
-        assertEquals(2f, first.x, 0.01f)
-        assertEquals(200f, first.width, 0.01f)
-        val middle = tabSelectionBounds(200f, 1, 3)
-        assertEquals(198f, middle.x, 0.01f)
-        assertEquals(200f, middle.width, 0.01f)
-        assertEquals(TopBarMerge.LEFT, middle.merge)
+    @Test fun onlyTabsAtTheViewportEdgesCanJoinTheTray() {
+        assertEquals(true to false, tabTouchesEdges(0, 3, 3))
+        assertEquals(false to false, tabTouchesEdges(1, 3, 3))
+        assertEquals(false to true, tabTouchesEdges(2, 3, 3))
+        assertEquals(true to false, tabTouchesEdges(0, 6, 5))
+        assertEquals(false to false, tabTouchesEdges(5, 6, 5))
+        assertEquals(false to false, tabTouchesEdges(-1, 3, 3))
+        assertEquals(true to true, tabTouchesEdges(0, 1, 1))
+    }
+
+    @Test fun joinedTabReachesAcrossTheInsetToTheTrayBoundary() {
+        val alone = tabSelectionBounds(300f, 0, connectLeft = false, connectRight = false)
+        assertEquals(2f, alone.x, 0.01f)
+        assertEquals(296f, alone.width, 0.01f)
+        val right = tabSelectionBounds(300f, 0, connectLeft = false, connectRight = true)
+        assertEquals(2f, right.x, 0.01f)
+        assertEquals(298f, right.width, 0.01f)
+        val both = tabSelectionBounds(300f, 0, connectLeft = true, connectRight = true)
+        assertEquals(0f, both.x, 0.01f)
+        assertEquals(300f, both.width, 0.01f)
+        val middle = tabSelectionBounds(300f, 1, connectLeft = false, connectRight = false)
+        assertEquals(302f, middle.x, 0.01f)
+        assertEquals(296f, middle.width, 0.01f)
     }
 }
