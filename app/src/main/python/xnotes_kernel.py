@@ -64,6 +64,10 @@ _real_commonpath = os.path.commonpath
 _guard = threading.local()
 _PATCHED = False
 _ALLOWED_READ_PREFIXES = []
+_TRUSTED_WRITE_PREFIXES = []
+# Read-only system paths scientific libraries may inspect (fonts, CPU info, timezone data).
+# Only accepted for library frames, never for user cells; app/private data stays blocked.
+_SYSTEM_READ_PREFIXES = ("/system", "/vendor", "/product", "/odm", "/apex", "/proc", "/sys", "/etc")
 
 
 def configure(config_dir: str = "", cache_dir: str = "") -> None:
@@ -89,7 +93,7 @@ def configure(config_dir: str = "", cache_dir: str = "") -> None:
 
 
 def _collect_allowed_read_prefixes() -> None:
-    global _ALLOWED_READ_PREFIXES
+    global _ALLOWED_READ_PREFIXES, _TRUSTED_WRITE_PREFIXES
     roots = set()
     candidates = [sys.prefix, os.path.dirname(__file__ or "")]
     try:
@@ -113,6 +117,23 @@ def _collect_allowed_read_prefixes() -> None:
         if any(tag in real for tag in ("/python_notes", "/app_python")):
             continue
         roots.add(real)
+    trusted = set()
+    for entry in list(sys.path):
+        if not entry:
+            continue
+        try:
+            real = _real_realpath(entry)
+        except Exception:
+            continue
+        # Chaquopy's asset importer extracts native libs and configured packages underneath
+        # AssetFinder. Runtime code may read/write there; user cells still cannot, because
+        # absolute writes are only allowed for the importer frames (see _caller_is_importer).
+        marker = "/chaquopy/AssetFinder"
+        idx = real.find(marker)
+        if idx >= 0:
+            base = real[: idx + len(marker)]
+            roots.add(base)
+            trusted.add(base)
     for key in ("config", "cache"):
         path = _INTERNAL_DIRS.get(key)
         if path:
@@ -120,6 +141,7 @@ def _collect_allowed_read_prefixes() -> None:
     # Matplotlib/Matplotlib font cache also reads/writes via MPLCONFIGDIR; it always points
     # at the configured engine directory, which is included above.
     _ALLOWED_READ_PREFIXES = sorted(roots)
+    _TRUSTED_WRITE_PREFIXES = sorted(trusted)
 
 
 def _current_session():
@@ -141,6 +163,9 @@ def _allowed_internal_read(path: str) -> bool:
     for prefix in _ALLOWED_READ_PREFIXES:
         if real == prefix or real.startswith(prefix + os.sep):
             return True
+    for prefix in _SYSTEM_READ_PREFIXES:
+        if real == prefix or real.startswith(prefix + os.sep):
+            return True
     return False
 
 
@@ -152,17 +177,51 @@ def _caller_is_library() -> bool:
         library_roots = (
             "matplotlib", "mpl_toolkits", "PIL", "fontTools", "numpy", "scipy", "sympy", "polars",
             "dateutil", "kiwisolver", "contourpy", "cycler", "packaging", "pyparsing", "mpmath",
+            "pkg_resources", "setuptools", "zipfile", "shutil", "tempfile",
             "importlib", "zipimport", "pkgutil", "genericpath", "linecache", "tokenize", "inspect",
         )
-        while frame is not None and depth < 48:
+        while frame is not None and depth < 64:
             name = frame.f_globals.get("__name__", "") or ""
             root = name.split(".", 1)[0]
-            if root in library_roots or "importlib" in name:
+            if (
+                root in library_roots
+                or "importlib" in name
+                or name.startswith("java.android")
+                or name.startswith("java.chaquopy")
+                or name.startswith("chaquopy")
+            ):
                 return True
             frame = frame.f_back
             depth += 1
     except Exception:
         pass
+    return False
+
+
+def _caller_is_importer() -> bool:
+    """True while Chaquopy's asset importer is extracting or loading an asset."""
+    try:
+        frame = sys._getframe(2)
+        depth = 0
+        while frame is not None and depth < 64:
+            name = frame.f_globals.get("__name__", "") or ""
+            if name.startswith("java.android") or name.startswith("java.chaquopy") or name.startswith("chaquopy"):
+                return True
+            frame = frame.f_back
+            depth += 1
+    except Exception:
+        pass
+    return False
+
+
+def _allowed_trusted_write(path: str) -> bool:
+    try:
+        real = _real_realpath(path)
+    except Exception:
+        return False
+    for prefix in _TRUSTED_WRITE_PREFIXES:
+        if real == prefix or real.startswith(prefix + os.sep):
+            return True
     return False
 
 
@@ -197,6 +256,10 @@ def _safe_path(path, write: bool = False):
                 internal = _INTERNAL_DIRS.get(key, "")
                 if internal and (real == internal or real.startswith(internal + os.sep)):
                     return raw
+            # Chaquopy extracts native libraries and extractPackages into its AssetFinder
+            # directory on demand. Allow that only for importer frames, never user code.
+            if _caller_is_importer() and _allowed_trusted_write(raw):
+                return raw
         raise PermissionError(
             "Access denied: absolute paths are not allowed in the notebook sandbox; use a relative path"
         )
@@ -262,6 +325,27 @@ def _guarded_makedirs(name, mode=0o777, exist_ok=False):
         return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
     if isinstance(safe, int):
         return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
+    if isinstance(safe, str) and os.path.isabs(safe):
+        # create nested dirs without re-validating each component against the session root
+        target_abs = _real_normpath(safe)
+        current = os.sep
+        first = True
+        for part in target_abs.split(os.sep):
+            if not part:
+                continue
+            current = (current + part) if first else _real_join(current, part)
+            first = False
+            try:
+                _real_mkdir(current, mode)
+            except FileExistsError:
+                try:
+                    if not stat.S_ISDIR(_real_stat(current).st_mode):
+                        raise FileExistsError(current)
+                except OSError:
+                    raise
+                if current == target_abs and not exist_ok:
+                    raise
+        return None
     try:
         target = _real_realpath(safe if os.path.isabs(safe) else _real_join(_real_getcwd(), safe))
         rel = os.path.relpath(target, root_real)
@@ -275,12 +359,12 @@ def _guarded_makedirs(name, mode=0o777, exist_ok=False):
         try:
             _real_mkdir(current, mode)
         except FileExistsError:
-            if not exist_ok:
-                raise
             try:
                 if not stat.S_ISDIR(_real_stat(current).st_mode):
                     raise FileExistsError(current)
             except OSError:
+                raise
+            if current == target and not exist_ok:
                 raise
     return None
 
@@ -319,7 +403,8 @@ def _install_guard() -> None:
     os.rename = _guard_rename(_real_rename)
     os.replace = _guard_rename(_real_replace)
     os.stat = _guard_os_unary(_real_stat, write=False)
-    os.lstat = _guard_os_unary(_real_lstat, write=False)
+    # Keep os.lstat unwrapped: posixpath.realpath() calls it internally, and our validators
+    # call realpath after the guard is installed. os.stat still covers user path checks.
     os.access = _guard_os_unary(_real_access, write=False)
     os.symlink = _guard_rename(_real_symlink)
     os.link = _guard_rename(_real_link)
