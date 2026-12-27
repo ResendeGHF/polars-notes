@@ -3536,6 +3536,9 @@ class InteractionController(
      */
     private fun drawingGrabsSelection(content: Pt): Boolean {
         loneConnector()?.let { return grabsConnector(it, content) }
+        // Ink is written directly on a selected table's cells; the table moves/resizes by its
+        // handles/finger instead, so a pen landing inside a cell never steals the stroke.
+        if (selection.singleOrNull()?.item is TableItem) return false
         val lone = pointShape() ?: return fingerHitsSelection(content)
         if (state.pageRects.getOrNull(lone.pageIndex) == null) return false
         val tol = HANDLE_HIT / state.zoom
@@ -6294,17 +6297,29 @@ class InteractionController(
 
     /** Write recognized cell values and erase the consumed handwriting as one undoable edit. */
     fun adoptTableCellValues(page: Page, table: TableItem, values: Map<Pair<Int, Int>, String>, consumed: List<Stroke>) {
+        if (page.items.none { it === table }) return
         val before = table.snapshotGeometry()
         for ((cell, v) in values) table.setCell(cell.first, cell.second, v)
         val after = table.snapshotGeometry()
         val removals = consumed.filter { page.items.contains(it) }.map { page to it }
-        for ((_, item) in removals) page.items.remove(item)
+        var dirty = if (after != before) table.paintBounds() else null
+        for ((_, item) in removals) {
+            val b = item.paintBounds()
+            dirty = dirty?.union(b) ?: b
+            page.items.remove(item)
+        }
         val cmds = ArrayList<Command>()
         if (after != before) cmds.add(TransformItems(listOf(table), listOf(before), listOf(after)))
         if (removals.isNotEmpty()) cmds.add(EraseItems(removals))
         if (cmds.isEmpty()) return
         history.push(if (cmds.size == 1) cmds[0] else CompositeCommand(cmds))
         state.document.dirty = true
+        // Update the cached page pixels immediately: otherwise removed strokes and the new cell
+        // text only show up after some unrelated selection forces a cache rebuild.
+        dirty?.let {
+            val region = it.outset(REPAIR_PAD)
+            if (!state.repairRegion(page, region)) state.invalidatePage(page)
+        }
         onContentChanged()
         refreshSelectionMenu()
         requestRender()

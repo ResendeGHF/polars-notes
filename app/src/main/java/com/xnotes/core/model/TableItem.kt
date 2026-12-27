@@ -37,11 +37,11 @@ data class TableLook(
         fun of(t: TableItem) = TableLook(t.strokeWidth, t.box, t.lines, t.headerRow, t.bandedRows, t.cellPadding)
         fun modern(width: Double = 1.6) = TableLook(
             width = width,
-            box = BoxStyle(corner = 10.0),
+            box = BoxStyle(corner = 12.0),
             lines = TableLines(),
             headerRow = true,
             bandedRows = true,
-            cellPadding = 7.0,
+            cellPadding = 8.0,
         )
     }
 }
@@ -173,13 +173,13 @@ class TableItem(
         val corner = listOf(box.corner, colFractions.first() * rect.w, colFractions.last() * rect.w, rowFractions.first() * rect.h, rowFractions.last() * rect.h)
             .min().coerceAtLeast(0.0)
         val ring = if (corner > 0.0) TextItem.roundedRect(rect, corner) else null
+        val look = TableVisualLook.current
         box.fill?.let { if (ring != null) r.fillPolygon(ring, it) else r.fillRect(rect, it) }
         val inner = (1 until cols).map { i -> ShapePath.lines(listOf(Pt(colX(i), rect.top), Pt(colX(i), rect.bottom)), closed = false) } +
             (1 until rows).map { j -> ShapePath.lines(listOf(Pt(rect.left, rowY(j)), Pt(rect.right, rowY(j))), closed = false) }
         val edge = ShapePath.lines(ring ?: listOf(Pt(rect.left, rect.top), Pt(rect.right, rect.top), Pt(rect.right, rect.bottom), Pt(rect.left, rect.bottom)), closed = true)
-        val tint = strokeRgba
-        val headerTint = tint.copy(a = (tint.a * 0.15).toInt().coerceIn(10, 52))
-        val bandTint = tint.copy(a = (tint.a * 0.065).toInt().coerceIn(6, 28))
+        val headerTint = look.headerFill
+        val bandTint = look.bandFill
         val hasCellFills = cellStyles.any { (at, c) -> at.first < rows && at.second < cols && c.fill != null }
         if ((headerRow && rows > 0) || bandedRows || hasCellFills) {
             r.save()
@@ -202,7 +202,12 @@ class TableItem(
             }
             r.restore()
         }
-        if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), pen)
+        // Quiet inner rules and a clear outer frame give the grid hierarchy without heavy lines.
+        val innerPen = if (lines.neon) pen else pen.copy(
+            color = strokeRgba.copy(a = (strokeRgba.a * 0.48).toInt().coerceIn(28, 170)),
+            width = (strokeWidth * 0.72).coerceAtLeast(0.75),
+        )
+        if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), innerPen)
         strokeLines(r, ShapePath(listOf(edge), PathRole.STROKE_ONLY), frame)
         for ((at, c) in cellStyles) {
             if (at.first >= rows || at.second >= cols) continue
@@ -256,8 +261,8 @@ class TableItem(
 
     /**
      * True when [strokeBounds] looks like writing in cell ([c], [r]): its centre lands in the
-     * cell and at least half its box (or length, for a straight line) is inside it, so a long
-     * line merely crossing the table is not consumed as cell handwriting.
+     * cell and enough of its box (or length, for a straight line) is inside it, so a long line
+     * merely crossing the table is not consumed as cell handwriting.
      */
     fun isCellHandwriting(strokeBounds: Rect, r: Int, c: Int): Boolean {
         if (r !in 0 until rows || c !in 0 until cols) return false

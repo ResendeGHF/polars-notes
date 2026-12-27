@@ -3,6 +3,7 @@ package com.xnotes.ui.theme
 import com.xnotes.core.model.AudioLook
 import com.xnotes.core.model.NoteLinkLook
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.TableVisualLook
 import com.xnotes.settings.Preferences
 import kotlin.math.abs
 import kotlin.math.pow
@@ -145,6 +146,12 @@ fun Palette.noteLinkLook(cornerScale: Float = NoteLinkLook.DEFAULT_CORNER_SCALE)
     val secondary = ColorMath.mix(ink, inner, 0.22).withAlpha(255)
     return NoteLinkLook(outer, inner, ink, secondary, cornerScale)
 }
+
+/** Modern table tints: accent-tinted header and subtle alternating bands over the page. */
+fun Palette.tableVisualLook(): TableVisualLook = TableVisualLook(
+    headerFill = accent.withAlpha(if (isDark) 54 else 40),
+    bandFill = accent.withAlpha(if (isDark) 24 else 16),
+)
 
 /** Small pure colour math for accent derivations (spec 11 §1). */
 object ColorMath {

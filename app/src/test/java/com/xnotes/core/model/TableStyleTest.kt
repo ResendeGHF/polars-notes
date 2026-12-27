@@ -98,7 +98,7 @@ class TableStyleTest {
         look.applyTo(t)
         assertTrue(t.headerRow)
         assertTrue(t.bandedRows)
-        assertEquals(7.0, t.cellPadding, 1e-9)
+        assertEquals(8.0, t.cellPadding, 1e-9)
         assertTrue(t.box.corner > 0.0)
         assertEquals(look, TableLook.of(t))
     }

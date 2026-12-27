@@ -3,6 +3,7 @@ package com.xnotes.ui
 import com.xnotes.share.companion.CompanionService
 import com.xnotes.ui.theme.audioLook
 import com.xnotes.ui.theme.noteLinkLook
+import com.xnotes.ui.theme.tableVisualLook
 import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.forExport
 import android.content.Context
@@ -1025,8 +1026,10 @@ class Editor(
     private val autosaveScope = kotlinx.coroutines.CoroutineScope(background + kotlinx.coroutines.Dispatchers.Main)
     private val purgeScope = kotlinx.coroutines.CoroutineScope(background + kotlinx.coroutines.Dispatchers.IO)
 
-    private data class TableCellInkKey(val table: TableItem, val row: Int, val col: Int)
+    private data class TableCellInkKey(val table: TableItem)
     private val tableInkJobs = HashMap<TableCellInkKey, kotlinx.coroutines.Job>()
+    private val tableInkGen = HashMap<TableCellInkKey, Long>()
+    private var tableInkSeq = 0L
 
     /** The note autosave's debounce timer. Cancelled freely: nothing has been written yet. */
     private var noteDebounceJob: kotlinx.coroutines.Job? = null
@@ -1426,53 +1429,64 @@ class Editor(
                 say("Could not read any table cell")
                 return@launch
             }
-            controller.adoptTableCellValues(page, table, read.values, groups.values.flatten())
+            val consumed = groups.filterKeys { it in read.values }.values.flatten()
+            controller.adoptTableCellValues(page, table, read.values, consumed)
             sayFilledCells(read.values.size, read.failures)
         }
     }
 
     private class TableHandwritingRead(val values: LinkedHashMap<Pair<Int, Int>, String>, val failures: Int)
 
-    /** Run the configured OCR over every cell's strokes; null when the recognizer could not open. */
+    /**
+     * Run the best available recognizer over every cell's strokes. The formula model is used when
+     * installed (better maths symbols), with ML Kit as a fallback for plain text/numbers and for
+     * cells it cannot read. Sessions open once per batch and always close.
+     */
     private suspend fun readTableHandwriting(
         table: com.xnotes.core.model.TableItem,
         groups: Map<Pair<Int, Int>, List<com.xnotes.core.model.Stroke>>,
     ): TableHandwritingRead? {
-        val useMathOcr = com.xnotes.platform.MathOcr.isInstalled(appContext)
         val lang = settings.prefs.ocrLanguage
         val values = LinkedHashMap<Pair<Int, Int>, String>()
         var failures = 0
-        if (useMathOcr) {
-            val session = try {
+        var session: com.xnotes.platform.MathOcr.Session? = null
+        if (com.xnotes.platform.MathOcr.isInstalled(appContext)) {
+            session = try {
                 withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.open(appContext) }
-            } catch (e: Exception) {
-                say("Math recognition failed: ${e.message}")
-                return null
+            } catch (_: Exception) {
+                null
             }
-            try {
-                for ((cell, ss) in groups) {
-                    val box = com.xnotes.core.geometry.Rect(
-                        table.colX(cell.first), table.rowY(cell.second),
-                        table.colX(cell.first + 1) - table.colX(cell.first),
-                        table.rowY(cell.second + 1) - table.rowY(cell.second),
-                    )
+        }
+        try {
+            for ((cell, ss) in groups) {
+                var ink = ss.firstOrNull()?.bounds()
+                for (k in 1 until ss.size) ink = ink?.union(ss[k].bounds())
+                val tight = ink
+                val pad = if (tight != null) maxOf(6.0, maxOf(tight.w, tight.h) * 0.10) else 6.0
+                val box = tight?.outset(pad) ?: com.xnotes.core.geometry.Rect(
+                    table.colX(cell.first), table.rowY(cell.second),
+                    table.colX(cell.first + 1) - table.colX(cell.first),
+                    table.rowY(cell.second + 1) - table.rowY(cell.second),
+                )
+                var v = ""
+                if (session != null) {
                     val latex = try {
                         withContext(Dispatchers.Default) { session.recognize(ss, box) }
-                    } catch (e: Exception) { "" }
-                    val v = normalizeCellText(latex)
-                    if (v.isBlank()) failures++ else values[cell] = v
+                    } catch (_: Exception) { "" }
+                    v = normalizeCellText(latex)
                 }
-            } finally {
-                runCatching { session.close() }
-            }
-        } else {
-            for ((cell, ss) in groups) {
-                val latex = try {
-                    withContext(Dispatchers.IO) { com.xnotes.platform.InkMathOcr.recognize(ss, lang) }
-                } catch (e: Exception) { "" }
-                val v = normalizeCellText(latex)
+                if (v.isBlank()) {
+                    val raw = try {
+                        withContext(Dispatchers.IO) {
+                            com.xnotes.platform.InkMathOcr.recognizePlainText(ss, lang)
+                        }
+                    } catch (_: Exception) { "" }
+                    v = normalizeCellText(raw)
+                }
                 if (v.isBlank()) failures++ else values[cell] = v
             }
+        } finally {
+            session?.let { runCatching { it.close() } }
         }
         return TableHandwritingRead(values, failures)
     }
@@ -1572,7 +1586,8 @@ class Editor(
                     say("Could not read any table cell")
                     return@launch
                 }
-                controller.adoptTableCellValues(page, table, read.values, groups.values.flatten())
+                val consumed = groups.filterKeys { it in read.values }.values.flatten()
+                controller.adoptTableCellValues(page, table, read.values, consumed)
                 sayFilledCells(read.values.size, read.failures)
                 onMathStudioRequest?.invoke(
                     MathStudioRequest("MATRIX", "", tableCsv = tableGridToCsv(table.cellGrid())),
@@ -2236,47 +2251,53 @@ class Editor(
     init {
         // Only strokes that finished inside a table cell reach this; the host debounces each
         // cell's ink so multi-stroke letters are read together, with no timers while not writing.
-        controller.onTableCellInk = { pageIndex, table, row, col, _ ->
-            scheduleTableCellInk(pageIndex, table, row, col)
+        controller.onTableCellInk = { pageIndex, table, _, _, _ ->
+            scheduleTableCellInk(pageIndex, table)
             true
         }
     }
 
-    /** Wait briefly after the last stroke in a cell, then recognize its ink and replace it with text. */
-    private fun scheduleTableCellInk(pageIndex: Int, table: TableItem, row: Int, col: Int) {
-        val key = TableCellInkKey(table, row, col)
+    /** Wait briefly after the last stroke on [table], then convert every inked cell together. */
+    private fun scheduleTableCellInk(pageIndex: Int, table: TableItem) {
+        val key = TableCellInkKey(table)
+        val gen = ++tableInkSeq
+        tableInkGen[key] = gen
         tableInkJobs.remove(key)?.cancel()
         tableInkJobs[key] = autosaveScope.launch {
-            kotlinx.coroutines.delay(700L)
-            tableInkJobs.remove(key)
-            // A stroke still down will report again on pen-up; don't convert under the moving nib.
-            if (controller.isDrawingStroke) return@launch
-            val activeEdit = controller.editingTableTarget()
-            if (activeEdit != null && activeEdit.first === table && activeEdit.second == row && activeEdit.third == col) return@launch
-            val page = state.document.pages.getOrNull(pageIndex) ?: return@launch
-            if (page.items.none { it === table }) return@launch
-            if (row !in 0 until table.rows || col !in 0 until table.cols) return@launch
-            val strokes = page.items.filterIsInstance<com.xnotes.core.model.Stroke>().filter { s ->
-                s.omittedBy == 0 && s.tool != com.xnotes.core.tools.Tool.HIGHLIGHTER &&
-                    table.isCellHandwriting(s.bounds(), row, col)
+            try {
+                kotlinx.coroutines.delay(900L)
+                if (tableInkGen[key] != gen) return@launch
+                // A stroke still down will report again on pen-up; don't convert under the moving nib.
+                if (controller.isDrawingStroke) return@launch
+                val activeEdit = controller.editingTableTarget()
+                if (activeEdit != null && activeEdit.first === table) return@launch
+                val page = state.document.pages.getOrNull(pageIndex) ?: return@launch
+                if (page.items.none { it === table }) return@launch
+                val strokes = page.items.filterIsInstance<com.xnotes.core.model.Stroke>().filter { s ->
+                    s.omittedBy == 0 && s.tool != com.xnotes.core.tools.Tool.HIGHLIGHTER &&
+                        table.rect.contains(s.bounds().center)
+                }
+                if (strokes.isEmpty()) return@launch
+                val groups = assignCells(table, strokes)
+                if (groups.isEmpty()) return@launch
+                val read = readTableHandwriting(table, groups) ?: return@launch
+                if (tableInkGen[key] != gen) return@launch
+                if (read.values.isEmpty()) return@launch
+                val livePage = state.document.pages.getOrNull(pageIndex) ?: return@launch
+                if (livePage.items.none { it === table }) return@launch
+                val stillEditing = controller.editingTableTarget()
+                if (stillEditing != null && stillEditing.first === table) return@launch
+                val expected = groups.filterKeys { it in read.values }.values.flatten()
+                // An eraser or another edit touched the ink while OCR ran: leave it for the next pass
+                // instead of writing text from strokes that are no longer there.
+                if (expected.isEmpty() || expected.any { livePage.items.none { item -> item === it } }) return@launch
+                controller.adoptTableCellValues(livePage, table, read.values, expected)
+            } finally {
+                if (tableInkGen[key] == gen) {
+                    tableInkGen.remove(key)
+                    tableInkJobs.remove(key)
+                }
             }
-            if (strokes.isEmpty()) return@launch
-            val lang = settings.prefs.ocrLanguage
-            val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { com.xnotes.platform.InkMathOcr.recognize(strokes, lang) }.getOrDefault("")
-            }
-            val value = normalizeCellText(raw)
-            if (value.isBlank()) {
-                say("Could not read table cell handwriting")
-                return@launch
-            }
-            val livePage = state.document.pages.getOrNull(pageIndex) ?: return@launch
-            if (livePage.items.none { it === table }) return@launch
-            val stillEditing = controller.editingTableTarget()
-            if (stillEditing != null && stillEditing.first === table && stillEditing.second == row && stillEditing.third == col) return@launch
-            val liveStrokes = strokes.filter { livePage.items.contains(it) }
-            if (liveStrokes.isEmpty()) return@launch
-            controller.adoptTableCellValues(livePage, table, mapOf((col to row) to value), liveStrokes)
         }
     }
 
@@ -5093,6 +5114,7 @@ class Editor(
         for (page in state.document.pages) for (item in page.items) if (item is TextItem) item.reflow()
         com.xnotes.core.model.AudioLook.current = palette.audioLook()
         com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook(p.cornerStyle.scale)
+        com.xnotes.core.model.TableVisualLook.current = palette.tableVisualLook()
         infiniteOrNull?.applyPalette(palette)
         infiniteOrNull?.applyInputPrefs(
             p.fingerDraws,
@@ -5268,6 +5290,7 @@ class Editor(
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         cornerStyle = p.cornerStyle
         com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook(p.cornerStyle.scale)
+        com.xnotes.core.model.TableVisualLook.current = palette.tableVisualLook()
         toolbarLook = p.toolbarLook
         selectionBarLayout = p.selectionBarLayout
         toolbarWorkspaces = settings.effectiveToolbarWorkspaces()
