@@ -23,20 +23,27 @@ object InkMathOcr {
     }
 
     /**
-     * Recognize table-cell [strokes] as plain text: a single run goes straight to ML Kit and keeps
-     * its plain characters (only Unicode maths symbols are normalized), avoiding an unnecessary
-     * plain -> LaTeX -> plain round trip that can change operators. Layered fractions/scripts still
-     * use the structural layout before flattening.
+     * Recognize table-cell [strokes] as plain text — never LaTeX or Markdown. A stacked
+     * fraction is split around its bar and joined as `numerator/denominator`; everything
+     * else goes to ML Kit in one call so decimals, complex numbers and words keep their
+     * natural shape. The formula model is deliberately not used here: it is slow and
+     * produces typeset symbols for simple cell values.
      */
     fun recognizePlainText(strokes: List<Stroke>, tag: String): String {
         val live = strokes.filter { it.sampleCount > 0 }
         if (live.isEmpty()) return ""
-        val node = InkMath.structure(live)
-        if (node is InkMath.Node.Run) {
-            return InkMath.normalizeUnicode(HandwritingOcr.recognize(node.strokes, tag)).trim()
+        val fraction = com.xnotes.core.text.InkMath.fractionParts(live)
+        if (fraction != null) {
+            val num = recognizePlainRun(fraction.first, tag)
+            val den = recognizePlainRun(fraction.second, tag)
+            if (num.isNotBlank() && den.isNotBlank()) return "$num/$den"
         }
-        return InkMath.render(node) { part ->
-            if (part.isEmpty()) "" else HandwritingOcr.recognize(part, tag)
-        }
+        return recognizePlainRun(live, tag)
+    }
+
+    private fun recognizePlainRun(strokes: List<Stroke>, tag: String): String {
+        if (strokes.isEmpty()) return ""
+        val candidates = HandwritingOcr.recognizeCandidates(strokes, tag)
+        return com.xnotes.core.text.TableCellInk.selectPlain(candidates, strokes)
     }
 }

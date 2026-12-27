@@ -78,14 +78,24 @@ object HandwritingOcr {
      * Recognize [strokes] as text in language [tag]. Downloads the model on first use. Returns the
      * top candidate, or an empty string when nothing was recognized. Blocks; call off the main thread.
      */
-    fun recognize(strokes: List<Stroke>, tag: String): String {
-        val ink = buildInk(strokes) ?: return ""
+    fun recognize(strokes: List<Stroke>, tag: String): String =
+        recognizeCandidates(strokes, tag).firstOrNull().orEmpty()
+
+    /**
+     * All ranked candidates for [strokes], best first. Table-cell recognition uses the
+     * alternatives to prefer a numeric reading over a letter lookalike. Blocks; call off
+     * the main thread.
+     */
+    fun recognizeCandidates(strokes: List<Stroke>, tag: String): List<String> {
+        val ink = buildInk(strokes) ?: return emptyList()
         if (!prepared(tag)) {
             ensureModelDownloaded(tag)
             markPrepared(tag)
         }
         val result = Tasks.await(recognizerFor(tag).recognize(ink))
-        return result.candidates.firstOrNull()?.text.orEmpty()
+        return result.candidates
+            .sortedByDescending { it.score?.toFloat() ?: 0f }
+            .mapNotNull { it.text?.takeIf(String::isNotBlank) }
     }
 
     /** Build an [Ink] from stroke samples. Timestamps are omitted: stored ink has no reliable

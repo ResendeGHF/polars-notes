@@ -42,6 +42,18 @@ object InkMath {
     }
 
     /**
+     * [above] and [below] strokes when [strokes] form a stacked fraction around a
+     * horizontal bar, or null. Used by plain-text table-cell recognition, which joins
+     * the two readings with `/` rather than emitting LaTeX.
+     */
+    fun fractionParts(strokes: List<Stroke>): Pair<List<Stroke>, List<Stroke>>? {
+        val live = strokes.filter { it.sampleCount > 0 }
+        if (live.size <= 1) return null
+        val split = fractionSplit(live) ?: return null
+        return split.above to split.below
+    }
+
+    /**
      * Turn [node] into LaTeX, reading each leaf's strokes with [recognize] (one call
      * per run). Blank leaves are dropped; "" means nothing could be read.
      */

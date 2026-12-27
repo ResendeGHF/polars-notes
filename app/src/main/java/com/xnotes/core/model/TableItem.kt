@@ -202,10 +202,11 @@ class TableItem(
             }
             r.restore()
         }
-        // Quiet inner rules and a clear outer frame give the grid hierarchy without heavy lines.
+        // Cell separators stay clearly visible next to the outer frame: nearly the same weight,
+        // with only a slight tonal step back so the frame still reads as the outer edge.
         val innerPen = if (lines.neon) pen else pen.copy(
-            color = strokeRgba.copy(a = (strokeRgba.a * 0.48).toInt().coerceIn(28, 170)),
-            width = (strokeWidth * 0.72).coerceAtLeast(0.75),
+            color = strokeRgba.copy(a = (strokeRgba.a * 0.82).toInt().coerceIn(110, 225)),
+            width = (strokeWidth * 0.9).coerceAtLeast(1.2),
         )
         if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), innerPen)
         strokeLines(r, ShapePath(listOf(edge), PathRole.STROKE_ONLY), frame)

@@ -1424,7 +1424,7 @@ class Editor(
                 say("No handwriting inside the table cells")
                 return@launch
             }
-            val read = readTableHandwriting(table, groups) ?: return@launch
+            val read = readTableHandwriting(groups) ?: return@launch
             if (read.values.isEmpty()) {
                 say("Could not read any table cell")
                 return@launch
@@ -1438,55 +1438,25 @@ class Editor(
     private class TableHandwritingRead(val values: LinkedHashMap<Pair<Int, Int>, String>, val failures: Int)
 
     /**
-     * Run the best available recognizer over every cell's strokes. The formula model is used when
-     * installed (better maths symbols), with ML Kit as a fallback for plain text/numbers and for
-     * cells it cannot read. Sessions open once per batch and always close.
+     * Read every cell's strokes as plain text with ML Kit Digital Ink. The formula model
+     * is intentionally not used for table cells: it is slow and typesets simple numbers
+     * as LaTeX (even turning a drawn 1 into a Greek command). Numeric candidates are
+     * preferred, and mirrored fractions are flattened to `a/b`.
      */
     private suspend fun readTableHandwriting(
-        table: com.xnotes.core.model.TableItem,
         groups: Map<Pair<Int, Int>, List<com.xnotes.core.model.Stroke>>,
     ): TableHandwritingRead? {
         val lang = settings.prefs.ocrLanguage
         val values = LinkedHashMap<Pair<Int, Int>, String>()
         var failures = 0
-        var session: com.xnotes.platform.MathOcr.Session? = null
-        if (com.xnotes.platform.MathOcr.isInstalled(appContext)) {
-            session = try {
-                withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.open(appContext) }
-            } catch (_: Exception) {
-                null
-            }
-        }
-        try {
-            for ((cell, ss) in groups) {
-                var ink = ss.firstOrNull()?.bounds()
-                for (k in 1 until ss.size) ink = ink?.union(ss[k].bounds())
-                val tight = ink
-                val pad = if (tight != null) maxOf(6.0, maxOf(tight.w, tight.h) * 0.10) else 6.0
-                val box = tight?.outset(pad) ?: com.xnotes.core.geometry.Rect(
-                    table.colX(cell.first), table.rowY(cell.second),
-                    table.colX(cell.first + 1) - table.colX(cell.first),
-                    table.rowY(cell.second + 1) - table.rowY(cell.second),
-                )
-                var v = ""
-                if (session != null) {
-                    val latex = try {
-                        withContext(Dispatchers.Default) { session.recognize(ss, box) }
-                    } catch (_: Exception) { "" }
-                    v = normalizeCellText(latex)
+        for ((cell, ss) in groups) {
+            val raw = try {
+                withContext(Dispatchers.IO) {
+                    com.xnotes.platform.InkMathOcr.recognizePlainText(ss, lang)
                 }
-                if (v.isBlank()) {
-                    val raw = try {
-                        withContext(Dispatchers.IO) {
-                            com.xnotes.platform.InkMathOcr.recognizePlainText(ss, lang)
-                        }
-                    } catch (_: Exception) { "" }
-                    v = normalizeCellText(raw)
-                }
-                if (v.isBlank()) failures++ else values[cell] = v
-            }
-        } finally {
-            session?.let { runCatching { it.close() } }
+            } catch (_: Exception) { "" }
+            val v = normalizeCellText(raw)
+            if (v.isBlank()) failures++ else values[cell] = v
         }
         return TableHandwritingRead(values, failures)
     }
@@ -1496,12 +1466,9 @@ class Editor(
         say("Filled $count table cell${if (count == 1) "" else "s"}$tail")
     }
 
-    /** LaTeX from cell handwriting, normalized to the plain form the table stores. */
-    private fun normalizeCellText(latex: String): String {
-        val converted = LatexToExpr.convertOrPass(latex).trim()
-        if (converted.isEmpty()) return ""
-        return stripOuterParens(converted)
-    }
+    /** Cell handwriting normalized to plain text; never Markdown or LaTeX syntax. */
+    private fun normalizeCellText(raw: String): String =
+        com.xnotes.core.text.TableCellInk.plainText(raw)
 
     override val singleSelectedSticky: com.xnotes.core.model.StickyNoteItem?
         get() = if (canvasOpen) {
@@ -1581,7 +1548,7 @@ class Editor(
                     say("No handwriting inside the table cells")
                     return@launch
                 }
-                val read = readTableHandwriting(table, groups) ?: return@launch
+                val read = readTableHandwriting(groups) ?: return@launch
                 if (read.values.isEmpty()) {
                     say("Could not read any table cell")
                     return@launch
@@ -2280,7 +2247,7 @@ class Editor(
                 if (strokes.isEmpty()) return@launch
                 val groups = assignCells(table, strokes)
                 if (groups.isEmpty()) return@launch
-                val read = readTableHandwriting(table, groups) ?: return@launch
+                val read = readTableHandwriting(groups) ?: return@launch
                 if (tableInkGen[key] != gen) return@launch
                 if (read.values.isEmpty()) return@launch
                 val livePage = state.document.pages.getOrNull(pageIndex) ?: return@launch
