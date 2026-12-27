@@ -17,6 +17,7 @@ Version code: `109`
 - Added the full on-demand Jupyter-style Python Notebook: code and Markdown cells, `In [n]`/`Out [n]`, stdout/stderr/traceback, SymPy LaTeX, Polars/NumPy table previews, headless Matplotlib Agg plots, Pillow images, line magics, variable inspector, and sandbox files.
 - Opening the Python tab now registers the session and restores files without starting CPython; the engine boots only on **Start engine** or an approved VLM Python call. Added Start/Stop engine, Power/Stop engine, per-note/instance isolated kernel sessions/sandboxes, background execution with a Stop notification, idle auto-reclaim, and the Compute Manager badge/sheet.
 - Added native insertion of Python outputs into notes/canvases as editable Markdown text, formulas, tables/arrays/matrices/tensors, and resizable images.
+- Added Jupyter `.ipynb` import and export in the Python pane: bounded nbformat 4 parsing, code/Markdown/raw cells, execution counts, stdout/stderr, errors/tracebacks, and text/LaTeX/Markdown/table/image outputs, preserving repaired table metadata via `metadata.xnotes`; export uses a sanitized note-title filename and neither action starts the engine or embeds sandbox files.
 - Added the curated pure-Python package manager (search, Installed/Updates, refresh, install/update/uninstall) with HTTPS-only allowlisted PyPI hosts, `py3-none-any` per-wheel checks, SHA-256 verification, archive/size/path/native-extension rejection, transactional staged install, dependency allowlisting, and live module reload.
 
 ### Math Studio and LLM/VLM automation

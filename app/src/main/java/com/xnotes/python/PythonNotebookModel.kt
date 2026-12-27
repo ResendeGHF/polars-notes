@@ -380,6 +380,13 @@ class PythonNotebookState {
         return cell
     }
 
+    /** Replace the notebook cells (for example after importing a Jupyter file), keeping at least one cell. */
+    fun replaceCells(list: List<NotebookCell>) {
+        cells.clear()
+        cells.addAll(list)
+        ensureCell()
+    }
+
     fun removeCell(id: String) {
         val index = cells.indexOfFirst { it.id == id }
         if (index < 0) return

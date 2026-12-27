@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -109,6 +110,7 @@ import com.xnotes.python.KernelStatus
 import com.xnotes.python.KIND_CODE
 import com.xnotes.python.KIND_MARKDOWN
 import com.xnotes.python.KernelVariable
+import com.xnotes.python.JupyterNotebook
 import com.xnotes.python.NotebookCell
 import com.xnotes.python.PythonPackagesDialog
 import com.xnotes.python.PythonEngineState
@@ -160,6 +162,8 @@ internal fun PythonPane(
     var packagesOpen by remember { mutableStateOf(false) }
     var markdownEditId by remember(noteKey) { mutableStateOf<String?>(null) }
     var busyImport by remember { mutableStateOf(false) }
+    var notebookTransferBusy by remember { mutableStateOf(false) }
+    var pendingNotebookExport by remember { mutableStateOf<String?>(null) }
     var sandboxStamps by remember(noteKey) { mutableStateOf<Map<String, SandboxStore.FileStamp>>(emptyMap()) }
     var refreshJob by remember(noteKey) { mutableStateOf<Job?>(null) }
 
@@ -313,6 +317,88 @@ internal fun PythonPane(
     val notebookBusy = python.cells.any { it.busy } || session?.status == KernelStatus.RUNNING || session?.status == KernelStatus.QUEUED
     val hasOutputs = python.cells.any { it.hasOutput }
 
+    fun importNotebookUri(uri: Uri?) {
+        if (uri == null || notebookTransferBusy || notebookBusy) return
+        notebookTransferBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = readLimited(context.contentResolver.openInputStream(uri), JupyterNotebook.MAX_BYTES)
+                        ?: throw JupyterNotebook.JupyterNotebookException(JupyterNotebook.Error.UNREADABLE)
+                    JupyterNotebook.parse(bytes.toString(Charsets.UTF_8))
+                }
+            }
+            notebookTransferBusy = false
+            result.onSuccess { imported ->
+                python.replaceCells(imported)
+                python.variables = emptyList()
+                // Replace the imported notebook's namespace without booting the engine when dormant.
+                if (session != null && session.status != KernelStatus.DORMANT) ComputeManager.restartSession(noteKey)
+                activeCellId = python.cells.lastOrNull()?.id
+                markdownEditId = null
+                Toast.makeText(context, context.getString(R.string.python_jupyter_imported), Toast.LENGTH_SHORT).show()
+            }.onFailure { failure ->
+                val reason = when (failure) {
+                    is JupyterNotebook.JupyterNotebookException -> context.getString(jupyterErrorRes(failure.error))
+                    else -> context.getString(R.string.python_jupyter_error_unreadable)
+                }
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.python_jupyter_import_failed, reason),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    val notebookImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> importNotebookUri(uri) }
+    val notebookExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val payload = pendingNotebookExport
+        pendingNotebookExport = null
+        if (uri == null || payload == null) {
+            notebookTransferBusy = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("No output stream")
+                    stream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                }.isSuccess
+            }
+            notebookTransferBusy = false
+            Toast.makeText(
+                context,
+                context.getString(if (ok) R.string.python_jupyter_exported else R.string.python_jupyter_export_failed),
+                if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    fun startNotebookExport() {
+        if (notebookBusy || notebookTransferBusy) return
+        val payload = try {
+            JupyterNotebook.serialize(python.cells)
+        } catch (_: Exception) {
+            Toast.makeText(context, context.getString(R.string.python_jupyter_export_failed), Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingNotebookExport = payload
+        notebookTransferBusy = true
+        try {
+            notebookExportLauncher.launch(JupyterNotebook.exportFileName(noteTitle))
+        } catch (_: Exception) {
+            pendingNotebookExport = null
+            notebookTransferBusy = false
+            Toast.makeText(context, context.getString(R.string.python_jupyter_export_failed), Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Shared pieces ----------------------------------------------------------------
     val engineCard: @Composable () -> Unit = {
         TutorialAnchorBox(TutorialAnchor.MATH_PYTHON_ENGINE) {
@@ -340,12 +426,15 @@ internal fun PythonPane(
     val notebookToolbar: @Composable () -> Unit = {
         NotebookToolbar(
             busy = notebookBusy,
+            transferBusy = notebookTransferBusy,
             hasOutputs = hasOutputs,
             onRunAll = { runAll() },
             onRestart = { restartKernel() },
             onRestartRunAll = { restartAndRunAll() },
             onInterrupt = { interruptKernel() },
             onClearOutputs = { clearAllOutputs() },
+            onImportNotebook = { notebookImportLauncher.launch(arrayOf("*/*")) },
+            onExportNotebook = { startNotebookExport() },
             onPackages = { packagesOpen = true },
             onShutdown = { shutdownKernel() },
         )
@@ -782,6 +871,16 @@ private fun formatBytes(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
+private fun jupyterErrorRes(error: JupyterNotebook.Error): Int = when (error) {
+    JupyterNotebook.Error.INVALID_JSON -> R.string.python_jupyter_error_invalid_json
+    JupyterNotebook.Error.NOT_NOTEBOOK -> R.string.python_jupyter_error_not_notebook
+    JupyterNotebook.Error.UNSUPPORTED_VERSION -> R.string.python_jupyter_error_unsupported_version
+    JupyterNotebook.Error.INVALID_CELL -> R.string.python_jupyter_error_invalid_cell
+    JupyterNotebook.Error.TOO_LARGE -> R.string.python_jupyter_error_too_large
+    JupyterNotebook.Error.LIMIT_EXCEEDED -> R.string.python_jupyter_error_limits
+    JupyterNotebook.Error.UNREADABLE -> R.string.python_jupyter_error_unreadable
+}
+
 private fun queryDisplayName(context: Context, uri: Uri): String {
     runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -819,12 +918,15 @@ private fun readLimited(input: InputStream?, max: Int): ByteArray? {
 @Composable
 private fun NotebookToolbar(
     busy: Boolean,
+    transferBusy: Boolean,
     hasOutputs: Boolean,
     onRunAll: () -> Unit,
     onRestart: () -> Unit,
     onRestartRunAll: () -> Unit,
     onInterrupt: () -> Unit,
     onClearOutputs: () -> Unit,
+    onImportNotebook: () -> Unit,
+    onExportNotebook: () -> Unit,
     onPackages: () -> Unit,
     onShutdown: () -> Unit,
 ) {
@@ -833,13 +935,15 @@ private fun NotebookToolbar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ToolbarAction(stringResource(R.string.python_toolbar_run_all), enabled = true, onClick = onRunAll)
-        ToolbarAction(stringResource(R.string.python_toolbar_interrupt), enabled = busy, danger = busy, onClick = onInterrupt)
-        ToolbarAction(stringResource(R.string.python_toolbar_restart), enabled = !busy, onClick = onRestart)
-        ToolbarAction(stringResource(R.string.python_toolbar_restart_run_all), enabled = !busy, onClick = onRestartRunAll)
-        ToolbarAction(stringResource(R.string.python_toolbar_clear_outputs), enabled = hasOutputs && !busy, onClick = onClearOutputs)
-        ToolbarAction(stringResource(R.string.python_packages), enabled = true, highlight = true, onClick = onPackages)
-        ToolbarAction(stringResource(R.string.python_toolbar_shutdown), enabled = !busy, danger = true, onClick = onShutdown)
+        ToolbarAction(stringResource(R.string.python_toolbar_run_all), enabled = !transferBusy, onClick = onRunAll)
+        ToolbarAction(stringResource(R.string.python_toolbar_interrupt), enabled = busy && !transferBusy, danger = busy && !transferBusy, onClick = onInterrupt)
+        ToolbarAction(stringResource(R.string.python_toolbar_restart), enabled = !busy && !transferBusy, onClick = onRestart)
+        ToolbarAction(stringResource(R.string.python_toolbar_restart_run_all), enabled = !busy && !transferBusy, onClick = onRestartRunAll)
+        ToolbarAction(stringResource(R.string.python_toolbar_clear_outputs), enabled = hasOutputs && !busy && !transferBusy, onClick = onClearOutputs)
+        ToolbarAction(stringResource(R.string.python_toolbar_import_jupyter), enabled = !busy && !transferBusy, onClick = onImportNotebook)
+        ToolbarAction(stringResource(R.string.python_toolbar_export_jupyter), enabled = !busy && !transferBusy, onClick = onExportNotebook)
+        ToolbarAction(stringResource(R.string.python_packages), enabled = !transferBusy, highlight = true, onClick = onPackages)
+        ToolbarAction(stringResource(R.string.python_toolbar_shutdown), enabled = !busy && !transferBusy, danger = true, onClick = onShutdown)
     }
 }
 
