@@ -68,6 +68,9 @@ class FrontInk(
     /** The stroke whose runs are already on the pad, by identity. */
     private var owner: Stroke? = null
 
+    /** Page-space clip for [owner] (a sticky note's paper) when it is not the page's full paper. */
+    private var ownerClipPage: Rect? = null
+
     /** Ribbon points of [owner] already meshed, and the arc those points spent. */
     private var meshed = 0
     private var arc = 0.0
@@ -175,7 +178,7 @@ class FrontInk(
      * in play are rebuilt each present. The two overlap by a point so the quad bridging them
      * belongs to the later one and no gap can open on the join.
      */
-    fun wet(stroke: Stroke?, pageIndex: Int?) {
+    fun wet(stroke: Stroke?, pageIndex: Int?, clipPage: Rect? = null) {
         if (stroke == null || pageIndex == null) return abandon()
         val ribbon = stroke.wetRibbon
         // Ink whose runs cannot simply be laid over each other keeps the ordinary path, which
@@ -184,6 +187,7 @@ class FrontInk(
         if (owner !== stroke) {
             abandon()
             owner = stroke
+            ownerClipPage = clipPage
             // A new stroke retries the pad: a wedge is transient. Mid-stroke the route stays put.
             // No thread, no retry: stay ordinary from the first sample instead of churning
             // begin/abandon per MOVE while offers have nowhere to go.
@@ -315,6 +319,7 @@ class FrontInk(
     /** Give the pad back with nothing to hand over: a stroke abandoned, snapped to a shape, or gone. */
     fun abandon() {
         owner = null
+        ownerClipPage = null
         meshed = 0
         arc = 0.0
         decided = false
@@ -365,7 +370,7 @@ class FrontInk(
         val insets = state.insets(page)
         val scrollX = -(rect.left + insets.left + origin.x / zoom)
         val scrollY = -(rect.top + insets.top + origin.y / zoom)
-        val clip = paperClip(rect)
+        val clip = strokeClip(pageIndex, rect, ownerClipPage)
         if (join(scrollX, scrollY, zoom, clip)) return
         // Nothing joined, so the pad has to be taken over, and anything it was showing has to be on
         // the canvas first. Settling is not that: the canvas has the ink, but the frame carrying it
@@ -468,10 +473,25 @@ class FrontInk(
         return true
     }
 
-    /** The paper's own pixels, so ink running off the page is cut at the edge as the canvas cuts it. */
-    private fun paperClip(rect: Rect): PixelRect {
-        val topLeft = state.contentToViewport(Pt(rect.left, rect.top))
-        val bottomRight = state.contentToViewport(Pt(rect.right, rect.bottom))
+    /**
+     * The pixels this stroke may reach, so ink running past the paper (or a sticky note's page-local
+     * paper) is cut at the edge exactly as the canvas cuts it. [pageClip] is a page-space rectangle
+     * such as a sticky's [com.xnotes.core.model.StickyNoteItem.rect]; null clips to the page paper.
+     */
+    private fun strokeClip(pageIndex: Int, pageRect: Rect, pageClip: Rect?): PixelRect {
+        val content = if (pageClip == null) {
+            pageRect
+        } else {
+            val sticky = state.fromPageSpaceRect(pageIndex, pageClip)
+            Rect(
+                maxOf(pageRect.left, sticky.left),
+                maxOf(pageRect.top, sticky.top),
+                (minOf(pageRect.right, sticky.right) - maxOf(pageRect.left, sticky.left)).coerceAtLeast(0.0),
+                (minOf(pageRect.bottom, sticky.bottom) - maxOf(pageRect.top, sticky.top)).coerceAtLeast(0.0),
+            )
+        }
+        val topLeft = state.contentToViewport(Pt(content.left, content.top))
+        val bottomRight = state.contentToViewport(Pt(content.right, content.bottom))
         return PixelRect(
             floor(topLeft.x).toInt(), floor(topLeft.y).toInt(),
             ceil(bottomRight.x).toInt(), ceil(bottomRight.y).toInt(),
@@ -503,6 +523,7 @@ class FrontInk(
     /** Stop drawing but keep the pixels: they are the only copy of the stroke until the canvas has it. */
     private fun abandonToHold(gen: Int) {
         owner = null
+        ownerClipPage = null
         meshed = 0
         arc = 0.0
         decided = false

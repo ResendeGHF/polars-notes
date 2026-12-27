@@ -2216,9 +2216,9 @@ class InteractionController(
             dwellAnchor = downViewport
             armDwell()
         }
-        // A sticky stroke rides the ordinary path so the overlay can clip it to the paper;
-        // the front pad has no such clip and would spill it onto the page.
-        if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(stroke, pageIndex)
+        // Sticky ink uses the same front-buffered pad as page ink; only its clip differs, so the
+        // stroke stays paper-local and low-latency without spilling outside the note.
+        if (!onyxStroke) frontInk?.wet(stroke, pageIndex, stickyDrawClip(pageIndex))
         maybeBeginJetpackTrail()
         requestRender()
     }
@@ -2246,8 +2246,8 @@ class InteractionController(
             e.eventTime,
             force = false,
         )
-        if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(liveStroke, strokePageIndex)
         if (!onyxStroke) {
+            frontInk?.wet(liveStroke, strokePageIndex, stickyDrawClip(strokePageIndex))
             wetJetpackTrail()
         }
         requestRender()
@@ -2570,9 +2570,9 @@ class InteractionController(
             // Present the final tail — including the UP samples just added — before the hold
             // freezes the pad. The front buffer would otherwise hold the stroke without its
             // last segment through the whole handover, and the tip would visibly pop in a few
-            // frames after the lift instead of already being there. A sticky stroke rides the
-            // ordinary path (the pad has no clip), exactly as during the drag.
-            if (!onyxStroke && stickyDrawTarget == null) frontInk?.wet(stroke, pi)
+            // frames after the lift instead of already being there. Sticky ink uses the same pad
+            // clipped to its paper, exactly as during the drag.
+            if (!onyxStroke) frontInk?.wet(stroke, pi, stickyDrawClip(pi))
             if (tracing && !tapCandidate) recordSteadying(stroke)
             // The pen is up: rebuild with lift-time rules on (a dot-sized calligraphy stroke
             // takes the nib's broad face) before the stroke is committed or held for fading.
@@ -2881,7 +2881,6 @@ class InteractionController(
      */
     private fun maybeBeginJetpackTrail() {
         if (onyxStroke || mode != PointerMode.DRAW) return
-        if (stickyDrawTarget != null) return
         if (state.rotationDeg != 0) return
         if (frontInk?.isPadAvailable() == true) return
         if (frontInk?.isFrontBufferingAllowed() != true) {
@@ -2890,7 +2889,29 @@ class InteractionController(
         }
         val fw = jetpackWet ?: jetpackWetProvider?.invoke()?.also { jetpackWet = it } ?: return
         val paint = liveStrokePaint() ?: run { fw.cancelNow(); return }
-        fw.maybeBegin(paint.argb, paint.widthPx)
+        fw.maybeBegin(paint.argb, paint.widthPx, stickyDrawClipViewport())
+    }
+
+    /** Page-space clip of the sticky paper being drawn in, or null when drawing on the page itself. */
+    private fun stickyDrawClip(pageIndex: Int?): Rect? {
+        val sticky = stickyDrawTarget ?: return null
+        return if (pageIndex == stickyDrawPage) sticky.rect else null
+    }
+
+    /** Viewport-space clip of the sticky paper, for the Jetpack fallback trail. */
+    private fun stickyDrawClipViewport(): Rect? {
+        val pi = strokePageIndex ?: return null
+        val sticky = stickyDrawTarget ?: return null
+        if (pi != stickyDrawPage) return null
+        val page = state.pageRects.getOrNull(pi) ?: return null
+        val local = state.fromPageSpaceRect(pi, sticky.rect)
+        val l = maxOf(page.left, local.left)
+        val t = maxOf(page.top, local.top)
+        val r = minOf(page.right, local.right)
+        val b = minOf(page.bottom, local.bottom)
+        val tl = state.contentToViewport(Pt(l, t))
+        val br = state.contentToViewport(Pt(r, b))
+        return Rect(tl.x, tl.y, (br.x - tl.x).coerceAtLeast(0.0), (br.y - tl.y).coerceAtLeast(0.0))
     }
 
     /** Feed the Jetpack trail this frame's polyline, yielding the moment the GL pad is live. */

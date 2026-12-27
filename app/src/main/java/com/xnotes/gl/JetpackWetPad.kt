@@ -13,6 +13,9 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 import com.xnotes.canvas.CanvasView
+import com.xnotes.core.geometry.Rect as GeometryRect
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Jetpack front-buffered wet-ink fallback for the paged canvas.
@@ -106,6 +109,7 @@ class JetpackWetPad(private val hostView: CanvasView) {
         val segments: FloatArray,
         val color: Int,
         val widthPx: Float,
+        val clip: android.graphics.Rect?,
     )
 
     private val accumulator = WetTrailAccumulator()
@@ -122,6 +126,7 @@ class JetpackWetPad(private val hostView: CanvasView) {
     @Volatile private var bufH = 0
     @Volatile private var frameColor = 0
     @Volatile private var frameWidthPx = 1f
+    @Volatile private var frameClip: android.graphics.Rect? = null
 
     /** Whether a trail is currently on the front layer. */
     @Volatile
@@ -133,6 +138,11 @@ class JetpackWetPad(private val hostView: CanvasView) {
             bufW = bufferWidth
             bufH = bufferHeight
             if (param.segments.size < 4) return
+            val clipped = param.clip != null
+            if (clipped) {
+                canvas.save()
+                canvas.clipRect(param.clip)
+            }
             paint.color = param.color
             paint.strokeWidth = param.widthPx.coerceAtLeast(1f)
             path.rewind()
@@ -143,6 +153,7 @@ class JetpackWetPad(private val hostView: CanvasView) {
                 i += 2
             }
             canvas.drawPath(path, paint)
+            if (clipped) canvas.restore()
         }
 
         override fun onDrawMultiBufferedLayer(
@@ -166,9 +177,20 @@ class JetpackWetPad(private val hostView: CanvasView) {
      * The multi layer is primed transparent first: it must never present an uncleared
      * buffer, or it would cover the note with black for the whole trail.
      */
-    fun maybeBegin(argb: Int, widthPx: Float): Boolean {
+    fun maybeBegin(argb: Int, widthPx: Float, clip: GeometryRect? = null): Boolean {
         if (Build.VERSION.SDK_INT < 29) return false
-        if (isShowing) return true
+        val clipRect = clip?.let {
+            android.graphics.Rect(
+                floor(it.left).toInt(), floor(it.top).toInt(),
+                ceil(it.right).toInt(), ceil(it.bottom).toInt(),
+            )
+        }
+        if (isShowing) {
+            frameColor = argb
+            frameWidthPx = widthPx
+            frameClip = clipRect
+            return true
+        }
         return try {
             val w = view.width.coerceAtLeast(1)
             val h = view.height.coerceAtLeast(1)
@@ -185,6 +207,7 @@ class JetpackWetPad(private val hostView: CanvasView) {
             }
             frameColor = argb
             frameWidthPx = widthPx
+            frameClip = clipRect
             accumulator.reset()
             hostView.setUnbufferedStylus(true)
             isShowing = true
@@ -210,7 +233,7 @@ class JetpackWetPad(private val hostView: CanvasView) {
         return try {
             val drain = accumulator.advance(total, bufW, bufH)
             if (drain.segments.isEmpty()) return true
-            r.renderFrontBufferedLayer(TrailFrame(drain.segments, frameColor, frameWidthPx))
+            r.renderFrontBufferedLayer(TrailFrame(drain.segments, frameColor, frameWidthPx, frameClip))
             true
         } catch (_: Throwable) {
             false
