@@ -1,26 +1,26 @@
 package com.xnotes.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,15 +30,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xnotes.R
 import com.xnotes.share.ShareProtocol
 import com.xnotes.share.companion.CompanionService
 import com.xnotes.share.db.DeviceEntity
 import com.xnotes.share.db.ShareStore
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.text.DateFormat
@@ -102,250 +108,335 @@ fun CompanionPane(editor: Editor) {
         return target to port
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Companion",
-                color = palette.text.toComposeColor(),
-                fontSize = 20.sp,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = companionOn,
-                onCheckedChange = {
-                    if (it) {
+    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = 760.dp) {
+        SponkaPaneHeader(
+            title = stringResource(R.string.companion_title),
+            subtitle = "Dial a Linux companion over TLS, then type the 6-digit code it shows. " +
+                "For USB, run `adb reverse tcp:42317 tcp:42317` and use 127.0.0.1.",
+            icon = XnotesIcons.link,
+            trailing = {
+                CompactSwitch(companionOn) { on ->
+                    if (on) {
                         saveTarget()
                         CompanionService.setCompanionEnabled(context, true)
                     } else {
                         CompanionService.setCompanionEnabled(context, false)
                     }
-                },
-            )
-        }
-        Text(
-            "Dial a Linux companion over TLS, then type the 6-digit code it shows. " +
-                "For USB, run `adb reverse tcp:42317 tcp:42317` and use 127.0.0.1.",
-            color = palette.textDim.toComposeColor(),
-            fontSize = 12.sp,
-        )
-        SectionHeader("This device")
-        OutlinedTextField(
-            value = ownName,
-            onValueChange = {
-                ownName = it
-                CompanionService.setOwnName(context, it.trim())
+                }
             },
-            label = { Text("This phone's nickname", fontSize = 13.sp) },
-            placeholder = { Text(android.os.Build.MODEL ?: "Android", fontSize = 13.sp) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = companionOn,
         )
-        Spacer(Modifier.height(8.dp))
-        SectionHeader("Pair a new companion")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                label = { Text("Companion IP", fontSize = 13.sp) },
-                placeholder = { Text("127.0.0.1", fontSize = 13.sp) },
-                singleLine = true,
-                enabled = companionOn,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            OutlinedTextField(
-                value = portText,
-                onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
-                label = { Text("Port", fontSize = 13.sp) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                enabled = companionOn,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = {
-                    val (target, port) = saveTarget() ?: return@Button
-                    CompanionService.reconnect(context, target, port)
-                                },
-                enabled = companionOn,
-            ) { Text(if (devices.isEmpty()) "Pair" else "Add") }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Connection", color = Color.White, fontSize = 13.sp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                status.paired?.let { "Paired device: $it" } ?: status.text.ifEmpty { "Not connected" },
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { activeDevice?.let { CompanionService.switchDevice(context, it.fp) } }, enabled = companionOn && activeDevice != null) {
-                Text("Connect")
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { CompanionService.disconnect() }, enabled = companionOn) { Text("Disconnect") }
-        }
-        if (codeNeeded && companionOn) {
-            Spacer(Modifier.height(12.dp))
-            Text("Enter the code shown on the desktop.", color = palette.text.toComposeColor(), fontSize = 13.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) },
-                    label = { Text("6-digit code", fontSize = 13.sp) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.weight(1f),
+        Spacer(Modifier.height(10.dp))
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SponkaSectionCard("This device", XnotesIcons.note) {
+                DialogField(
+                    value = ownName,
+                    onValueChange = {
+                        ownName = it
+                        CompanionService.setOwnName(context, it.trim())
+                    },
+                    label = "This phone's nickname",
+                    placeholder = android.os.Build.MODEL ?: "Android",
+                    lines = 1,
+                    enabled = companionOn,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { CompanionService.submitCode(context, code); code = "" }, enabled = code.length == 6) {
-                    Text("Send")
+            }
+
+            SponkaSectionCard("Pair a new companion", XnotesIcons.plus) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DialogField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = "Companion IP",
+                        placeholder = "127.0.0.1",
+                        enabled = companionOn,
+                        modifier = Modifier.weight(1.6f),
+                    )
+                    DialogField(
+                        value = portText,
+                        onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+                        label = "Port",
+                        enabled = companionOn,
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                SponkaButton(
+                    label = if (devices.isEmpty()) "Pair" else "Add",
+                    kind = ButtonKind.CONFIRM,
+                    enabled = companionOn,
+                    icon = XnotesIcons.link,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val pair = saveTarget() ?: return@SponkaButton
+                    CompanionService.reconnect(context, pair.first, pair.second)
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { showPolicy = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Shared files — choose what the companion may see")
-        }
 
-        Spacer(Modifier.height(8.dp))
-        SectionHeader("Paired companions (${devices.size})")
-        if (devices.isEmpty()) {
-            Text(
-                "None yet — pair a new companion above, then type the code it shows.",
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(devices, key = { it.fp }) { d ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable(enabled = companionOn) {
-                            if (!d.active) CompanionService.switchDevice(context, d.fp)
-                        }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = d.active,
-                            onClick = { if (!d.active) CompanionService.switchDevice(context, d.fp) },
-                            enabled = companionOn,
+            SponkaSectionCard("Connection", XnotesIcons.sync) {
+                Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                        .background(panelColors().well).padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    SponkaDot(status.connected)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            when {
+                                !companionOn -> "Companion off"
+                                status.connected -> "Connected"
+                                else -> "Not connected"
+                            },
+                            color = palette.text.toComposeColor(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(d.displayName, color = palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1)
-                            Text(
-                                "${d.host.ifEmpty { "?" }}:${if (d.port > 0) d.port else "?"} · ${relativeDate(d.lastSeen)}",
-                                color = palette.textDim.toComposeColor(),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                renameTarget = d
-                                renameText = d.nickname ?: ""
+                        Text(
+                            status.paired?.let { "Paired device: $it" } ?: status.text.ifEmpty { "Not connected" },
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SponkaButton(
+                        label = "Connect",
+                        kind = ButtonKind.CHOICE,
+                        enabled = companionOn && activeDevice != null,
+                        icon = XnotesIcons.sync,
+                        modifier = Modifier.weight(1f),
+                    ) { activeDevice?.let { CompanionService.switchDevice(context, it.fp) } }
+                    SponkaButton(
+                        label = "Disconnect",
+                        enabled = companionOn,
+                        modifier = Modifier.weight(1f),
+                    ) { CompanionService.disconnect() }
+                }
+                if (codeNeeded && companionOn) {
+                    SponkaSectionLabel("Verification", XnotesIcons.lock)
+                    Text(
+                        "Enter the code shown on the desktop.",
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 13.sp,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DialogField(
+                            value = code,
+                            onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) },
+                            label = "6-digit code",
+                            keyboardType = KeyboardType.NumberPassword,
+                            onDone = {
+                                if (code.length == 6) {
+                                    CompanionService.submitCode(context, code)
+                                    code = ""
+                                }
                             },
-                            enabled = companionOn,
-                        ) { Text("Rename", fontSize = 12.sp) }
-                        TextButton(
-                            onClick = {
-                                editTarget = d
-                                editHost = d.host
-                                editPort = if (d.port > 0) d.port.toString() else ""
-                            },
-                            enabled = companionOn,
-                        ) { Text("Edit", fontSize = 12.sp) }
-                        TextButton(onClick = { forgetTarget = d }, enabled = companionOn) {
-                            Text("Forget", fontSize = 12.sp)
+                            modifier = Modifier.weight(1f),
+                        )
+                        SponkaButton(
+                            label = "Send",
+                            kind = ButtonKind.CONFIRM,
+                            enabled = code.length == 6,
+                            modifier = Modifier.width(96.dp).height(48.dp),
+                        ) {
+                            CompanionService.submitCode(context, code)
+                            code = ""
                         }
                     }
                 }
             }
+
+            PanelCard(padding = PaddingValues(0.dp)) {
+                val shape = MaterialTheme.shapes.medium
+                Row(
+                    Modifier.fillMaxWidth().clip(shape).clickable(role = Role.Button) { showPolicy = true }
+                        .padding(start = 14.dp, top = 14.dp, end = 12.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(panelColors().well),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(XnotesIcons.lock, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(17.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Shared files", color = palette.text.toComposeColor(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Choose what the companion may see", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                    }
+                    Icon(XnotesIcons.next, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                }
+            }
+
+            PanelCaption("Paired companions (${devices.size})")
+            if (devices.isEmpty()) {
+                PanelCard {
+                    Text(
+                        "None yet — pair a new companion above, then type the code it shows.",
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            } else {
+                devices.forEach { d ->
+                    DeviceRow(
+                        device = d,
+                        companionOn = companionOn,
+                        onSelect = { if (!d.active) CompanionService.switchDevice(context, d.fp) },
+                        onRename = { renameTarget = d; renameText = d.nickname ?: "" },
+                        onEdit = {
+                            editTarget = d
+                            editHost = d.host
+                            editPort = if (d.port > 0) d.port.toString() else ""
+                        },
+                        onForget = { forgetTarget = d },
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
         }
     }
 
     renameTarget?.let { d ->
-        AlertDialog(
-            onDismissRequest = { renameTarget = null },
-            title = { Text("Rename companion", fontSize = 16.sp) },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    label = { Text("Nickname (blank clears it)", fontSize = 13.sp) },
-                    placeholder = { Text(d.name, fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+        SheetDialog(
+            title = "Rename companion",
+            text = "Nickname (blank clears it).",
+            onDismiss = { renameTarget = null },
+            width = 360.dp,
+            foot = {
+                DialogButtons {
+                    DialogButton("Cancel", onClick = { renameTarget = null })
+                    DialogButton("Save", kind = ButtonKind.CONFIRM, onClick = {
+                        CompanionService.renameDevice(context, d.fp, renameText.trim())
+                        renameTarget = null
+                    })
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
+        ) {
+            DialogField(
+                value = renameText,
+                onValueChange = { renameText = it },
+                placeholder = d.name,
+                autoFocus = true,
+                onDone = {
                     CompanionService.renameDevice(context, d.fp, renameText.trim())
                     renameTarget = null
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
-        )
+                },
+                onEscape = { renameTarget = null },
+            )
+        }
     }
     forgetTarget?.let { d ->
-        AlertDialog(
-            onDismissRequest = { forgetTarget = null },
-            title = { Text("Forget ${d.displayName}?", fontSize = 16.sp) },
-            text = {
-                Text(
-                    "Its TLS pin and every share grant are deleted. You can pair it again any time.",
-                    fontSize = 13.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        SheetDialog(
+            title = "Forget ${d.displayName}?",
+            text = "Its TLS pin and every share grant are deleted. You can pair it again any time.",
+            onDismiss = { forgetTarget = null },
+            width = 360.dp,
+            foot = {
+                ConfirmButtons(
+                    confirm = "Forget",
+                    onCancel = { forgetTarget = null },
+                    kind = ButtonKind.DESTROY,
+                ) {
                     CompanionService.forgetDevice(context, d.fp)
                     forgetTarget = null
-                }) { Text("Forget") }
+                }
             },
-            dismissButton = { TextButton(onClick = { forgetTarget = null }) { Text("Keep") } },
         )
     }
     editTarget?.let { d ->
-        AlertDialog(
-            onDismissRequest = { editTarget = null },
-            title = { Text("Edit ${d.displayName}", fontSize = 16.sp) },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = editHost,
-                        onValueChange = { editHost = it.trim() },
-                        label = { Text("Companion IP", fontSize = 13.sp) },
-                        placeholder = { Text("127.0.0.1", fontSize = 13.sp) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = editPort,
-                        onValueChange = { editPort = it.filter { c -> c.isDigit() }.take(5) },
-                        label = { Text("Port", fontSize = 13.sp) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+        SheetDialog(
+            title = "Edit ${d.displayName}",
+            onDismiss = { editTarget = null },
+            width = 360.dp,
+            foot = {
+                DialogButtons {
+                    DialogButton("Cancel", onClick = { editTarget = null })
+                    DialogButton("Save", kind = ButtonKind.CONFIRM, onClick = {
+                        val port = editPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 42317
+                        CompanionService.editDevice(context, d.fp, editHost.ifEmpty { "127.0.0.1" }, port)
+                        editTarget = null
+                    })
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val port = editPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: 42317
-                    CompanionService.editDevice(context, d.fp, editHost.ifEmpty { "127.0.0.1" }, port)
-                    editTarget = null
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { editTarget = null }) { Text("Cancel") } },
-        )
+        ) {
+            DialogField(
+                value = editHost,
+                onValueChange = { editHost = it.trim() },
+                label = "Companion IP",
+                placeholder = "127.0.0.1",
+            )
+            DialogField(
+                value = editPort,
+                onValueChange = { editPort = it.filter { c -> c.isDigit() }.take(5) },
+                label = "Port",
+                keyboardType = KeyboardType.Number,
+                onEscape = { editTarget = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(
+    device: DeviceEntity,
+    companionOn: Boolean,
+    onSelect: () -> Unit,
+    onRename: () -> Unit,
+    onEdit: () -> Unit,
+    onForget: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    PanelCard(padding = PaddingValues(10.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = companionOn, role = Role.RadioButton, onClick = onSelect)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val ring = if (device.active) palette.accent else palette.border
+                Box(
+                    Modifier.size(20.dp).clip(CircleShape).border(1.6.dp, ring.toComposeColor(), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (device.active) Box(Modifier.size(10.dp).clip(CircleShape).background(palette.accent.toComposeColor()))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        device.displayName,
+                        color = palette.text.toComposeColor(),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${device.host.ifEmpty { "?" }}:${if (device.port > 0) device.port else "?"} · ${relativeDate(device.lastSeen)}",
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            ) {
+                PanelChip("Rename", enabled = companionOn, onClick = onRename)
+                PanelChip("Edit", enabled = companionOn, onClick = onEdit)
+                PanelChip("Forget", enabled = companionOn, onClick = onForget)
+            }
+        }
     }
 }
 
@@ -357,17 +448,4 @@ private fun relativeDate(ms: Long): String {
     } catch (_: Exception) {
         d.toString()
     }
-}
-
-/** Small section label used to group the companion screen blocks. */
-@Composable
-private fun SectionHeader(text: String) {
-    val palette = LocalPalette.current
-    Spacer(Modifier.height(10.dp))
-    Text(
-        text,
-        color = palette.text.toComposeColor(),
-        fontSize = 13.sp,
-    )
-    Spacer(Modifier.height(2.dp))
 }

@@ -1,49 +1,53 @@
 package com.xnotes.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateSet
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xnotes.share.companion.CompanionService
 import com.xnotes.share.ShareBackendImpl
-import com.xnotes.share.db.DeviceEntity
+import com.xnotes.share.companion.CompanionService
 import com.xnotes.share.db.DeviceGrants
 import com.xnotes.share.db.ShareStore
 import com.xnotes.ui.icons.XnotesIcons
@@ -51,7 +55,6 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,180 +200,201 @@ fun PolicyPane(editor: Editor, onBack: (() -> Unit)? = null) {
         if (q.isEmpty()) ordered else ordered.filter { it.lower.contains(q) }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = 760.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        XnotesIcons.prev,
-                        contentDescription = "Back to Companion",
-                        tint = palette.text.toComposeColor(),
-                    )
-                }
+                RoundButton(
+                    XnotesIcons.prev,
+                    "Back to Companion",
+                    40.dp,
+                    onClick = onBack,
+                )
             }
-            Text(
-                "Shared files",
-                color = palette.text.toComposeColor(),
-                fontSize = 20.sp,
+            SponkaPaneHeader(
+                title = "Shared files",
+                modifier = Modifier.weight(1f),
+                subtitle = stringResource(com.xnotes.R.string.policy_help, shared.size),
+                icon = XnotesIcons.lock,
             )
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            stringResource(com.xnotes.R.string.policy_help, shared.size),
-            color = palette.textDim.toComposeColor(),
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         if (root == null) {
-            Text(
-                stringResource(com.xnotes.R.string.policy_no_root),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 13.sp,
-            )
-            return@Column
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                PanelCard(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    padding = PaddingValues(20.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(XnotesIcons.folder, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(26.dp))
+                        Text(
+                            stringResource(com.xnotes.R.string.policy_no_root),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            return@SponkaSheetPane
         }
         if (devices.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 for (d in devices) {
-                    FilterChip(
+                    PanelChip(
+                        (if (d.active) "● " else "") + d.displayName,
                         selected = d.fp == fp,
+                        icon = if (d.active) XnotesIcons.link else null,
                         onClick = { selectedFp = d.fp },
-                        label = { Text((if (d.active) "● " else "") + d.displayName, fontSize = 12.sp, maxLines = 1) },
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
         } else {
-            Text(
-                "Pair a companion in Connect first — shares are per device.",
-                color = palette.textDim.toComposeColor(),
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(6.dp))
+            PanelCard(padding = PaddingValues(12.dp)) {
+                Text(
+                    "Pair a companion in Connect first — shares are per device.",
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        OutlinedTextField(
+        DialogField(
             value = query,
             onValueChange = { query = it },
-            label = { Text(stringResource(com.xnotes.R.string.policy_search), fontSize = 13.sp) },
-            singleLine = true,
+            label = stringResource(com.xnotes.R.string.policy_search),
+            lines = 1,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         // Bulk actions for the picked companion: grant the whole tree, or
         // clear every grant. Disabled until a device is picked and the folder
         // walk finishes, so they never act on a partial tree.
         val deviceFp = fp
         var bulkBusy by remember(deviceFp) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    val target = deviceFp ?: return@Button
-                    bulkBusy = true
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            for (uri in snapshot.entries.map { it.uri }) {
-                                grants.setGranted(target, uri, true)
-                            }
-                            CompanionService.refreshPolicy(context)
-                        }
-                        val ids = withContext(Dispatchers.IO) { store.grantIds(target) }
-                        shared.clear()
-                        shared.addAll(ids)
-                        bulkBusy = false
-                    }
-                },
+            SponkaButton(
+                label = if (bulkBusy) "Working…" else "Share all files with this companion",
+                kind = ButtonKind.CONFIRM,
                 enabled = deviceFp != null && !scanning && !bulkBusy,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (bulkBusy) "Working…" else "Share all files with this companion")
-            }
-            OutlinedButton(
-                onClick = {
-                    val target = deviceFp ?: return@OutlinedButton
-                    bulkBusy = true
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            for (uri in shared.toList()) {
-                                grants.setGranted(target, uri, false)
-                            }
-                            CompanionService.refreshPolicy(context)
+                val target = deviceFp ?: return@SponkaButton
+                bulkBusy = true
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        for (uri in snapshot.entries.map { it.uri }) {
+                            grants.setGranted(target, uri, true)
                         }
-                        val ids = withContext(Dispatchers.IO) { store.grantIds(target) }
-                        shared.clear()
-                        shared.addAll(ids)
-                        bulkBusy = false
+                        CompanionService.refreshPolicy(context)
                     }
-                },
+                    val ids = withContext(Dispatchers.IO) { store.grantIds(target) }
+                    shared.clear()
+                    shared.addAll(ids)
+                    bulkBusy = false
+                }
+            }
+            SponkaButton(
+                label = if (bulkBusy) "Working…" else "Remove all permissions",
+                kind = ButtonKind.PLAIN,
                 enabled = deviceFp != null && !bulkBusy && shared.isNotEmpty(),
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (bulkBusy) "Working…" else "Remove all permissions")
+                val target = deviceFp ?: return@SponkaButton
+                bulkBusy = true
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        for (uri in shared.toList()) {
+                            grants.setGranted(target, uri, false)
+                        }
+                        CompanionService.refreshPolicy(context)
+                    }
+                    val ids = withContext(Dispatchers.IO) { store.grantIds(target) }
+                    shared.clear()
+                    shared.addAll(ids)
+                    bulkBusy = false
+                }
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
         if (shown.isEmpty() && !scanning) {
-            Text(
-                stringResource(if (snapshot.entries.isEmpty()) com.xnotes.R.string.policy_empty else com.xnotes.R.string.policy_no_match),
-                color = palette.textDim.toComposeColor(),
-                fontSize = 13.sp,
-            )
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                PanelCard(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    padding = PaddingValues(20.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(XnotesIcons.file, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(24.dp))
+                        Text(
+                            stringResource(if (snapshot.entries.isEmpty()) com.xnotes.R.string.policy_empty else com.xnotes.R.string.policy_no_match),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 items(shown, key = { it.uri }) { e ->
                     val isShared = e.uri in shared
-                    Row(
-                        Modifier.fillMaxWidth().clickable(enabled = fp != null) {
-                            if (e.isDir) {
-                                if (isShared || folderState(e, shared, snapshot.descendants) == ToggleableState.Indeterminate) {
-                                    setGranted(e.uri, false)
-                                } else {
-                                    setGranted(e.uri, true)
-                                }
-                            } else {
-                                setGranted(e.uri, !isShared)
-                            }
-                        }.padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    val state = if (e.isDir) {
+                        if (isShared) ToggleableState.On else folderState(e, shared, snapshot.descendants)
+                    } else if (isShared) ToggleableState.On else ToggleableState.Off
+                    val toggle = {
                         if (e.isDir) {
-                            TriStateCheckbox(
-                                state = if (isShared) ToggleableState.On
-                                else folderState(e, shared, snapshot.descendants),
-                                onClick = {
-                                    if (isShared || folderState(e, shared, snapshot.descendants) == ToggleableState.Indeterminate) {
-                                        setGranted(e.uri, false)
-                                    } else {
-                                        setGranted(e.uri, true)
-                                    }
-                                },
-                                enabled = fp != null,
-                            )
+                            if (isShared || state == ToggleableState.Indeterminate) {
+                                setGranted(e.uri, false)
+                            } else {
+                                setGranted(e.uri, true)
+                            }
                         } else {
-                            Checkbox(
-                                checked = isShared,
-                                onCheckedChange = {
-                                    setGranted(e.uri, it)
-                                },
-                                enabled = fp != null,
-                            )
+                            setGranted(e.uri, !isShared)
                         }
-                        Spacer(Modifier.width(4.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                (if (e.isDir) "\u25B8 " else "") + e.name,
-                                color = palette.text.toComposeColor(),
-                                fontSize = 14.sp,
-                                maxLines = 1,
+                    }
+                    PanelCard(padding = PaddingValues(0.dp)) {
+                        val rowShape = MaterialTheme.shapes.medium
+                        Row(
+                            Modifier.fillMaxWidth().clip(rowShape)
+                                .clickable(enabled = fp != null, role = Role.Checkbox, onClick = toggle)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SponkaCheckbox(
+                                state = state,
+                                enabled = fp != null,
+                                icon = if (e.isDir) XnotesIcons.folder else XnotesIcons.file,
+                                onClick = toggle,
                             )
-                            Text(
-                                "${e.kind} · ${formatBytes(e.size)} · ${formatDate(e.mtime)}",
-                                color = palette.textDim.toComposeColor(),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    e.name,
+                                    color = palette.text.toComposeColor(),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${e.kind} · ${formatBytes(e.size)} · ${formatDate(e.mtime)}",
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -380,11 +404,44 @@ fun PolicyPane(editor: Editor, onBack: (() -> Unit)? = null) {
                             stringResource(com.xnotes.R.string.share_starting) + " ($scanned)",
                             color = palette.textDim.toComposeColor(),
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SponkaCheckbox(
+    state: ToggleableState,
+    enabled: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    val checked = state == ToggleableState.On
+    val partial = state == ToggleableState.Indeterminate
+    val edge = when {
+        !enabled -> palette.border
+        checked || partial -> palette.accent
+        else -> palette.border
+    }
+    Box(
+        Modifier.size(26.dp).clip(shape)
+            .background(if ((checked || partial) && enabled) palette.accent.toComposeColor() else panelColors().card)
+            .border(1.5.dp, edge.toComposeColor(), shape)
+            .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            Icon(XnotesIcons.check, null, tint = palette.onAccent.toComposeColor(), modifier = Modifier.size(15.dp))
+        } else if (partial) {
+            Icon(XnotesIcons.minus, null, tint = palette.onAccent.toComposeColor(), modifier = Modifier.size(14.dp))
+        } else {
+            Icon(icon, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
         }
     }
 }
