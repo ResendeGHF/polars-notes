@@ -374,6 +374,9 @@ class InfiniteInteraction(
     private var drawingIsCalibrated = false
     private var strokeStartTimeMs = 0L
 
+    /** The stroke under the pen, for Cast frames; null when nothing is being drawn. */
+    fun liveStrokeForCast(): Stroke? = liveStroke
+
     /**
      * Stylus parallax correction in dp (Settings → Input → Calibrate), applied to every
      * stylus/eraser-tip sample before the viewport→content transform. Finger input is untouched.

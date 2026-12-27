@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,11 +16,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.theme.LocalPalette
@@ -39,6 +42,9 @@ internal class VlmApprovalRequest(
     val title: String,
     val description: String,
     val arguments: String,
+    /** Raw code argument (usually Python), shown separately from the rest of the JSON. */
+    val code: String? = null,
+    val codeLanguage: String = "text",
 ) {
     val latch = CountDownLatch(1)
     @Volatile var allowed: Boolean? = null
@@ -61,12 +67,32 @@ internal object VlmPolicyBroker {
     }
 
     fun request(spec: MathStudioToolSpec, args: JSONObject): Boolean {
-        val summary = summarizeArguments(args)
-        val req = VlmApprovalRequest(spec.name, spec.pane, spec.title, spec.description, summary)
+        val req = buildRequest(spec, args)
         _pending.value = req
         val answered = runCatching { req.latch.await(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)
         if (_pending.value === req) _pending.value = null
         return answered && req.allowed == true
+    }
+
+    internal fun buildRequest(spec: MathStudioToolSpec, args: JSONObject): VlmApprovalRequest {
+        val rawCode = (args.opt("code") as? String)?.takeIf { it.isNotBlank() }
+        val code = rawCode?.let { if (it.length > MAX_CODE_CHARS) it.take(MAX_CODE_CHARS) + "\n…" else it }
+        val rest = if (rawCode == null) {
+            args
+        } else {
+            JSONObject().also { copy ->
+                for (key in args.keys()) if (key != "code") copy.put(key, args.get(key))
+            }
+        }
+        val language = when {
+            rawCode == null -> "text"
+            spec.pane.equals("Python", ignoreCase = true) && args.optString("kind").equals("markdown", ignoreCase = true) -> "markdown"
+            spec.pane.equals("Python", ignoreCase = true) -> "python"
+            else -> "text"
+        }
+        return VlmApprovalRequest(
+            spec.name, spec.pane, spec.title, spec.description, summarizeArguments(rest), code, language,
+        )
     }
 
     fun answer(allow: Boolean) {
@@ -86,10 +112,12 @@ internal object VlmPolicyBroker {
     private fun summarizeArguments(args: JSONObject): String {
         if (args.length() == 0) return ""
         val text = runCatching { args.toString(2) }.getOrDefault(args.toString())
-        return if (text.length > 2400) text.take(2400) + "\n…" else text
+        return if (text.length > MAX_ARGUMENT_CHARS) text.take(MAX_ARGUMENT_CHARS) + "\n…" else text
     }
 
     private const val ASK_TIMEOUT_SECONDS = 180L
+    private const val MAX_ARGUMENT_CHARS = 4000
+    private const val MAX_CODE_CHARS = 20_000
 }
 
 /** Confirmation dialog shown for any Ask-policy model action. */
@@ -98,11 +126,16 @@ internal fun VlmApprovalDialog() {
     val pending by VlmPolicyBroker.pending.collectAsState()
     val req = pending ?: return
     val palette = LocalPalette.current
+    // Comfortably wide on tablets for code and arguments, but still inset on phones.
+    val config = LocalConfiguration.current
+    val dialogWidth = (config.screenWidthDp - 32).coerceIn(320, 860).dp
     SheetDialog(
         title = stringResource(R.string.vlm_allow_title, req.title),
         text = stringResource(R.string.vlm_action_policy_hint),
         onDismiss = { VlmPolicyBroker.answer(false) },
-        width = 440.dp,
+        width = dialogWidth,
+        gap = 14.dp,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         foot = {
             DialogButtons {
                 DialogButton(stringResource(R.string.vlm_deny), onClick = { VlmPolicyBroker.answer(false) })
@@ -114,7 +147,7 @@ internal fun VlmApprovalDialog() {
             }
         },
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val chipShape = MaterialTheme.shapes.small
                 Text(
@@ -126,30 +159,58 @@ internal fun VlmApprovalDialog() {
                         .background(palette.selectionBackground.toComposeColor())
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
-                Text(req.toolName, color = palette.textDim.toComposeColor(), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    req.toolName,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
             }
-            Text(req.description, color = palette.text.toComposeColor(), fontSize = 13.sp, lineHeight = 18.sp)
+            Text(req.description, color = palette.text.toComposeColor(), fontSize = 14.sp, lineHeight = 20.sp)
+            val code = req.code
+            if (!code.isNullOrBlank()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        stringResource(R.string.vlm_code_to_run),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    ChatCodeBlock(
+                        language = req.codeLanguage,
+                        code = code,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                    )
+                }
+            }
             if (req.arguments.isNotBlank()) {
                 val shape = MaterialTheme.shapes.medium
                 Column(
                     Modifier.fillMaxWidth().clip(shape).background(panelColors().well)
                         .border(1.dp, palette.border.toComposeColor(), shape)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         stringResource(R.string.vlm_arguments),
                         color = palette.textDim.toComposeColor(),
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    Text(
-                        req.arguments,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    SelectionContainer {
+                        Text(
+                            req.arguments,
+                            color = palette.text.toComposeColor(),
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
             }
         }

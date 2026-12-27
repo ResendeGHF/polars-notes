@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -15,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +85,7 @@ import com.xnotes.core.chat.LlmChatMessage
 import com.xnotes.core.chat.LlmChatRole
 import com.xnotes.core.chat.LlmChatSegment
 import com.xnotes.core.model.Rgba
+import com.xnotes.platform.AndroidText
 import com.xnotes.platform.MathRendering
 import com.xnotes.platform.ReaderHtml
 import com.xnotes.settings.LlmModel
@@ -1202,51 +1205,71 @@ private fun ChatMarkdownProse(
     labels: ReaderHtml.Labels,
     modifier: Modifier = Modifier,
 ) {
-    val html by produceState<String?>(null, text, colors, labels) {
-        value = withContext(Dispatchers.Default) {
-            val body = ReaderHtml.markdown(text, labels, ::chatMath)
-            ReaderHtml.chat(body, colors)
+    val density = LocalDensity.current.density
+    BoxWithConstraints(modifier) {
+        val widthCss = if (maxWidth.value.isFinite() && maxWidth.value > 0f) maxWidth.value.toDouble() else 320.0
+        val math = remember(density, widthCss) {
+            ReaderHtml.MathTypeset { latex, display -> chatMath(latex, display, density, widthCss) }
         }
-    }
-    val page = html
-    if (page == null) {
-        Text(
-            text,
-            color = textColor,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            modifier = modifier,
-        )
-    } else {
-        ChatMarkdownWebView(page, background, modifier)
+        var page by remember(text, colors, labels) { mutableStateOf<String?>(null) }
+        LaunchedEffect(text, colors, labels, density, widthCss) {
+            page = withContext(Dispatchers.Default) {
+                val body = ReaderHtml.markdown(text, labels, math)
+                ReaderHtml.chat(body, colors)
+            }
+        }
+        val html = page
+        if (html == null) {
+            Text(
+                text,
+                color = textColor,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            ChatMarkdownWebView(html, background, Modifier.fillMaxWidth())
+        }
     }
 }
 
-/** Typesets chat formulas at the same CSS px size as [ReaderHtml.chat]'s body text. */
-private fun chatMath(latex: String, display: Boolean): String? {
-    val (bmp, box) = MathRendering.formulaBitmap(
-        latex,
-        ReaderHtml.BODY_FONT_PX,
-        Rgba(0, 0, 0, 255),
-        display,
-    ) ?: return null
+/**
+ * Typesets chat formulas so their CSS size follows [ReaderHtml.BODY_FONT_PX] on any display density,
+ * and widens/scales them to fit the available bubble width instead of giant or clipped equations.
+ */
+private fun chatMath(latex: String, display: Boolean, density: Float, maxCssWidth: Double): String? {
+    val d = density.toDouble().coerceAtLeast(0.5)
+    // MathRendering measures in 150-DPI page pixels; solve for the point size whose rendered font
+    // matches the WebView's CSS body size (CSS px map to device-independent pixels).
+    val sizePt = ReaderHtml.BODY_FONT_PX * d / AndroidText.POINTS_TO_PX
+    val (bmp, box) = MathRendering.formulaBitmap(latex, sizePt, Rgba(0, 0, 0, 255), display) ?: return null
+    var width = box.width / d
+    var ascent = box.ascent / d
+    var descent = box.descent / d
+    val cap = (maxCssWidth - 2.0).coerceAtLeast(24.0)
+    if (width > cap && width > 0.0) {
+        val k = cap / width
+        width *= k
+        ascent *= k
+        descent *= k
+    }
     val png = java.io.ByteArrayOutputStream().also {
         bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
     }.toByteArray()
     bmp.recycle()
-    return ReaderHtml.mathHtml(latex, png, box.width, box.ascent, box.descent, display)
+    return ReaderHtml.mathHtml(latex, png, width, ascent, descent, display)
 }
 
 /** A script-less WebView whose height follows its rendered Markdown so the chat list scrolls as one. */
 @Composable
 private fun ChatMarkdownWebView(html: String, background: Color, modifier: Modifier = Modifier) {
-    val density = LocalDensity.current
-    val heightPx = remember { mutableIntStateOf(1) }
-    val height = with(density) { heightPx.intValue.coerceAtLeast(1).toDp() }
+    // WebView reports contentHeight in CSS pixels, the same unit as Compose dp.
+    val heightCss = remember { mutableIntStateOf(0) }
+    val height = heightCss.intValue.coerceAtLeast(20).dp
     AndroidView(
-        modifier = modifier.fillMaxWidth().heightIn(min = 20.dp).height(height),
+        modifier = modifier.fillMaxWidth().height(height),
         factory = { ctx ->
-            WebView(ctx).apply {
+            ChatHtmlView(ctx).apply {
                 settings.javaScriptEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -1263,15 +1286,18 @@ private fun ChatMarkdownWebView(html: String, background: Color, modifier: Modif
                 isFocusableInTouchMode = false
                 isLongClickable = false
                 setBackgroundColor(background.toArgb())
+                onHeightCss = { measured ->
+                    if (measured > 0 && measured != heightCss.intValue) heightCss.intValue = measured
+                }
                 setOnTouchListener { _, _ -> true }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
                     override fun onPageFinished(view: WebView, url: String?) {
-                        view.post { syncChatWebHeight(view, heightPx) }
+                        (view as? ChatHtmlView)?.refreshHeight()
                     }
-                }
-                addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                    view.post { (view as? WebView)?.let { syncChatWebHeight(it, heightPx) } }
+                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                        (view as? ChatHtmlView)?.refreshHeight()
+                    }
                 }
             }
         },
@@ -1281,13 +1307,59 @@ private fun ChatMarkdownWebView(html: String, background: Color, modifier: Modif
                 wv.tag = html
                 wv.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
-            wv.post { syncChatWebHeight(wv, heightPx) }
+            (wv as? ChatHtmlView)?.refreshHeight()
         },
-        onRelease = { it.destroy() },
+        onRelease = { wv ->
+            (wv as? ChatHtmlView)?.stopHeightSync()
+            wv.destroy()
+        },
     )
 }
 
-private fun syncChatWebHeight(view: WebView, height: androidx.compose.runtime.MutableIntState) {
-    val measured = view.contentHeight
-    if (measured > 0 && measured != height.intValue) height.intValue = measured
+/**
+ * WebView height arrives asynchronously and changes again when text reflows at a new pane width.
+ * Poll politely for a short window after loading/resizing instead of relying on a single callback.
+ */
+private class ChatHtmlView(context: Context) : WebView(context) {
+    var onHeightCss: ((Int) -> Unit)? = null
+    private val syncHandler = Handler(Looper.getMainLooper())
+    private var syncUntil = 0L
+    private var syncRound = 0
+    private val syncTick = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow) return
+            val css = contentHeight
+            if (css > 0) onHeightCss?.invoke(css)
+            if (SystemClock.uptimeMillis() < syncUntil) {
+                syncRound++
+                syncHandler.postDelayed(this, if (syncRound < 20) 16L else 48L)
+            }
+        }
+    }
+
+    fun refreshHeight(durationMs: Long = 800L) {
+        syncUntil = maxOf(syncUntil, SystemClock.uptimeMillis() + durationMs)
+        syncRound = 0
+        syncHandler.removeCallbacks(syncTick)
+        syncHandler.post(syncTick)
+    }
+
+    fun stopHeightSync() {
+        syncHandler.removeCallbacks(syncTick)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && w != oldw) refreshHeight(900L)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        refreshHeight()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopHeightSync()
+        super.onDetachedFromWindow()
+    }
 }

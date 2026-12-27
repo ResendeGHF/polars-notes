@@ -1529,6 +1529,10 @@
     <string name="matrix_move_right">右移</string>
     <string name="matrix_too_large">此表格对矩阵计算器来说太大（最大 %1$d × %2$d）。</string>
     <string name="matrix_import_empty">未找到矩阵数值。</string>
+    <string name="matrix_place_table">作为表格放置</string>
+    <string name="matrix_place_number">作为数字放置</string>
+    <string name="matrix_place_all">全部放置</string>
+    <string name="matrix_place_failed">无法放置结果</string>
     <string name="table_read_cells">读取单元格值</string>
     <string name="table_cells_hint">数字、小数或分数（1/2、1 1/2、50%）</string>
     <string name="table_cells_export">导出</string>
@@ -1617,4 +1621,10 @@
     <string name="compute_restart_memory">Restart / clear memory</string>
     <string name="compute_shutdown_session">Shut down session</string>
     <string name="compute_open">Open</string>
+    <string name="vlm_allow_title">允许“%1$s”？</string>
+    <string name="vlm_allow">允许</string>
+    <string name="vlm_deny">拒绝</string>
+    <string name="vlm_action_policy_hint">LLM/VLM 想要执行此 Math Studio 操作。</string>
+    <string name="vlm_arguments">参数</string>
+    <string name="vlm_code_to_run">要运行的代码</string>
 </resources>

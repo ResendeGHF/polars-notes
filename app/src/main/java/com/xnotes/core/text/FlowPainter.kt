@@ -247,8 +247,10 @@ object FlowPainter {
         }
     }
 
-    /** Header row and banded rows (bands count from the first body row). */
+    /** Solid card fill first, then opaque header and alternating-row shades. */
     private fun paintTableFills(r: Renderer, t: TableFrag) {
+        if (t.bottom <= t.top || t.right <= t.left) return
+        r.fillRect(Rect(t.left, t.top, t.right - t.left, t.bottom - t.top), t.surfaceFill)
         val header = t.headerFill != null
         for (row in t.rows) {
             val body = row.row - if (header) 1 else 0
@@ -262,34 +264,40 @@ object FlowPainter {
     }
 
     /**
-     * Rules as filled rects centred on the grid edges. Horizontals run the full
-     * width; verticals stop short of them, so a translucent rule never doubles up
-     * at a crossing.
+     * Rules as filled rects centred on the grid edges. The outer frame takes the accent border;
+     * interior separators take the quieter accent shade. Horizontals run the full width and
+     * verticals stop short of them, so a rule never doubles up at a crossing.
      */
     private fun paintTableRules(r: Renderer, t: TableFrag) {
         if (t.borders == TableBorders.NONE) return
         val w = t.lineWidth
         val half = w / 2.0
-        fun h(y: Double) = r.fillRect(Rect(t.left - half, y - half, t.right - t.left + w, w), t.lineColor)
-        fun v(x: Double) {
+        fun h(y: Double, color: Rgba) = r.fillRect(Rect(t.left - half, y - half, t.right - t.left + w, w), color)
+        fun v(x: Double, color: Rgba) {
             var y = t.top + half
             for (row in t.rows) {
                 val end = row.bottom - half
-                if (end > y) r.fillRect(Rect(x - half, y, w, end - y), t.lineColor)
+                if (end > y) r.fillRect(Rect(x - half, y, w, end - y), color)
                 y = row.bottom + half
             }
         }
-        h(t.top)
+        val outer = t.outerBorderColor
+        val inner = t.separatorColor
         when (t.borders) {
             TableBorders.OUTER -> {
-                h(t.bottom)
-                v(t.left)
-                v(t.right)
+                h(t.top, outer)
+                h(t.bottom, outer)
+                v(t.left, outer)
+                v(t.right, outer)
             }
-            TableBorders.HORIZONTAL -> for (row in t.rows) h(row.bottom)
+            TableBorders.HORIZONTAL -> {
+                h(t.top, outer)
+                for ((i, row) in t.rows.withIndex()) h(row.bottom, if (i == t.rows.lastIndex) outer else inner)
+            }
             else -> {
-                for (row in t.rows) h(row.bottom)
-                for (x in t.colXs) v(x)
+                h(t.top, outer)
+                for ((i, row) in t.rows.withIndex()) h(row.bottom, if (i == t.rows.lastIndex) outer else inner)
+                for ((i, x) in t.colXs.withIndex()) v(x, if (i == 0 || i == t.colXs.lastIndex) outer else inner)
             }
         }
     }

@@ -91,6 +91,14 @@ class Stroke(
     private var cachedClipped: Rect? = null
 
     /**
+     * Bumped whenever live ink changes (a sample, tip or straight endpoint). Cast frames compare it
+     * so any movement redraws, even when the sample count stays the same.
+     */
+    @Volatile
+    var liveRevision: Long = 0L
+        private set
+
+    /**
      * The edges room cut this stroke along. It keeps every sample, so the ribbon is built exactly as
      * it was drawn, and paints, bounds and hits only what lies inside them. Replaced whole.
      */
@@ -129,6 +137,20 @@ class Stroke(
     constructor(src: Stroke) : this(src.tool, src.config, emptyList(), src.speedScale, src.straight, src.smoothScale) {
         pts = src.pts.detached()
         cuts = src.cuts
+    }
+
+    /**
+     * A frozen view of this live stroke for painting off the main thread (Cast frames).
+     *
+     * Shares the immutable [Samples] tuple instead of copying the points: later pen samples only
+     * append past its count or replace the tuple whole, so the snapshot stays consistent. Its own
+     * geometry is rebuilt lazily from that tuple and never touches the live ribbon the pen grows.
+     */
+    fun snapshotForCast(): Stroke = Stroke(tool, config, emptyList(), speedScale, straight, smoothScale).also {
+        it.pts = pts
+        it.tip = tip
+        it.cuts = cuts
+        it.finished = false
     }
 
     // --- sample access ---
@@ -398,6 +420,7 @@ class Stroke(
         val ribbon = wetOrStart()
         if (ribbon == null) {
             invalidate()
+            liveRevision++
             return
         }
         // Fed from the packed arrays, not from the raw args: the samples are stored as floats, and
@@ -407,6 +430,7 @@ class Stroke(
         cachedGeometry = null
         cachedRawBounds = null
         cachedBounds = null
+        liveRevision++
     }
 
     /** Draw [s] as the [tip], rounded as a stored sample would be, so committing it draws exactly what was shown. */
@@ -419,6 +443,7 @@ class Stroke(
         cachedBounds = null
         cachedClipped = null
         liveRibbon()?.setTip(at.x, at.y, at.pressure, at.t)
+        liveRevision++
     }
 
     /** Take the [tip] off, leaving the samples as they are. */
@@ -429,6 +454,7 @@ class Stroke(
         cachedGeometry = null
         cachedBounds = null
         cachedClipped = null
+        liveRevision++
     }
 
     /** The live ribbon holding every sample so far, started if need be; null where the pen has none. */

@@ -88,6 +88,7 @@ import com.xnotes.math.EvalScope
 import com.xnotes.math.Evaluator
 import com.xnotes.math.ExpressionParser
 import com.xnotes.math.MathCatalog
+import com.xnotes.math.MatrixEvalValue
 import com.xnotes.math.Numbers
 import com.xnotes.python.PythonNotebookState
 import com.xnotes.python.PythonOutput
@@ -239,6 +240,7 @@ internal fun MathStudioScreen(
     computeKey: String? = null,
     computeTitle: String? = null,
     onPlacePython: (PythonOutput) -> Unit = {},
+    onPlaceMatrix: (MatrixEvalValue, Boolean) -> Unit = { _, _ -> },
     onPersist: ((String) -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
@@ -282,6 +284,7 @@ internal fun MathStudioScreen(
     val latestInsertGraph by rememberUpdatedState(onInsertGraph)
     val latestInsertMath by rememberUpdatedState(onInsertMath)
     val latestPlacePython by rememberUpdatedState(onPlacePython)
+    val latestPlaceMatrix by rememberUpdatedState(onPlaceMatrix)
     val latestPersist by rememberUpdatedState(onPersist)
 
     fun snapshotNow(): String = MathStudioData.capture(
@@ -315,6 +318,7 @@ internal fun MathStudioScreen(
             insertImage = { bytes -> latestInsertGraph(bytes); true },
             insertMath = { latex -> latestInsertMath(latex); true },
             placePython = { output -> latestPlacePython(output); true },
+            placeMatrix = { value, fraction -> latestPlaceMatrix(value, fraction); true },
             selectTab = { requested ->
                 MathTab.entries.firstOrNull { it.name == requested }?.let { tabName = it.name }
             },
@@ -450,7 +454,7 @@ internal fun MathStudioScreen(
                 MathTab.FIELDS -> FieldPane(fields, onInsertGraph)
                 MathTab.CALCULUS -> CalculusPane(calculus)
                 MathTab.DATA -> DataPane(data, onInsertGraph)
-                MathTab.MATRIX -> MatrixPane(matrix)
+                MathTab.MATRIX -> MatrixPane(matrix, onPlaceResult = { value, fraction -> latestPlaceMatrix(value, fraction) })
                 MathTab.PYTHON -> {
                     PythonPane(
                         python = python,

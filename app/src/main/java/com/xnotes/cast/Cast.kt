@@ -19,9 +19,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.xnotes.R
+import com.xnotes.core.geometry.Rect as GeometryRect
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.resolvedInvertColors
+import com.xnotes.core.pal.InvertingRenderer
 import com.xnotes.platform.AndroidRenderer
 import com.xnotes.ui.Editor
+import com.xnotes.ui.InfiniteEditor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -172,7 +177,14 @@ class Cast internal constructor(private val context: Context?, private val pane:
         }
     }
 
-    private class ScreenStamp(val window: Long, val canvas: Long, val ink: Long)
+    private data class LiveStamp(val stroke: Stroke?, val revision: Long, val external: Boolean)
+
+    private data class ScreenStamp(
+        val window: Long,
+        val canvas: Long,
+        val ink: Long,
+        val live: LiveStamp,
+    )
 
     private var windowObserverRoot: View? = null
     private var windowObserver: ViewTreeObserver? = null
@@ -347,16 +359,18 @@ class Cast internal constructor(private val context: Context?, private val pane:
                     val canvas = editor.castCanvas?.takeIf { editor.canvasOpen }
                     val area: View = canvas?.surfaces ?: editor.surfaces
                     watchWindow(area.rootView)
+                    val live: LiveFrame? = if (canvas != null) infiniteLive(canvas) else pagedLive(editor)
                     val stamp = ScreenStamp(
                         window = windowFrames,
                         canvas = canvas?.view?.frameStamp ?: 0L,
                         ink = canvas?.pad?.frameStamp ?: 0L,
+                        live = liveStampOf(live),
                     )
                     val changed = stamp != lastScreenStamp
                     val needsPublish = !serverHasScreen && encodeKind != ENCODE_SCREEN
                     if (changed || needsPublish) {
                         val reuse = if (screenShown == null) null else screenSpare
-                        val shot = captureScreen(editor, reuse)
+                        val shot = captureScreen(editor, reuse, live)
                         if (shot != null) {
                             lastScreenStamp = stamp
                             val compare = screenShown != null && (serverHasScreen || encodeKind == ENCODE_SCREEN)
@@ -410,10 +424,160 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val content: Int,
         val thumbs: Int,
         val rotation: Int,
-        val inkPoints: Int,
-        val tipX: Double,
-        val tipY: Double,
+        /** The live stroke under the pen, by identity, and its edit revision. */
+        val live: Stroke?,
+        val liveRevision: Long,
     )
+
+    /** A live stroke frozen on the main thread with what painting it off-thread needs. */
+    private sealed interface LiveFrame {
+        val source: Stroke
+        val revision: Long
+        val external: Boolean
+    }
+
+    /** A paged live stroke plus the transforms of the page and view that showed it. */
+    private class PagedLive(
+        override val source: Stroke,
+        override val revision: Long,
+        val stroke: Stroke,
+        val clip: GeometryRect?,
+        val originX: Double,
+        val originY: Double,
+        val zoom: Double,
+        val pageRect: GeometryRect?,
+        val rotationDeg: Int,
+        val outerW: Double,
+        val outerH: Double,
+        val insetLeft: Double,
+        val insetTop: Double,
+        val invert: Boolean,
+        override val external: Boolean,
+    ) : LiveFrame {
+        val displayW: Double get() = if (rotationDeg == 90 || rotationDeg == 270) outerH else outerW
+    }
+
+    /** An infinite-canvas live stroke plus the viewport it was drawn through. */
+    private class InfiniteLive(
+        override val source: Stroke,
+        override val revision: Long,
+        val stroke: Stroke,
+        val scrollX: Double,
+        val scrollY: Double,
+        val zoom: Double,
+        val invert: Boolean,
+        override val external: Boolean,
+    ) : LiveFrame
+
+    private fun liveStampOf(live: LiveFrame?): LiveStamp =
+        if (live == null) LiveStamp(null, 0L, false)
+        else LiveStamp(live.source, live.revision, live.external)
+
+    /** Freeze the paged live stroke and its view transform on the main thread, or null when none is down. */
+    private fun pagedLive(editor: Editor, onlyPage: Int? = null): PagedLive? {
+        val (index, stroke) = editor.controller.liveStrokeForCast() ?: return null
+        if (onlyPage != null && index != onlyPage) return null
+        val state = editor.state
+        val page = state.document.pages.getOrNull(index) ?: return null
+        val insets = state.insets(page)
+        val origin = state.origin()
+        return PagedLive(
+            source = stroke,
+            revision = stroke.liveRevision,
+            stroke = stroke.snapshotForCast(),
+            clip = editor.controller.liveStrokeClipForCast(),
+            originX = origin.x,
+            originY = origin.y,
+            zoom = state.zoom,
+            pageRect = state.pageRects.getOrNull(index),
+            rotationDeg = state.rotationDeg,
+            outerW = state.outerW(page),
+            outerH = state.outerH(page),
+            insetLeft = insets.left,
+            insetTop = insets.top,
+            invert = page.resolvedInvertColors(state.document),
+            external = editor.controller.liveStrokeExternallyDrawn(),
+        )
+    }
+
+    /** Freeze the infinite canvas's live stroke and viewport on the main thread. */
+    private fun infiniteLive(canvas: InfiniteEditor): InfiniteLive? {
+        val stroke = canvas.castLiveStroke() ?: return null
+        val viewport = canvas.viewport
+        return InfiniteLive(
+            source = stroke,
+            revision = stroke.liveRevision,
+            stroke = stroke.snapshotForCast(),
+            scrollX = viewport.scrollX,
+            scrollY = viewport.scrollY,
+            zoom = viewport.zoom,
+            invert = canvas.castInvertInk,
+            external = canvas.castLiveOnFrontBuffer,
+        )
+    }
+
+    /** Same rotation-plus-insets transform [com.xnotes.canvas.CanvasState.applyPageTransform] applies. */
+    private fun applyPageTransform(r: AndroidRenderer, live: PagedLive) {
+        when (live.rotationDeg) {
+            90 -> { r.translate(live.outerH, 0.0); r.rotate(90.0) }
+            180 -> { r.translate(live.outerW, live.outerH); r.rotate(180.0) }
+            270 -> { r.translate(0.0, live.outerW); r.rotate(270.0) }
+        }
+        if (live.insetLeft != 0.0 || live.insetTop != 0.0) r.translate(live.insetLeft, live.insetTop)
+    }
+
+    private fun paintLivePaged(r: AndroidRenderer, live: PagedLive) {
+        val clip = live.clip
+        if (clip != null) {
+            r.save()
+            r.clipRect(clip)
+        }
+        val rr = if (live.invert) InvertingRenderer(r) else r
+        live.stroke.paint(rr)
+        if (clip != null) r.restore()
+    }
+
+    /** Composite [live] over the cached whole-page bitmap. [out] never aliases [base]. */
+    private fun paintLivePage(base: Bitmap, out: Bitmap, live: PagedLive) {
+        val canvas = Canvas(out)
+        canvas.drawBitmap(base, 0f, 0f, null)
+        val scale = out.width / live.displayW
+        val r = AndroidRenderer(canvas)
+        r.save()
+        r.scale(scale, scale)
+        applyPageTransform(r, live)
+        paintLivePaged(r, live)
+        r.restore()
+    }
+
+    /** Paint the externally front-buffered paged live stroke onto a window screenshot. */
+    private fun paintLiveScreenPaged(bitmap: Bitmap, clear: Rect, sx: Double, sy: Double, live: PagedLive) {
+        val pr = live.pageRect ?: return
+        val r = AndroidRenderer(Canvas(bitmap))
+        r.save()
+        r.scale(sx, sy)
+        r.translate(-clear.left.toDouble(), -clear.top.toDouble())
+        r.translate(live.originX, live.originY)
+        r.scale(live.zoom, live.zoom)
+        r.clipRect(pr)
+        r.translate(pr.left, pr.top)
+        applyPageTransform(r, live)
+        paintLivePaged(r, live)
+        r.restore()
+    }
+
+    /** Paint the externally front-buffered infinite-canvas live stroke onto the GL layer capture. */
+    private fun paintLiveScreenInfinite(bitmap: Bitmap, clear: Rect, sx: Double, sy: Double, live: InfiniteLive) {
+        val r = AndroidRenderer(Canvas(bitmap))
+        r.save()
+        r.scale(sx, sy)
+        r.translate(-clear.left.toDouble(), -clear.top.toDouble())
+        r.scale(live.zoom, live.zoom)
+        r.translate(-live.scrollX, -live.scrollY)
+        val rr = if (live.invert) InvertingRenderer(r) else r
+        live.stroke.paint(rr)
+        r.restore()
+    }
 
     private var lastPage: PageShot? = null
     private var pageBitmap: Bitmap? = null
@@ -422,20 +586,18 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val state = editor.state
         val index = state.currentPageIndex()
         val page = state.document.pages.getOrNull(index) ?: return null
-        val live = editor.controller.liveStrokeForCast()?.takeIf { it.first == index }?.second
-        val tip = live?.tip
+        val live = pagedLive(editor, onlyPage = index)
         val shot = PageShot(
             page = page,
             content = editor.contentVersion,
             thumbs = editor.pdfThumbTick,
             rotation = state.rotationDeg,
-            inkPoints = live?.sampleCount ?: 0,
-            tipX = tip?.x ?: 0.0,
-            tipY = tip?.y ?: 0.0,
+            live = live?.source,
+            liveRevision = live?.revision ?: 0L,
         )
         if (shot == lastPage) return null
-        val baseKey = shot.copy(inkPoints = 0, tipX = 0.0, tipY = 0.0)
-        val lastBaseKey = lastPage?.copy(inkPoints = 0, tipX = 0.0, tipY = 0.0)
+        val baseKey = shot.copy(live = null, liveRevision = 0L)
+        val lastBaseKey = lastPage?.copy(live = null, liveRevision = 0L)
         val base = pageBitmap?.takeIf { baseKey == lastBaseKey } ?: editor.castPage(page, LONG_PX) ?: return null
         pageBitmap = base
         lastPage = shot
@@ -443,15 +605,11 @@ class Cast internal constructor(private val context: Context?, private val pane:
         // wet stroke needs a composited frame layered over the cached base.
         if (live == null) return base
         return withContext(Dispatchers.Default) {
-            val out = reuse?.takeIf { !it.isRecycled && it.width == base.width && it.height == base.height }
-                ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            canvas.drawBitmap(base, 0f, 0f, null)
-            val scale = base.width / state.displayW(page)
-            val r = AndroidRenderer(canvas)
-            r.scale(scale, scale)
-            state.applyPageTransform(r, page)
-            live.paint(r)
+            // The base stays pristine: it is the cache for later frames, so never draw into it.
+            val out = reuse?.takeIf {
+                it !== base && !it.isRecycled && it.width == base.width && it.height == base.height
+            } ?: Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+            paintLivePage(base, out, live)
             out
         }
     }
@@ -466,7 +624,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
         fun matches(w: Int, h: Int, layered: Boolean): Boolean = width == w && height == h && this.layered == layered
     }
 
-    private suspend fun captureScreen(editor: Editor, reuse: ScreenShot?): ScreenShot? {
+    private suspend fun captureScreen(editor: Editor, reuse: ScreenShot?, live: LiveFrame?): ScreenShot? {
         val canvas = editor.castCanvas?.takeIf { editor.canvasOpen }
         val area: View = canvas?.surfaces ?: editor.surfaces
         val window = window() ?: return null
@@ -482,6 +640,8 @@ class Cast internal constructor(private val context: Context?, private val pane:
         val h = (clear.height() * scale).roundToInt().coerceAtLeast(1)
         val layered = canvas != null
         val shot = reuse?.takeIf { it.matches(w, h, layered) } ?: ScreenShot(w, h, layered)
+        val sx = shot.width.toDouble() / clear.width()
+        val sy = shot.height.toDouble() / clear.height()
         if (layered) {
             val under = shot.under ?: return null
             // The auto canvas is a surface of its own showing through the window's hole: read both
@@ -492,10 +652,18 @@ class Cast internal constructor(private val context: Context?, private val pane:
             )
             if (!copied) return null
             withContext(Dispatchers.Default) {
+                // The front buffer is a separate layer above the GL canvas and below the window, so
+                // PixelCopy neither copy contains it. Re-draw the live stroke onto the GL layer.
+                if (live is InfiniteLive && live.external) paintLiveScreenInfinite(under, clear, sx, sy, live)
                 Canvas(under).drawBitmap(shot.top, 0f, 0f, null)
             }
         } else {
             if (!copied { PixelCopy.request(window, inWindow, shot.top, it, main) }) return null
+            // The paged front-buffer pad lives on a surface above the window, which PixelCopy
+            // leaves out; paint the live stroke over the capture while the pad owns it.
+            if (live is PagedLive && live.external) {
+                withContext(Dispatchers.Default) { paintLiveScreenPaged(shot.out, clear, sx, sy, live) }
+            }
         }
         return shot
     }

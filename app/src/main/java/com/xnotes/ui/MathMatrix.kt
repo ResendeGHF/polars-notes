@@ -69,6 +69,7 @@ import com.xnotes.math.MatrixCalc
 import com.xnotes.math.MatrixEvalValue
 import com.xnotes.math.MatrixException
 import com.xnotes.math.MatrixObject
+import com.xnotes.math.MatrixPart
 import com.xnotes.math.MatrixScalar
 import com.xnotes.math.Numbers
 import com.xnotes.ui.icons.XnotesIcons
@@ -313,7 +314,7 @@ internal class MatrixState {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MatrixPane(state: MatrixState) {
+internal fun MatrixPane(state: MatrixState, onPlaceResult: (MatrixEvalValue, Boolean) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var renameTarget by remember { mutableStateOf<MatrixEntry?>(null) }
@@ -360,7 +361,7 @@ internal fun MatrixPane(state: MatrixState) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     MatrixExpressionCard(state, onEvaluate = ::evaluate)
-                    MatrixResultSection(state, context)
+                    MatrixResultSection(state, context, onPlaceResult)
                     MatrixSyntaxCard()
                 }
                 Column(
@@ -380,7 +381,7 @@ internal fun MatrixPane(state: MatrixState) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MatrixExpressionCard(state, onEvaluate = ::evaluate)
-                MatrixResultSection(state, context)
+                MatrixResultSection(state, context, onPlaceResult)
                 MatrixBookCard(
                     state = state,
                     onRename = { renameTarget = it },
@@ -474,9 +475,10 @@ private fun MatrixExpressionCard(state: MatrixState, onEvaluate: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (name in listOf(
-                "det", "inv", "transpose", "rank", "trace", "rref", "ref", "adj", "charpoly",
-                "eigenvalues", "eigenvectors", "svd", "singularValues", "exp", "lu", "chol",
-                "solve", "pinv", "diag",
+                "det", "inv", "transpose", "rank", "trace", "rref", "ref", "adj", "cofactor", "minors",
+                "charpoly", "eigenvalues", "eigenvectors", "eigen", "lu", "qr", "chol", "svd",
+                "singularValues", "solve", "pinv", "diag", "identity", "zeros", "ones", "dot", "norm",
+                "swapRows", "swapCols", "exp",
             )) {
                 MathChip(name, selected = false) {
                     state.insertCall(name)
@@ -486,8 +488,13 @@ private fun MatrixExpressionCard(state: MatrixState, onEvaluate: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MatrixResultSection(state: MatrixState, context: Context) {
+private fun MatrixResultSection(
+    state: MatrixState,
+    context: Context,
+    onPlaceResult: (MatrixEvalValue, Boolean) -> Unit,
+) {
     val palette = LocalPalette.current
     val value = state.result
     val error = state.error
@@ -538,19 +545,36 @@ private fun MatrixResultSection(state: MatrixState, context: Context) {
                 fontFamily = FontFamily.Monospace,
             )
         } else if (value != null) {
-            MatrixValueView(value, state.useFractions)
-            val grid = (value as? MatrixObject)?.matrix
-            if (grid != null) {
-                Spacer(Modifier.height(8.dp))
-                val fmtCell: (com.xnotes.math.Complex) -> String =
-                    if (state.useFractions) Numbers::formatComplexFraction else Numbers::formatComplex
-                MathSecondaryButton(stringResource(R.string.matrix_save_result)) {
-                    state.addMatrix(
-                        null,
-                        grid.rows,
-                        grid.cols,
-                        List(grid.rows) { r -> List(grid.cols) { c -> fmtCell(grid[r, c]) } },
-                    )
+            val place: (MatrixEvalValue, String?) -> Unit = { v, label ->
+                val name = label?.takeIf { it.isNotBlank() }
+                val out = if (name == null) v else MatrixBundle("", listOf(MatrixPart(name, v)))
+                onPlaceResult(out, state.useFractions)
+            }
+            MatrixValueView(value, state.useFractions, onPlacePart = { v, label -> place(v, label) })
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val placeLabel = when (value) {
+                    is MatrixScalar -> stringResource(R.string.matrix_place_number)
+                    is MatrixObject -> stringResource(R.string.matrix_place_table)
+                    is MatrixBundle -> stringResource(R.string.matrix_place_all)
+                }
+                MathPrimaryButton(placeLabel) { place(value, null) }
+                if (value is MatrixObject) {
+                    val grid = value.matrix
+                    val fmtCell: (com.xnotes.math.Complex) -> String =
+                        if (state.useFractions) Numbers::formatComplexFraction else Numbers::formatComplex
+                    MathSecondaryButton(stringResource(R.string.matrix_save_result)) {
+                        state.addMatrix(
+                            null,
+                            grid.rows,
+                            grid.cols,
+                            List(grid.rows) { r -> List(grid.cols) { c -> fmtCell(grid[r, c]) } },
+                        )
+                    }
                 }
             }
         }
@@ -839,7 +863,11 @@ private fun MatrixCellField(entry: MatrixEntry, r: Int, c: Int, modifier: Modifi
 }
 
 @Composable
-private fun MatrixValueView(value: MatrixEvalValue, fraction: Boolean) {
+private fun MatrixValueView(
+    value: MatrixEvalValue,
+    fraction: Boolean,
+    onPlacePart: ((MatrixEvalValue, String?) -> Unit)? = null,
+) {
     val palette = LocalPalette.current
     when (value) {
         is MatrixScalar -> {
@@ -865,13 +893,32 @@ private fun MatrixValueView(value: MatrixEvalValue, fraction: Boolean) {
                 }
                 for (part in value.parts) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            part.label,
-                            color = palette.accent.toComposeColor(),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                part.label,
+                                color = palette.accent.toComposeColor(),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onPlacePart != null) {
+                                val placeLabel = when (part.value) {
+                                    is MatrixScalar -> stringResource(R.string.matrix_place_number)
+                                    is MatrixObject -> stringResource(R.string.matrix_place_table)
+                                    is MatrixBundle -> stringResource(R.string.matrix_place_all)
+                                }
+                                MathChip(placeLabel, selected = false) {
+                                    onPlacePart(part.value, part.label)
+                                }
+                            }
+                        }
                         MatrixValueView(part.value, fraction)
                     }
                 }

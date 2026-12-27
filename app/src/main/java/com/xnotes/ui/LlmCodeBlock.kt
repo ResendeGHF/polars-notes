@@ -9,14 +9,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -40,6 +43,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
@@ -57,7 +61,13 @@ import kotlinx.coroutines.withContext
  * syntax colours and a button that copies only this block's source.
  */
 @Composable
-internal fun ChatCodeBlock(language: String, code: String) {
+internal fun ChatCodeBlock(
+    language: String,
+    code: String,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 12.sp,
+    lineHeight: TextUnit = 18.sp,
+) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val clipboard = remember(context) { context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager }
@@ -86,7 +96,7 @@ internal fun ChatCodeBlock(language: String, code: String) {
     }
     val shape = MaterialTheme.shapes.medium
     Column(
-        Modifier.fillMaxWidth().clip(shape)
+        modifier.fillMaxWidth().clip(shape)
             .background(panelColors().well)
             .border(1.dp, palette.border.toComposeColor(), shape),
     ) {
@@ -120,14 +130,17 @@ internal fun ChatCodeBlock(language: String, code: String) {
             }
         }
         SelectionContainer {
-            Text(
-                text,
-                color = palette.text.toComposeColor(),
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
-            )
+            Box(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    text,
+                    color = palette.text.toComposeColor(),
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    fontFamily = FontFamily.Monospace,
+                    softWrap = false,
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
         }
     }
 }

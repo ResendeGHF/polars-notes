@@ -2830,6 +2830,13 @@ class InteractionController(
         return page to stroke
     }
 
+    /** True while the live stroke is visible only on an external front-buffered surface. */
+    fun liveStrokeExternallyDrawn(): Boolean = frontInk?.live == true || jetpackWet?.isShowing == true
+
+    /** Page-space clip for a sticky-note live stroke, or null when it is ordinary page ink. */
+    fun liveStrokeClipForCast(): Rect? =
+        stickyDrawTarget?.takeIf { stickyDrawPage == strokePageIndex }?.rect
+
     /** Paint of the live stroke for external wet layers: argb, width in device px, alpha, multiply blend. */
     data class LiveStrokePaint(val argb: Int, val widthPx: Float, val alpha: Float, val multiply: Boolean)
 

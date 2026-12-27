@@ -167,19 +167,23 @@ class TableItem(
     }
 
     override fun paint(r: Renderer) {
+        val look = TableVisualLook.current
         val pen = Pen(color = strokeRgba, width = strokeWidth, cosmetic = false, dashed = lines.dashed, dashOn = lines.dashLength, dashGap = lines.dashGap)
-        val frame = box.border?.takeIf { box.outlined }?.let { pen.copy(color = it, width = box.borderWidth) } ?: pen
+        val frame = box.border?.takeIf { box.outlined }?.let { pen.copy(color = it, width = box.borderWidth) }
+            ?: pen.copy(color = look.outerBorder)
         // No rounder than the outer cells, so no inner line pokes out past a corner.
         val corner = listOf(box.corner, colFractions.first() * rect.w, colFractions.last() * rect.w, rowFractions.first() * rect.h, rowFractions.last() * rect.h)
             .min().coerceAtLeast(0.0)
         val ring = if (corner > 0.0) TextItem.roundedRect(rect, corner) else null
-        val look = TableVisualLook.current
-        box.fill?.let { if (ring != null) r.fillPolygon(ring, it) else r.fillRect(rect, it) }
+        // A table is a solid surface first: the background card (or an explicit frame fill),
+        // with opaque shades for the header and alternating rows on top of it.
+        val baseFill = box.fill ?: look.surface
+        if (ring != null) r.fillPolygon(ring, baseFill) else r.fillRect(rect, baseFill)
         val inner = (1 until cols).map { i -> ShapePath.lines(listOf(Pt(colX(i), rect.top), Pt(colX(i), rect.bottom)), closed = false) } +
             (1 until rows).map { j -> ShapePath.lines(listOf(Pt(rect.left, rowY(j)), Pt(rect.right, rowY(j))), closed = false) }
         val edge = ShapePath.lines(ring ?: listOf(Pt(rect.left, rect.top), Pt(rect.right, rect.top), Pt(rect.right, rect.bottom), Pt(rect.left, rect.bottom)), closed = true)
-        val headerTint = look.headerFill
-        val bandTint = look.bandFill
+        val headerTint = look.headerFill.withAlpha(255)
+        val bandTint = look.bandFill.withAlpha(255)
         val hasCellFills = cellStyles.any { (at, c) -> at.first < rows && at.second < cols && c.fill != null }
         if ((headerRow && rows > 0) || bandedRows || hasCellFills) {
             r.save()
@@ -202,11 +206,10 @@ class TableItem(
             }
             r.restore()
         }
-        // Cell separators stay clearly visible next to the outer frame: nearly the same weight,
-        // with only a slight tonal step back so the frame still reads as the outer edge.
-        val innerPen = if (lines.neon) pen else pen.copy(
-            color = strokeRgba.copy(a = (strokeRgba.a * 0.82).toInt().coerceIn(110, 225)),
-            width = (strokeWidth * 0.9).coerceAtLeast(1.2),
+        // Theme-coloured solid separators inside, accent frame outside; user style overrides still win.
+        val innerPen = pen.copy(
+            color = look.separator,
+            width = (strokeWidth * 0.78).coerceAtLeast(1.0),
         )
         if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), innerPen)
         strokeLines(r, ShapePath(listOf(edge), PathRole.STROKE_ONLY), frame)

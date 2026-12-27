@@ -172,32 +172,58 @@ object ReaderHtml {
         val out = StringBuilder(body.length + 64)
         var fence: String? = null
         var mathBlock: MutableList<String>? = null
+        var bracketBlock = false
         for (line in body.split('\n')) {
             val trimmed = line.trimStart()
             val marker = Regex("^(`{3,}|~{3,})").find(trimmed)?.value
             val mathFence = math != null && MarkdownParser.MATH_FENCE.matches(line)
+            val bracketStart = math != null && trimmed.startsWith("\\[")
+            val bracketSingle = bracketStart && trimmed.trimEnd().endsWith("\\]") && trimmed.trim().length > 4
             when {
                 mathBlock != null -> {
-                    if (!mathFence) { mathBlock.add(line.trim()); continue }
+                    val closes = if (bracketBlock) line.trimEnd().endsWith("\\]") else mathFence
+                    if (!closes) { mathBlock.add(line.trim()); continue }
+                    if (bracketBlock) {
+                        val tail = line.trim().removeSuffix("\\]").trim()
+                        if (tail.isNotEmpty()) mathBlock.add(tail)
+                    }
                     val latex = mathBlock.joinToString(" ").trim()
-                    out.append("\n").append(math!!.html(latex, true) ?: "$$\n$latex\n$$").append("\n")
+                    val fallback = if (bracketBlock) "\\[\n$latex\n\\]" else "$$\n$latex\n$$"
+                    out.append("\n").append(math!!.html(latex, true) ?: fallback).append("\n")
                     mathBlock = null
+                    bracketBlock = false
                 }
                 fence != null -> { if (marker != null && marker[0] == fence[0] && marker.length >= fence.length) fence = null; out.append(line) }
                 marker != null -> { fence = marker; out.append(line) }
-                mathFence -> { mathBlock = ArrayList(); continue }
+                bracketSingle -> {
+                    val inner = trimmed.trim().removePrefix("\\[").removeSuffix("\\]").trim()
+                    out.append(if (inner.isNotEmpty()) math!!.html(inner, true) ?: line else line)
+                }
+                bracketStart -> {
+                    mathBlock = ArrayList()
+                    bracketBlock = true
+                    val rest = trimmed.trimStart().removePrefix("\\[").trim()
+                    if (rest.isNotEmpty()) mathBlock.add(rest)
+                    continue
+                }
+                mathFence -> { mathBlock = ArrayList(); bracketBlock = false; continue }
                 line.startsWith("    ") || line.startsWith("\t") -> out.append(line)
                 else -> out.append(rewriteInline(line, math))
             }
             out.append('\n')
         }
-        mathBlock?.let { out.append("$$\n").append(it.joinToString("\n")).append('\n') }
+        mathBlock?.let {
+            val latex = it.joinToString("\n")
+            out.append(if (bracketBlock) "\\[\n$latex\n\\]\n" else "$$\n$latex\n$$\n")
+        }
         return out.toString().removeSuffix("\n")
     }
 
     /** Applies the wikilink/highlight/maths rewrite outside `code spans` only. */
     private fun rewriteInline(line: String, math: MathTypeset?): String {
-        if (!line.contains("[[") && !line.contains("==") && (math == null || !line.contains('$'))) return line
+        if (!line.contains("[[") && !line.contains("==") &&
+            (math == null || (!line.contains('$') && !line.contains("\\(")))
+        ) return line
         val parts = line.split('`')
         // An odd part is code only when a closing backtick follows it.
         return parts.mapIndexed { i, part ->
@@ -210,12 +236,23 @@ object ReaderHtml {
         }.joinToString("`")
     }
 
-    /** Replaces each $inline$ or $$display$$ span in [text] with its typeset HTML, by the note import's rules. */
+    /** Replaces `$...$`, `$$...$$` and `\(...\)` spans in [text] with typeset HTML. */
     private fun mathSpans(text: String, math: MathTypeset): String {
-        if ('$' !in text) return text
+        if ('$' !in text && "\\(" !in text) return text
         val out = StringBuilder()
         var i = 0
         while (i < text.length) {
+            if (text[i] == '\\' && i + 1 < text.length && text[i + 1] == '(') {
+                val close = findUnescaped(text, "\\)", i + 2)
+                if (close >= 0) {
+                    val latex = text.substring(i + 2, close).trim()
+                    if (latex.isNotEmpty()) {
+                        out.append(math.html(latex, false) ?: text.substring(i, close + 2))
+                        i = close + 2
+                        continue
+                    }
+                }
+            }
             val span = if (text[i] == '$' && (i == 0 || text[i - 1] != '\\')) MarkdownParser.mathSpan(text, i) else null
             if (span == null) { out.append(text[i]); i++; continue }
             val n = if (span.second) 2 else 1
@@ -224,6 +261,19 @@ object ReaderHtml {
             i = span.first + n
         }
         return out.toString()
+    }
+
+    /** Index of [needle] at or after [from], skipping occurrences escaped by an odd run of backslashes. */
+    private fun findUnescaped(text: String, needle: String, from: Int): Int {
+        var idx = text.indexOf(needle, from)
+        while (idx >= 0) {
+            var slashes = 0
+            var j = idx - 1
+            while (j >= 0 && text[j] == '\\') { slashes++; j-- }
+            if (slashes % 2 == 0) return idx
+            idx = text.indexOf(needle, idx + needle.length)
+        }
+        return -1
     }
 
     /** A typeset formula as an alpha [png] tinted with the text colour, so it follows the theme; sizes in CSS px. */

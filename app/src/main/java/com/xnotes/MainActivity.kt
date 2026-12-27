@@ -2237,6 +2237,12 @@ private fun EditorScreen(
                                     if (ok) target.say(context.getString(R.string.math_result_inserted))
                                     else target.say(context.getString(R.string.math_insert_failed))
                                 },
+                                onPlaceMatrix = { value, fraction ->
+                                    val target = editor.active
+                                    val ok = target.placeMatrixResult(value, fraction)
+                                    if (ok) target.say(context.getString(R.string.math_result_inserted))
+                                    else target.say(context.getString(R.string.matrix_place_failed))
+                                },
                             )
                         }
                     }

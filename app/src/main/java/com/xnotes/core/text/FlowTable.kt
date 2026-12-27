@@ -16,8 +16,9 @@ enum class TableBorders(val id: String) {
 
 /**
  * A table's look as a value. Lengths are points; a null colour follows the
- * theme ([lineColor] the faded text colour, [tint] the accent). [tint] fills
- * the header row, and fainter every other body row when [banded].
+ * theme (solid surface/separator shades, accent outer frame). An explicit
+ * [tint] shifts the header and accent lines to that colour, keeping all fills
+ * opaque and solid.
  */
 data class TableStyle(
     val paddingPt: Double = DEFAULT_PADDING_PT,

@@ -2992,6 +2992,10 @@
     <string name="matrix_move_right">Move right</string>
     <string name="matrix_too_large">This table is too large for the Matrix Calculator (maximum %1$d × %2$d).</string>
     <string name="matrix_import_empty">No matrix values found.</string>
+    <string name="matrix_place_table">Place as table</string>
+    <string name="matrix_place_number">Place as number</string>
+    <string name="matrix_place_all">Place all</string>
+    <string name="matrix_place_failed">Could not place the result</string>
     <string name="table_read_cells">Read cell values</string>
     <string name="table_cells_hint">Numbers, decimals or fractions (1/2, 1 1/2, 50%)</string>
     <string name="table_cells_export">Export</string>
@@ -3049,6 +3053,7 @@
     <string name="vlm_deny">Deny</string>
     <string name="vlm_action_policy_hint">The LLM/VLM wants to perform this Math Studio action.</string>
     <string name="vlm_arguments">Arguments</string>
+    <string name="vlm_code_to_run">Code to run</string>
     <string name="python_table_capped">Showing first %1$d of %2$d rows</string>
     <string name="python_image_output">Python image output</string>
     <string name="python_image_size">%1$d × %2$d px</string>

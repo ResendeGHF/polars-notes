@@ -3,6 +3,7 @@ package com.xnotes.core.text
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.TableVisualLook
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.LineMetrics
 import com.xnotes.core.pal.MathBox
@@ -61,11 +62,8 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
     /** Theme-derived colour for text when the flow sets no explicit default, read at layout time. */
     var autoColor: () -> Rgba? = { null }
 
-    /** The theme accent, which tints a table's header and bands unless the table picks a colour. */
-    var accentColor: () -> Rgba? = { null }
-
-    /** The grey a table's rules take unless the table picks a colour (it depends on the paper). */
-    var ruleColor: () -> Rgba? = { null }
+    /** Theme-derived solid table palette, read at layout time. */
+    var tableLook: () -> TableVisualLook = { TableVisualLook.current }
 
     /**
      * Char offset of the math run showing its source because the caret is inside
@@ -669,7 +667,11 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         val cols = block.cols
         val widths = FlowTable.normalized(table.widths).takeIf { it.size == cols } ?: FlowTable.even(cols)
         val frac = FlowTable.clampWidth(table.width)
-        val tint = style.tint ?: accentColor() ?: DEFAULT_TINT
+        val look = tableLook().let { l -> style.tint?.let(l::withTint) ?: l }
+        val headerFill = if (style.headerRow) look.headerFill else null
+        val bandFill = if (style.banded) look.bandFill else null
+        val separator = style.lineColor ?: look.separator
+        val outerBorder = style.lineColor ?: look.outerBorder
         fun rectAt(p: Int) = contentRects.getOrElse(p) { spare }
         var rect = rectAt(cur.page)
         var colXs = colEdges(rect, widths, frac)
@@ -680,11 +682,13 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
             pageTables.getOrNull(cur.page)?.add(
                 TableFrag(
                     table, block.ordinal, colXs, rowsHere.toList(),
-                    lineColor = style.lineColor ?: ruleColor() ?: DEFAULT_RULE,
                     lineWidth = lineW,
                     borders = style.borders,
-                    headerFill = if (style.headerRow) tint.withAlpha(HEADER_ALPHA) else null,
-                    bandFill = if (style.banded) tint.withAlpha(BAND_ALPHA) else null,
+                    surfaceFill = look.surface,
+                    headerFill = headerFill,
+                    bandFill = bandFill,
+                    separatorColor = separator,
+                    outerBorderColor = outerBorder,
                 ),
             )
             rowsHere.clear()
@@ -1049,15 +1053,6 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
 
         /** A page break's label sets this much smaller than the text. */
         private const val BREAK_LABEL_SCALE = 0.75
-
-        const val HEADER_ALPHA = 64
-        const val BAND_ALPHA = 26
-
-        /** Tint when neither the table nor the theme names one. */
-        val DEFAULT_TINT = Rgba(90, 140, 255, 255)
-
-        /** Rule colour when neither the table nor the host names one. */
-        val DEFAULT_RULE = Rgba(128, 128, 128, 255)
 
         private const val EPS = 0.01
 

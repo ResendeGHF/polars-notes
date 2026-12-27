@@ -1,5 +1,8 @@
 package com.xnotes.ui
 
+import com.xnotes.math.MatrixEvalValue
+import com.xnotes.math.MatrixObject
+import com.xnotes.math.MatrixScalar
 import com.xnotes.settings.Preferences
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -10,7 +13,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MathStudioVlmTest {
-    private fun context(states: MathStudioStates = MathStudioStates()) = MathStudioApiContext(
+    private fun context(
+        states: MathStudioStates = MathStudioStates(),
+        callbacks: MathStudioCallbacks = MathStudioCallbacks(),
+    ) = MathStudioApiContext(
         calculator = states.calculator,
         solver = states.solver,
         plot2d = states.plot2d,
@@ -25,6 +31,7 @@ class MathStudioVlmTest {
         noteKey = "test",
         noteTitle = "Test",
         graphTheme = GraphTheme(0, 0, 0, 0, 0, 0, 0, listOf(0)),
+        callbacks = callbacks,
     )
 
     @Test fun catalogueCoversEveryPaneWithUniqueNames() {
@@ -88,6 +95,35 @@ class MathStudioVlmTest {
         assertTrue(eval.payload.optString("result").contains("-2"))
     }
 
+    @Test fun matrixInsertResultPlacesCurrentMatrixOrScalarThroughCallback() = runBlocking {
+        val states = MathStudioStates()
+        var placed: MatrixEvalValue? = null
+        var placedFractions = false
+        val ctx = context(states, MathStudioCallbacks(placeMatrix = { value, fractions ->
+            placed = value
+            placedFractions = fractions
+            true
+        }))
+        val table = MathStudioApi.execute(
+            "math_matrix_insert_result",
+            JSONObject().put("expression", "A + A").put("fractions", true),
+            ctx,
+        )
+        assertTrue(table.payload.optBoolean("ok"))
+        assertTrue(table.payload.optBoolean("inserted"))
+        assertTrue(placed is MatrixObject)
+        assertEquals(2, (placed as MatrixObject).matrix.cols)
+        assertTrue(placedFractions)
+
+        val number = MathStudioApi.execute(
+            "math_matrix_insert_result",
+            JSONObject().put("expression", "det(A)"),
+            ctx,
+        )
+        assertTrue(number.payload.optBoolean("ok"))
+        assertTrue(placed is MatrixScalar)
+    }
+
     @Test fun symbolicActionReturnsPlainAndLatexResult() = runBlocking {
         val states = MathStudioStates()
         val result = MathStudioApi.execute(
@@ -98,6 +134,19 @@ class MathStudioVlmTest {
         assertTrue(result.payload.optBoolean("ok"))
         assertTrue(result.payload.optString("result").contains("2"))
         assertTrue(result.payload.optString("latex").contains("x"))
+    }
+
+    @Test fun approvalRequestShowsPythonCodeSeparatelyFromArguments() {
+        val spec = MathStudioCatalog.find("math_python_run_cell")!!
+        val code = "import numpy as np\nprint(np.arange(3))"
+        val req = VlmPolicyBroker.buildRequest(
+            spec,
+            JSONObject().put("code", code).put("place_image", true),
+        )
+        assertEquals("python", req.codeLanguage)
+        assertEquals(code, req.code)
+        assertTrue(req.arguments.contains("place_image"))
+        assertFalse(req.arguments.contains("numpy"))
     }
 
     @Test fun deniedPolicyDoesNotRun() {

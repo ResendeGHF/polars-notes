@@ -718,6 +718,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      */
     private val invertInk: Boolean get() = document.background.invertColors
 
+    /** Whether the live stroke is only on the front-buffer pad, absent from the GL canvas capture. */
+    internal val castLiveOnFrontBuffer: Boolean get() = frontInk
+
+    /** The stroke under the pen, for Cast screen frames. */
+    internal fun castLiveStroke(): Stroke? = interaction.liveStrokeForCast()
+
+    /** Whether live ink renders lightness-inverted, for Cast overlays. */
+    internal val castInvertInk: Boolean get() = invertInk
+
     /** Whether image content (placed rasters, vector pictures) inverts along with the ink. */
     private val invertImageContent: Boolean
         get() = document.background.invertColors && document.background.invertImages
@@ -3383,6 +3392,33 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         selection.select(listOf(item))
         publishOverlay()
         return item
+    }
+
+    /**
+     * Place a Matrix-pane calculation result on the infinite canvas: matrices become native
+     * [TableItem] tables, scalars become editable number boxes, and bundles stack all parts.
+     */
+    fun placeMatrixResult(value: com.xnotes.math.MatrixEvalValue, fraction: Boolean = false): Boolean {
+        val visible = viewport.visibleContentRect()
+        val layout = MatrixOutputFormat.build(
+            MatrixOutputFormat.parts(value, fraction),
+            textMeasurer, inkColor, textPointSize, textFace,
+            maxWidth = (visible.w * 0.62).coerceAtLeast(24.0),
+            maxHeight = (visible.h * 0.62).coerceAtLeast(24.0),
+        ) ?: return false
+        val centre = viewport.centerContent
+        val left = centre.x - layout.width / 2.0
+        val top = centre.y - layout.height / 2.0
+        for (item in layout.items) {
+            if (left != 0.0 || top != 0.0) item.translate(left, top)
+            document.add(item)
+        }
+        history.push(AddCanvasItems(document, layout.items))
+        selection.select(layout.items)
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
     }
 
     /**

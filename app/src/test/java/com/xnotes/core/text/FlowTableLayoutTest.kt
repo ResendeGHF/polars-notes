@@ -4,6 +4,7 @@ import com.xnotes.core.FakeRenderer
 import com.xnotes.core.FakeTextMeasurer
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.TableVisualLook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -237,7 +238,22 @@ class FlowTableLayoutTest {
         val r = FakeRenderer()
         FlowPainter.paintPage(r, frame, 0, Rect(0.0, 0.0, 200.0, 400.0))
         val firstText = r.ops.indexOfFirst { it.startsWith("drawTextRun") }
-        // Header + one band, then 4 horizontal rules and 3 verticals of 3 row segments each.
-        assertEquals(2 + 4 + 9, r.ops.subList(0, firstText).count { it == "fillRect" })
+        // Solid surface + header + one band, then 4 horizontal rules and 3 verticals of 3 row segments each.
+        assertEquals(3 + 4 + 9, r.ops.subList(0, firstText).count { it == "fillRect" })
+    }
+
+    @Test
+    fun tableUsesSolidOpaqueThemeColours() {
+        val style = bare.copy(headerRow = true, banded = true)
+        val frame = layout.layout(flow(2, listOf("a", "b", "c", "d", "e", "f"), style), pages(1), 150)
+        val r = FakeRenderer()
+        FlowPainter.paintPage(r, frame, 0, Rect(0.0, 0.0, 200.0, 400.0))
+        val look = TableVisualLook.current
+        assertEquals("solid surface paints first", look.surface, r.rectFills.first())
+        assertTrue("every table fill is opaque", r.rectFills.all { it.a == 255 })
+        assertTrue("header shade", r.rectFills.contains(look.headerFill))
+        assertTrue("band shade", r.rectFills.contains(look.bandFill))
+        assertTrue("accent outer frame", r.rectFills.contains(look.outerBorder))
+        assertTrue("solid separator shade", r.rectFills.contains(look.separator))
     }
 }

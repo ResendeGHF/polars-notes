@@ -55,6 +55,18 @@ class ReaderHtmlTest {
     }
 
     @Test
+    fun bracketLatexDelimitersTypesetInlineAndBlock() {
+        val math = ReaderHtml.MathTypeset { latex, display -> "<span class=\"m\">${if (display) "D" else "I"}:$latex</span>" }
+        val html = ReaderHtml.markdown(
+            "Area \\(x^2 + 1\\) and\n\\[\n\\int_0^1 x^2 dx\n\\]\n\\[ y = mx + b \\]",
+            math = math,
+        )
+        assertTrue(html, html.contains("<span class=\"m\">I:x^2 + 1</span>"))
+        assertTrue(html, html.contains("<span class=\"m\">D:\\int_0^1 x^2 dx</span>"))
+        assertTrue(html, html.contains("<span class=\"m\">D:y = mx + b</span>"))
+    }
+
+    @Test
     fun unsyncedImagesFallBackToAltText() {
         val html = ReaderHtml.markdown("![a cat](cat.png)")
         assertTrue(html.contains("[a cat]"))

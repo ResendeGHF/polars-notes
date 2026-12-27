@@ -152,11 +152,16 @@ class TableFrag(
     val ordinal: Int,
     val colXs: DoubleArray,
     val rows: List<RowFrag>,
-    val lineColor: Rgba,
     val lineWidth: Double,
     val borders: TableBorders,
+    /** Opaque solid card behind the rows on this page. */
+    val surfaceFill: Rgba,
     val headerFill: Rgba?,
     val bandFill: Rgba?,
+    /** Solid inner grid rules. */
+    val separatorColor: Rgba,
+    /** Solid outer frame / margin edge. */
+    val outerBorderColor: Rgba,
 ) {
     val left: Double get() = colXs.first()
     val right: Double get() = colXs.last()

@@ -32,6 +32,7 @@ import com.xnotes.core.fill.FillGrid
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.history.AddItem
+import com.xnotes.core.history.AddItems
 import com.xnotes.core.history.AddPage
 import com.xnotes.core.history.Command
 import com.xnotes.core.history.AddMarkups
@@ -4111,8 +4112,7 @@ class Editor(
         }
         flowLayout.codeBackground = { activeCodeTheme().background }
         flowLayout.autoColor = { defaultTextColor() }
-        flowLayout.accentColor = { palette.accent }
-        flowLayout.ruleColor = { tableRuleColor() }
+        flowLayout.tableLook = { palette.tableVisualLook() }
         flowLayout.revealedMath = { revealedMathIn(it) }
         flowLayout.pageBreakLabel = appContext.getString(R.string.page_break)
         val callouts = com.xnotes.core.text.CalloutKind.entries.associateWith { appContext.getString(calloutLabelRes(it)) }
@@ -4468,6 +4468,41 @@ class Editor(
         state.document.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(box))
+        view.requestRender()
+        return true
+    }
+
+    /**
+     * Place a Matrix-pane calculation result on the active page/canvas: matrices become new
+     * native tables, scalars become editable numbers, and bundles (LU/SVD/eigen) stack their
+     * parts as one selection.
+     */
+    fun placeMatrixResult(value: com.xnotes.math.MatrixEvalValue, fraction: Boolean = false): Boolean {
+        if (canvasOpen) return infinite.placeMatrixResult(value, fraction)
+        val doc = state.document
+        if (doc.pages.isEmpty()) return false
+        val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val local = state.toPageSpace(index, centre)
+        val parts = MatrixOutputFormat.parts(value, fraction)
+        val layout = MatrixOutputFormat.build(
+            parts, textMeasurer, controller.inkColor, controller.textPointSize, controller.textFace,
+            maxWidth = (cover.w * 0.84).coerceAtLeast(24.0),
+            maxHeight = (cover.h * 0.72).coerceAtLeast(24.0),
+        ) ?: return false
+        val left = (local.x - layout.width / 2.0).coerceIn(cover.left, (cover.right - layout.width).coerceAtLeast(cover.left))
+        val top = (local.y - layout.height / 2.0).coerceIn(cover.top, (cover.bottom - layout.height).coerceAtLeast(cover.top))
+        if (left != 0.0 || top != 0.0) for (item in layout.items) item.translate(left, top)
+        for (item in layout.items) {
+            page.items.add(item)
+            state.appendToCache(page, item)
+        }
+        history.push(if (layout.items.size == 1) AddItem(page, layout.items[0]) else AddItems(page, layout.items))
+        doc.dirty = true
+        refreshContent()
+        controller.selectPlaced(index, layout.items)
         view.requestRender()
         return true
     }
@@ -4892,10 +4927,7 @@ class Editor(
         val theme = activeCodeTheme()
         layout.codeBackground = { theme.background }
         layout.autoColor = { defaultTextColor() }
-        val accent = palette.accent
-        layout.accentColor = { accent }
-        val rule = tableRuleColor()
-        layout.ruleColor = { rule }
+        layout.tableLook = { palette.tableVisualLook() }
         val hl = highlighter ?: return layout
         val spans = HashMap<Paragraph, List<com.xnotes.core.text.CodeSpan>>()
         // The native highlighter is shared process-wide; thumbnail renders now run
@@ -13309,6 +13341,7 @@ class Editor(
                 insertImage = { bytes -> insertMathStudioImage(bytes) },
                 insertMath = { latex -> if (canvasOpen) infinite.placeMathResult(latex) else placeMathResult(latex) },
                 placePython = { output -> placePythonOutput(output) },
+                placeMatrix = { value, fraction -> placeMatrixResult(value, fraction) },
                 selectTab = { requested -> tab = requested },
             ),
         )
@@ -16416,8 +16449,8 @@ class Editor(
         settingsRepo.save(settings)
     }
 
-    /** A table's Auto rule colour: a grey, lighter on dark paper and darker on light paper. */
-    fun tableRuleColor(): Rgba = if (palette.isDark) Rgba(140, 140, 140) else Rgba(100, 100, 100)
+    /** A table's Auto rule colour: its theme separator shade. */
+    fun tableRuleColor(): Rgba = palette.tableVisualLook().separator
 
     /** The table the caret or selection start sits in, or null. */
     fun flowCaretTable(): FlowTable? = flowCaretParagraph()?.table

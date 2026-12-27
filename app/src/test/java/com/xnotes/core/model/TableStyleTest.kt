@@ -119,6 +119,19 @@ class TableStyleTest {
         assertEquals(1, r2.ops.count { it == "drawText" })
     }
 
+    @Test fun modernTableIsASolidOpaqueThemeSurface() {
+        val t = table()
+        TableLook.modern().applyTo(t)
+        val r = FakeRenderer()
+        t.paint(r)
+        val look = TableVisualLook.current
+        assertEquals("the rounded body paints the solid surface", listOf(look.surface), r.polygonFills)
+        assertEquals("header then the alternating band", listOf(look.headerFill, look.bandFill), r.rectFills)
+        assertTrue((r.polygonFills + r.rectFills).all { it.a == 255 })
+        assertTrue("outer frame takes the accent edge", r.pathPens.any { it.color == look.outerBorder && it.color.a == 255 })
+        assertTrue("separators take the solid separator shade", r.pathPens.any { it.color == look.separator && it.color.a == 255 })
+    }
+
     @Test fun headerBandsAndPaddingAreSnapshotUndoState() {
         val t = table()
         val before = t.snapshotGeometry()
@@ -150,10 +163,11 @@ class TableStyleTest {
         assertEquals(t.cellGrid(), c.cellGrid())
     }
 
-    @Test fun bareTablePaintsNoFrameFill() {
+    @Test fun bareTablePaintsASolidSurface() {
         val r = FakeRenderer()
         table().paint(r)
-        assertFalse(r.ops.contains("fillRect"))
+        assertEquals(listOf(TableVisualLook.current.surface), r.rectFills)
+        assertEquals(255, r.rectFills.single().a)
         assertFalse(r.ops.contains("fillPolygon"))
     }
 }

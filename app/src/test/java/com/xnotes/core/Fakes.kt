@@ -55,6 +55,10 @@ class FakeRenderer : Renderer {
     val pathFills = mutableListOf<Rgba>()
     val pathPens = mutableListOf<Pen>()
 
+    /** Colours [fillRect] and [fillPolygon] were called with, in call order. */
+    val rectFills = mutableListOf<Rgba>()
+    val polygonFills = mutableListOf<Rgba>()
+
     override fun fillDiskRibbon(centers: FloatArray, radii: FloatArray, from: Int, count: Int, color: Rgba) {
         ribbonRuns += from to count
         super.fillDiskRibbon(centers, radii, from, count, color)
@@ -97,8 +101,8 @@ class FakeRenderer : Renderer {
     override fun clipRect(rect: Rect) { ops += "clipRect"; clips += rect }
     override fun clear() { ops += "clear" }
     override fun fillBackground(rect: Rect, color: Rgba) { ops += "fillBackground" }
-    override fun fillRect(rect: Rect, color: Rgba) { ops += "fillRect" }
-    override fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule) { ops += "fillPolygon" }
+    override fun fillRect(rect: Rect, color: Rgba) { ops += "fillRect"; rectFills += color }
+    override fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule) { ops += "fillPolygon"; polygonFills += color }
     override fun fillCircle(center: Pt, radius: Double, color: Rgba) {
         ops += "fillCircle"
         circles += center

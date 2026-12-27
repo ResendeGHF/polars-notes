@@ -9,6 +9,9 @@ import com.xnotes.math.AngleMode
 import com.xnotes.math.Evaluator
 import com.xnotes.math.ExpressionParser
 import com.xnotes.math.MathCatalog
+import com.xnotes.math.MatrixBundle
+import com.xnotes.math.MatrixCalc
+import com.xnotes.math.MatrixEvalValue
 import com.xnotes.math.OdeMethod
 import com.xnotes.math.Symbolic
 import com.xnotes.math.Units
@@ -308,6 +311,15 @@ internal object MathStudioCatalog {
             "Remove a named matrix from the Matrix pane.",
             schema(mapOf("name" to str("Matrix name.")), listOf("name")),
         ),
+        spec(
+            "math_matrix_insert_result", "Matrix", "Insert matrix result",
+            "Place the Matrix pane's current result on the active note/canvas: matrices become native tables, scalars become numbers, and multi-part results (LU, SVD, eigen, QR) place their parts as labelled tables/numbers.",
+            schema(mapOf(
+                "expression" to str("Optional matrix expression to evaluate before placing."),
+                "fractions" to bool("Show exact fractions in the placed values."),
+                "part" to str("Optional bundle part label to place alone, e.g. U, Σ, L."),
+            )),
+        ),
 
         // Python
         spec(
@@ -404,6 +416,7 @@ internal data class MathStudioCallbacks(
     val insertImage: (ByteArray) -> Boolean = { false },
     val insertMath: (String) -> Boolean = { false },
     val placePython: (PythonOutput) -> Boolean = { false },
+    val placeMatrix: (MatrixEvalValue, Boolean) -> Boolean = { _, _ -> false },
     val selectTab: (String) -> Unit = {},
 )
 
@@ -507,6 +520,7 @@ internal object MathStudioApi {
                 "math_matrix_set_cells" -> matrixSetCells(args, ctx)
                 "math_matrix_evaluate" -> matrixEvaluate(args, ctx)
                 "math_matrix_remove" -> matrixRemove(args, ctx)
+                "math_matrix_insert_result" -> matrixInsert(args, ctx)
                 "math_python_start_engine" -> pythonStart(ctx)
                 "math_python_stop_engine" -> pythonStop(ctx)
                 "math_python_shutdown_notebook" -> pythonShutdownNotebook(ctx)
@@ -1082,6 +1096,40 @@ internal object MathStudioApi {
         val entry = ctx.matrix.entries.firstOrNull { it.name == name } ?: return MathStudioToolResult(fail("Matrix '$name' not found"), false)
         ctx.matrix.remove(entry)
         return MathStudioToolResult(ok("ok" to true), true)
+    }
+
+    private fun matrixPart(value: MatrixEvalValue, label: String): MatrixEvalValue? = when (value) {
+        is MatrixBundle -> value.parts.firstOrNull { it.label.equals(label, ignoreCase = true) }?.value
+        else -> null
+    }
+
+    private suspend fun matrixInsert(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val matrix = ctx.matrix
+        var changed = false
+        args.flag("fractions")?.let { if (matrix.useFractions != it) { matrix.useFractions = it; changed = true } }
+        args.str("expression")?.let { raw ->
+            val text = raw.take(2000)
+            matrix.input = TextFieldValue(text, TextRange(text.length))
+            matrix.evaluateNow(text)
+            changed = true
+        }
+        if (matrix.error != null) {
+            return MathStudioToolResult(fail("Matrix evaluation failed: ${matrix.error}"), changed)
+        }
+        val root = matrix.result ?: return MathStudioToolResult(fail("Matrix pane has no result to insert"), changed)
+        val part = args.str("part")
+        val value: MatrixEvalValue = if (part == null) root else (matrixPart(root, part)
+            ?: return MathStudioToolResult(fail("Matrix result has no part '$part'"), changed))
+        val placed = ctx.callbacks.placeMatrix(value, matrix.useFractions)
+        ctx.callbacks.selectTab("MATRIX")
+        return MathStudioToolResult(
+            ok(
+                "ok" to placed,
+                "inserted" to placed,
+                "result" to MatrixCalc.formatValue(value, matrix.useFractions),
+            ).apply { if (!placed) put("error", "Could not place the matrix result") },
+            changed,
+        )
     }
 
     private suspend fun pythonStart(ctx: MathStudioApiContext): MathStudioToolResult {

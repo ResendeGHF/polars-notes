@@ -147,11 +147,17 @@ fun Palette.noteLinkLook(cornerScale: Float = NoteLinkLook.DEFAULT_CORNER_SCALE)
     return NoteLinkLook(outer, inner, ink, secondary, cornerScale)
 }
 
-/** Modern table tints: accent-tinted header and subtle alternating bands over the page. */
-fun Palette.tableVisualLook(): TableVisualLook = TableVisualLook(
-    headerFill = accent.withAlpha(if (isDark) 54 else 40),
-    bandFill = accent.withAlpha(if (isDark) 24 else 16),
-)
+/**
+ * Solid table palette in the Sponka surface family: an opaque card built from the app background
+ * (the raised material surface in dark/OLED), with header/band shades of it and accent outer
+ * edges and separators.
+ */
+fun Palette.tableVisualLook(): TableVisualLook {
+    // The app background is the solid table card; where paper and background coincide (OLED),
+    // step up to the raised surface so the card still reads off the black page.
+    val base = if (bg == paper) surface else bg
+    return TableVisualLook.of(base, accent)
+}
 
 /** Small pure colour math for accent derivations (spec 11 §1). */
 object ColorMath {

@@ -40,9 +40,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -59,6 +63,7 @@ import com.xnotes.core.text.TableFrag
 import com.xnotes.core.text.TableSnapshot
 import com.xnotes.core.text.TableStyle
 import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.tableVisualLook
 import com.xnotes.ui.theme.toComposeColor
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -122,7 +127,7 @@ fun TableDialog(editor: Editor, table: FlowTable?, onDismiss: () -> Unit) {
         PanelCard(padding = PaddingValues(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TablePreview(
-                    if (table == null) rows else 4, if (table == null) cols else 3, style, editor.tableRuleColor(),
+                    if (table == null) rows else 4, if (table == null) cols else 3, style,
                     Modifier.weight(1f).height(if (table == null) 120.dp else 104.dp),
                 )
                 if (table == null) {
@@ -175,14 +180,13 @@ fun TableDialog(editor: Editor, table: FlowTable?, onDismiss: () -> Unit) {
     }
 }
 
-/** A small live sketch of the table's look: fills and rules. */
+/** A small live sketch of the table's look: solid surface, header/band shades, accent frame and rules. */
 @Composable
-private fun TablePreview(rows: Int, cols: Int, style: TableStyle, autoRule: com.xnotes.core.model.Rgba, modifier: Modifier) {
+private fun TablePreview(rows: Int, cols: Int, style: TableStyle, modifier: Modifier) {
     val palette = LocalPalette.current
-    val tint = (style.tint ?: palette.accent)
-    val line = (style.lineColor ?: autoRule).toComposeColor()
-    val header = tint.withAlpha(com.xnotes.core.text.FlowLayout.HEADER_ALPHA).toComposeColor()
-    val band = tint.withAlpha(com.xnotes.core.text.FlowLayout.BAND_ALPHA).toComposeColor()
+    val look = palette.tableVisualLook().let { l -> style.tint?.let(l::withTint) ?: l }
+    val line = (style.lineColor ?: look.separator).toComposeColor()
+    val outer = (style.lineColor ?: look.outerBorder).toComposeColor()
     Canvas(modifier.clip(MaterialTheme.shapes.small).background(palette.bg.toComposeColor())) {
         val r = rows.coerceAtMost(PREVIEW_MAX)
         val c = cols.coerceAtMost(PREVIEW_MAX)
@@ -192,24 +196,34 @@ private fun TablePreview(rows: Int, cols: Int, style: TableStyle, autoRule: com.
         val cw = w / c
         val rh = h / r
         val lw = (style.lineWidthPt.toFloat() * 0.8f).dp.toPx().coerceAtLeast(1f)
-        for (i in 0 until r) {
-            val body = i - if (style.headerRow) 1 else 0
-            val fill = when {
-                style.headerRow && i == 0 -> header
-                style.banded && body >= 0 && body % 2 == 1 -> band
-                else -> null
-            } ?: continue
-            drawRect(fill, Offset(margin, margin + i * rh), Size(w, rh))
+        val radius = 7.dp.toPx()
+        val table = Path().apply { addRoundRect(RoundRect(margin, margin, margin + w, margin + h, CornerRadius(radius, radius))) }
+        drawPath(table, look.surface.toComposeColor())
+        clipPath(table) {
+            for (i in 0 until r) {
+                val body = i - if (style.headerRow) 1 else 0
+                val fill = when {
+                    style.headerRow && i == 0 -> look.headerFill
+                    style.banded && body >= 0 && body % 2 == 1 -> look.bandFill
+                    else -> null
+                } ?: continue
+                drawRect(fill.toComposeColor(), Offset(margin, margin + i * rh), Size(w, rh))
+            }
         }
-        fun hLine(y: Float) = drawLine(line, Offset(margin, y), Offset(margin + w, y), lw)
-        fun vLine(x: Float) = drawLine(line, Offset(x, margin), Offset(x, margin + h), lw)
+        fun hLine(y: Float, color: androidx.compose.ui.graphics.Color) =
+            drawLine(color, Offset(margin, y), Offset(margin + w, y), lw)
+        fun vLine(x: Float, color: androidx.compose.ui.graphics.Color) =
+            drawLine(color, Offset(x, margin), Offset(x, margin + h), lw)
         when (style.borders) {
             TableBorders.NONE -> {}
-            TableBorders.OUTER -> drawRect(line, Offset(margin, margin), Size(w, h), style = Stroke(lw))
-            TableBorders.HORIZONTAL -> for (i in 0..r) hLine(margin + i * rh)
+            TableBorders.OUTER -> {
+                hLine(margin, outer); hLine(margin + h, outer)
+                vLine(margin, outer); vLine(margin + w, outer)
+            }
+            TableBorders.HORIZONTAL -> for (i in 0..r) hLine(margin + i * rh, if (i == 0 || i == r) outer else line)
             TableBorders.ALL -> {
-                for (i in 0..r) hLine(margin + i * rh)
-                for (j in 0..c) vLine(margin + j * cw)
+                for (i in 0..r) hLine(margin + i * rh, if (i == 0 || i == r) outer else line)
+                for (j in 0..c) vLine(margin + j * cw, if (j == 0 || j == c) outer else line)
             }
         }
     }

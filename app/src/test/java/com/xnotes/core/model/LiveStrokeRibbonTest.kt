@@ -190,4 +190,41 @@ class LiveStrokeRibbonTest {
         assertTrue("nothing settled", ribbon.settledCount > 0)
         assertTrue("the tail is not bounded", ribbon.pointCount - ribbon.settledCount <= 8)
     }
+
+    @Test fun liveRevisionBumpsOnEveryLiveEdit() {
+        val stroke = draw(Tool.PEN, path(10))
+        var rev = stroke.liveRevision
+        assertTrue(rev > 0)
+        stroke.addSample(Sample(200.0, 200.0, 0.5, 500.0))
+        assertTrue(stroke.liveRevision > rev)
+        rev = stroke.liveRevision
+        stroke.setTip(Sample(210.0, 210.0, 0.5, 520.0))
+        assertTrue(stroke.liveRevision > rev)
+        rev = stroke.liveRevision
+        stroke.clearTip()
+        assertTrue(stroke.liveRevision > rev)
+
+        val straight = Stroke(Tool.HIGHLIGHTER, ToolDefaults.configFor(Tool.HIGHLIGHTER), straight = true)
+        straight.finished = false
+        straight.addSample(Sample(0.0, 0.0, 1.0, 0.0))
+        rev = straight.liveRevision
+        straight.setStraightEnd(Sample(30.0, 20.0, 1.0, 30.0))
+        assertTrue("straight endpoints share the sample count", straight.liveRevision > rev)
+    }
+
+    @Test fun aCastSnapshotFreezesTheLiveInk() {
+        val live = draw(Tool.PEN, path(50))
+        live.setTip(Sample(180.0, 70.0, 0.5, 350.0))
+        val expected = live.geometry()
+        val expectedBounds = live.bounds()
+        val snapshot = live.snapshotForCast()
+        // Keep drawing on the live stroke after the snapshot is taken.
+        live.addSample(Sample(220.0, 90.0, 0.7, 420.0))
+        live.setTip(Sample(260.0, 100.0, 0.6, 480.0))
+        assertEquals(50, snapshot.sampleCount)
+        assertEquals(false, snapshot.finished)
+        assertEquals(180.0, snapshot.tip!!.x, 0.0)
+        assertSameGeometry("frozen", expected, snapshot.geometry())
+        assertEquals(expectedBounds, snapshot.bounds())
+    }
 }
