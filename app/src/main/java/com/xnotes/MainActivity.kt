@@ -1906,12 +1906,11 @@ private fun EditorScreen(
                 // metadata lands. Adding or removing it later would resize the editor under the
                 // pointer and shift the page/canvas viewport mid-gesture.
                 if (editor.openPanes.isNotEmpty() && editor.tabsVisible) {
-                    val topBarLinks = remember { com.xnotes.ui.TopBarLinks() }
                     Row(
                         Modifier.fillMaxWidth().height(com.xnotes.ui.TOP_BAR_HEIGHT).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        com.xnotes.ui.TrayLeadingCells(editor, onHome = ::openBackstageHome, links = topBarLinks)
+                        com.xnotes.ui.TrayLeadingCells(editor, onHome = ::openBackstageHome)
                         Box(Modifier.weight(1f)) {
                             com.xnotes.ui.NoteTabBar(
                                 tabs = noteTabs,
@@ -1920,7 +1919,6 @@ private fun EditorScreen(
                                     activateTab(uri, secondary = noteTabs.secondaryUri == uri && noteTabs.primaryUri != uri)
                                 },
                                 onClose = ::closeTab,
-                                links = topBarLinks,
                             )
                         }
                         com.xnotes.ui.TrayCells(
@@ -1928,7 +1926,6 @@ private fun EditorScreen(
                             fullscreen = editor.fullscreen,
                             onToggleFullscreen = onToggleFullscreen,
                             onImportTemplate = { importTemplateLauncher.launch(arrayOf("*/*")) },
-                            links = topBarLinks,
                         )
                     }
                 }

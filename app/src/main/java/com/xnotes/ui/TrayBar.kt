@@ -1,7 +1,6 @@
 package com.xnotes.ui
 
 import android.os.BatteryManager
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -42,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -104,40 +102,23 @@ internal fun toolbarAway(editor: Editor): Boolean {
 
 /** Tools pinned to the left end of the tab bar, before the tabs, in their configured order. */
 @Composable
-internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit, links: TopBarLinks? = null) {
+internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit) {
     val tray = editor.tray
     val active = editor.active
     val items = tray.items.filter { it.side == TraySide.LEFT }
     fun selected(item: TrayItem) = item == TrayItem.SIDEBAR && active.sidebarVisible
-    val lastSelected = items.lastOrNull()?.let(::selected) == true
-    SideEffect { links?.leftTraySelected = lastSelected }
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        items.forEachIndexed { index, item ->
+        items.forEach { item ->
             key(item) {
                 val sel = selected(item)
-                val leftJoin = if (sel && index > 0 && selected(items[index - 1])) TopBarJoin.CELL else TopBarJoin.NONE
-                val rightJoin = if (!sel) TopBarJoin.NONE else {
-                    val next = items.getOrNull(index + 1)
-                    when {
-                        next != null && selected(next) -> TopBarJoin.CELL
-                        next == null && links?.tabTouchesLeft == true -> TopBarJoin.TAB
-                        else -> TopBarJoin.NONE
-                    }
-                }
                 when (item) {
                     TrayItem.HOME -> Cell(
                         stringResource(R.string.toolbar_home),
-                        leftJoin = leftJoin,
-                        rightJoin = rightJoin,
-                        waveFromLeft = false,
                         onClick = onHome,
                     ) { CellIcon(XnotesIcons.prev) }
                     TrayItem.SIDEBAR -> Cell(
                         stringResource(R.string.side_panel),
                         lit = sel,
-                        leftJoin = leftJoin,
-                        rightJoin = rightJoin,
-                        waveFromLeft = false,
                         onClick = { active.toggleSidebar() },
                     ) { CellIcon(XnotesIcons.sidebar, lit = sel) }
                     else -> Unit
@@ -154,7 +135,6 @@ internal fun TrayCells(
     fullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onImportTemplate: () -> Unit = {},
-    links: TopBarLinks? = null,
 ) {
     val tray = editor.tray
     // Each second while something on show counts or blinks, else on the minute for the clock.
@@ -179,81 +159,53 @@ internal fun TrayCells(
         TrayItem.COMPUTE -> open == item
         TrayItem.HOME, TrayItem.SIDEBAR -> false
     }
-    val firstSelected = if (items.isNotEmpty()) selected(items.first()) else adding
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     val engine by ComputeManager.engine.collectAsState()
     val sessions by ComputeManager.sessions.collectAsState()
-    SideEffect { links?.rightTraySelected = firstSelected }
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        items.forEachIndexed { index, item ->
+        items.forEach { item ->
             key(item) {
                 val sel = selected(item)
-                val leftJoin = if (!sel) TopBarJoin.NONE else if (index > 0) {
-                    if (selected(items[index - 1])) TopBarJoin.CELL else TopBarJoin.NONE
-                } else {
-                    if (links?.tabTouchesRight == true) TopBarJoin.TAB else TopBarJoin.NONE
-                }
-                val rightJoin = if (!sel) TopBarJoin.NONE else {
-                    val next = items.getOrNull(index + 1)
-                    when {
-                        next != null && selected(next) -> TopBarJoin.CELL
-                        next == null && adding -> TopBarJoin.CELL
-                        else -> TopBarJoin.NONE
-                    }
-                }
                 when (item) {
-                    TrayItem.TIMER -> TimerCell(tray, open == item, { open = item }, { open = null }, leftJoin, rightJoin)
-                    TrayItem.POMODORO -> PomodoroCell(tray, open == item, { open = item }, { open = null }, leftJoin, rightJoin)
-                    TrayItem.STOPWATCH -> StopwatchCell(tray, open == item, { open = item }, { open = null }, leftJoin, rightJoin)
+                    TrayItem.TIMER -> TimerCell(tray, open == item, { open = item }, { open = null })
+                    TrayItem.POMODORO -> PomodoroCell(tray, open == item, { open = item }, { open = null })
+                    TrayItem.STOPWATCH -> StopwatchCell(tray, open == item, { open = item }, { open = null })
                     TrayItem.CAST -> {
                         val name = stringResource(R.string.tray_cast)
                         val on = tray.cast.url != null
                         Cell(
                             name, lit = on, held = open == item,
-                            leftJoin = leftJoin, rightJoin = rightJoin,
                             onClick = { open = item },
                             popup = { Popover(open == item, { open = null }) { CastPopover(tray.cast) } },
                         ) { CellIcon(XnotesIcons.cast, lit = on) }
                     }
-                    TrayItem.CLOCK -> ClockCell(tray, open == item, { open = item }, { open = null }, leftJoin, rightJoin)
+                    TrayItem.CLOCK -> ClockCell(tray, open == item, { open = item }, { open = null })
                     TrayItem.HIDE_TOOLBAR -> Cell(
                         stringResource(R.string.tray_hide_toolbar),
                         lit = tray.toolbarHidden,
-                        leftJoin = leftJoin,
-                        rightJoin = rightJoin,
                         onClick = tray::toggleToolbar,
                     ) { CellIcon(XnotesIcons.toolbarHide, lit = tray.toolbarHidden) }
                     TrayItem.PREFERENCES -> Cell(
                         stringResource(R.string.preferences),
                         lit = tray.preferencesOpen,
-                        leftJoin = leftJoin,
-                        rightJoin = rightJoin,
                         onClick = { tray.preferencesOpen = true },
                     ) { CellIcon(XnotesIcons.tune, lit = tray.preferencesOpen) }
                     TrayItem.SETTINGS -> TraySettingsCell(
                         editor, fullscreen, onToggleFullscreen, onImportTemplate,
                         open = settingsOpen, onOpenChange = { settingsOpen = it },
-                        leftJoin = leftJoin, rightJoin = rightJoin,
                     )
                     TrayItem.COMPUTE -> ComputeTrayCell(
                         open == item,
                         wide = wide,
                         engine = engine,
                         activeCount = sessions.count { it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED },
-                        leftJoin = leftJoin,
-                        rightJoin = rightJoin,
                         onOpenChange = { want -> open = if (want) item else null },
                     )
                     TrayItem.HOME, TrayItem.SIDEBAR -> Unit
                 }
             }
         }
-        val plusLeft = if (!adding) TopBarJoin.NONE else if (items.isNotEmpty()) {
-            if (selected(items.last())) TopBarJoin.CELL else TopBarJoin.NONE
-        } else {
-            if (links?.tabTouchesRight == true) TopBarJoin.TAB else TopBarJoin.NONE
-        }
-        PlusCell(tray, adding, { adding = !adding }, { adding = false }, plusLeft)
+        PlusCell(tray, adding, { adding = !adding }, { adding = false })
     }
     if (!wide && open == TrayItem.COMPUTE) {
         ComputeManagerBottomSheet(onDismiss = { open = null })
@@ -269,8 +221,6 @@ private fun TraySettingsCell(
     onImportTemplate: () -> Unit,
     open: Boolean,
     onOpenChange: (Boolean) -> Unit,
-    leftJoin: TopBarJoin,
-    rightJoin: TopBarJoin,
 ) {
     val active = editor.active
     val trigger: @Composable (Boolean, () -> Unit) -> Unit = { opened, toggle ->
@@ -278,8 +228,6 @@ private fun TraySettingsCell(
             stringResource(R.string.settings),
             lit = opened,
             held = opened,
-            leftJoin = if (opened) leftJoin else TopBarJoin.NONE,
-            rightJoin = if (opened) rightJoin else TopBarJoin.NONE,
             onClick = toggle,
         ) {
             CellIcon(XnotesIcons.settings, lit = opened)
@@ -321,9 +269,6 @@ private fun Cell(
     label: String,
     lit: Boolean = false,
     held: Boolean = false,
-    leftJoin: TopBarJoin = TopBarJoin.NONE,
-    rightJoin: TopBarJoin = TopBarJoin.NONE,
-    waveFromLeft: Boolean = true,
     onClick: () -> Unit,
     popup: @Composable () -> Unit = {},
     content: @Composable RowScope.() -> Unit,
@@ -340,29 +285,15 @@ private fun Cell(
     val fillColor = holder.color ?: palette.selectionBackground.toComposeColor()
     val flow by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (selected) 230 else 190,
-            easing = if (selected) TOP_BAR_SELECTION_EASE else FastOutSlowInEasing,
-        ),
+        animationSpec = tween(durationMillis = 200, easing = TOP_BAR_SELECTION_EASE),
         label = "topBarCellFlow",
     )
-    val fromLeft = when {
-        leftJoin != TopBarJoin.NONE -> true
-        rightJoin != TopBarJoin.NONE -> false
-        else -> waveFromLeft
-    }
     Box {
         Row(
             Modifier
                 .height(CELL_H)
                 .widthIn(min = ICON_CELL)
-                .topBarSelection(
-                    fill = { fillColor },
-                    left = leftJoin,
-                    right = rightJoin,
-                    progress = { flow },
-                    fromLeft = fromLeft,
-                )
+                .topBarSelection(fill = { fillColor }, progress = { flow })
                 .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = label }
                 .padding(horizontal = 9.dp),
@@ -426,7 +357,7 @@ private fun blink(on: Boolean): Float {
 }
 
 @Composable
-private fun TimerCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit, leftJoin: TopBarJoin = TopBarJoin.NONE, rightJoin: TopBarJoin = TopBarJoin.NONE) {
+private fun TimerCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val c = tray.timer
     val now = tray.now
     val name = stringResource(R.string.tray_timer)
@@ -439,8 +370,6 @@ private fun TimerCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: 
     Cell(
         label,
         held = open,
-        leftJoin = leftJoin,
-        rightJoin = rightJoin,
         onClick = { if (c.run == Run.DONE) tray.resetTimer() else onOpen() },
         popup = { Popover(open, onDismiss) { TimerPopover(tray, onDismiss) } },
     ) {
@@ -454,7 +383,7 @@ private fun TimerCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: 
 }
 
 @Composable
-private fun PomodoroCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit, leftJoin: TopBarJoin = TopBarJoin.NONE, rightJoin: TopBarJoin = TopBarJoin.NONE) {
+private fun PomodoroCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val p = tray.pomodoro
     val now = tray.now
     val name = stringResource(R.string.tray_pomodoro)
@@ -468,8 +397,6 @@ private fun PomodoroCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismis
     Cell(
         label,
         held = open,
-        leftJoin = leftJoin,
-        rightJoin = rightJoin,
         onClick = { if (p.run == Run.DONE) tray.acknowledgePomodoro() else onOpen() },
         popup = { Popover(open, onDismiss) { PomodoroPopover(tray) } },
     ) {
@@ -483,15 +410,13 @@ private fun PomodoroCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismis
 }
 
 @Composable
-private fun StopwatchCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit, leftJoin: TopBarJoin = TopBarJoin.NONE, rightJoin: TopBarJoin = TopBarJoin.NONE) {
+private fun StopwatchCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val w = tray.stopwatch
     val name = stringResource(R.string.tray_stopwatch)
     val time = TrayTime.elapsed(w.elapsed(tray.now))
     Cell(
         if (w.run == Run.IDLE) name else stringResource(R.string.tray_cell, name, time),
         held = open,
-        leftJoin = leftJoin,
-        rightJoin = rightJoin,
         onClick = onOpen,
         popup = { Popover(open, onDismiss) { StopwatchPopover(tray) } },
     ) {
@@ -505,7 +430,7 @@ private fun StopwatchCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismi
 }
 
 @Composable
-private fun ClockCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit, leftJoin: TopBarJoin = TopBarJoin.NONE, rightJoin: TopBarJoin = TopBarJoin.NONE) {
+private fun ClockCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
@@ -514,7 +439,7 @@ private fun ClockCell(tray: Tray, open: Boolean, onOpen: () -> Unit, onDismiss: 
     val level = if (tray.showBattery) batteryLevel() else null
     val dim = palette.textDim.toComposeColor()
     val label = if (level != null) stringResource(R.string.tray_cell, time, stringResource(R.string.tray_battery, level)) else time
-    Cell(label, held = open, leftJoin = leftJoin, rightJoin = rightJoin, onClick = onOpen, popup = {
+    Cell(label, held = open, onClick = onOpen, popup = {
         Popover(open, onDismiss, width = null) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.tray_show_battery)) },
@@ -559,9 +484,9 @@ private fun BatteryGlyph(level: Int, color: Color) {
 
 /** The +: a check per item, ticked to put it in the tray. It stays open so several can be ticked in a row. */
 @Composable
-private fun PlusCell(tray: Tray, open: Boolean, onToggle: () -> Unit, onDismiss: () -> Unit, leftJoin: TopBarJoin = TopBarJoin.NONE) {
+private fun PlusCell(tray: Tray, open: Boolean, onToggle: () -> Unit, onDismiss: () -> Unit) {
     val palette = LocalPalette.current
-    Cell(stringResource(R.string.tray_add), held = open, leftJoin = leftJoin, onClick = onToggle, popup = {
+    Cell(stringResource(R.string.tray_add), held = open, onClick = onToggle, popup = {
         DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
             for (item in tray.ordered) {
                 if (item == TrayItem.HIDE_TOOLBAR) MenuDivider()
@@ -631,8 +556,6 @@ private fun ComputeTrayCell(
     wide: Boolean,
     engine: com.xnotes.python.PythonEngineInfo,
     activeCount: Int,
-    leftJoin: TopBarJoin,
-    rightJoin: TopBarJoin,
     onOpenChange: (Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -642,8 +565,6 @@ private fun ComputeTrayCell(
         description,
         lit = open || engine.state == PythonEngineState.RUNNING,
         held = open,
-        leftJoin = leftJoin,
-        rightJoin = rightJoin,
         onClick = { onOpenChange(!open) },
         popup = {
             if (wide) Popover(open, { onOpenChange(false) }, width = 420.dp) { ComputeManagerPanel() }

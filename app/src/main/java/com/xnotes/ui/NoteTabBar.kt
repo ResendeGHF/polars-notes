@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -50,7 +49,6 @@ fun NoteTabBar(
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
     modifier: Modifier = Modifier,
-    links: TopBarLinks? = null,
 ) {
     val palette = LocalPalette.current
     // All tabs are equal-width, so the indicator can be positioned arithmetically.
@@ -62,14 +60,7 @@ fun NoteTabBar(
         val animatedWidth by animateDpAsState(tabWidth, tween(240), label = "tabWidth")
         val activeIndex = tabs.tabs.indexOfFirst { it.uri == activeUri }
         val density = LocalDensity.current
-        val (touchesLeft, touchesRight) = tabTouchesEdges(activeIndex, tabs.tabs.size, visibleSlots)
-        val connectLeft = touchesLeft && links?.leftTraySelected == true
-        val connectRight = touchesRight && links?.rightTraySelected == true
-        SideEffect {
-            links?.tabTouchesLeft = touchesLeft
-            links?.tabTouchesRight = touchesRight
-        }
-        val selection = tabSelectionBounds(animatedWidth.value, activeIndex, connectLeft, connectRight)
+        val selection = tabSelectionBounds(animatedWidth.value, activeIndex)
         val targetX = with(density) { selection.x.dp.toPx() }
         val targetWidth = with(density) { selection.width.dp.toPx() }
         val highlightMotion = tween<Float>(220, easing = TOP_BAR_SELECTION_EASE)
@@ -77,8 +68,8 @@ fun NoteTabBar(
         val highlightWidth by animateFloatAsState(targetWidth, highlightMotion, label = "tabHighlightWidth")
     Row(
         Modifier.fillMaxWidth()
-            // The strip is transparent so the bar's panel color shows through its gaps, and a
-            // selected tray tool can flow into the tabs from either side of the strip.
+            // The strip is transparent so the bar's panel color shows through its gaps; every
+            // selection background stays its own simple round capsule with no merging.
             .horizontalScroll(rememberScrollState())
             .height(TOP_BAR_HEIGHT)
             .drawBehind {
@@ -90,8 +81,6 @@ fun NoteTabBar(
                         right = highlightX + highlightWidth,
                         bottom = size.height - inset,
                         fill = highlight,
-                        connectLeft = connectLeft,
-                        connectRight = connectRight,
                     )
                 }
             },
@@ -156,28 +145,13 @@ internal fun visibleTabSlots(widthDp: Float, tabCount: Int): Int =
 internal fun tabHighlightBounds(tabWidthDp: Float, activeIndex: Int): Pair<Float, Float> =
     (activeIndex.coerceAtLeast(0) * tabWidthDp + 2f) to (tabWidthDp - 4f).coerceAtLeast(0f)
 
-/** Whether the active tab rests against the left or right edge of the tab viewport. */
-internal fun tabTouchesEdges(activeIndex: Int, tabCount: Int, visibleSlots: Int): Pair<Boolean, Boolean> {
-    if (activeIndex < 0 || activeIndex >= tabCount) return false to false
-    val touchesLeft = activeIndex == 0
-    val touchesRight = activeIndex == tabCount - 1 && tabCount <= visibleSlots
-    return touchesLeft to touchesRight
-}
-
 internal data class TabSelectionBounds(val x: Float, val width: Float)
 
-/**
- * Capsule bounds for the active tab. When it joins a selected tray tool, the capsule reaches
- * across the strip inset to the strip boundary so the two selections form one continuous pill.
- */
+/** Capsule bounds for the active tab, inset evenly inside its slot. */
 internal fun tabSelectionBounds(
     tabWidthDp: Float,
     activeIndex: Int,
-    connectLeft: Boolean,
-    connectRight: Boolean,
 ): TabSelectionBounds {
     val (baseX, baseWidth) = tabHighlightBounds(tabWidthDp, activeIndex)
-    val extendLeft = if (connectLeft) TOP_BAR_TAB_MERGE_DP else 0f
-    val extendRight = if (connectRight) TOP_BAR_TAB_MERGE_DP else 0f
-    return TabSelectionBounds(baseX - extendLeft, baseWidth + extendLeft + extendRight)
+    return TabSelectionBounds(baseX, baseWidth)
 }

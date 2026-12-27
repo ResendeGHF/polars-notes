@@ -25,27 +25,11 @@ class NoteTabBarSizingTest {
         assertEquals(800f / 3f - 4f, afterClose.second, 0.01f)
     }
 
-    @Test fun onlyTabsAtTheViewportEdgesCanJoinTheTray() {
-        assertEquals(true to false, tabTouchesEdges(0, 3, 3))
-        assertEquals(false to false, tabTouchesEdges(1, 3, 3))
-        assertEquals(false to true, tabTouchesEdges(2, 3, 3))
-        assertEquals(true to false, tabTouchesEdges(0, 6, 5))
-        assertEquals(false to false, tabTouchesEdges(5, 6, 5))
-        assertEquals(false to false, tabTouchesEdges(-1, 3, 3))
-        assertEquals(true to true, tabTouchesEdges(0, 1, 1))
-    }
-
-    @Test fun joinedTabReachesAcrossTheInsetToTheTrayBoundary() {
-        val alone = tabSelectionBounds(300f, 0, connectLeft = false, connectRight = false)
+    @Test fun activeTabSelectionStaysInsideItsSlotWithoutMerging() {
+        val alone = tabSelectionBounds(300f, 0)
         assertEquals(2f, alone.x, 0.01f)
         assertEquals(296f, alone.width, 0.01f)
-        val right = tabSelectionBounds(300f, 0, connectLeft = false, connectRight = true)
-        assertEquals(2f, right.x, 0.01f)
-        assertEquals(298f, right.width, 0.01f)
-        val both = tabSelectionBounds(300f, 0, connectLeft = true, connectRight = true)
-        assertEquals(0f, both.x, 0.01f)
-        assertEquals(300f, both.width, 0.01f)
-        val middle = tabSelectionBounds(300f, 1, connectLeft = false, connectRight = false)
+        val middle = tabSelectionBounds(300f, 1)
         assertEquals(302f, middle.x, 0.01f)
         assertEquals(296f, middle.width, 0.01f)
     }
