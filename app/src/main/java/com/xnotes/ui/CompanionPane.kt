@@ -108,7 +108,7 @@ fun CompanionPane(editor: Editor) {
         return target to port
     }
 
-    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = 760.dp) {
+    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = null, framed = false) {
         SponkaPaneHeader(
             title = stringResource(R.string.companion_title),
             subtitle = "Dial a Linux companion over TLS, then type the 6-digit code it shows. " +

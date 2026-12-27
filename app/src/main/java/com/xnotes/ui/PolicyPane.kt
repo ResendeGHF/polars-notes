@@ -200,7 +200,7 @@ fun PolicyPane(editor: Editor, onBack: (() -> Unit)? = null) {
         if (q.isEmpty()) ordered else ordered.filter { it.lower.contains(q) }
     }
 
-    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = 760.dp) {
+    SponkaSheetPane(Modifier.fillMaxSize(), maxWidth = null, framed = false) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

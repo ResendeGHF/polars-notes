@@ -42,6 +42,7 @@ import com.xnotes.ui.theme.toComposeColor
 internal fun SponkaSheetPane(
     modifier: Modifier = Modifier,
     maxWidth: Dp? = 760.dp,
+    framed: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -52,9 +53,11 @@ internal fun SponkaSheetPane(
                 .fillMaxHeight()
                 .then(if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier)
                 .fillMaxWidth()
-                .clip(shape)
-                .background(panelColors().sheet)
-                .border(1.dp, palette.border.toComposeColor(), shape)
+                .then(
+                    if (framed) Modifier.clip(shape).background(panelColors().sheet)
+                        .border(1.dp, palette.border.toComposeColor(), shape)
+                    else Modifier,
+                )
                 .padding(12.dp),
             content = content,
         )
