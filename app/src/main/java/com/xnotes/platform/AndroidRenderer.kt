@@ -511,6 +511,11 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
         }
     }
 
+    override fun textWidth(text: String, font: FontSpec): Double {
+        if (text.isEmpty()) return 0.0
+        return AndroidText.textPaint(font).measureText(text).toDouble()
+    }
+
     override fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): Double {
         if (text.isEmpty()) return 0.0
         val layout = AndroidText.drawLayout(

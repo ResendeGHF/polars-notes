@@ -157,3 +157,51 @@ class TableStyleTest {
         assertFalse(r.ops.contains("fillPolygon"))
     }
 }
+
+class TableCellLayoutTest {
+    private fun table() = TableItem.create(Rect(0.0, 0.0, 300.0, 120.0), 3, 3, Rgba(0, 0, 0, 255))
+
+    @Test fun everyCellUsesTheSameRightAlignmentIncludingHeader() {
+        val t = table()
+        t.headerRow = true
+        t.setCell(0, 0, "A")
+        t.setCell(1, 0, "1.25")
+        t.setCell(0, 1, "Value")
+        t.setCell(2, 2, "42")
+        val r = FakeRenderer()
+        t.paint(r)
+        assertEquals(4, r.drawnTexts.size)
+        assertTrue(r.drawnTexts.all { it.flags.hAlign == com.xnotes.core.pal.HAlign.RIGHT })
+        assertTrue(r.drawnTexts.all { it.flags.wordWrap == false })
+    }
+
+    @Test fun longNumberShrinksToFitInsteadOfClipping() {
+        val t = table()
+        t.expressionsForTest()
+        t.setCell(0, 0, "123456.789012345")
+        val r = FakeRenderer()
+        t.paint(r)
+        val drawn = r.drawnTexts.single()
+        assertEquals("123456.789012345", drawn.text)
+        val basePx = t.cellFontPx(0)
+        val drawnPx = drawn.font.pointSize * 150.0 / 72.0
+        assertTrue("font shrank from $basePx to $drawnPx", drawnPx < basePx)
+        val pad = t.cellPadding.coerceIn(0.0, minOf(t.cellRect(0, 0).w, t.cellRect(0, 0).h) * 0.35)
+        assertTrue(drawn.rect.w <= t.cellRect(0, 0).w - pad * 2.0 + 0.001)
+    }
+
+    @Test fun impossibleNumberShowsSpreadsheetHashMarks() {
+        val t = table()
+        t.colFractions[0] = 0.02
+        t.colFractions[1] = 0.49
+        t.colFractions[2] = 0.49
+        t.setCell(0, 0, "1234567890.12345678901234567890")
+        val r = FakeRenderer()
+        t.paint(r)
+        val drawn = r.drawnTexts.single()
+        assertTrue(drawn.text.isNotEmpty() && drawn.text.all { it == '#' })
+        assertTrue("hash marks should fit the cell", drawn.rect.w > 0.0 && drawn.rect.w <= t.cellRect(0, 0).w + 0.001)
+    }
+
+    private fun TableItem.expressionsForTest() {}
+}

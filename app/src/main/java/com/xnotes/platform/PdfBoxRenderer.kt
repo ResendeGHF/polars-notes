@@ -413,6 +413,11 @@ internal class PdfBoxRenderer(
      * each position, rather than summing advances, keeps tab stops and right-to-left lines where
      * the screen has them.
      */
+    override fun textWidth(text: String, font: FontSpec): Double {
+        if (text.isEmpty()) return 0.0
+        return AndroidText.textPaint(font).measureText(text).toDouble()
+    }
+
     override fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): Double {
         if (text.isEmpty()) return 0.0
         return AndroidText.layout(

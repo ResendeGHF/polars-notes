@@ -411,6 +411,18 @@ interface Renderer {
     fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags = TextFlags())
 
     /**
+     * Unwrapped single-line width of [text] in [font], matching what [drawText] lays out.
+     * Backends with real text layout override this; the default is a conservative estimate.
+     */
+    fun textWidth(text: String, font: FontSpec): Double {
+        if (text.isEmpty()) return 0.0
+        val px = font.pointSize * (150.0 / 72.0)
+        var total = 0.0
+        for (c in text) total += if (c.isWhitespace()) px * 0.33 else px * 0.6
+        return total
+    }
+
+    /**
      * Height of [text] wrapped to [wrapWidth] by [drawText] with [font] and [flags]. Backends with
      * real text layout override this; the default is a conservative estimate for simple backends.
      */
@@ -652,6 +664,7 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
 
     override fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags) =
         next.drawText(text, rect, font, color.inverted(), flags)
+    override fun textWidth(text: String, font: FontSpec): Double = next.textWidth(text, font)
     override fun textHeight(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): Double =
         next.textHeight(text, font, wrapWidth, flags)
     override fun drawTextTurned(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags, angle: Double) =

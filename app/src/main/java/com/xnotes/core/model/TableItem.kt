@@ -217,15 +217,15 @@ class TableItem(
             val outline = ShapePath.lines(listOf(Pt(cell.left, cell.top), Pt(cell.right, cell.top), Pt(cell.right, cell.bottom), Pt(cell.left, cell.bottom)), closed = true)
             strokeLines(r, ShapePath(listOf(outline), PathRole.STROKE_ONLY), pen.copy(color = b, width = c.borderWidth))
         }
-        // Cell values: modern sans typography, vertically centred, numbers right-aligned, and
-        // clipped to their own cell so long input never spills across the grid.
+        // Cell values: one right-aligned standard across every row (header included). Long
+        // values shrink first so decimals stay visible; if still too narrow, spreadsheet-style
+        // hash marks indicate overflow instead of clipping digits or wrapping artefacts.
         for (rj in 0 until rows) {
             val top = rowY(rj)
             val h = rowY(rj + 1) - top
             if (h <= 0) continue
-            val fontPx = cellFontPx(rj)
+            val baseFontPx = cellFontPx(rj)
             val header = headerRow && rj == 0
-            val font = FontSpec(fontPx * 72.0 / 150.0, FontFace.SANS, bold = header)
             for (ci in 0 until cols) {
                 if (editingCell == (ci to rj)) continue
                 val text = cell(ci, rj)
@@ -236,18 +236,50 @@ class TableItem(
                 val pad = cellPadding.coerceIn(0.0, minOf(w, h) * 0.35)
                 val innerW = (w - pad * 2.0).coerceAtLeast(1.0)
                 val innerH = (h - pad * 2.0).coerceAtLeast(1.0)
-                val numeric = !header && looksNumeric(text)
                 val flags = TextFlags(
                     wordWrap = false,
                     alignLeft = true,
                     alignTop = true,
-                    hAlign = if (numeric) HAlign.RIGHT else HAlign.LEFT,
+                    hAlign = HAlign.RIGHT,
                 )
-                val th = r.textHeight(text, font, innerW, flags).coerceAtMost(innerH)
+                fun fontAt(px: Double) = FontSpec(px * 72.0 / 150.0, FontFace.SANS, bold = header)
+                fun widthAt(s: String, px: Double) = r.textWidth(s, fontAt(px))
+                val lineH = r.textHeight("0", fontAt(baseFontPx), 10_000.0, flags).coerceAtLeast(baseFontPx)
+                val maxFontPx = (baseFontPx * (innerH / lineH).coerceAtMost(1.0)).coerceAtLeast(1.0)
+                val minFontPx = minOf(maxFontPx, MIN_FIT_FONT_PX)
+                var drawFontPx = maxFontPx
+                var drawText = text
+                var drawWidth = widthAt(drawText, drawFontPx)
+                if (drawWidth > innerW && drawFontPx > minFontPx) {
+                    drawFontPx = (drawFontPx * (innerW / drawWidth) * 0.99).coerceIn(minFontPx, drawFontPx)
+                    drawWidth = widthAt(drawText, drawFontPx)
+                    var guard = 0
+                    while (drawWidth > innerW && drawFontPx > minFontPx && guard++ < 4) {
+                        val next = (drawFontPx * (innerW / drawWidth) * 0.98).coerceIn(minFontPx, drawFontPx - 0.01)
+                        if (next >= drawFontPx) break
+                        drawFontPx = next
+                        drawWidth = widthAt(drawText, drawFontPx)
+                    }
+                }
+                if (drawWidth > innerW) {
+                    drawText = "#"
+                    var hashFont = maxFontPx
+                    var hashWidth = widthAt(drawText, hashFont)
+                    if (hashWidth > innerW) {
+                        hashFont = (hashFont * (innerW / hashWidth) * 0.98).coerceAtLeast(1.0)
+                        hashWidth = widthAt(drawText, hashFont)
+                    }
+                    val count = if (hashWidth > 0.0) (innerW / hashWidth).toInt().coerceIn(1, 64) else 1
+                    drawText = "#".repeat(count)
+                    drawFontPx = hashFont
+                    drawWidth = widthAt(drawText, drawFontPx)
+                }
+                val drawFont = fontAt(drawFontPx)
+                val th = r.textHeight(drawText, drawFont, maxOf(innerW, drawWidth + 2.0), flags).coerceAtMost(innerH)
                 val textTop = top + ((h - th) / 2.0).coerceAtLeast(0.0)
                 r.save()
                 r.clipRect(Rect(left + 1.0, top + 1.0, (w - 2.0).coerceAtLeast(1.0), (h - 2.0).coerceAtLeast(1.0)))
-                r.drawText(text, Rect(left + pad, textTop, innerW, th), font, strokeRgba, flags)
+                r.drawText(drawText, Rect(left + pad, textTop, innerW, th), drawFont, strokeRgba, flags)
                 r.restore()
             }
         }
@@ -505,6 +537,7 @@ class TableItem(
     companion object {
         const val KIND = "table"
         const val MIN_CELL = 12.0
+        private const val MIN_FIT_FONT_PX = 7.0
         const val MAX_LINES = 64
         const val DEFAULT_CELL_PADDING = 6.0
 
