@@ -76,6 +76,8 @@ internal fun TableLook.groups(
             stringResource(R.string.caption_thickness), width.toFloat(), MIN_WIDTH..MAX_WIDTH,
             step = ToolConversions.WIDTH_STEP.toFloat(), onChangeFinished = settle,
         ) { drag(copy(width = it.toDouble())) }
+        MenuSwitch(stringResource(R.string.table_header_row), headerRow) { set(copy(headerRow = it)) }
+        MenuSwitch(stringResource(R.string.table_banded_rows), bandedRows) { set(copy(bandedRows = it)) }
     }
     val effects = listOf<MenuGroup>(
         {

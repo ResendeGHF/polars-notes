@@ -206,6 +206,9 @@ class SettingsTest {
                     width,
                     com.xnotes.core.model.BoxStyle(Rgba(1, 2, 3, 64), Rgba(4, 5, 6, 255), 2.5, 8.0),
                     com.xnotes.core.model.TableLines(dashed = true, dashLength = 12.0, neon = true, neonStrength = 0.3),
+                    headerRow = true,
+                    bandedRows = true,
+                    cellPadding = 9.0,
                 ),
             ),
         )

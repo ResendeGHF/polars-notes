@@ -1416,6 +1416,9 @@ class HostEngine(
                 t.optBoolean("dashed", false), t.optDouble("dash_length", 10.0), t.optDouble("dash_gap", 8.0),
                 t.optBoolean("neon", false), t.optDouble("neon_strength", 0.6),
             )
+            it.headerRow = t.optBoolean("table_header", false)
+            it.bandedRows = t.optBoolean("table_banded", false)
+            it.cellPadding = t.optDouble("table_padding", com.xnotes.core.model.TableItem.DEFAULT_CELL_PADDING).coerceIn(0.0, 24.0)
             t.optJSONArray("cell_styles")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val c = arr.optJSONObject(i) ?: continue

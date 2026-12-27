@@ -3409,6 +3409,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h),
                 cols, grid.size, inkColor, 1.6,
             )
+            com.xnotes.core.model.TableLook.modern(1.6).applyTo(item)
             item.setCells(grid)
             document.add(item)
             history.push(AddCanvasItem(document, item))

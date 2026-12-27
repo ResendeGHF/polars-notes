@@ -317,6 +317,9 @@ object SyncWire {
             o.put("neon", true)
             o.put("neon_strength", t.lines.neonStrength)
         }
+        if (t.headerRow) o.put("table_header", true)
+        if (t.bandedRows) o.put("table_banded", true)
+        if (t.cellPadding != com.xnotes.core.model.TableItem.DEFAULT_CELL_PADDING) o.put("table_padding", t.cellPadding)
         if (t.cellStyles.isNotEmpty()) {
             val styles = org.json.JSONArray()
             for ((at, style) in t.cellStyles) {

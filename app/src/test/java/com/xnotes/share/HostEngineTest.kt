@@ -725,6 +725,32 @@ class HostEngineTest {
         assertTrue(docB.pages[0].items.filterIsInstance<com.xnotes.core.model.TableItem>().isEmpty())
     }
 
+    @Test fun tableStyleFieldsSurviveSync() {
+        val fa = engine()
+        val fb = engine()
+        for (f in listOf(fa, fb)) {
+            f.backend.addFile("u1", "n.pnote", bytes = ByteArray(100))
+            f.policy.setShared("u1", true)
+            f.engine.onMessage(JSONObject().put("t", "index_subscribe").put("seq", 0))
+        }
+        val docB = Document(mutableListOf(Page(595.0, 842.0)))
+        fb.host.docs["u1"] = docB
+        val table = tableBox("tb1", "a1").apply {
+            box = com.xnotes.core.model.BoxStyle(corner = 10.0)
+            headerRow = true
+            bandedRows = true
+            cellPadding = 9.5
+        }
+        fa.engine.submitLocalTable("u1", 0, table, "tb1")
+        fb.engine.onMessage(fa.host.lastOfType("op"))
+        val got = docB.pages[0].items.filterIsInstance<com.xnotes.core.model.TableItem>().single()
+        assertEquals(table.box, got.box)
+        assertTrue(got.headerRow)
+        assertTrue(got.bandedRows)
+        assertEquals(9.5, got.cellPadding, 1e-9)
+        assertEquals("a1", got.cell(0, 0))
+    }
+
     @Test fun audioAddAndRemove() {
         val fa = engine()
         val fb = engine()

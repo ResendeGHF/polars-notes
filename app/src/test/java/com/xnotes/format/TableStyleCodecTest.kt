@@ -48,6 +48,9 @@ class TableStyleCodecTest {
         val table = TableItem.create(Rect(10.0, 20.0, 200.0, 100.0), 3, 3, Rgba(1, 2, 3, 255), 2.0).also {
             it.box = BoxStyle(Rgba(10, 20, 30, 80), Rgba(200, 0, 0, 255), 3.0, 16.0)
             it.lines = TableLines(dashed = true, dashLength = 12.0, dashGap = 5.0, neon = true, neonStrength = 0.9)
+            it.headerRow = true
+            it.bandedRows = true
+            it.cellPadding = 9.5
             it.setCell(0, 0, "1/2")
             it.setCell(2, 2, "50%")
             it.setCellStyle(0, 0, CellStyle(fill = Rgba(255, 0, 0, 255)))
@@ -61,9 +64,15 @@ class TableStyleCodecTest {
         assertTrue(manifest.contains("\"cell_styles\""))
         assertTrue(manifest.contains("\"box_fill\""))
         assertTrue(manifest.contains("\"neon_strength\":0.9"))
+        assertTrue(manifest.contains("\"table_header\":true"))
+        assertTrue(manifest.contains("\"table_banded\":true"))
+        assertTrue(manifest.contains("\"table_padding\":9.5"))
         val t = read(bytes).pages.single().items.single() as TableItem
         assertEquals(table.box, t.box)
         assertEquals(table.lines, t.lines)
+        assertTrue(t.headerRow)
+        assertTrue(t.bandedRows)
+        assertEquals(9.5, t.cellPadding, 1e-9)
         assertEquals("1/2", t.cell(0, 0))
         assertEquals("50%", t.cell(2, 2))
         val ringed = CellStyle(border = Rgba(0, 0, 255, 255), borderWidth = 2.5)
@@ -85,7 +94,7 @@ class TableStyleCodecTest {
         val table = TableItem.create(Rect(0.0, 0.0, 100.0, 80.0), 2, 2, Rgba(0, 0, 0, 255))
         val doc = Document().also { it.pages += Page(400.0, 400.0).also { p -> p.items += table } }
         val manifest = manifestOf(bytesOf(doc))
-        for (key in listOf("box_fill", "box_border", "box_border_width", "box_corner", "dashed", "neon", "cell_styles")) {
+        for (key in listOf("box_fill", "box_border", "box_border_width", "box_corner", "dashed", "neon", "cell_styles", "table_header", "table_banded", "table_padding")) {
             assertFalse(key, manifest.contains("\"$key\""))
         }
     }

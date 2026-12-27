@@ -356,6 +356,8 @@ data class Settings(
                         put("border_width", box.borderWidth).put("corner", box.corner)
                         put("dashed", lines.dashed).put("dash_length", lines.dashLength).put("dash_gap", lines.dashGap)
                         put("neon", lines.neon).put("neon_strength", lines.neonStrength)
+                        put("header", item.table.look.headerRow).put("banded", item.table.look.bandedRows)
+                        put("padding", item.table.look.cellPadding)
                     })
                     else -> put("config", toolConfigJson(item.config))
                 }
@@ -388,6 +390,10 @@ data class Settings(
                                     t.optBoolean("dashed", false), t.optDouble("dash_length", 10.0), t.optDouble("dash_gap", 8.0),
                                     t.optBoolean("neon", false), t.optDouble("neon_strength", 0.6),
                                 ),
+                                t.optBoolean("header", false),
+                                t.optBoolean("banded", false),
+                                t.optDouble("padding", com.xnotes.core.model.TableItem.DEFAULT_CELL_PADDING)
+                                    .coerceIn(0.0, 24.0),
                             ),
                         )
                     } ?: PencilcaseItem.DEFAULT_TABLE,

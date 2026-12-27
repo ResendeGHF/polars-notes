@@ -27,7 +27,7 @@ data class PencilcaseItem(
          *  A table's colour is fixed to what it draws in now, its own or the ink it follows. */
         val DEFAULT_TABLE = TableToolDefaults(
             cols = 3, rows = 3,
-            look = com.xnotes.core.model.TableLook(2.0, com.xnotes.core.model.BoxStyle.NONE, com.xnotes.core.model.TableLines()),
+            look = com.xnotes.core.model.TableLook.modern(),
         )
 
         /** Keeps only what [tool] uses and settings store, so the same tool saved twice compares equal. */

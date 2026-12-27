@@ -165,6 +165,9 @@ enum class PointerMode {
 /** Column/row counts, look and line colour for the next table drawn with the table tool. */
 data class TableToolDefaults(val cols: Int, val rows: Int, val look: TableLook, val color: Rgba? = null)
 
+/** A cell of a canvas table at a page-space point. */
+data class TableCellRef(val pageIndex: Int, val table: TableItem, val row: Int, val col: Int)
+
 /**
  * Geometry of the live text editor field: [x]/[y] place its top-left in viewport pixels, while
  * [width]/[height]/[fontPx] are **content-space** (page pixels, pre-zoom) and [zoom] maps them
@@ -193,6 +196,10 @@ data class EditingField(
     val underline: Boolean = false,
     val strike: Boolean = false,
     val align: com.xnotes.core.pal.HAlign = com.xnotes.core.pal.HAlign.LEFT,
+    /** Changes only when a new edit target opens; the overlay uses it to reset its IME value. */
+    val session: Long = 0L,
+    /** Table cells stay on one line and never grow the overlay past the cell. */
+    val singleLine: Boolean = false,
 ) {
     /** The field's on-screen bounding box, turned corners and all. */
     fun screenBounds(): Rect {
@@ -784,6 +791,13 @@ class InteractionController(
     // MATH STUDIO INSTANCE (floating calculator icon holding a per-instance workspace)
     var onMathInstanceTap: ((item: com.xnotes.core.model.MathStudioInstanceItem, pageIndex: Int) -> Boolean)? = null
 
+    /**
+     * A pen stroke finished inside a table cell. The host debounces the cell's ink and turns it
+     * into plain text; returning false leaves the stroke as ordinary ink. Only called on pen-up
+     * when the stroke centre lands inside a cell, so drawing outside any table costs nothing.
+     */
+    var onTableCellInk: ((pageIndex: Int, table: TableItem, row: Int, col: Int, stroke: Stroke) -> Boolean)? = null
+
     // RESIZE
     private var resizeItem: CanvasItem? = null
     private var resizeHandle: HandleId? = null
@@ -885,8 +899,11 @@ class InteractionController(
     private var textTapEdits = false
     private var textTapAt = Pt.ZERO
 
-    /** True while a text box, a sticky note or a shape's label is being typed in. */
-    val isEditingText: Boolean get() = editingText != null || editingLabel != null || editingSticky != null
+    /** True while a text box, a sticky note, a shape label or a table cell is being typed in. */
+    val isEditingText: Boolean get() = editingText != null || editingLabel != null || editingSticky != null || editingTableCell != null
+
+    /** True while a pen stroke is still being drawn (used to defer table-cell ink recognition). */
+    val isDrawingStroke: Boolean get() = liveStroke != null && mode == PointerMode.DRAW
 
     /** True while a shape's label is open in the overlay. */
     val isEditingLabel: Boolean get() = editingLabel != null
@@ -901,6 +918,63 @@ class InteractionController(
     private var editingSticky: StickyNoteItem? = null
     private var editingStickyOldText = ""
     private var editingStickyPage = -1
+
+    // TABLE CELL EDITING (typed in the same in-place overlay as a text box, anchored to the cell)
+    private var editingTableCell: TableItem? = null
+    private var editingTablePage = -1
+    private var editingTableRow = -1
+    private var editingTableCol = -1
+    private var editingTableBefore: GeometrySnapshot? = null
+    private var tableEditSession = 0L
+
+    /** The table cell currently open for inline typing, or null. */
+    fun editingTableTarget(): Triple<TableItem, Int, Int>? =
+        editingTableCell?.let { Triple(it, editingTableRow, editingTableCol) }
+
+    /** The cell containing [local] on [pageIndex], scanning topmost first; locked tables are skipped. */
+    fun tableCellAt(pageIndex: Int, local: Pt): TableCellRef? {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return null
+        for (i in page.items.indices.reversed()) {
+            val item = page.items[i]
+            if (item !is TableItem || item.omittedBy != 0 || item.locked) continue
+            if (!item.rect.contains(local)) continue
+            val inset = 1.0 / state.zoom.coerceAtLeast(0.001)
+            if (local.x <= item.rect.left + inset || local.x >= item.rect.right - inset) continue
+            if (local.y <= item.rect.top + inset || local.y >= item.rect.bottom - inset) continue
+            return TableCellRef(pageIndex, item, rowAt(item, local.y), columnAt(item, local.x))
+        }
+        return null
+    }
+
+    private fun tableCellAtContent(content: Pt): TableCellRef? {
+        val pi = state.pageIndexAtContent(content) ?: return null
+        return tableCellAt(pi, state.toPageSpace(pi, content))
+    }
+
+    private fun repairTableCell(table: TableItem, pageIndex: Int, row: Int, col: Int) {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return
+        val r = table.cellRect(row, col).outset(REPAIR_PAD + table.strokeWidth)
+        if (!state.repairRegion(page, r)) state.invalidatePage(page)
+    }
+
+    /** Open [ref] in the in-place text overlay; commits any previous edit first. */
+    fun startTableCellEditing(ref: TableCellRef) {
+        val table = ref.table
+        if (table.locked) return
+        if (editingTableCell === table && editingTableRow == ref.row && editingTableCol == ref.col) return
+        commitTextEdit(restoreTool = false)
+        clearSelection()
+        editingTableCell = table
+        editingTablePage = ref.pageIndex
+        editingTableRow = ref.row
+        editingTableCol = ref.col
+        editingTableBefore = table.snapshotGeometry()
+        table.editingCell = ref.row to ref.col
+        tableEditSession++
+        repairTableCell(table, ref.pageIndex, ref.row, ref.col)
+        onTextEditStart(editingField())
+        requestRender()
+    }
 
     // DOUBLE TAP (a shape's label)
     private var tapCandidate = false
@@ -1319,23 +1393,34 @@ class InteractionController(
         // prior tool), a drag scrolls the page with the edit kept live (decided in handleUp's PAN
         // branch). A stylus / side-button / eraser press commits now and proceeds as usual. A Text
         // press never spawns a new box on the same gesture (that double-create was a bug).
-        if (editingText != null || editingLabel != null || editingSticky != null) {
+        if (editingText != null || editingLabel != null || editingSticky != null || editingTableCell != null) {
             // On the box being typed in the press is the caret's: a tap places it, a hold selects.
             if (editingText != null && pressTypes(content, Pt(vx, vy))) {
                 mode = PointerMode.FLOW_TEXT
                 flowText?.pressAt(content, Pt(vx, vy))
                 return
             }
-            if (toolType == MotionEvent.TOOL_TYPE_FINGER && (effectiveTool == Tool.TEXT_BOX || editingLabel != null || editingSticky != null)) {
-                panMayCommitText = true
-                beginPan(vx, vy)
-                return
-            }
-            val typedBox = editingText != null
-            commitTextEdit(restoreTool = true, select = true)
-            if (typedBox || effectiveTool == Tool.TEXT_BOX) {
-                mode = PointerMode.IDLE
-                return
+            if (editingTableCell != null) {
+                // A finger off the cell pans and leaves the edit live until the tap settles; a
+                // stylus commits at once and proceeds (so a tap on another cell edits that one).
+                if (toolType == MotionEvent.TOOL_TYPE_FINGER) {
+                    panMayCommitText = true
+                    beginPan(vx, vy)
+                    return
+                }
+                commitTextEdit(restoreTool = true)
+            } else {
+                if (toolType == MotionEvent.TOOL_TYPE_FINGER && (effectiveTool == Tool.TEXT_BOX || editingLabel != null || editingSticky != null)) {
+                    panMayCommitText = true
+                    beginPan(vx, vy)
+                    return
+                }
+                val typedBox = editingText != null
+                commitTextEdit(restoreTool = true, select = true)
+                if (typedBox || effectiveTool == Tool.TEXT_BOX) {
+                    mode = PointerMode.IDLE
+                    return
+                }
             }
         }
 
@@ -1886,7 +1971,13 @@ class InteractionController(
                     // a drag just scrolled with the edit kept live. Either way settle any elastic/glide.
                     panMayCommitText = false
                     when {
-                        tap -> commitTextEdit(restoreTool = true, select = true)
+                        tap -> {
+                            val nextCell = tableCellAtContent(content)
+                            commitTextEdit(restoreTool = true, select = true)
+                            if (nextCell != null && editingTableCell == null && state.overscrollY <= 0.0) {
+                                startTableCellEditing(nextCell)
+                            }
+                        }
                         state.overscrollY > 0.0 -> releaseOverscroll()
                         !state.verticalScroll -> endPanPaginated()
                         else -> startPanFling()
@@ -1900,8 +1991,12 @@ class InteractionController(
                     val finger = e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER
                     val cornerHandled = !textCleared && tap && !putAway && finger && state.overscrollY <= 0.0 && tryBookmarkCorner(upViewport)
                     val linkHandled = !textCleared && !cornerHandled && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
-                    if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
+                    val tableTap = if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled &&
+                        state.overscrollY <= 0.0 && editingTableCell == null && e.eventTime - e.downTime < LONG_PRESS_MS
+                    ) tableCellAtContent(content) else null
+                    if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled && tableTap == null && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
                     when {
+                        tableTap != null -> startTableCellEditing(tableTap)
                         textCleared || linkHandled || cornerHandled -> Unit
                         state.overscrollY > 0.0 -> releaseOverscroll()
                         tap && hasSelection && selectionChromeBox()?.contains(content) != true -> clearSelection()
@@ -2483,9 +2578,13 @@ class InteractionController(
             // takes the nib's broad face) before the stroke is committed or held for fading.
             stroke.finished = true
             stitchCrossedSpeedWidths(stroke)
+            val tapCell = if (tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS &&
+                stickyDrawTarget == null && stroke.tool != Tool.HIGHLIGHTER
+            ) tableCellAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) else null
+            var filedStroke: Pair<Int, Stroke>? = null
             when {
                 // A bare tap whose only job was to dismiss the selection: drop the dot it would leave.
-                strokeDismissedSelection && tapCandidate -> {
+                strokeDismissedSelection && tapCandidate && tapCell == null -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
@@ -2498,6 +2597,13 @@ class InteractionController(
                 tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS && stickyColorTapAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
+                }
+                // A pen click inside a table cell opens it for typing and leaves no dot.
+                tapCell != null -> {
+                    frontInk?.wet(null, null)
+                    stickyDrawTarget = null
+                    stickyDrawBefore = null
+                    startTableCellEditing(tapCell)
                 }
                 wandMode && stroke.tool.isStroke -> {
                     // Disappearing ink: held ephemerally, never committed to the model/undo/cache/save.
@@ -2523,7 +2629,22 @@ class InteractionController(
                     fileStickyStroke(stroke, stickyDrawTarget!!, stickyDrawPage, stickyDrawBefore ?: emptyList())
                 }
                 else -> {
-                    pushStrokeEdit(fileStroke(stroke, pi))
+                    val filed = fileStroke(stroke, pi)
+                    filedStroke = pi to stroke
+                    pushStrokeEdit(filed)
+                }
+            }
+            // A handwritten stroke finishing inside a table cell feeds the host's debounced
+            // cell-ink recognizer; this runs only on pen-up and only when the centre lands in one.
+            if (filedStroke != null && stroke.tool != Tool.HIGHLIGHTER) {
+                val (page, s) = filedStroke
+                val center = s.bounds().center
+                if (center.x.isFinite() && center.y.isFinite()) {
+                    tableCellAt(page, center)?.let { ref ->
+                        if (ref.table.isCellHandwriting(s.bounds(), ref.row, ref.col)) {
+                            onTableCellInk?.invoke(page, ref.table, ref.row, ref.col, s)
+                        }
+                    }
                 }
             }
         }
@@ -2604,7 +2725,9 @@ class InteractionController(
             }
         }
         // A press off an open edit commits it first, exactly like the touch path.
-        if (editingText != null || editingLabel != null || editingSticky != null) {
+        if (editingTableCell != null) {
+            commitTextEdit(restoreTool = true)
+        } else if (editingText != null || editingLabel != null || editingSticky != null) {
             commitTextEdit(restoreTool = true, select = true)
             val t = tool
             if (!t.isStroke && t != Tool.ERASER) return false
@@ -3448,6 +3571,12 @@ class InteractionController(
         val hit = items.lastOrNull { it.omittedBy == 0 && !it.locked && it.contains(local) }
             ?: items.lastOrNull { it.omittedBy == 0 && !it.locked && it.intersectsCircle(local.x, local.y, slop) }
             ?: return false
+        if (hit is TableItem) {
+            tableCellAt(pageIndex, local)?.let { ref ->
+                startTableCellEditing(ref)
+                return true
+            }
+        }
         setSelection(listOf(Selected(pageIndex, hit)))
         refreshSelectionMenu()
         return true
@@ -3764,6 +3893,15 @@ class InteractionController(
         if (opens && lone != null && lone.item is TextItem) {
             startEditing(lone.item, lone.pageIndex, isNew = false, at = textTapAt)
             return
+        }
+        // A tap on a selected table opens its cell; a long-press grab stays a selection so the
+        // table can still be moved, restyled or deleted.
+        if (!moved && longPressPrevTool == null && lone != null && lone.item is TableItem && editingTableCell == null) {
+            val hit = tableCellAt(lone.pageIndex, state.toPageSpace(lone.pageIndex, content))
+            if (hit != null) {
+                startTableCellEditing(hit)
+                return
+            }
         }
         refreshSelectionMenu()
         requestRender()
@@ -5272,8 +5410,14 @@ class InteractionController(
         if (!state.repairRegion(page, item.paintBounds().outset(REPAIR_PAD))) state.invalidatePage(page)
     }
 
-    /** Keep the model in sync with the live editor field of a label or sticky (for auto-grow / commit). */
+    /** Keep the model in sync with the live editor field of a label, sticky or table cell. */
     fun updateEditingText(text: String) {
+        editingTableCell?.let { table ->
+            if (editingTableRow in 0 until table.rows && editingTableCol in 0 until table.cols) {
+                table.setCell(editingTableCol, editingTableRow, text)
+            }
+            return
+        }
         editingLabel?.let { shape ->
             shape.label = shape.label?.withText(text)
             // The lines stay centred on the shape, so the field moves as they wrap.
@@ -5293,7 +5437,7 @@ class InteractionController(
      * follows the finger, as in [extendPan]. A plain drag with no fling/overscroll.
      */
     fun panWhileEditing(dxFinger: Double, dyFinger: Double) {
-        if (editingLabel == null && editingSticky == null) return
+        if (editingLabel == null && editingSticky == null && editingTableCell == null) return
         state.scrollBy(-dxFinger, -dyFinger)
         onViewChanged()
         requestRender()
@@ -5301,6 +5445,33 @@ class InteractionController(
 
     /** Current on-screen geometry of the editor field, or null when not editing. */
     fun editingField(): EditingField? {
+        editingTableCell?.let { table ->
+            val pi = editingTablePage
+            if (state.pageRects.getOrNull(pi) == null) return null
+            if (editingTableRow !in 0 until table.rows || editingTableCol !in 0 until table.cols) return null
+            val cell = table.cellRect(editingTableRow, editingTableCol)
+            val pad = table.cellPadding.coerceIn(0.0, minOf(cell.w, cell.h) * 0.35)
+            val fontPx = table.cellFontPx(editingTableRow)
+            val lineH = fontPx * 1.25
+            val topInCell = ((cell.h - lineH) / 2.0).coerceAtLeast(0.0)
+            val tl = state.contentToViewport(state.fromPageSpace(pi, Pt(cell.left + pad, cell.top + topInCell)))
+            return EditingField(
+                x = tl.x,
+                y = tl.y,
+                width = (cell.w - pad * 2.0).coerceAtLeast(16.0),
+                height = (cell.h - topInCell - pad * 0.25).coerceAtLeast(lineH),
+                fontPx = fontPx,
+                zoom = state.zoom,
+                face = FontFace.SANS,
+                rgba = table.strokeRgba,
+                text = table.cell(editingTableCol, editingTableRow),
+                rotation = state.rotationDeg.toDouble(),
+                bold = table.headerRow && editingTableRow == 0,
+                align = com.xnotes.core.pal.HAlign.LEFT,
+                session = tableEditSession,
+                singleLine = true,
+            )
+        }
         editingLabel?.let { return labelField(it) }
         editingSticky?.let { sticky ->
             if (state.pageRects.getOrNull(editingStickyPage) == null) return null
@@ -5323,6 +5494,40 @@ class InteractionController(
         return null
     }
 
+    /** Commit the cell edit, restoring the baked text and recording one undo step when it changed. */
+    private fun commitTableCellEdit(finalText: String?, select: Boolean) {
+        val table = editingTableCell ?: return
+        val pi = editingTablePage
+        val row = editingTableRow
+        val col = editingTableCol
+        val before = editingTableBefore
+        if (finalText != null && row in 0 until table.rows && col in 0 until table.cols) {
+            table.setCell(col, row, finalText)
+        }
+        table.editingCell = null
+        editingTableCell = null
+        editingTablePage = -1
+        editingTableRow = -1
+        editingTableCol = -1
+        editingTableBefore = null
+        val changed = before != null && table.snapshotGeometry() != before
+        if (changed) {
+            val after = table.snapshotGeometry()
+            history.push(TransformItems(listOf(table), listOf(before!!), listOf(after)))
+            state.document.dirty = true
+            if (row in 0 until table.rows && col in 0 until table.cols) repairTableCell(table, pi, row, col)
+            onContentChanged()
+        } else if (row in 0 until table.rows && col in 0 until table.cols) {
+            repairTableCell(table, pi, row, col)
+        }
+        onTextEditEnd()
+        requestRender()
+        if (select) {
+            setSelection(listOf(Selected(pi, table)))
+            refreshSelectionMenu()
+        }
+    }
+
     /**
      * End the typing (a press off the box, Back, a tool switch) with the text as it stands. A box
      * left empty is dropped: a new one as if it had never been, one that held text in a single
@@ -5330,6 +5535,7 @@ class InteractionController(
      * be moved or resized at once. The single source of truth for ending an edit.
      */
     fun commitTextEdit(finalText: String? = null, restoreTool: Boolean = false, select: Boolean = false) {
+        if (editingTableCell != null) return commitTableCellEdit(finalText, select)
         if (editingLabel != null) return commitLabelEdit(finalText)
         editingSticky?.let { sticky ->
             finalText?.let { sticky.text = it }

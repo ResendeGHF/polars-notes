@@ -38,6 +38,9 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
         TableItem(rect, colFractions.toList(), rowFractions.toList(), strokeRgba, strokeWidth, cellGrid()).also {
             it.box = box
             it.lines = lines
+            it.headerRow = headerRow
+            it.bandedRows = bandedRows
+            it.cellPadding = cellPadding
             it.cellStyles.putAll(cellStyles)
         }
     is StickyNoteItem ->

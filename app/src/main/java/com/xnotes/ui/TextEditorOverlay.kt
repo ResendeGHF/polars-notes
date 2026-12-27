@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -135,7 +138,12 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    // A new edit target (for example a different table cell) replaces the value and refocuses
+    // without restarting the IME for the same field while it is being typed in.
+    LaunchedEffect(field.session) {
+        value = TextFieldValue(field.text, TextRange(field.text.length))
+        focusRequester.requestFocus()
+    }
 
     // Content-space geometry: the field lays its text out on the box's own pixel grid (the
     // baked painter wraps a StaticLayout at floor(width) px with a content-size font, then
@@ -159,9 +167,17 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
         BasicTextField(
             value = value,
             onValueChange = {
-                value = it
-                editor.updateEditingText(it.text)
+                if (field.singleLine && '\n' in it.text) {
+                    val clean = it.text.replace("\n", "")
+                    value = TextFieldValue(clean, TextRange(clean.length.coerceAtMost(it.selection.max)))
+                } else {
+                    value = it
+                }
+                editor.updateEditingText(value.text)
             },
+            singleLine = field.singleLine,
+            keyboardOptions = if (field.singleLine) KeyboardOptions(imeAction = ImeAction.Done) else KeyboardOptions.Default,
+            keyboardActions = if (field.singleLine) KeyboardActions(onDone = { editor.commitText() }) else KeyboardActions.Default,
             modifier = Modifier
                 .then(NoBringIntoViewElement)
                 // Zoom (and the view's page rotation) applied at draw time about the box's

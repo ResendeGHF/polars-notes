@@ -4,7 +4,9 @@ import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Geometry
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
+import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
@@ -14,15 +16,33 @@ import com.xnotes.core.shapes.ShapePath
 import kotlin.math.max
 
 /** What the table tool and a table's Change style both set, colour aside. */
-data class TableLook(val width: Double, val box: BoxStyle, val lines: TableLines) {
+data class TableLook(
+    val width: Double,
+    val box: BoxStyle,
+    val lines: TableLines,
+    val headerRow: Boolean = false,
+    val bandedRows: Boolean = false,
+    val cellPadding: Double = TableItem.DEFAULT_CELL_PADDING,
+) {
     fun applyTo(t: TableItem) {
         t.strokeWidth = width
         t.box = box
         t.lines = lines
+        t.headerRow = headerRow
+        t.bandedRows = bandedRows
+        t.cellPadding = cellPadding.coerceIn(0.0, 24.0)
     }
 
     companion object {
-        fun of(t: TableItem) = TableLook(t.strokeWidth, t.box, t.lines)
+        fun of(t: TableItem) = TableLook(t.strokeWidth, t.box, t.lines, t.headerRow, t.bandedRows, t.cellPadding)
+        fun modern(width: Double = 1.6) = TableLook(
+            width = width,
+            box = BoxStyle(corner = 10.0),
+            lines = TableLines(),
+            headerRow = true,
+            bandedRows = true,
+            cellPadding = 7.0,
+        )
     }
 }
 
@@ -68,6 +88,18 @@ class TableItem(
 
     /** Dashes and glow on every line, the frame's included. */
     var lines: TableLines = TableLines()
+
+    /** First row takes a tinted header band and a heavier sans weight. */
+    var headerRow: Boolean = false
+
+    /** Alternate body rows get a subtle tint band. */
+    var bandedRows: Boolean = false
+
+    /** Horizontal/vertical padding inside each cell (page pixels). */
+    var cellPadding: Double = DEFAULT_CELL_PADDING
+
+    /** While true the cell's baked text is skipped so the live Compose editor is the only text. */
+    var editingCell: Pair<Int, Int>? = null
 
     /** Per-cell styles, keyed by (row, column), drawn over the table's own. */
     val cellStyles: MutableMap<Pair<Int, Int>, CellStyle> = mutableMapOf()
@@ -145,34 +177,108 @@ class TableItem(
         val inner = (1 until cols).map { i -> ShapePath.lines(listOf(Pt(colX(i), rect.top), Pt(colX(i), rect.bottom)), closed = false) } +
             (1 until rows).map { j -> ShapePath.lines(listOf(Pt(rect.left, rowY(j)), Pt(rect.right, rowY(j))), closed = false) }
         val edge = ShapePath.lines(ring ?: listOf(Pt(rect.left, rect.top), Pt(rect.right, rect.top), Pt(rect.right, rect.bottom), Pt(rect.left, rect.bottom)), closed = true)
-        val shown = cellStyles.filterKeys { (row, col) -> row < rows && col < cols }
-        shown.forEach { (at, c) -> c.fill?.let { r.fillRect(cellRect(at.first, at.second), it) } }
+        val tint = strokeRgba
+        val headerTint = tint.copy(a = (tint.a * 0.15).toInt().coerceIn(10, 52))
+        val bandTint = tint.copy(a = (tint.a * 0.065).toInt().coerceIn(6, 28))
+        val hasCellFills = cellStyles.any { (at, c) -> at.first < rows && at.second < cols && c.fill != null }
+        if ((headerRow && rows > 0) || bandedRows || hasCellFills) {
+            r.save()
+            if (ring != null) r.clipPolygon(ring) else r.clipRect(rect)
+            if (headerRow && rows > 0) {
+                r.fillRect(Rect(rect.left, rowY(0), rect.w, rowY(1) - rowY(0)), headerTint)
+            }
+            if (bandedRows) {
+                for (rj in 0 until rows) {
+                    val body = rj - if (headerRow) 1 else 0
+                    if (body >= 0 && body % 2 == 1) {
+                        val top = rowY(rj)
+                        r.fillRect(Rect(rect.left, top, rect.w, rowY(rj + 1) - top), bandTint)
+                    }
+                }
+            }
+            for ((at, c) in cellStyles) {
+                if (at.first >= rows || at.second >= cols) continue
+                c.fill?.let { r.fillRect(cellRect(at.first, at.second), it) }
+            }
+            r.restore()
+        }
         if (inner.isNotEmpty()) strokeLines(r, ShapePath(inner, PathRole.STROKE_ONLY), pen)
         strokeLines(r, ShapePath(listOf(edge), PathRole.STROKE_ONLY), frame)
-        shown.forEach { (at, c) ->
-            val b = c.border ?: return@forEach
+        for ((at, c) in cellStyles) {
+            if (at.first >= rows || at.second >= cols) continue
+            val b = c.border ?: continue
             val cell = cellRect(at.first, at.second)
             val outline = ShapePath.lines(listOf(Pt(cell.left, cell.top), Pt(cell.right, cell.top), Pt(cell.right, cell.bottom), Pt(cell.left, cell.bottom)), closed = true)
             strokeLines(r, ShapePath(listOf(outline), PathRole.STROKE_ONLY), pen.copy(color = b, width = c.borderWidth))
         }
-        // Cell values, centred in their cell; numbers and short labels stay on one line.
-        val flags = TextFlags(wordWrap = false, alignLeft = false)
+        // Cell values: modern sans typography, vertically centred, numbers right-aligned, and
+        // clipped to their own cell so long input never spills across the grid.
         for (rj in 0 until rows) {
             val top = rowY(rj)
             val h = rowY(rj + 1) - top
             if (h <= 0) continue
-            val size = (h * 0.30).coerceIn(9.0, 64.0)
+            val fontPx = cellFontPx(rj)
+            val header = headerRow && rj == 0
+            val font = FontSpec(fontPx * 72.0 / 150.0, FontFace.SANS, bold = header)
             for (ci in 0 until cols) {
+                if (editingCell == (ci to rj)) continue
                 val text = cell(ci, rj)
                 if (text.isBlank()) continue
                 val left = colX(ci)
                 val w = colX(ci + 1) - left
                 if (w <= 0) continue
-                val pad = minOf(6.0, w * 0.06)
-                r.drawText(text, Rect(left + pad, top + h * 0.10, w - pad * 2, h * 0.80), FontSpec(size), strokeRgba, flags)
+                val pad = cellPadding.coerceIn(0.0, minOf(w, h) * 0.35)
+                val innerW = (w - pad * 2.0).coerceAtLeast(1.0)
+                val innerH = (h - pad * 2.0).coerceAtLeast(1.0)
+                val numeric = !header && looksNumeric(text)
+                val flags = TextFlags(
+                    wordWrap = false,
+                    alignLeft = true,
+                    alignTop = true,
+                    hAlign = if (numeric) HAlign.RIGHT else HAlign.LEFT,
+                )
+                val th = r.textHeight(text, font, innerW, flags).coerceAtMost(innerH)
+                val textTop = top + ((h - th) / 2.0).coerceAtLeast(0.0)
+                r.save()
+                r.clipRect(Rect(left + 1.0, top + 1.0, (w - 2.0).coerceAtLeast(1.0), (h - 2.0).coerceAtLeast(1.0)))
+                r.drawText(text, Rect(left + pad, textTop, innerW, th), font, strokeRgba, flags)
+                r.restore()
             }
         }
     }
+
+    /** Content-pixel font size for row [row] (independent of text so editing never reflows). */
+    fun cellFontPx(row: Int): Double {
+        val top = rowY(row)
+        val h = rowY(row + 1) - top
+        return (h * 0.36).coerceIn(10.0, 44.0)
+    }
+
+    /**
+     * True when [strokeBounds] looks like writing in cell ([c], [r]): its centre lands in the
+     * cell and at least half its box (or length, for a straight line) is inside it, so a long
+     * line merely crossing the table is not consumed as cell handwriting.
+     */
+    fun isCellHandwriting(strokeBounds: Rect, r: Int, c: Int): Boolean {
+        if (r !in 0 until rows || c !in 0 until cols) return false
+        if (!strokeBounds.w.isFinite() || !strokeBounds.h.isFinite()) return false
+        val center = strokeBounds.center
+        if (!center.x.isFinite() || !center.y.isFinite()) return false
+        val cell = cellRect(r, c)
+        if (!cell.contains(center)) return false
+        val eps = 1e-6
+        val ow = minOf(strokeBounds.right, cell.right) - maxOf(strokeBounds.left, cell.left)
+        val oh = minOf(strokeBounds.bottom, cell.bottom) - maxOf(strokeBounds.top, cell.top)
+        if (ow <= 0.0 || oh <= 0.0) return false
+        return when {
+            strokeBounds.w <= eps && strokeBounds.h <= eps -> true
+            strokeBounds.w <= eps -> oh / strokeBounds.h >= 0.5
+            strokeBounds.h <= eps -> ow / strokeBounds.w >= 0.5
+            else -> (ow * oh) / (strokeBounds.w * strokeBounds.h) >= 0.5
+        }
+    }
+
+    private fun looksNumeric(text: String): Boolean = NUMERIC.matches(text.trim())
 
     private fun strokeLines(r: Renderer, path: ShapePath, pen: Pen) {
         if (lines.neon) Outline.paintNeon(r, listOf(path), null, pen, lines.neonStrength, paintBounds())
@@ -209,7 +315,7 @@ class TableItem(
     }
 
     override fun snapshotGeometry(): GeometrySnapshot =
-        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid(), box, lines, cellStyles.toMap())
+        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid(), box, lines, cellStyles.toMap(), headerRow, bandedRows, cellPadding)
 
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is TableSnapshot) return
@@ -220,6 +326,9 @@ class TableItem(
         setCells(snap.cells)
         box = snap.box
         lines = snap.lines
+        headerRow = snap.headerRow
+        bandedRows = snap.bandedRows
+        cellPadding = snap.cellPadding
         cellStyles.clear(); cellStyles.putAll(snap.cellStyles)
     }
 
@@ -391,6 +500,9 @@ class TableItem(
         const val KIND = "table"
         const val MIN_CELL = 12.0
         const val MAX_LINES = 64
+        const val DEFAULT_CELL_PADDING = 6.0
+
+        private val NUMERIC = Regex("^[+-]?(?:\\d+(?:[.,]\\d+)?|[.,]\\d+)(?:[eE][+-]?\\d+)?%?$|^[+-]?\\d+/\\d+$")
 
         private fun insertLine(fr: MutableList<Double>, at: Int) {
             if (fr.size >= MAX_LINES) return
@@ -452,4 +564,7 @@ private data class TableSnapshot(
     val box: BoxStyle,
     val lines: TableLines,
     val cellStyles: Map<Pair<Int, Int>, CellStyle>,
+    val headerRow: Boolean,
+    val bandedRows: Boolean,
+    val cellPadding: Double,
 ) : GeometrySnapshot

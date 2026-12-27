@@ -695,6 +695,9 @@ class DocumentCodec(
             j.name("dash_length").value(t.lines.dashLength)
             j.name("dash_gap").value(t.lines.dashGap)
         }
+        if (t.headerRow) j.name("table_header").value(true)
+        if (t.bandedRows) j.name("table_banded").value(true)
+        if (t.cellPadding != TableItem.DEFAULT_CELL_PADDING) j.name("table_padding").value(t.cellPadding)
         if (t.locked) j.name("locked").value(true)
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.link?.let { j.name("link").value(it) }
@@ -1465,6 +1468,9 @@ class DocumentCodec(
         var tableRows: List<Double>? = null
         var tableCells: List<List<String>>? = null
         var tableCellStyles: Map<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? = null
+        var tableHeaderRow: Boolean? = null
+        var tableBandedRows: Boolean? = null
+        var tableCellPadding: Double? = null
         var targetUri = ""
         var targetName = ""
         var displayName = ""
@@ -1587,6 +1593,9 @@ class DocumentCodec(
                     if (styles != null) s.tableCellStyles = styles
                 }
                 "cell_styles" -> s.tableCellStyles = cellStylesOrNull(p)
+                "table_header" -> s.tableHeaderRow = boolOr(p, false)
+                "table_banded" -> s.tableBandedRows = boolOr(p, false)
+                "table_padding" -> s.tableCellPadding = doubleOr(p, TableItem.DEFAULT_CELL_PADDING)
                 "target_uri" -> s.targetUri = stringOr(p, "")
                 "target_name" -> s.targetName = stringOr(p, "")
                 "display_name" -> s.displayName = stringOr(p, "")
@@ -1949,6 +1958,9 @@ class DocumentCodec(
         return TableItem(rect, cols, rows, s.strokeRgba ?: Rgba(0, 0, 0, 255), s.strokeWidth, s.tableCells.orEmpty()).also {
             it.box = BoxStyle(s.boxFill, s.boxBorder, s.boxBorderWidth.coerceIn(0.0, BoxStyle.MAX_BORDER), s.boxCorner.coerceIn(0.0, BoxStyle.MAX_CORNER))
             it.lines = com.xnotes.core.model.TableLines(s.dashed, s.dashLength, s.dashGap, s.neon, s.neonStrength)
+            it.headerRow = s.tableHeaderRow ?: false
+            it.bandedRows = s.tableBandedRows ?: false
+            it.cellPadding = (s.tableCellPadding ?: TableItem.DEFAULT_CELL_PADDING).coerceIn(0.0, 24.0)
             s.tableCellStyles?.let { styles -> it.cellStyles.putAll(styles) }
         }
     }

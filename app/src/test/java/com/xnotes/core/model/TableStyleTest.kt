@@ -84,19 +84,68 @@ class TableStyleTest {
 
     @Test fun tableLookRoundTripsThroughItem() {
         val t = table()
-        val look = TableLook(4.0, BoxStyle(fill = Rgba(1, 2, 3, 64), corner = 8.0), TableLines(dashed = true, neon = true))
+        val look = TableLook(
+            4.0, BoxStyle(fill = Rgba(1, 2, 3, 64), corner = 8.0), TableLines(dashed = true, neon = true),
+            headerRow = true, bandedRows = true, cellPadding = 9.0,
+        )
         look.applyTo(t)
         assertEquals(look, TableLook.of(t))
+    }
+
+    @Test fun modernLookAppliesHeaderBandsAndPadding() {
+        val t = table()
+        val look = TableLook.modern()
+        look.applyTo(t)
+        assertTrue(t.headerRow)
+        assertTrue(t.bandedRows)
+        assertEquals(7.0, t.cellPadding, 1e-9)
+        assertTrue(t.box.corner > 0.0)
+        assertEquals(look, TableLook.of(t))
+    }
+
+    @Test fun modernTablePaintsBandsAndEditingCellSkipsItsText() {
+        val t = table()
+        TableLook.modern().applyTo(t)
+        val r1 = FakeRenderer()
+        t.paint(r1)
+        assertTrue(r1.ops.contains("clipPolygon"))
+        assertEquals("header plus one alternating body band", 2, r1.ops.count { it == "fillRect" })
+        assertEquals(2, r1.ops.count { it == "drawText" })
+        assertTrue(r1.clips.any { it.w < 300.0 && it.h < 100.0 })
+
+        t.editingCell = 1 to 2
+        val r2 = FakeRenderer()
+        t.paint(r2)
+        assertEquals(1, r2.ops.count { it == "drawText" })
+    }
+
+    @Test fun headerBandsAndPaddingAreSnapshotUndoState() {
+        val t = table()
+        val before = t.snapshotGeometry()
+        t.headerRow = true
+        t.bandedRows = true
+        t.cellPadding = 11.0
+        assertTrue(t.snapshotGeometry() != before)
+        t.restoreGeometry(before)
+        assertFalse(t.headerRow)
+        assertFalse(t.bandedRows)
+        assertEquals(TableItem.DEFAULT_CELL_PADDING, t.cellPadding, 1e-9)
     }
 
     @Test fun deepCopyKeepsFrameLinesAndCellStyles() {
         val t = table()
         t.box = BoxStyle(fill = Rgba(1, 2, 3, 255), border = Rgba(4, 5, 6, 255), borderWidth = 2.0, corner = 5.0)
         t.lines = TableLines(dashed = true, neon = true)
+        t.headerRow = true
+        t.bandedRows = true
+        t.cellPadding = 8.0
         t.setCellStyle(0, 0, CellStyle(fill = Rgba(9, 9, 9, 255)))
         val c = t.deepCopy(FakeTextMeasurer()) as TableItem
         assertEquals(t.box, c.box)
         assertEquals(t.lines, c.lines)
+        assertTrue(c.headerRow)
+        assertTrue(c.bandedRows)
+        assertEquals(8.0, c.cellPadding, 1e-9)
         assertEquals(t.cellStyles, c.cellStyles)
         assertEquals(t.cellGrid(), c.cellGrid())
     }

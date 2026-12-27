@@ -1025,6 +1025,9 @@ class Editor(
     private val autosaveScope = kotlinx.coroutines.CoroutineScope(background + kotlinx.coroutines.Dispatchers.Main)
     private val purgeScope = kotlinx.coroutines.CoroutineScope(background + kotlinx.coroutines.Dispatchers.IO)
 
+    private data class TableCellInkKey(val table: TableItem, val row: Int, val col: Int)
+    private val tableInkJobs = HashMap<TableCellInkKey, kotlinx.coroutines.Job>()
+
     /** The note autosave's debounce timer. Cancelled freely: nothing has been written yet. */
     private var noteDebounceJob: kotlinx.coroutines.Job? = null
 
@@ -2229,6 +2232,53 @@ class Editor(
         onAddPageAtEnd = { addPageAtEnd() },
         onHaptic = { runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } },
     )
+
+    init {
+        // Only strokes that finished inside a table cell reach this; the host debounces each
+        // cell's ink so multi-stroke letters are read together, with no timers while not writing.
+        controller.onTableCellInk = { pageIndex, table, row, col, _ ->
+            scheduleTableCellInk(pageIndex, table, row, col)
+            true
+        }
+    }
+
+    /** Wait briefly after the last stroke in a cell, then recognize its ink and replace it with text. */
+    private fun scheduleTableCellInk(pageIndex: Int, table: TableItem, row: Int, col: Int) {
+        val key = TableCellInkKey(table, row, col)
+        tableInkJobs.remove(key)?.cancel()
+        tableInkJobs[key] = autosaveScope.launch {
+            kotlinx.coroutines.delay(700L)
+            tableInkJobs.remove(key)
+            // A stroke still down will report again on pen-up; don't convert under the moving nib.
+            if (controller.isDrawingStroke) return@launch
+            val activeEdit = controller.editingTableTarget()
+            if (activeEdit != null && activeEdit.first === table && activeEdit.second == row && activeEdit.third == col) return@launch
+            val page = state.document.pages.getOrNull(pageIndex) ?: return@launch
+            if (page.items.none { it === table }) return@launch
+            if (row !in 0 until table.rows || col !in 0 until table.cols) return@launch
+            val strokes = page.items.filterIsInstance<com.xnotes.core.model.Stroke>().filter { s ->
+                s.omittedBy == 0 && s.tool != com.xnotes.core.tools.Tool.HIGHLIGHTER &&
+                    table.isCellHandwriting(s.bounds(), row, col)
+            }
+            if (strokes.isEmpty()) return@launch
+            val lang = settings.prefs.ocrLanguage
+            val raw = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.xnotes.platform.InkMathOcr.recognize(strokes, lang) }.getOrDefault("")
+            }
+            val value = normalizeCellText(raw)
+            if (value.isBlank()) {
+                say("Could not read table cell handwriting")
+                return@launch
+            }
+            val livePage = state.document.pages.getOrNull(pageIndex) ?: return@launch
+            if (livePage.items.none { it === table }) return@launch
+            val stillEditing = controller.editingTableTarget()
+            if (stillEditing != null && stillEditing.first === table && stillEditing.second == row && stillEditing.third == col) return@launch
+            val liveStrokes = strokes.filter { livePage.items.contains(it) }
+            if (liveStrokes.isEmpty()) return@launch
+            controller.adoptTableCellValues(livePage, table, mapOf((col to row) to value), liveStrokes)
+        }
+    }
 
     /** What a new text box starts as before anyone sets it: the note text's own font and size, bare. */
     val factoryBox: BoxDefaults get() = BoxDefaults(factoryFlow.face, factoryFlow.sizePt)
@@ -4444,6 +4494,7 @@ class Editor(
             val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
             val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
             val item = TableItem.create(com.xnotes.core.geometry.Rect(x, y, w, h), cols, grid.size, controller.inkColor, 1.6)
+            com.xnotes.core.model.TableLook.modern(1.6).applyTo(item)
             item.setCells(grid)
             page.items.add(item)
             state.appendToCache(page, item)
