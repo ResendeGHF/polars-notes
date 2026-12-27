@@ -42,10 +42,10 @@ data class NoteLinkTextLayout(
  * - [pages] are 0-based page indices in the linked document (one or more).
  * - [color] fills the outer margin around the button.
  *
- * The button is layered: a coloured margin, a larger background, then a lighter inner
- * button carrying the text. Its corner shape follows the app's corner preference. The
- * painted text always scales with the box and is truncated to fit inside the inner button,
- * so shrinking it can never push text outside.
+ * The button is layered: a thin coloured margin, a larger background, then a lighter inner
+ * button carrying a small link icon, a single-line label with optional page summary, and a
+ * subtle open chevron. Its corner shape follows the app's corner preference. Text never wraps
+ * to a second line: it scales to fit vertically and truncates with an ellipsis when narrow.
  */
 class NoteLinkItem(
     var rect: Rect,
@@ -95,8 +95,49 @@ class NoteLinkItem(
     /** The larger outer background, inset by [frameMargin]. */
     fun outerBackgroundRect(): Rect = insetRect(rect, frameMargin())
 
-    /** The lighter inner button that holds the text. */
+    /** The lighter inner button that holds the icon, text and chevron. */
     fun innerButtonRect(): Rect = insetRect(rect, frameMargin() + innerGap())
+
+    /** Inner horizontal/vertical padding. */
+    fun innerPadding(): Double {
+        val inner = innerButtonRect()
+        return min(PAD, minOf(inner.w, inner.h) * PAD_FRACTION).coerceAtLeast(0.0)
+    }
+
+    /** Minimalist link-icon box at the inner button's leading edge. */
+    fun iconRect(): Rect {
+        val inner = innerButtonRect()
+        val pad = innerPadding()
+        val size = (inner.h * 0.50).coerceIn(12.0, 28.0)
+        return Rect(inner.left + pad, inner.centerY - size / 2.0, size, size)
+    }
+
+    /** Subtle open-chevron box at the trailing edge, or null on very narrow buttons. */
+    fun chevronRect(): Rect? {
+        val inner = innerButtonRect()
+        if (inner.w < 96.0) return null
+        val pad = innerPadding()
+        val w = (inner.h * 0.16).coerceIn(7.0, 10.0)
+        val h = (inner.h * 0.28).coerceIn(12.0, 18.0)
+        return Rect(inner.right - pad - w, inner.centerY - h / 2.0, w, h)
+    }
+
+    /** Area available to the label and page summary, between the icon and chevron. */
+    fun textAreaRect(): Rect {
+        val inner = innerButtonRect()
+        val pad = innerPadding()
+        val icon = iconRect()
+        val gap = (icon.w * 0.36).coerceIn(4.0, 9.0)
+        val left = icon.right + gap
+        val chevron = chevronRect()
+        val right = (chevron?.left ?: inner.right - pad) - if (chevron != null) gap.coerceAtMost(5.0) else 0.0
+        return Rect(
+            left,
+            inner.top + pad,
+            (right - left).coerceAtLeast(1.0),
+            (inner.h - pad * 2.0).coerceAtLeast(1.0),
+        )
+    }
 
     /** The item's full outline in page space using the current corner preference. */
     fun outline(look: NoteLinkLook = NoteLinkLook.current): List<Pt> =
@@ -121,28 +162,78 @@ class NoteLinkItem(
             look.background.withAlpha(255),
             FillRule.NONZERO,
         )
-        // Inner button: a lighter shade of the same background, carrying the text.
+        // Inner button: a lighter shade of the same background, carrying the content.
         r.fillPolygon(
             roundedOutline(inner, (radius - margin - gap).coerceAtLeast(0.0)),
             look.innerBackground.withAlpha(255),
             FillRule.NONZERO,
         )
+        paintIcon(r, iconRect(), look)
+        chevronRect()?.let { paintChevron(r, it, look) }
         val layout = layoutText { text, font, width, flags -> r.textHeight(text, font, width, flags) } ?: return
         if (layout.blocks.isEmpty()) return
-        val clip = Rect(
-            inner.x + layout.pad, inner.y + layout.pad,
-            (inner.w - layout.pad * 2.0).coerceAtLeast(1.0),
-            (inner.h - layout.pad * 2.0).coerceAtLeast(1.0),
-        )
-        // The layout fits every run inside the padded inner button; the clip is a final guard
-        // against any backend's glyph overhang painting outside it.
+        val area = textAreaRect()
+        // The layout keeps every run on one line; the clip is a final guard against any backend's
+        // glyph overhang painting outside the content area.
         r.save()
-        r.clipRect(clip)
+        r.clipRect(area)
         for (block in layout.blocks) {
             val ink = if (block.secondary) look.secondaryText else look.text
             r.drawText(block.text, block.box, block.font, ink, layout.flags)
         }
         r.restore()
+    }
+
+    /** A small tinted square with two interlocked chain-link outlines. */
+    private fun paintIcon(r: Renderer, box: Rect, look: NoteLinkLook) {
+        if (box.w <= 0.0 || box.h <= 0.0) return
+        r.fillPolygon(
+            roundedOutline(box, box.w * 0.30),
+            color.withAlpha(46),
+            FillRule.NONZERO,
+        )
+        val s = minOf(box.w, box.h)
+        val cx = box.centerX
+        val cy = box.centerY
+        val radius = s * 0.135
+        val half = s * 0.105
+        val offset = s * 0.155
+        val ax = 0.70710678
+        val ay = -0.70710678
+        val c1 = Pt(cx - ax * offset, cy - ay * offset)
+        val c2 = Pt(cx + ax * offset, cy + ay * offset)
+        val pen = Pen(look.text.withAlpha(225), width = (s * 0.075).coerceIn(1.15, 1.9), cosmetic = false)
+        r.strokePolyline(capsuleOutline(c1, half, radius, -PI / 4.0), pen)
+        r.strokePolyline(capsuleOutline(c2, half, radius, -PI / 4.0), pen)
+    }
+
+    private fun capsuleOutline(center: Pt, half: Double, radius: Double, angle: Double): List<Pt> {
+        val ax = cos(angle)
+        val ay = sin(angle)
+        val e2 = Pt(center.x + ax * half, center.y + ay * half)
+        val e1 = Pt(center.x - ax * half, center.y - ay * half)
+        val out = ArrayList<Pt>(2 * (CAPSULE_STEPS + 1) + 1)
+        for (i in 0..CAPSULE_STEPS) {
+            val a = angle + PI / 2.0 - PI * i / CAPSULE_STEPS
+            out.add(Pt(e2.x + radius * cos(a), e2.y + radius * sin(a)))
+        }
+        for (i in 0..CAPSULE_STEPS) {
+            val a = angle - PI / 2.0 - PI * i / CAPSULE_STEPS
+            out.add(Pt(e1.x + radius * cos(a), e1.y + radius * sin(a)))
+        }
+        out.add(out.first())
+        return out
+    }
+
+    private fun paintChevron(r: Renderer, box: Rect, look: NoteLinkLook) {
+        val cy = box.centerY
+        val x0 = box.left + box.w * 0.12
+        val x1 = box.right - box.w * 0.12
+        val half = box.h * 0.34
+        r.strokePolyline(
+            listOf(Pt(x0, cy - half), Pt(x1, cy), Pt(x0, cy + half)),
+            Pen(look.secondaryText.withAlpha(185), width = (box.w * 0.16).coerceIn(1.15, 1.75), cosmetic = false),
+        )
     }
 
     private fun insetRect(source: Rect, by: Double): Rect {
@@ -156,67 +247,93 @@ class NoteLinkItem(
     }
 
     /**
-     * Lay out the full label and page summary inside the inner button, wrapped and centred as a
-     * single stack. Both runs are always kept whole and scaled down together when needed; adding
-     * or removing text or resizing the button never drops characters. [measure] supplies wrapped
+     * Lay out [label] and the page summary in [textAreaRect] as a left-aligned, vertically centred
+     * stack. Each run stays on one line: it scales down to fit vertically and truncates with an
+     * ellipsis if it is still too wide, never wrapping to two lines. [measure] supplies wrapped
      * text height using the same font/wrap contract as the target renderer.
      */
     fun layoutText(measure: (String, FontSpec, Double, TextFlags) -> Double): NoteLinkTextLayout? {
-        val inner = innerButtonRect()
-        val pad = min(PAD, min(inner.w, inner.h) * PAD_FRACTION).coerceAtLeast(0.0)
-        val availW = inner.w - pad * 2.0
-        val availH = inner.h - pad * 2.0
+        val area = textAreaRect()
+        val availW = area.w
+        val availH = area.h
         if (availW <= 0.0 || availH <= 0.0) return null
-        val labelText = label()
-        val pagesText = pagesLabel()
-        val flags = TextFlags(wordWrap = true, alignLeft = false, alignTop = false, hAlign = HAlign.CENTER)
+        val labelText = label().replace('\n', ' ').trim()
+        val pagesText = pagesLabel().replace('\n', ' ').trim()
+        val flags = TextFlags(wordWrap = false, alignLeft = true, alignTop = true, hAlign = HAlign.LEFT)
         fun gapAt(scale: Double): Double = if (pagesText.isEmpty()) 0.0 else max(1.0, BASE_GAP_PX * scale)
         fun fonts(scale: Double): Pair<FontSpec, FontSpec?> = FontSpec(MAX_LABEL_PT * scale, FontFace.SANS, bold = true) to
             if (pagesText.isEmpty()) null else FontSpec(MAX_PAGES_PT * scale, FontFace.SANS, bold = false)
         fun heightAt(scale: Double): Double {
             val (labelFont, pagesFont) = fonts(scale)
-            val lh = measure(labelText, labelFont, availW, flags)
+            val lh = measure(labelText, labelFont, SINGLE_LINE_WIDTH, flags)
             if (pagesFont == null) return lh
-            return lh + gapAt(scale) + measure(pagesText, pagesFont, availW, flags)
+            return lh + gapAt(scale) + measure(pagesText, pagesFont, SINGLE_LINE_WIDTH, flags)
         }
         val scale = if (heightAt(1.0) <= availH + 0.01) {
             1.0
         } else {
             var lo = MIN_FIT_SCALE
             var hi = 1.0
-            repeat(10) {
+            repeat(12) {
                 val mid = (lo + hi) / 2.0
                 if (heightAt(mid) <= availH) lo = mid else hi = mid
             }
-            // Even absurdly long labels must stay whole: if the initial floor still
-            // overflows, shrink further so the clipping guard never removes glyphs.
             var fit = lo
             var guard = 0
-            while (fit > 1e-5 && heightAt(fit) > availH + 0.01 && guard < 8) {
+            while (fit > 1e-4 && heightAt(fit) > availH + 0.01 && guard < 8) {
                 fit *= (availH / heightAt(fit)).coerceIn(0.05, 0.95)
                 guard++
             }
-            fit
+            fit.coerceAtLeast(MIN_FIT_SCALE)
         }
         val (labelFont, pagesFont) = fonts(scale)
-        val labelH = measure(labelText, labelFont, availW, flags).coerceAtLeast(0.0)
-        val pagesH = pagesFont?.let { measure(pagesText, it, availW, flags).coerceAtLeast(0.0) } ?: 0.0
+        val shownLabel = fitSingleLine(labelText, labelFont, availW, flags, measure)
+        val shownPages = pagesFont?.let { fitSingleLine(pagesText, it, availW, flags, measure) }.orEmpty()
+        val labelH = measure(shownLabel.ifEmpty { labelText }, labelFont, availW, flags).coerceAtLeast(0.0)
+        val pagesH = pagesFont?.let { measure(shownPages.ifEmpty { pagesText }, it, availW, flags).coerceAtLeast(0.0) } ?: 0.0
         val gap = gapAt(scale)
         val total = labelH + gap + pagesH
-        val top = inner.y + pad + max(0.0, (availH - total) / 2.0)
+        val top = area.y + max(0.0, (availH - total) / 2.0)
         val blocks = ArrayList<NoteLinkTextBlock>(if (pagesFont == null) 1 else 2)
         blocks += NoteLinkTextBlock(
-            labelText, labelFont,
-            Rect(inner.x + pad, top, availW, max(1.0, labelH)),
+            shownLabel.ifEmpty { labelText }, labelFont,
+            Rect(area.x, top, availW, max(1.0, labelH)),
         )
         if (pagesFont != null) {
             blocks += NoteLinkTextBlock(
-                pagesText, pagesFont,
-                Rect(inner.x + pad, top + labelH + gap, availW, max(1.0, pagesH)),
+                shownPages.ifEmpty { pagesText }, pagesFont,
+                Rect(area.x, top + labelH + gap, availW, max(1.0, pagesH)),
                 secondary = true,
             )
         }
-        return NoteLinkTextLayout(blocks, pad, flags)
+        return NoteLinkTextLayout(blocks, innerPadding(), flags)
+    }
+
+    /** Keep [text] on one line, adding an ellipsis only when it cannot fit [availW]. */
+    private fun fitSingleLine(
+        text: String,
+        font: FontSpec,
+        availW: Double,
+        flags: TextFlags,
+        measure: (String, FontSpec, Double, TextFlags) -> Double,
+    ): String {
+        if (text.isEmpty()) return ""
+        val lineH = measure(text, font, SINGLE_LINE_WIDTH, flags)
+        if (measure(text, font, availW, flags) <= lineH + 0.01) return text
+        var lo = 1
+        var hi = text.length
+        var best = 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val candidate = truncate(text, mid)
+            if (measure(candidate, font, availW, flags) <= lineH + 0.01) {
+                best = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return truncate(text, best)
     }
 
     /**
@@ -294,26 +411,29 @@ class NoteLinkItem(
         const val FILL_ALPHA = 255
         const val BORDER_WIDTH = 2.5
 
-        const val DEFAULT_WIDTH = 220.0
-        const val DEFAULT_HEIGHT = 64.0
+        const val DEFAULT_WIDTH = 240.0
+        const val DEFAULT_HEIGHT = 68.0
         const val MIN_WIDTH = 60.0
         const val MIN_HEIGHT = 32.0
 
         /** Largest point sizes of the main label and the secondary page summary; both shrink together to fit. */
-        const val MAX_LABEL_PT = 16.0
-        const val MAX_PAGES_PT = 10.5
+        const val MAX_LABEL_PT = 14.0
+        const val MAX_PAGES_PT = 9.5
         const val MIN_FIT_SCALE = 0.05
-        const val PAD_FRACTION = 0.10
-        const val BASE_GAP_PX = 4.0
+        const val PAD_FRACTION = 0.08
+        const val BASE_GAP_PX = 3.0
         const val SECONDARY_ALPHA = 0.82f
 
-        /** Coloured outer margin and the gap showing the larger background around the inner button. */
-        const val FRAME_FRACTION = 0.06
-        const val INNER_GAP_FRACTION = 0.06
-        const val MIN_FRAME_MARGIN = 2.0
-        const val MAX_FRAME_MARGIN = 5.0
-        const val MIN_INNER_GAP = 1.5
-        const val MAX_INNER_GAP = 4.5
+        /** Thin coloured outer margin and hairline gap between the outer background and inner button. */
+        const val FRAME_FRACTION = 0.025
+        const val INNER_GAP_FRACTION = 0.020
+        const val MIN_FRAME_MARGIN = 1.25
+        const val MAX_FRAME_MARGIN = 2.25
+        const val MIN_INNER_GAP = 0.75
+        const val MAX_INNER_GAP = 1.75
+
+        private const val SINGLE_LINE_WIDTH = 1_000_000.0
+        private const val CAPSULE_STEPS = 6
 
         /** Legacy single-line layout constants kept for API compatibility; paint uses [layoutText]. */
         const val WIDTH_EMS = 9.0
@@ -322,7 +442,7 @@ class NoteLinkItem(
         const val MAX_TEXT_SIZE = 24.0
         const val LINE_HEIGHT = 1.25
         const val CHAR_WIDTH = 0.64
-        const val PAD = 5.0
+        const val PAD = 4.5
 
         /** Base corner radius relative to the box's smaller side, scaled by the app corner preference. */
         const val CORNER_FRACTION = 0.16

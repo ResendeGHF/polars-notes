@@ -58,6 +58,15 @@ class NoteLinkItemTest {
         assertTrue(inner.top > outer.top)
         assertEquals(item.rect.centerX, inner.centerX, 1e-9)
         assertEquals(item.rect.centerY, inner.centerY, 1e-9)
+        assertTrue("coloured margin should stay slim", item.frameMargin() <= 2.5)
+        assertTrue("background should fill almost the whole box", inner.h >= item.rect.h - 8.0)
+        val icon = item.iconRect()
+        assertTrue(icon.left >= inner.left && icon.right <= inner.right)
+        val chevron = item.chevronRect()
+        assertNotNull(chevron)
+        assertTrue(chevron!!.right <= inner.right)
+        val text = item.textAreaRect()
+        assertTrue(text.left >= icon.right && text.right <= chevron.left)
     }
 
     @Test fun outlineFollowsAppCornerScaleAndStaysInsideTheBox() {
@@ -123,52 +132,52 @@ class NoteLinkItemTest {
         assertEquals("Go", layout.blocks[0].text)
         assertEquals("p. 5", layout.blocks[1].text)
         assertTrue(layout.blocks[1].secondary)
-        assertEquals(com.xnotes.core.pal.HAlign.CENTER, layout.flags.hAlign)
-        assertTrue(layout.flags.wordWrap)
+        assertEquals(com.xnotes.core.pal.HAlign.LEFT, layout.flags.hAlign)
+        assertFalse(layout.flags.wordWrap)
         val top = layout.blocks.first().box.y
         val bottom = layout.blocks.last().box.bottom
         assertEquals(item.rect.y + item.rect.h / 2.0, (top + bottom) / 2.0, 1e-6)
-        val inner = item.innerButtonRect()
-        val innerLeft = inner.x + layout.pad
-        val innerRight = inner.right - layout.pad
+        val area = item.textAreaRect()
         for (block in layout.blocks) {
-            assertEquals(innerLeft, block.box.x, 1e-6)
-            assertEquals(innerRight, block.box.right, 1e-6)
+            assertEquals(area.x, block.box.x, 1e-6)
+            assertEquals(area.right, block.box.right, 1e-6)
         }
         assertTrue(layout.blocks[0].font.bold)
         assertFalse(layout.blocks[1].font.bold)
         assertTrue(layout.blocks[0].font.pointSize > layout.blocks[1].font.pointSize)
     }
 
-    @Test fun layoutKeepsWholeTextAndShrinksToFitSmallerBoxes() {
+    @Test fun layoutKeepsEachRunOnOneLineAndTruncatesWhenNarrow() {
         val label = "A very long note title that must stay complete"
         val pages = listOf(0, 2, 3, 4)
         val big = NoteLinkItem(Rect(0.0, 0.0, 300.0, 100.0), label, "u", "Other", pages).layoutText(measureHeight)!!
         val small = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), label, "u", "Other", pages).layoutText(measureHeight)!!
-        assertEquals(label, big.blocks[0].text)
-        assertEquals(label, small.blocks[0].text)
+        for (layout in listOf(big, small)) {
+            assertFalse(layout.blocks[0].text.contains("\n"))
+            assertFalse(layout.blocks[1].text.contains("\n"))
+            assertTrue(layout.blocks[0].text.endsWith("…"))
+            assertTrue(layout.blocks[0].text.length < label.length)
+            assertTrue(layout.blocks[0].font.pointSize >= layout.blocks[1].font.pointSize)
+        }
         assertEquals("pp. 1, 3-5", small.blocks[1].text)
         assertTrue(big.blocks[0].font.pointSize >= small.blocks[0].font.pointSize)
         val item = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), label, "u", "Other", pages)
-        val inner = item.innerButtonRect()
-        val innerTop = inner.y + small.pad
-        val innerBottom = inner.bottom - small.pad
-        assertTrue(small.blocks.first().box.y >= innerTop - 1e-6)
-        assertTrue(small.blocks.last().box.bottom <= innerBottom + 1.0)
-        assertEquals(inner.x + small.pad, small.blocks.first().box.x, 1e-6)
+        val area = item.textAreaRect()
+        assertTrue(small.blocks.first().box.y >= area.y - 1e-6)
+        assertTrue(small.blocks.last().box.bottom <= area.bottom + 1.0)
+        assertEquals(area.x, small.blocks.first().box.x, 1e-6)
     }
 
-    @Test fun veryLongTextStaysWholeInsideTheCard() {
+    @Test fun veryLongTextTruncatesOnOneLineInsideTheCard() {
         val huge = "Very long note title ".repeat(80)
         val item = NoteLinkItem(Rect(0.0, 0.0, 110.0, 32.0), huge, "u", "Other", listOf(0, 2, 3, 4))
         val layout = item.layoutText(measureHeight)!!
-        assertEquals(huge, layout.blocks[0].text)
-        assertEquals("pp. 1, 3-5", layout.blocks[1].text)
-        val inner = item.innerButtonRect()
-        val innerTop = inner.y + layout.pad
-        val innerBottom = inner.bottom - layout.pad
-        assertTrue(layout.blocks.first().box.y >= innerTop - 1e-6)
-        assertTrue(layout.blocks.last().box.bottom <= innerBottom + 1e-6)
+        assertTrue(layout.blocks[0].text.endsWith("…"))
+        assertTrue(layout.blocks[0].text.length < huge.length)
+        assertFalse(layout.blocks[0].text.contains("\n"))
+        val area = item.textAreaRect()
+        assertTrue(layout.blocks.first().box.y >= area.y - 1e-6)
+        assertTrue(layout.blocks.last().box.bottom <= area.bottom + 1e-6)
     }
 
     @Test fun layoutWithoutPagesCentresOnlyTheLabel() {
@@ -178,7 +187,9 @@ class NoteLinkItemTest {
         assertEquals("Note", layout.blocks[0].text)
         val box = layout.blocks[0].box
         assertEquals(item.rect.centerY, box.centerY, 1e-6)
-        assertEquals(item.rect.centerX, box.centerX, 1e-6)
+        val area = item.textAreaRect()
+        assertEquals(area.x, box.x, 1e-6)
+        assertEquals(area.right, box.right, 1e-6)
     }
 
     @Test fun cardPaintsColouredMarginOuterBackgroundThenLighterInnerButtonWithReadableText() {
@@ -188,6 +199,7 @@ class NoteLinkItemTest {
         val shapes = ArrayList<List<Pt>>()
         var gradients = 0
         val inks = ArrayList<Rgba>()
+        var strokes = 0
         val probe = object : Renderer by FakeRenderer() {
             override fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule) {
                 shapes += points
@@ -196,6 +208,9 @@ class NoteLinkItemTest {
             override fun fillPolygonGradient(points: List<Pt>, start: Rgba, end: Rgba, from: Pt, to: Pt, rule: FillRule) {
                 gradients++
             }
+            override fun strokePolyline(points: List<Pt>, pen: Pen) {
+                strokes++
+            }
             override fun textHeight(text: String, font: com.xnotes.core.pal.FontSpec, wrapWidth: Double, flags: com.xnotes.core.pal.TextFlags): Double = 16.0
             override fun drawText(text: String, rect: Rect, font: com.xnotes.core.pal.FontSpec, color: Rgba, flags: com.xnotes.core.pal.TextFlags) {
                 inks += color
@@ -203,12 +218,14 @@ class NoteLinkItemTest {
         }
         item.paint(probe)
         assertEquals("no gradient fill", 0, gradients)
-        assertEquals(3, fills.size)
+        assertEquals(4, fills.size)
         assertEquals(Rgba(244, 67, 54, 255), fills[0])
         assertEquals(look.background.withAlpha(255), fills[1])
         assertEquals(look.innerBackground.withAlpha(255), fills[2])
+        assertEquals(Rgba(244, 67, 54, 46), fills[3])
         val outerBounds = Rect.bounding(shapes[1])
         val innerBounds = Rect.bounding(shapes[2])
+        assertTrue("link icon and chevron stroke", strokes >= 3)
         assertTrue(outerBounds.left > item.rect.left)
         assertTrue(innerBounds.left > outerBounds.left)
         assertTrue(innerBounds.right < outerBounds.right)
@@ -229,7 +246,8 @@ class NoteLinkItemTest {
         assertTrue(item.rect.w >= NoteLinkItem.MIN_WIDTH)
         assertTrue(item.rect.h >= NoteLinkItem.MIN_HEIGHT)
         var layout = item.layoutText(measureHeight)!!
-        assertEquals(label, layout.blocks[0].text)
+        assertTrue(layout.blocks[0].text.startsWith("A very long"))
+        assertFalse(layout.blocks[0].text.contains("\n"))
         assertEquals("pp. 1-3", layout.blocks[1].text)
         assertTrue(layout.blocks.all { it.box.x >= item.rect.x && it.box.right <= item.rect.right + 1e-6 })
         assertTrue(layout.blocks.all { it.box.y >= item.rect.y && it.box.bottom <= item.rect.bottom + 1e-6 })
@@ -239,7 +257,8 @@ class NoteLinkItemTest {
         assertEquals(ratio, item.rect.w / item.rect.h, 1e-9)
         assertTrue("transform should scale the card", item.rect.w * item.rect.h != beforeArea)
         layout = item.layoutText(measureHeight)!!
-        assertEquals(label, layout.blocks[0].text)
+        assertTrue(layout.blocks[0].text.startsWith("A very long"))
+        assertFalse(layout.blocks[0].text.contains("\n"))
         assertEquals("pp. 1-3", layout.blocks[1].text)
     }
 
