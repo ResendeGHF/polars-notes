@@ -2135,7 +2135,13 @@ private fun EditorScreen(
                             noteLinkPicking = false
                             noteLinkPointPicking = false
                             noteLinkForm.reset()
-                            noteLinkRequest = NoteLinkRequest(pane, at)
+                            // Remember where the user was when pressing Insert note link; picking a
+                            // spot may navigate to another page of this note, but the button stays here.
+                            val originAt = at ?: pane.state.viewportToContent(
+                                com.xnotes.core.geometry.Pt(pane.state.viewportW / 2.0, pane.state.viewportH / 2.0),
+                            )
+                            val originPage = pane.state.pageIndexAtContent(originAt) ?: pane.state.currentPageIndex()
+                            noteLinkRequest = NoteLinkRequest(pane, originAt, originPage)
                         },
                     )
                     // Note-link taps open the target in the other split pane, or switch this tab.
@@ -2443,6 +2449,7 @@ private fun EditorScreen(
                         }
                         req.editor.insertNoteLink(
                             form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at, point,
+                            placementPage = req.pageIndex,
                         )
                         noteLinkRequest = null
                         noteLinkTargetUri = null
@@ -2603,8 +2610,12 @@ private enum class ShareFormat { FILE, SDOCX, PDF }
 
 private class PendingInsert(val editor: Editor, val at: com.xnotes.core.geometry.Pt?)
 
-/** A note link being created in [editor], placed at [at] when a long-press menu chose the spot. */
-private class NoteLinkRequest(val editor: Editor, val at: com.xnotes.core.geometry.Pt?)
+/** A note link being created in [editor], anchored at [at] on [pageIndex] from when it was requested. */
+private class NoteLinkRequest(
+    val editor: Editor,
+    val at: com.xnotes.core.geometry.Pt,
+    val pageIndex: Int,
+)
 
 /** Pages about to go into [editor] before page [at], once a picker or the camera returns. */
 private class PendingPageInsert(val editor: Editor, val at: Int)

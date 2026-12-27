@@ -4560,9 +4560,10 @@ class Editor(
     }
 
     /**
-     * Place a note link on the page in view, centred where the view is (or at [atContent] from a
-     * long-press), selected so it can be dragged at once like an image (long-press + drag moves it;
-     * corners resize it).
+     * Place a note link on [placementPage] (or the page holding [atContent]/the view centre),
+     * centred at [atContent] when given, selected so it can be dragged at once like an image
+     * (long-press + drag moves it; corners resize it). Keeping the origin page explicit lets a
+     * coordinate picker navigate to another page without moving where the button lands.
      */
     fun insertNoteLink(
         displayName: String,
@@ -4572,12 +4573,13 @@ class Editor(
         color: com.xnotes.core.model.Rgba,
         atContent: com.xnotes.core.geometry.Pt? = null,
         targetPoint: com.xnotes.core.links.LinkTarget.Point? = null,
+        placementPage: Int? = null,
     ): com.xnotes.core.model.NoteLinkItem? {
         if (canvasOpen) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
-        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val index = (placementPage ?: state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
         val page = doc.pages[index]
         val cover = state.footprint(page)
         val local = state.toPageSpace(index, centre)
