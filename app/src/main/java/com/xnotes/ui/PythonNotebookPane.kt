@@ -163,7 +163,8 @@ internal fun PythonPane(
     var sandboxStamps by remember(noteKey) { mutableStateOf<Map<String, SandboxStore.FileStamp>>(emptyMap()) }
     var refreshJob by remember(noteKey) { mutableStateOf<Job?>(null) }
 
-    // Opening the pane registers this note's logical kernel and boots the shared engine on demand.
+    // Opening the pane registers this note's logical kernel and restores its sandbox files,
+    // but never boots the Python engine: the user starts it explicitly with the Start engine button.
     LaunchedEffect(noteKey) {
         python.ensureCell()
         activeCellId = python.cells.lastOrNull()?.id
@@ -173,7 +174,6 @@ internal fun PythonPane(
             SandboxStore.stampsFor(sandboxDir, python.files.toList())
         }
         sandboxStamps = restored
-        ComputeManager.startEngine()
     }
     LaunchedEffect(activeCellId, python.cells.size) {
         if (python.cells.none { it.id == activeCellId }) activeCellId = python.cells.lastOrNull()?.id
