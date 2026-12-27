@@ -40,8 +40,10 @@ data class PythonOutput(
         .put("result", isResult)
 
     companion object {
+        private val OUTPUT_TYPES = setOf("text", "latex", "markdown", "table", "image", "error")
+
         fun fromJson(o: JSONObject): PythonOutput? {
-            val type = o.optString("type", "").takeIf { it in setOf("text", "latex", "table", "image", "error") } ?: return null
+            val type = o.optString("type", "").takeIf { it in OUTPUT_TYPES } ?: return null
             val cols = o.optJSONArray("columns")
             val columns = if (cols == null) emptyList() else List(cols.length()) { i -> cols.optString(i, "") }
             val rowsArray = o.optJSONArray("rows")
@@ -66,7 +68,7 @@ data class PythonOutput(
         }
 
         fun fromKernel(o: JSONObject): PythonOutput? {
-            val type = o.optString("type", "").takeIf { it in setOf("text", "latex", "table", "image", "error") } ?: return null
+            val type = o.optString("type", "").takeIf { it in OUTPUT_TYPES } ?: return null
             val cols = o.optJSONArray("columns")
             val columns = if (cols == null) emptyList() else List(cols.length()) { i -> cols.optString(i, "") }
             val rowsArray = o.optJSONArray("rows")

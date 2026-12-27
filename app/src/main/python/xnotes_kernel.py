@@ -37,6 +37,7 @@ _MAX_TEXT = 60000
 _MAX_TABLE_ROWS = 50
 _MAX_OUTPUTS = 16
 _MAX_VARIABLES = 80
+_MAX_TABLE_COLS = 32
 
 # Keep the real functions before installing the sandbox wrappers.
 _real_builtins_open = builtins.open
@@ -542,6 +543,226 @@ def _truncate(text: str, limit: int = _MAX_TEXT) -> str:
         return text
     return text[:limit] + f"\n… output truncated ({len(text) - limit} characters hidden)"
 
+def _emit_table(outputs: list, columns: list, rows: list, total_rows: int) -> None:
+    if len(outputs) >= _MAX_OUTPUTS:
+        return
+    outputs.append({
+        "type": "table",
+        "columns": [str(c) for c in columns],
+        "rows": rows,
+        "totalRows": int(total_rows),
+    })
+
+
+def _coord_label(index: int, dims) -> str:
+    coords = []
+    rem = int(index)
+    for i in range(len(dims) - 1, -1, -1):
+        d = max(1, int(dims[i]))
+        coords.append(rem % d)
+        rem //= d
+    coords.reverse()
+    return "(" + ", ".join(str(c) for c in coords) + ")"
+
+
+def _flatten_tensor(nested, ndim: int, max_rows: int, max_cols: int):
+    rows = []
+
+    def visit(node, depth: int) -> None:
+        if len(rows) >= max_rows:
+            return
+        if depth <= 1:
+            if isinstance(node, (list, tuple)):
+                rows.append(list(node)[:max_cols])
+            else:
+                rows.append([node])
+            return
+        if isinstance(node, (list, tuple)):
+            for child in node:
+                if len(rows) >= max_rows:
+                    break
+                visit(child, depth - 1)
+        else:
+            rows.append([node])
+
+    visit(nested, ndim)
+    return rows
+
+
+def _array_table(result, outputs: list) -> bool:
+    """NumPy-style arrays (including tensors): vectors, matrices and N-D arrays as tables."""
+    try:
+        shape = tuple(int(x) for x in getattr(result, "shape", ()))
+    except Exception:
+        return False
+    if not shape:
+        try:
+            val = result.item()
+        except Exception:
+            val = result
+        if len(outputs) < _MAX_OUTPUTS:
+            outputs.append({"type": "text", "text": _truncate(str(_json_value(val)), 10000), "result": True})
+        return True
+    if any(d <= 0 for d in shape):
+        _emit_table(outputs, ["value"], [], 0)
+        return True
+    try:
+        if len(shape) == 1:
+            total = shape[0]
+            n = min(total, _MAX_TABLE_ROWS)
+            try:
+                vals = result[:n].tolist()
+            except Exception:
+                vals = result.tolist()[:n]
+            _emit_table(outputs, ["value"], [[_json_value(v)] for v in vals], total)
+            return True
+        if len(shape) == 2:
+            total_rows = shape[0]
+            nrows = min(total_rows, _MAX_TABLE_ROWS)
+            ncols = min(shape[1], _MAX_TABLE_COLS)
+            try:
+                data = result[:nrows, :ncols].tolist()
+            except Exception:
+                data = [list(row)[:ncols] for row in result.tolist()[:nrows]]
+            rows = [[_json_value(v) for v in row] for row in data]
+            _emit_table(outputs, [str(i) for i in range(ncols)], rows, total_rows)
+            return True
+        # 3+ dimensions: each row is the last axis, labelled by its leading coordinates.
+        last = shape[-1]
+        leading = shape[:-1]
+        total_rows = 1
+        for d in leading:
+            total_rows *= d
+        nrows = min(total_rows, _MAX_TABLE_ROWS)
+        ncols = min(last, _MAX_TABLE_COLS)
+        data = None
+        reshape = getattr(result, "reshape", None)
+        if callable(reshape):
+            try:
+                reshaped = reshape(total_rows, last)
+                try:
+                    chunk = reshaped[:nrows, :ncols]
+                except Exception:
+                    chunk = reshaped[:nrows]
+                data = [list(row)[:ncols] for row in chunk.tolist()]
+            except Exception:
+                data = None
+        if data is None:
+            if total_rows * last > 200000:
+                return False
+            data = _flatten_tensor(result.tolist(), len(shape), nrows, ncols)
+        rows = [[_coord_label(i, leading)] + [_json_value(v) for v in row] for i, row in enumerate(data)]
+        columns = ["index"] + [str(i) for i in range(ncols)]
+        _emit_table(outputs, columns, rows, total_rows)
+        return True
+    except Exception:
+        return False
+
+
+def _seq_shape(value):
+    if not isinstance(value, (list, tuple)):
+        return ()
+    if not value:
+        return (0,)
+    shapes = [_seq_shape(v) for v in value]
+    first = shapes[0]
+    if all(s == first for s in shapes):
+        return (len(value),) + first
+    return None
+
+
+def _sequence_table(result, outputs: list) -> bool:
+    """Python built-in containers (list/tuple/dict/set/range) as tables."""
+    if isinstance(result, dict):
+        items = list(result.items())
+        if not items:
+            return False
+        n = min(len(items), _MAX_TABLE_ROWS)
+        rows = [[_json_value(k), _json_value(v)] for k, v in items[:n]]
+        _emit_table(outputs, ["key", "value"], rows, len(items))
+        return True
+    if isinstance(result, (set, frozenset)):
+        items = list(result)
+        try:
+            items = sorted(items)
+        except Exception:
+            pass
+        if not items:
+            return False
+        n = min(len(items), _MAX_TABLE_ROWS)
+        _emit_table(outputs, ["value"], [[_json_value(v)] for v in items[:n]], len(items))
+        return True
+    if isinstance(result, range):
+        total = len(result)
+        if total <= 0:
+            return False
+        n = min(total, _MAX_TABLE_ROWS)
+        _emit_table(outputs, ["value"], [[_json_value(v)] for v in result[:n]], total)
+        return True
+    if not isinstance(result, (list, tuple)):
+        return False
+    if not result:
+        return False
+    if all(isinstance(x, dict) for x in result):
+        keys = []
+        seen = set()
+        for row in result:
+            for k in row.keys():
+                if k not in seen:
+                    seen.add(k)
+                    keys.append(k)
+        keys = keys[:_MAX_TABLE_COLS]
+        if not keys:
+            return False
+        total = len(result)
+        n = min(total, _MAX_TABLE_ROWS)
+        rows = [[_json_value(row[k]) if k in row else "" for k in keys] for row in result[:n]]
+        _emit_table(outputs, [str(k) for k in keys], rows, total)
+        return True
+    shape = _seq_shape(result)
+    if shape is not None and len(shape) >= 2:
+        if shape[-1] <= 0:
+            return False
+        if len(shape) == 2:
+            total_rows = shape[0]
+            nrows = min(total_rows, _MAX_TABLE_ROWS)
+            ncols = min(shape[1], _MAX_TABLE_COLS)
+            rows = [[_json_value(v) for v in list(row)[:ncols]] for row in result[:nrows]]
+            _emit_table(outputs, [str(i) for i in range(ncols)], rows, total_rows)
+            return True
+        last = shape[-1]
+        leading = shape[:-1]
+        total_rows = 1
+        for d in leading:
+            total_rows *= d
+        nrows = min(total_rows, _MAX_TABLE_ROWS)
+        ncols = min(last, _MAX_TABLE_COLS)
+        data = _flatten_tensor(result, len(shape), nrows, ncols)
+        rows = [[_coord_label(i, leading)] + [_json_value(v) for v in row] for i, row in enumerate(data)]
+        _emit_table(outputs, ["index"] + [str(i) for i in range(ncols)], rows, total_rows)
+        return True
+    # A ragged list of rows still fits a table, padded with empty cells.
+    if all(isinstance(x, (list, tuple)) for x in result):
+        total_rows = len(result)
+        nrows = min(total_rows, _MAX_TABLE_ROWS)
+        max_cols = max(len(x) for x in result)
+        if max_cols <= 0:
+            return False
+        ncols = min(max_cols, _MAX_TABLE_COLS)
+        rows = []
+        for row in result[:nrows]:
+            vals = [_json_value(v) for v in list(row)[:ncols]]
+            vals.extend([""] * (ncols - len(vals)))
+            rows.append(vals)
+        _emit_table(outputs, [str(i) for i in range(ncols)], rows, total_rows)
+        return True
+    total = len(result)
+    n = min(total, _MAX_TABLE_ROWS)
+    _emit_table(outputs, ["value"], [[_json_value(v)] for v in result[:n]], total)
+    return True
+
+
+
 
 def _capture_figures(outputs: list) -> None:
     plt = sys.modules.get("matplotlib.pyplot")
@@ -667,7 +888,57 @@ def _result_outputs(result, outputs: list) -> None:
         except Exception:
             pass
 
-    # NumPy arrays / scalars and everything else display as text.
+    # Rich repr helpers (IPython-style Markdown / PNG objects).
+    try:
+        md_fn = getattr(result, "_repr_markdown_", None)
+        if callable(md_fn):
+            md = md_fn()
+            if isinstance(md, (bytes, bytearray)):
+                md = md.decode("utf-8", "replace")
+            if isinstance(md, str) and md.strip():
+                if len(outputs) < _MAX_OUTPUTS:
+                    outputs.append({"type": "markdown", "text": _truncate(md, 20000)})
+                return
+    except Exception:
+        pass
+    try:
+        png_fn = getattr(result, "_repr_png_", None)
+        if callable(png_fn):
+            png = png_fn()
+            raw = None
+            if isinstance(png, (bytes, bytearray)):
+                raw = bytes(png)
+            elif isinstance(png, str):
+                raw = base64.b64decode(png)
+            if raw and len(outputs) < _MAX_OUTPUTS:
+                outputs.append({
+                    "type": "image",
+                    "mime": "image/png",
+                    "data": base64.b64encode(raw).decode("ascii"),
+                    "width": 0,
+                    "height": 0,
+                    "source": "repr",
+                })
+                return
+    except Exception:
+        pass
+
+    # NumPy arrays, tensors and array-like objects become vector/matrix/tensor tables.
+    if hasattr(result, "shape") and hasattr(result, "tolist"):
+        try:
+            if _array_table(result, outputs):
+                return
+        except Exception:
+            pass
+
+    # Python built-in containers (lists, tuples, dicts, sets, ranges) become tables.
+    try:
+        if _sequence_table(result, outputs):
+            return
+    except Exception:
+        pass
+
+    # Everything else displays as text.
     text = _truncate(str(result), 10000)
     outputs.append({"type": "text", "text": text, "result": True})
 

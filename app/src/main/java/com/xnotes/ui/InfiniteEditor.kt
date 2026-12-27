@@ -3386,8 +3386,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     /**
-     * Place a Python Notebook result as a native canvas item: text/LaTeX formulas, a real table
-     * grid or a resizable image. Returns false when the result has nothing placeable.
+     * Place a Python Notebook result as a native canvas item: Markdown as rich text,
+     * text/LaTeX formulas, a real table grid (including NumPy/Polars/builtin arrays) or a
+     * resizable image. Returns false when the result has nothing placeable.
      */
     fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
         if (output.type == "image") {
@@ -3397,11 +3398,27 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         }
         if (output.type == "latex") return placeMathResult(output.latex)
         val visible = viewport.visibleContentRect()
+        if (output.type == "markdown") {
+            val markdown = output.text.take(40000)
+            if (markdown.isBlank()) return false
+            val w = (visible.w * 0.62).coerceAtLeast(TextItem.MIN_TEXT_WIDTH)
+            val item = PythonOutputFormat.markdownItem(
+                markdown, w, inkColor, textPointSize, textFace, textMeasurer,
+                com.xnotes.core.text.TableStyle(headerRow = true, banded = true),
+            )
+            val centre = viewport.centerContent
+            item.pos = Pt(centre.x - item.content.w / 2.0, centre.y - item.content.h / 2.0)
+            document.add(item)
+            history.push(AddCanvasItem(document, item))
+            selection.select(listOf(item))
+            markDirty()
+            refresh()
+            publishOverlay()
+            return true
+        }
         if (output.type == "table") {
-            if (output.columns.isEmpty()) return false
-            val rows = (listOf(output.columns) + output.rows).take(TableItem.MAX_LINES)
-            val cols = rows.maxOfOrNull { it.size }?.coerceIn(1, TableItem.MAX_LINES) ?: return false
-            val grid = rows.map { row -> List(cols) { c -> row.getOrElse(c) { "" }.take(80) } }
+            val grid = PythonOutputFormat.tableGrid(output) ?: return false
+            val cols = grid.first().size
             val w = visible.w * 0.6
             val h = (grid.size * 20.0).coerceAtMost(visible.h * 0.6)
             val centre = viewport.centerContent

@@ -4473,8 +4473,9 @@ class Editor(
     }
 
     /**
-     * Place a Python Notebook rich output as a native page/canvas object: text and LaTeX as
-     * editable text boxes, tables as native TableItems and plots/images as resizable ImageItems.
+     * Place a Python Notebook rich output as a native page/canvas object: Markdown as rich
+     * text, plain/LaTeX text as editable boxes, tables (including NumPy/Polars/builtin data)
+     * as native TableItems and plots/images as resizable ImageItems.
      */
     fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
         if (canvasOpen) return infinite.placePythonOutput(output)
@@ -4492,11 +4493,35 @@ class Editor(
             insertImage(bytes)
             return true
         }
+        if (output.type == "markdown") {
+            val markdown = output.text.take(40000)
+            if (markdown.isBlank()) return false
+            val w = ((cover.right - cover.left) * 0.78).coerceAtLeast(TextItem.MIN_TEXT_WIDTH)
+            val item = PythonOutputFormat.markdownItem(
+                markdown, w, controller.inkColor, controller.textPointSize, controller.textFace, textMeasurer, newTableDefaults.style,
+            )
+            val cw = item.content.w
+            val ch = item.content.h
+            val minX = cover.left + TextItem.PAD_X
+            val maxX = (cover.right - TextItem.PAD_X - cw).coerceAtLeast(minX)
+            val minY = cover.top + TextItem.PAD_Y
+            val maxY = (cover.bottom - TextItem.PAD_Y - ch).coerceAtLeast(minY)
+            item.pos = com.xnotes.core.geometry.Pt(
+                (local.x - cw / 2.0).coerceIn(minX, maxX),
+                (local.y - ch / 2.0).coerceIn(minY, maxY),
+            )
+            page.items.add(item)
+            state.appendToCache(page, item)
+            history.push(AddItem(page, item))
+            doc.dirty = true
+            refreshContent()
+            controller.selectPlaced(index, listOf(item))
+            view.requestRender()
+            return true
+        }
         if (output.type == "table") {
-            if (output.columns.isEmpty()) return false
-            val rows = (listOf(output.columns) + output.rows).take(TableItem.MAX_LINES)
-            val cols = rows.maxOfOrNull { it.size }?.coerceIn(1, TableItem.MAX_LINES) ?: return false
-            val grid = rows.map { row -> List(cols) { c -> row.getOrElse(c) { "" }.take(80) } }
+            val grid = PythonOutputFormat.tableGrid(output) ?: return false
+            val cols = grid.first().size
             val w = ((cover.right - cover.left) * 0.9).coerceAtLeast(24.0)
             val maxH = ((cover.bottom - cover.top) * 0.85).coerceAtLeast(24.0)
             val minH = (TableItem.MIN_CELL * grid.size).coerceAtMost(maxH)

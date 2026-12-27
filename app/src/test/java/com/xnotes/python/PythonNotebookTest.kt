@@ -161,6 +161,30 @@ class KernelProtocolTest {
         assertEquals("50×3", result.variables.single().shape)
     }
 
+    @Test fun parsesMarkdownAndKernelSuppliedArrayTables() {
+        val raw = JSONObject()
+            .put("ok", true)
+            .put("outputs", org.json.JSONArray()
+                .put(JSONObject().put("type", "markdown").put("text", "# Heading"))
+                .put(JSONObject().put("type", "table").put("columns", org.json.JSONArray(listOf("index", "0", "1")))
+                    .put("rows", org.json.JSONArray(listOf(
+                        org.json.JSONArray(listOf("(0, 0)", 1, 2)),
+                        org.json.JSONArray(listOf("(0, 1)", 3, 4)),
+                    )))
+                    .put("totalRows", 3)))
+            .toString()
+        val result = KernelResult.parse(raw)
+        assertTrue(result.ok)
+        assertEquals(2, result.outputs.size)
+        assertEquals("markdown", result.outputs[0].type)
+        assertEquals("# Heading", result.outputs[0].text)
+        assertEquals("table", result.outputs[1].type)
+        assertEquals(listOf("index", "0", "1"), result.outputs[1].columns)
+        assertEquals("(0, 0)", result.outputs[1].rows[0][0])
+        assertEquals("4", result.outputs[1].rows[1][2])
+        assertEquals(3, result.outputs[1].totalRows)
+    }
+
     @Test fun errorAndCancellationAreDetected() {
         val error = KernelResult.parse("{\"ok\":false,\"error\":\"NameError: x\",\"errorType\":\"NameError\",\"traceback\":\"tb\"}")
         assertFalse(error.ok)

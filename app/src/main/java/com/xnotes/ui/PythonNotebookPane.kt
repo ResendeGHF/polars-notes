@@ -304,7 +304,7 @@ internal fun PythonPane(
     ) { uris -> importUris(uris) }
 
     fun place(output: PythonOutput) {
-        if (output.type == "text" && output.text.isBlank()) return
+        if ((output.type == "text" || output.type == "markdown") && output.text.isBlank()) return
         if (output.type == "latex" && output.latex.isBlank()) return
         if (output.type == "image" && output.imageBase64.isEmpty()) return
         onPlaceOutput(output)
@@ -467,6 +467,14 @@ internal fun PythonPane(
             busy = busyImport,
             error = importError,
             onImport = { importLauncher.launch(arrayOf("text/*", "application/json", "application/csv", "image/*")) },
+            onPlaceImage = { file ->
+                if (file.dataBase64.isNotEmpty()) {
+                    onPlaceOutput(
+                        PythonOutput(type = "image", imageBase64 = file.dataBase64, mime = file.mime, source = "sandbox"),
+                    )
+                    importOpen = false
+                }
+            },
             onRemove = { file ->
                 val target = SandboxStore.resolveInside(sandboxDir, file.name)
                 if (target != null) runCatching { target.delete() }
@@ -691,6 +699,7 @@ private fun SandboxImportSheet(
     busy: Boolean,
     error: String?,
     onImport: () -> Unit,
+    onPlaceImage: (SandboxFile) -> Unit,
     onRemove: (SandboxFile) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -732,6 +741,26 @@ private fun SandboxImportSheet(
                             color = palette.textDim.toComposeColor(),
                             fontSize = 10.sp,
                         )
+                    }
+                    if (file.mime.startsWith("image/")) {
+                        val chipShape = MaterialTheme.shapes.small
+                        Row(
+                            Modifier.clip(chipShape).background(panelColors().card)
+                                .border(1.dp, palette.border.toComposeColor(), chipShape)
+                                .clickable(role = Role.Button) { onPlaceImage(file) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(XnotesIcons.canvas, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(13.dp))
+                            Text(
+                                stringResource(R.string.python_place_canvas),
+                                color = palette.text.toComposeColor(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     Icon(
                         Icons.Outlined.Delete,
@@ -1073,6 +1102,15 @@ private fun NotebookCellCard(
                             onClick = { menuOpen = false; onClearOutput() },
                         )
                     }
+                    if (cell.isMarkdown && cell.code.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.python_place_canvas), fontSize = 13.sp) },
+                            onClick = {
+                                menuOpen = false
+                                onPlaceOutput(PythonOutput(type = "markdown", text = cell.code))
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = {
                             Text(
@@ -1098,6 +1136,9 @@ private fun NotebookCellCard(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 MarkdownPreview(cell.code)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                PlaceOnCanvasChip { onPlaceOutput(PythonOutput(type = "markdown", text = cell.code)) }
             }
         } else {
             Box(
@@ -1445,41 +1486,43 @@ private fun PythonOutputCard(output: PythonOutput, onPlace: () -> Unit) {
             }
             "table" -> TableOutputView(output)
             "image" -> ImageOutputView(output)
+            "markdown" -> MarkdownPreview(output.text)
             else -> Text(output.text.ifBlank { output.latex }, color = palette.text.toComposeColor(), fontSize = 12.sp)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (output.type != "table" && output.type != "image" && output.type != "latex" && output.text.isBlank()) {
-                // nothing to place
-            } else {
-                val canPlace = when (output.type) {
-                    "latex" -> output.latex.isNotBlank()
-                    "image" -> output.imageBase64.isNotEmpty()
-                    "table" -> output.columns.isNotEmpty()
-                    else -> output.text.isNotBlank()
-                }
-                if (canPlace) {
-                    val chipShape = MaterialTheme.shapes.small
-                    Row(
-                        Modifier
-                            .clip(chipShape)
-                            .background(panelColors().card)
-                            .border(1.dp, palette.border.toComposeColor(), chipShape)
-                            .clickable(role = Role.Button, onClick = onPlace)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(XnotesIcons.canvas, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(13.dp))
-                        Text(
-                            stringResource(R.string.python_place_canvas),
-                            color = palette.text.toComposeColor(),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
+            val canPlace = when (output.type) {
+                "latex" -> output.latex.isNotBlank()
+                "image" -> output.imageBase64.isNotEmpty()
+                "table" -> output.columns.isNotEmpty()
+                "markdown" -> output.text.isNotBlank()
+                else -> output.text.isNotBlank()
             }
+            if (canPlace) PlaceOnCanvasChip(onClick = onPlace)
         }
+    }
+}
+
+@Composable
+private fun PlaceOnCanvasChip(onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val chipShape = MaterialTheme.shapes.small
+    Row(
+        Modifier
+            .clip(chipShape)
+            .background(panelColors().card)
+            .border(1.dp, palette.border.toComposeColor(), chipShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(XnotesIcons.canvas, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(13.dp))
+        Text(
+            stringResource(R.string.python_place_canvas),
+            color = palette.text.toComposeColor(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }
 
