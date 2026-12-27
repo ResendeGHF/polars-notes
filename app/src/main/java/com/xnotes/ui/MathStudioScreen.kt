@@ -243,8 +243,6 @@ internal fun MathStudioScreen(
 ) {
     val palette = LocalPalette.current
 
-    var tabName by rememberSaveable { mutableStateOf(MathTab.CALCULATOR.name) }
-    val tab = MathTab.entries.firstOrNull { it.name == tabName } ?: MathTab.CALCULATOR
     val calculator = remember { CalculatorState() }
     val solver = remember { SolverState() }
     val plot2d = remember { Plot2DState() }
@@ -256,6 +254,28 @@ internal fun MathStudioScreen(
     val data = remember { DataState() }
     val matrix = remember { MatrixState() }
     val python = remember { PythonNotebookState() }
+
+    // Restore and apply opening requests synchronously before the first frame, so the selected
+    // pane is already the saved/requested one on the very first composition. Doing this in a
+    // LaunchedEffect painted the default Calculator pane for one frame before switching.
+    val initialTab = remember {
+        var chosen = MathTab.CALCULATOR.name
+        if (initialData != null) {
+            MathStudioData.restore(
+                initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix, python,
+            )?.let { chosen = it }
+        }
+        if (initialAnim != null) {
+            chosen = initialAnim.applyTo(plot2d, plot3d, fields)
+        }
+        if (initialRequest != null) {
+            applyMathStudioRequest(initialRequest, plot2d, plot3d, symbolic, solver, data, matrix, python)
+            chosen = initialRequest.tab
+        }
+        chosen
+    }
+    var tabName by rememberSaveable { mutableStateOf(initialTab) }
+    val tab = MathTab.entries.firstOrNull { it.name == tabName } ?: MathTab.CALCULATOR
     val liveGraphTheme = rememberGraphTheme()
     val pythonKey = computeKey ?: remember(python) { "studio-" + System.identityHashCode(python) }
     val pythonTitle = computeTitle ?: stringResource(R.string.python_notebook)
@@ -326,21 +346,20 @@ internal fun MathStudioScreen(
         onDispose { MathStudioAutomation.detach(host) }
     }
 
-    // This note's stored workspace, restored once; a play badge or a sent selection then
-    // overrides only the panes it owns.
-    var appliedData by remember { mutableStateOf<String?>(null) }
+    // Opening data was already restored synchronously above on the first composition. These
+    // effects only handle a later request replacing the opening input without recreating the screen.
+    var appliedData by remember { mutableStateOf(initialData) }
     LaunchedEffect(initialData) {
         if (initialData != null && initialData != appliedData) {
             appliedData = initialData
-            val tab = MathStudioData.restore(
+            val restored = MathStudioData.restore(
                 initialData, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix, python,
             )
-            if (tab != null) tabName = tab
+            if (restored != null) tabName = restored
         }
     }
 
-    // A tapped animation frame reopens Studio with its setup restored and playing.
-    var appliedAnim by remember { mutableStateOf<MathAnimSpec?>(null) }
+    var appliedAnim by remember { mutableStateOf(initialAnim) }
     LaunchedEffect(initialAnim) {
         if (initialAnim != null && initialAnim != appliedAnim) {
             appliedAnim = initialAnim
@@ -348,8 +367,7 @@ internal fun MathStudioScreen(
         }
     }
 
-    // A canvas selection's expression, placed into symbolic calculus or a plotter on open.
-    var appliedRequest by remember { mutableStateOf<MathStudioRequest?>(null) }
+    var appliedRequest by remember { mutableStateOf(initialRequest) }
     LaunchedEffect(initialRequest) {
         if (initialRequest != null && initialRequest != appliedRequest) {
             appliedRequest = initialRequest
