@@ -95,6 +95,7 @@ internal enum class PrefCategory(@StringRes val title: Int, @StringRes val subti
     HOME(R.string.prefcat_home, R.string.prefcat_home_sub),
     SYNC(R.string.prefcat_sync, R.string.prefcat_sync_sub),
     OCR(R.string.pref_ocr, R.string.pref_ocr_summary),
+    VLM_POLICIES(R.string.vlm_policies, R.string.vlm_policies_summary),
     SECURITY(R.string.pref_encryption, R.string.pref_security_summary),
     DEVICE(R.string.prefcat_device, R.string.prefcat_device_sub),
 }
@@ -111,6 +112,7 @@ internal val PrefCategory.icon: ImageVector
         PrefCategory.HOME -> XnotesIcons.folder
         PrefCategory.SYNC -> XnotesIcons.sync
         PrefCategory.OCR -> XnotesIcons.textCode
+        PrefCategory.VLM_POLICIES -> XnotesIcons.magicWand
         PrefCategory.SECURITY -> XnotesIcons.lock
         PrefCategory.DEVICE -> XnotesIcons.tablet
     }

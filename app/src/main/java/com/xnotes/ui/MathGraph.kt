@@ -153,22 +153,31 @@ internal const val EXPORT_PLOT_H = 760
 /** Live view raster cap: high enough to look sharp on phones, low enough to stay fluid. */
 internal const val LIVE_CAP = 960
 
+internal fun graphThemeFor(palette: com.xnotes.ui.theme.Palette): GraphTheme {
+    val series = listOf(
+        palette.accent,
+        com.xnotes.core.model.Rgba(224, 108, 117, 255),
+        com.xnotes.core.model.Rgba(97, 175, 239, 255),
+        com.xnotes.core.model.Rgba(152, 195, 121, 255),
+        com.xnotes.core.model.Rgba(198, 120, 221, 255),
+        com.xnotes.core.model.Rgba(229, 192, 123, 255),
+    )
+    return GraphTheme(
+        paper = palette.paper.packed(),
+        ink = palette.text.packed(),
+        dim = palette.textDim.packed(),
+        grid = palette.border.packed(),
+        axis = palette.textDim.packed(),
+        border = palette.border.packed(),
+        accent = palette.accent.packed(),
+        series = series.map { it.packed() },
+    )
+}
+
 @Composable
 internal fun rememberGraphTheme(): GraphTheme {
     val palette = LocalPalette.current
-    val series = mathPlotColors()
-    return remember(palette, series) {
-        GraphTheme(
-            paper = palette.paper.packed(),
-            ink = palette.text.packed(),
-            dim = palette.textDim.packed(),
-            grid = palette.border.packed(),
-            axis = palette.textDim.packed(),
-            border = palette.border.packed(),
-            accent = palette.accent.packed(),
-            series = series.map { it.toArgb() },
-        )
-    }
+    return remember(palette) { graphThemeFor(palette) }
 }
 
 /**

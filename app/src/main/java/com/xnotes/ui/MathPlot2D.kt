@@ -770,7 +770,7 @@ private class PlotGeometry(
     val domain: Bitmap?,
 )
 
-private suspend fun exportPlot2D(
+internal suspend fun exportPlot2D(
     snap: Plot2DSnap,
     theme: GraphTheme,
     title: String,

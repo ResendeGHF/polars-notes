@@ -1092,7 +1092,7 @@ private fun dataScaleCaption(s: DataSnap): String {
     return "x: ${part(s.xScale, s.xPower)}  ·  y: ${part(s.yScale, s.yPower)}"
 }
 
-private suspend fun exportData(snap: DataSnap, theme: GraphTheme, title: String): ByteArray? = try {
+internal suspend fun exportData(snap: DataSnap, theme: GraphTheme, title: String): ByteArray? = try {
     val geom = buildDataGeom(snap) ?: return null
     val bmp = Bitmap.createBitmap(EXPORT_PLOT_W, EXPORT_PLOT_H, Bitmap.Config.ARGB_8888)
     paintDataFrame(android.graphics.Canvas(bmp), geom, EXPORT_PLOT_W, EXPORT_PLOT_H, theme, title, "", "")

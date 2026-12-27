@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -255,6 +256,13 @@ internal fun MathStudioScreen(
     val data = remember { DataState() }
     val matrix = remember { MatrixState() }
     val python = remember { PythonNotebookState() }
+    val liveGraphTheme = rememberGraphTheme()
+    val pythonKey = computeKey ?: remember(python) { "studio-" + System.identityHashCode(python) }
+    val pythonTitle = computeTitle ?: stringResource(R.string.python_notebook)
+    val latestInsertGraph by rememberUpdatedState(onInsertGraph)
+    val latestInsertMath by rememberUpdatedState(onInsertMath)
+    val latestPlacePython by rememberUpdatedState(onPlacePython)
+    val latestPersist by rememberUpdatedState(onPersist)
 
     fun snapshotNow(): String = MathStudioData.capture(
         tabName, calculator, solver, plot2d, plot3d, fields, calculus, symbolic, units, data, matrix, python,
@@ -280,6 +288,42 @@ internal fun MathStudioScreen(
             .drop(1)
             .debounce(2000)
             .collect { onPersist(it) }
+    }
+
+    DisposableEffect(Unit) {
+        val callbacks = MathStudioCallbacks(
+            insertImage = { bytes -> latestInsertGraph(bytes); true },
+            insertMath = { latex -> latestInsertMath(latex); true },
+            placePython = { output -> latestPlacePython(output); true },
+            selectTab = { requested ->
+                MathTab.entries.firstOrNull { it.name == requested }?.let { tabName = it.name }
+            },
+        )
+        val ctx = MathStudioApiContext(
+            calculator = calculator,
+            solver = solver,
+            plot2d = plot2d,
+            plot3d = plot3d,
+            fields = fields,
+            calculus = calculus,
+            symbolic = symbolic,
+            units = units,
+            data = data,
+            matrix = matrix,
+            python = python,
+            noteKey = pythonKey,
+            noteTitle = pythonTitle,
+            graphTheme = liveGraphTheme,
+            tableStyle = com.xnotes.core.text.TableStyle(headerRow = true, banded = true),
+            callbacks = callbacks,
+        )
+        val host = MathStudioLiveHost(
+            ownerKey = pythonKey,
+            execute = { name, args -> MathStudioApi.execute(name, args, ctx) },
+            persist = { latestPersist?.invoke(snapshotNow()) },
+        )
+        MathStudioAutomation.attach(host)
+        onDispose { MathStudioAutomation.detach(host) }
     }
 
     // This note's stored workspace, restored once; a play badge or a sent selection then
@@ -390,12 +434,10 @@ internal fun MathStudioScreen(
                 MathTab.DATA -> DataPane(data, onInsertGraph)
                 MathTab.MATRIX -> MatrixPane(matrix)
                 MathTab.PYTHON -> {
-                    val fallbackTitle = stringResource(R.string.python_notebook)
-                    val key = computeKey ?: remember(python) { "studio-" + System.identityHashCode(python) }
                     PythonPane(
                         python = python,
-                        noteKey = key,
-                        noteTitle = computeTitle ?: fallbackTitle,
+                        noteKey = pythonKey,
+                        noteTitle = pythonTitle,
                         onPlaceOutput = onPlacePython,
                     )
                 }

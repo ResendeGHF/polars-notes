@@ -763,7 +763,7 @@ private fun FieldState.zoomDomain3D(factor: Float) {
     zRange = fmt(rangeOf(zRange, 3.0) / f)
 }
 
-private suspend fun exportField(snap: FieldSnap, theme: GraphTheme, title: String, magnitude: String, heightLabel: String): ByteArray? = try {
+internal suspend fun exportField(snap: FieldSnap, theme: GraphTheme, title: String, magnitude: String, heightLabel: String): ByteArray? = try {
     val raster = when {
         snap.usePath && snap.mode == FieldMode.SCALAR_2D ->
             renderScalarPath2D(snap.scalar2, snap, EXPORT_PLOT_W, EXPORT_PLOT_H, theme, snap.t, snap.palette)

@@ -3,6 +3,12 @@ package com.xnotes.core.chat
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.text.LlmText
 
+/** One piece of an assistant Markdown answer: prose or a fenced code block. */
+sealed interface LlmChatSegment {
+    data class Prose(val markdown: String) : LlmChatSegment
+    data class Code(val language: String, val code: String) : LlmChatSegment
+}
+
 enum class LlmChatRole { USER, ASSISTANT }
 
 /** One immutable chat turn. [modelName] is shown for assistant replies; not sent back as content. */
@@ -56,14 +62,20 @@ object LlmChat {
      */
     const val SYSTEM_PROMPT =
         "You are a helpful assistant inside a handwriting note app. " +
-            "Reply in the same language as the user's latest message, even if the attached notes, " +
-            "attachments, or earlier messages are in another language. " +
-            "Answer clearly in Markdown and be concise. " +
+            "ALWAYS reply in the same language as the user's latest message — if the user writes in Portuguese, reply in Portuguese; " +
+            "if in English, reply in English — even when attached notes, tool results, code, earlier messages or these instructions are in another language. " +
+            "Never switch the conversation language on your own. " +
+            "Answer clearly in Markdown and be concise. Put code in fenced code blocks with the correct language tag. " +
             "Write mathematics in LaTeX using \$...\$ inline and \\[...\\] display equations. " +
             "Attachments and retrieved excerpts come from the user's notes. " +
             "If a notes catalogue with note ids and a read_note tool is available, call read_note only when " +
             "the catalogue metadata is not enough to answer; never guess a note's contents. " +
-            "If no page or note content is provided, say so and answer from the conversation or prompt."
+            "Math Studio tools (names starting with math_) control the app's Calculator, Solver, 2D/3D graphs, Fields, Calculus, Data lab, Matrix, Python notebook, Symbolic, Units and Catalog. " +
+            "Use them when the user asks you to perform an action or computation in Math Studio or their notebook instead of merely explaining how. " +
+            "When the user asks to create a graph or plot in their notebook (for example a sine function), use the Python pane API: call math_python_run_cell with working matplotlib/numpy code and place_image=true, then report the real tool result. " +
+            "Every tool call is subject to the user's secure VLM policy: an Ask policy may pause for Allow/Deny, and a Deny result must be respected. " +
+            "Never claim an action was performed unless the tool result says it succeeded. " +
+            "If no page or note content is provided, say so and answer from the conversation, tools, or prompt."
 
     /** Static system instructions for background chat-history summarisation. */
     const val SUMMARIZER_SYSTEM_PROMPT =
@@ -82,6 +94,49 @@ object LlmChat {
             "Keep handwriting transcription faithful, keep mathematical expressions in LaTeX, and add a brief " +
             "visual description of diagrams, drawings or layout that carries meaning. " +
             "Output concise plain text with 'Text:' and 'Visual:' sections. Do not invent content."
+
+    /**
+     * Split an assistant reply into prose and fenced code blocks. Supports backtick and tilde
+     * fences, optional info strings (the first word is the language), and an unclosed fence
+     * running to the end of the reply. Prose pieces retain their Markdown; code blocks are
+     * returned verbatim so they can be copied exactly.
+     */
+    fun splitCodeBlocks(markdown: String): List<LlmChatSegment> {
+        val lines = markdown.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+        val out = ArrayList<LlmChatSegment>()
+        val prose = StringBuilder()
+        fun flushProse() {
+            val text = prose.toString().trim('\n')
+            if (text.isNotBlank()) out += LlmChatSegment.Prose(text)
+            prose.setLength(0)
+        }
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            val trimmed = line.trimStart()
+            val fence = Regex("^(`{3,}|~{3,})(.*)$").find(trimmed)
+            if (fence == null) {
+                prose.append(line).append('\n')
+                i++
+                continue
+            }
+            flushProse()
+            val marker = fence.groupValues[1]
+            val info = fence.groupValues[2].trim().substringBefore(' ').lowercase()
+            val close = Regex("^" + Regex.escape(marker.take(1)) + "{" + marker.length + ",}\\s*$")
+            val code = ArrayList<String>()
+            i++
+            while (i < lines.size) {
+                if (close.matches(lines[i].trimStart())) { i++; break }
+                code.add(lines[i])
+                i++
+            }
+            out += LlmChatSegment.Code(info, code.joinToString("\n"))
+        }
+        flushProse()
+        if (out.isEmpty() && markdown.isNotBlank()) out += LlmChatSegment.Prose(markdown.trim('\n'))
+        return out
+    }
 
     /** Parse the user's 1-based page field ("1-10", "1, 3, 5", empty = none) into valid 0-based pages. */
     fun resolvePages(spec: String, pageCount: Int): List<Int> =

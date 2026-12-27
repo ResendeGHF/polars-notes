@@ -83,6 +83,7 @@ internal fun prefGroups(s: PrefsState, c: PrefCategory): List<PrefGroup> = when 
     PrefCategory.HOME -> homeGroups(s)
     PrefCategory.SYNC -> syncGroups(s)
     PrefCategory.OCR -> ocrGroups(s)
+    PrefCategory.VLM_POLICIES -> vlmPolicyGroups(s)
     PrefCategory.SECURITY -> securityGroups(s)
     PrefCategory.DEVICE -> deviceGroups(s)
 }
@@ -251,6 +252,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 llmChatYFraction = d.llmChatYFraction,
             ),
         )
+        PrefCategory.VLM_POLICIES -> s.update(p.copy(vlmToolPolicies = d.vlmToolPolicies))
         PrefCategory.SECURITY -> Unit
         PrefCategory.DEVICE -> s.update(
             p.copy(

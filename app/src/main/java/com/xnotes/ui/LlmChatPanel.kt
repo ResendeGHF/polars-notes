@@ -81,6 +81,7 @@ import com.xnotes.R
 import com.xnotes.core.chat.LlmChat
 import com.xnotes.core.chat.LlmChatMessage
 import com.xnotes.core.chat.LlmChatRole
+import com.xnotes.core.chat.LlmChatSegment
 import com.xnotes.core.model.Rgba
 import com.xnotes.platform.MathRendering
 import com.xnotes.platform.ReaderHtml
@@ -300,6 +301,10 @@ internal fun LlmChatPanel(
             onClose = onClose,
         )
     }
+    DisposableEffect(Unit) {
+        onDispose { VlmPolicyBroker.cancelPending() }
+    }
+    VlmApprovalDialog()
 }
 
 @Composable
@@ -1168,6 +1173,28 @@ private fun ChatErrorCard(message: String) {
 
 @Composable
 private fun ChatMarkdown(
+    text: String,
+    colors: ReaderHtml.Colors,
+    background: Color,
+    textColor: Color,
+    labels: ReaderHtml.Labels,
+    modifier: Modifier = Modifier,
+) {
+    val segments = remember(text) { LlmChat.splitCodeBlocks(text) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (segment in segments) {
+            when (segment) {
+                is LlmChatSegment.Prose -> ChatMarkdownProse(
+                    segment.markdown, colors, background, textColor, labels, Modifier.fillMaxWidth(),
+                )
+                is LlmChatSegment.Code -> ChatCodeBlock(segment.language, segment.code)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMarkdownProse(
     text: String,
     colors: ReaderHtml.Colors,
     background: Color,

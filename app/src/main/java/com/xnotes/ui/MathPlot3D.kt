@@ -578,7 +578,7 @@ private fun SurfaceView(state: Plot3DState, modifier: Modifier = Modifier) {
     }
 }
 
-private suspend fun exportSurface(snap: Plot3DSnap, theme: GraphTheme, title: String, heightLabel: String, component: String): ByteArray? = try {
+internal suspend fun exportSurface(snap: Plot3DSnap, theme: GraphTheme, title: String, heightLabel: String, component: String): ByteArray? = try {
     val data = computeMeshes(snap, theme.series) ?: return null
     val bmp = rasterMeshes(data, snap, snap.quat, snap.zoom, EXPORT_PLOT_W, EXPORT_PLOT_H, theme)
     fun shownExprs(): List<String> = snap.exprs.filter { it.visible }.map { it.text }

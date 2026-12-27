@@ -13186,13 +13186,37 @@ class Editor(
             trimFormatting = prefs.llmTrimFormatting,
             context = context,
         )
-        val tools = if (prefs.llmLazyNoteTools) listOf(com.xnotes.platform.VlmClient.readNoteTool()) else emptyList()
-        val handler: ((String, org.json.JSONObject) -> String)? = if (prefs.llmLazyNoteTools) { name, args ->
-            when (name) {
-                "read_note" -> readLlmNoteText(source, args.optString("note_id").ifBlank { args.optString("id") })
-                else -> "Unknown tool: $name"
+        val tools = buildList {
+            if (prefs.llmLazyNoteTools) add(com.xnotes.platform.VlmClient.readNoteTool())
+            addAll(MathStudioCatalog.vlmTools())
+        }
+        val handler: (String, org.json.JSONObject) -> String = { name, args ->
+            if (name == "read_note") {
+                readLlmNoteText(source, args.optString("note_id").ifBlank { args.optString("id") })
+            } else {
+                val spec = MathStudioCatalog.find(name)
+                if (spec == null) {
+                    "Unknown tool: $name"
+                } else if (!VlmPolicyBroker.authorize(settings.prefs, spec, args)) {
+                    org.json.JSONObject()
+                        .put("ok", false)
+                        .put("denied", true)
+                        .put("tool", name)
+                        .put("error", "Denied by the user's secure VLM policy.")
+                        .toString()
+                } else {
+                    runCatching {
+                        kotlinx.coroutines.runBlocking { runMathStudioTool(name, args) }.payload.toString().take(14_000)
+                    }.getOrElse { failure ->
+                        org.json.JSONObject()
+                            .put("ok", false)
+                            .put("tool", name)
+                            .put("error", failure.message ?: failure.javaClass.simpleName)
+                            .toString()
+                    }
+                }
             }
-        } else null
+        }
         return try {
             com.xnotes.platform.VlmClient.chat(
                 prompt = userPrompt,
@@ -13222,6 +13246,85 @@ class Editor(
                 systemPrompt = com.xnotes.core.chat.LlmChat.SYSTEM_PROMPT,
             )
         }
+    }
+
+    /** Insert a graph/field/data image produced by a Math Studio VLM tool. */
+    private fun insertMathStudioImage(bytes: ByteArray): Boolean {
+        if (canvasOpen) return infinite.insertImage(bytes)
+        val before = message
+        insertImage(bytes)
+        return message == before
+    }
+
+    /**
+     * Execute one policy-approved Math Studio tool. Uses the live Studio state when it is open,
+     * otherwise restores the note's persisted snapshot, applies the action and writes it back.
+     * Python actions run even when Studio is closed through the shared ComputeManager.
+     */
+    private suspend fun runMathStudioTool(
+        name: String,
+        args: org.json.JSONObject,
+    ): MathStudioToolResult {
+        val localKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
+        val live = MathStudioAutomation.current()?.takeIf { it.ownerKey == localKey }
+        if (live != null) {
+            return withContext(Dispatchers.Main) {
+                val result = live.execute(name, args)
+                if (result.changed) live.persist()
+                result
+            }
+        }
+        val json = withContext(Dispatchers.Main) { mathStudioJson() }
+        val states = MathStudioStates()
+        var tab = runCatching {
+            json?.let { org.json.JSONObject(it).optString("tab", "CALCULATOR") }
+        }.getOrNull()?.takeIf { t -> MathTab.entries.any { it.name == t } } ?: "CALCULATOR"
+        if (!json.isNullOrBlank()) {
+            withContext(Dispatchers.Main) {
+                MathStudioData.restore(
+                    json, states.calculator, states.solver, states.plot2d, states.plot3d,
+                    states.fields, states.calculus, states.symbolic, states.units,
+                    states.data, states.matrix, states.python,
+                )
+            }
+        }
+        val noteKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
+        val ctx = MathStudioApiContext(
+            calculator = states.calculator,
+            solver = states.solver,
+            plot2d = states.plot2d,
+            plot3d = states.plot3d,
+            fields = states.fields,
+            calculus = states.calculus,
+            symbolic = states.symbolic,
+            units = states.units,
+            data = states.data,
+            matrix = states.matrix,
+            python = states.python,
+            noteKey = noteKey,
+            noteTitle = openDocumentTitle,
+            graphTheme = graphThemeFor(palette),
+            tableStyle = newTableDefaults.style,
+            callbacks = MathStudioCallbacks(
+                insertImage = { bytes -> insertMathStudioImage(bytes) },
+                insertMath = { latex -> if (canvasOpen) infinite.placeMathResult(latex) else placeMathResult(latex) },
+                placePython = { output -> placePythonOutput(output) },
+                selectTab = { requested -> tab = requested },
+            ),
+        )
+        val result = withContext(Dispatchers.Main) { MathStudioApi.execute(name, args, ctx) }
+        if (result.changed) {
+            withContext(Dispatchers.Main) {
+                storeMathStudioJson(
+                    MathStudioData.capture(
+                        tab, states.calculator, states.solver, states.plot2d, states.plot3d,
+                        states.fields, states.calculus, states.symbolic, states.units,
+                        states.data, states.matrix, states.python,
+                    ),
+                )
+            }
+        }
+        return result
     }
 
     /**

@@ -26,6 +26,33 @@ class LlmChatTest {
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("LaTeX"))
     }
 
+    @Test fun splitCodeBlocksSeparatesProseAndCodeExactly() {
+        val md = "Before\n\n```python\nprint('hi')\n# comment\n```\n\nAfter"
+        val parts = LlmChat.splitCodeBlocks(md)
+        assertEquals(3, parts.size)
+        assertEquals("Before", (parts[0] as LlmChatSegment.Prose).markdown)
+        val code = parts[1] as LlmChatSegment.Code
+        assertEquals("python", code.language)
+        assertEquals("print('hi')\n# comment", code.code)
+        assertEquals("After", (parts[2] as LlmChatSegment.Prose).markdown)
+
+        val tilde = LlmChat.splitCodeBlocks("~~~\nplain\n~~~")
+        assertEquals(1, tilde.size)
+        val tildeCode = tilde[0] as LlmChatSegment.Code
+        assertEquals("", tildeCode.language)
+        assertEquals("plain", tildeCode.code)
+
+        val unclosed = LlmChat.splitCodeBlocks("Intro\n```js\nconst x = 1")
+        assertEquals(2, unclosed.size)
+        assertEquals("const x = 1", (unclosed[1] as LlmChatSegment.Code).code)
+    }
+
+    @Test fun systemPromptRequiresUserLanguageAndMathTools() {
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("same language as the user's latest message"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("math_python_run_cell"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("place_image=true"))
+    }
+
     @Test fun promptIncludesHistoryAndContextSections() {
         val history = listOf(
             LlmChatMessage(LlmChatRole.USER, "hello"),
