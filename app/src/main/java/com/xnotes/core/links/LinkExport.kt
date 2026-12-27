@@ -4,6 +4,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.links.LinkTarget
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageMargins
@@ -86,8 +87,9 @@ object LinkExport {
             val targetName: String,
             val pages: List<Int>,
             val color: com.xnotes.core.model.Rgba,
+            val targetPoint: LinkTarget.Point?,
         )
-        fun keyOf(l: NoteLinkItem) = LinkKey(l.displayName, l.targetUri, l.targetName, l.pages.toList(), l.color)
+        fun keyOf(l: NoteLinkItem) = LinkKey(l.displayName, l.targetUri, l.targetName, l.pages.toList(), l.color, l.targetPoint)
         val srcLinks: List<List<NoteLinkItem>> = doc.pages.map { it.items.filterIsInstance<NoteLinkItem>() }
 
         val loadedSources = ArrayList<LoadedSource>()
@@ -203,7 +205,10 @@ object LinkExport {
             for ((k, dst) in rws.withIndex()) {
                 val count = cts.getOrElse(k) { 0 }
                 dst.targetUri = ""
+                val oldPages = dst.pages
+                val pointIdx = dst.targetSpot()?.let { p -> oldPages.indexOf(p.page) } ?: -1
                 dst.pages = (pos until pos + count).toList()
+                if (pointIdx >= 0 && dst.targetPoint != null) dst.targetPoint = dst.targetPoint!!.copy(page = pos + pointIdx)
                 pos += count
             }
         }
@@ -216,6 +221,7 @@ object LinkExport {
                 if (link in rewrittenSet) continue
                 if (!link.isSelf) continue
                 link.pages = link.pages.map { p -> if (p in 0 until n) newIndexOf[p] else p }
+                link.targetPoint?.let { p -> if (p.page in 0 until n) link.targetPoint = p.copy(page = newIndexOf[p.page]) }
             }
         }
 

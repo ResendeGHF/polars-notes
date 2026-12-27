@@ -2065,6 +2065,9 @@
     <string name="link_location_none">Nenhum local selecionado ainda.</string>
     <string name="link_location_selected">Página %1$d</string>
     <string name="link_location_missing">Esse local vinculado não existe mais nesta nota.</string>
+    <string name="note_link_location">Local na página (opcional)</string>
+    <string name="note_link_location_selected_detail">Página %1$d · vai para o ponto escolhido.</string>
+    <string name="note_link_location_clear">Usar só a página</string>
     <string name="link_remove">Remover link</string>
     <string name="link_add">Adicionar link</string>
     <string name="link_edit">Editar link</string>

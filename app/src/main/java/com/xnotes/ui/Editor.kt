@@ -2502,7 +2502,7 @@ class Editor(
     var pointPickPending by mutableStateOf<PointPickSelection?>(null)
         private set
 
-    private var pointPickOnConfirm: ((String) -> Unit)? = null
+    private var pointPickOnConfirm: ((PointPickSelection) -> Unit)? = null
 
     /** True when a clickable link can target a coordinate in this document (paged notes only). */
     fun canPickLinkPoint(): Boolean = !canvasOpen && state.document.pages.isNotEmpty()
@@ -2512,7 +2512,7 @@ class Editor(
      * picker, so the selection, flow session and armed tool are preserved while the user
      * scrolls or zooms; a tap places or moves the marker and [confirmPointPick] applies it.
      */
-    private fun startPointPick(onConfirm: (String) -> Unit) {
+    private fun startPointPickSelection(onConfirm: (PointPickSelection) -> Unit) {
         if (!canPickLinkPoint()) return
         pointPickOnConfirm = onConfirm
         pointPickPending = null
@@ -2530,6 +2530,15 @@ class Editor(
             view.requestRender()
         }
         view.requestRender()
+    }
+
+    private fun startPointPick(onConfirm: (String) -> Unit) =
+        startPointPickSelection { sel -> onConfirm(com.xnotes.core.links.DocLink.point(sel.page, sel.x, sel.y)) }
+
+    /** Pick a coordinate for a self note-link button; the same picker the clickable links use. */
+    fun startNoteLinkPointPick(onConfirm: (PointPickSelection) -> Unit) {
+        if (!canPickLinkPoint()) return
+        startPointPickSelection(onConfirm)
     }
 
     fun startFlowLinkPointPick() {
@@ -2561,7 +2570,7 @@ class Editor(
         val sel = pointPickPending ?: return
         val apply = pointPickOnConfirm ?: return
         endPointPick()
-        apply(com.xnotes.core.links.DocLink.point(sel.page, sel.x, sel.y))
+        apply(sel)
     }
 
     private fun endPointPick() {
@@ -4562,6 +4571,7 @@ class Editor(
         pages: List<Int>,
         color: com.xnotes.core.model.Rgba,
         atContent: com.xnotes.core.geometry.Pt? = null,
+        targetPoint: com.xnotes.core.links.LinkTarget.Point? = null,
     ): com.xnotes.core.model.NoteLinkItem? {
         if (canvasOpen) return null
         val doc = state.document
@@ -4586,7 +4596,11 @@ class Editor(
                 box0.w, box0.h,
             )
         }
-        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, pages, color)
+        val spot = targetPoint?.takeIf {
+            targetUri.isBlank() && it.page >= 0 && it.x.isFinite() && it.y.isFinite()
+        }
+        val linkPages = if (spot != null && spot.page !in pages) (pages + spot.page).distinct().sorted() else pages
+        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, linkPages, color, spot)
         page.items.add(item)
         // Index at once, not only on the next save, so the Graph screen sees the
         // link even if the note is closed before an autosave lands.
@@ -4669,6 +4683,15 @@ class Editor(
     fun followNoteLink(link: com.xnotes.core.model.NoteLinkItem) {
         val first = link.firstPage
         if (link.isSelf) {
+            val spot = link.targetSpot()
+            if (spot != null) {
+                if (spot.page !in state.document.pages.indices) {
+                    say(appContext.getString(R.string.link_location_missing))
+                    return
+                }
+                jumpToPoint(spot)
+                return
+            }
             val idx = (first ?: 0).coerceIn(0, state.document.pages.lastIndex.coerceAtLeast(0))
             if (state.document.pages.isNotEmpty()) goToPage(idx)
             return

@@ -566,6 +566,7 @@ private fun EditorScreen(
         var noteLinkTargetUri by remember { mutableStateOf<String?>(null) }
         var noteLinkTargetName by remember { mutableStateOf("") }
         var noteLinkPicking by remember { mutableStateOf(false) }
+        var noteLinkPointPicking by remember { mutableStateOf(false) }
         val noteLinkForm = remember { com.xnotes.ui.NoteLinkFormState() }
         // Creating a text-anchored note link (NOTE_LINK markup): the pending
         // selection plus the picked target file id.
@@ -2132,6 +2133,7 @@ private fun EditorScreen(
                             noteLinkTargetUri = null
                             noteLinkTargetName = ""
                             noteLinkPicking = false
+                            noteLinkPointPicking = false
                             noteLinkForm.reset()
                             noteLinkRequest = NoteLinkRequest(pane, at)
                         },
@@ -2392,6 +2394,11 @@ private fun EditorScreen(
                     },
                     onDismiss = { noteLinkPicking = false },
                 )
+            } else if (noteLinkPointPicking) {
+                // The canvas point-picker overlay is showing; bring the dialog back once it ends.
+                LaunchedEffect(req.editor, req.editor.pointPickActive) {
+                    if (!req.editor.pointPickActive) noteLinkPointPicking = false
+                }
             } else {
             com.xnotes.ui.NoteLinkDialog(
                 form = noteLinkForm,
@@ -2400,6 +2407,12 @@ private fun EditorScreen(
                 recents = req.editor.recentColors,
                 onPickFile = { noteLinkFileLauncher.launch(arrayOf("*/*")) },
                 onPickInternal = { noteLinkPicking = true },
+                onPickPoint = if (req.editor.canPickLinkPoint()) ({
+                    noteLinkPointPicking = true
+                    req.editor.startNoteLinkPointPick { sel ->
+                        noteLinkForm.setPoint(sel.page, sel.x, sel.y)
+                    }
+                }) else null,
                 onConfirm = { form ->
                     scope.launch {
                         val uri = if (form.self) "" else noteLinkTargetUri.orEmpty()
@@ -2418,13 +2431,18 @@ private fun EditorScreen(
                             req.editor.say(context.getString(R.string.note_link_unreadable))
                             return@launch
                         }
-                        val pages = form.pages.filter { it < count }
+                        val point = form.point?.takeIf { form.self && it.page in 0 until count }?.let {
+                            com.xnotes.core.links.LinkTarget.Point(it.page, it.x, it.y)
+                        }
+                        val pages = form.pages.filter { it < count }.let { base ->
+                            if (point != null && point.page !in base) (base + point.page).distinct().sorted() else base
+                        }
                         if (pages.isEmpty()) {
                             req.editor.say(context.getString(R.string.note_link_bad_pages))
                             return@launch
                         }
                         req.editor.insertNoteLink(
-                            form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at,
+                            form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at, point,
                         )
                         noteLinkRequest = null
                         noteLinkTargetUri = null
@@ -2434,6 +2452,7 @@ private fun EditorScreen(
                 onDismiss = {
                     noteLinkRequest = null
                     noteLinkPicking = false
+                    noteLinkPointPicking = false
                     noteLinkTargetUri = null
                     noteLinkTargetName = ""
                 },

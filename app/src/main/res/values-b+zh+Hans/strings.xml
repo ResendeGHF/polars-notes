@@ -1395,6 +1395,9 @@
     <string name="link_location_none">尚未选择位置。</string>
     <string name="link_location_selected">第 %1$d 页</string>
     <string name="link_location_missing">链接的位置已不在此笔记中。</string>
+    <string name="note_link_location">页面上的位置（可选）</string>
+    <string name="note_link_location_selected_detail">第 %1$d 页 · 跳转到选定位置。</string>
+    <string name="note_link_location_clear">仅使用页面</string>
     <string name="link_remove">移除链接</string>
     <string name="link_add">添加链接</string>
     <string name="link_edit">编辑链接</string>

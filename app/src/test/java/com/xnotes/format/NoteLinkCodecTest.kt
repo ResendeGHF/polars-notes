@@ -68,6 +68,34 @@ class NoteLinkCodecTest {
         assertEquals(Rgba(0, 188, 212), back.pages.single().linkBorder)
     }
 
+    @Test fun selfPointLinkRoundTripsInDocumentAndCanvas() {
+        val point = com.xnotes.core.links.LinkTarget.Point(1, 123.5, 42.25)
+        val link = NoteLinkItem(
+            Rect(12.0, 34.0, 220.0, 64.0),
+            "Jump", "", "", listOf(1), Rgba(64, 156, 255), point,
+        )
+        val doc = Document(
+            mutableListOf(
+                Page(400.0, 600.0, mutableListOf(link)),
+                Page(400.0, 600.0),
+                Page(400.0, 600.0),
+            ),
+        )
+        val back = roundTrip(doc).pages.first().items.filterIsInstance<NoteLinkItem>().single()
+        assertEquals(point, back.targetPoint)
+        assertEquals(point, back.targetSpot())
+        assertTrue(back.isSelf)
+        assertEquals(listOf(1), back.pages)
+
+        val canvasCodec = CanvasCodec(FakeImageCodec(), FakeTextMeasurer())
+        val idoc = com.xnotes.core.infinite.InfiniteDocument()
+        idoc.addAll(listOf(link))
+        val bytes = ByteArrayOutputStream().use { out -> canvasCodec.write(idoc, out); out.toByteArray() }
+        val iitem = ByteArrayInputStream(bytes).use { canvasCodec.read(it, imageDir = null) }
+            .items.filterIsInstance<NoteLinkItem>().single()
+        assertEquals(point, iitem.targetPoint)
+    }
+
     @Test fun canvasLinkRoundTrips() {
         val canvasCodec = CanvasCodec(FakeImageCodec(), FakeTextMeasurer())
         val link = NoteLinkItem(Rect(5.0, 5.0, 200.0, 60.0), "C", "u", "N", listOf(1))

@@ -5,6 +5,7 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Bookmark
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.links.LinkTarget
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageStyle
@@ -95,6 +96,38 @@ class LinkExportTest {
         val kept = r.document.pages[1].items.filterIsInstance<NoteLinkItem>().single()
         assertEquals("gone", kept.targetUri)
         assertEquals(listOf(0), kept.pages)
+    }
+
+    @Test fun selfPointLinkFollowsItsExpandedPage() {
+        val doc = Document(blankPages(4))
+        doc.pages[0].items.add(
+            NoteLinkItem(
+                Rect(0.0, 0.0, 100.0, 40.0), "Spot", "", "Same", listOf(2), blue,
+                LinkTarget.Point(2, 55.5, 88.25),
+            ),
+        )
+        val r = LinkExport.expand(doc, { _ -> null }, measurer)
+        assertEquals(5, r.pageCount)
+        val rewired = r.document.pages[0].items.filterIsInstance<NoteLinkItem>().single()
+        assertEquals(listOf(1), rewired.pages)
+        assertEquals(LinkTarget.Point(1, 55.5, 88.25), rewired.targetPoint)
+    }
+
+    @Test fun selfPointLinkRemapsWhenOtherPagesInsertBeforeIt() {
+        val doc = Document(blankPages(5))
+        doc.pages[0].items.add(link(listOf(0)))
+        doc.pages[4].items.add(
+            NoteLinkItem(
+                Rect(0.0, 0.0, 100.0, 40.0), "Spot", "", "", listOf(2), blue,
+                LinkTarget.Point(2, 10.0, 20.0),
+            ),
+        )
+        val ext = Document(blankPages(1))
+        val r = LinkExport.expand(doc, { _ -> loaded(ext) }, measurer, expandSelf = false)
+        assertEquals(6, r.pageCount)
+        val self = r.document.pages[5].items.filterIsInstance<NoteLinkItem>().single()
+        assertEquals(listOf(3), self.pages)
+        assertEquals(LinkTarget.Point(3, 10.0, 20.0), self.targetPoint)
     }
 
     @Test fun otherSelfLinksRemapOntoShiftedPages() {

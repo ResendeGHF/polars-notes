@@ -36,12 +36,16 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
+/** A chosen page spot for a self note-link, in page-space coordinates. */
+data class NoteLinkPoint(val page: Int, val x: Double, val y: Double)
+
 /** The form half of creating a note link; the activity supplies the picked target file. */
 data class NoteLinkForm(
     val displayName: String,
     val self: Boolean,
     val pages: List<Int>,
     val color: Rgba,
+    val point: NoteLinkPoint? = null,
 )
 
 /**
@@ -54,26 +58,36 @@ class NoteLinkFormState {
     var self by mutableStateOf(true)
     var spec by mutableStateOf("")
     var color by mutableStateOf(NoteLinkItem.DEFAULT_COLOR)
+    var point by mutableStateOf<NoteLinkPoint?>(null)
 
     fun reset() {
         displayName = ""
         self = true
         spec = ""
         color = NoteLinkItem.DEFAULT_COLOR
+        point = null
+    }
+
+    /** Set a spot from the coordinate picker; its page becomes the linked page. */
+    fun setPoint(page: Int, x: Double, y: Double) {
+        point = NoteLinkPoint(page, x, y)
+        spec = (page + 1).toString()
     }
 
     /** The validated form, or null when no parseable pages were entered. */
     fun toForm(): NoteLinkForm? {
-        val pages = NoteLinkItem.parsePages(spec)
+        val parsed = NoteLinkItem.parsePages(spec)
+        val spot = point?.takeIf { self }
+        val pages = if (spot != null && spot.page !in parsed) (parsed + spot.page).distinct().sorted() else parsed
         if (pages.isEmpty()) return null
-        return NoteLinkForm(displayName.trim(), self, pages, color)
+        return NoteLinkForm(displayName.trim(), self, pages, color, spot)
     }
 }
 
 /**
  * Dialog for creating a note link: a label, a target (this note, an app note or a
- * file), 1-based pages and the shared colour picker. The button shape follows the app's
- * corner preference.
+ * file), 1-based pages, an optional picked page spot when targeting this note, and the
+ * shared colour picker. The button shape follows the app's corner preference.
  * [targetName] is the picked file's display name ("" = none yet).
  *
  * A note link is the button-and-graph link family. Clickable text/element links
@@ -87,6 +101,7 @@ fun NoteLinkDialog(
     recents: List<Rgba> = emptyList(),
     onPickFile: () -> Unit,
     onPickInternal: () -> Unit = {},
+    onPickPoint: (() -> Unit)? = null,
     onConfirm: (NoteLinkForm) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -160,12 +175,41 @@ fun NoteLinkDialog(
             }
             DialogField(
                 form.spec,
-                { form.spec = it; pagesError = null },
+                {
+                    form.spec = it
+                    pagesError = null
+                    val p = form.point
+                    if (p != null && p.page !in NoteLinkItem.parsePages(it)) form.point = null
+                },
                 label = stringResource(R.string.note_link_pages),
                 placeholder = stringResource(R.string.note_link_pages_hint),
                 error = pagesError,
                 onEscape = onDismiss,
             )
+            if (form.self && onPickPoint != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FieldLabel(stringResource(R.string.note_link_location))
+                    PanelCard(padding = PaddingValues(0.dp)) {
+                        val point = form.point
+                        DialogChoice(
+                            title = stringResource(
+                                if (point != null) R.string.link_location_change else R.string.link_location_pick,
+                            ),
+                            detail = if (point != null) {
+                                stringResource(R.string.note_link_location_selected_detail, point.page + 1)
+                            } else {
+                                stringResource(R.string.link_location_help)
+                            },
+                            onClick = onPickPoint,
+                        )
+                    }
+                    if (form.point != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            PanelChip(stringResource(R.string.note_link_location_clear), onClick = { form.point = null })
+                        }
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FieldLabel(stringResource(R.string.note_link_color))
                 Box {

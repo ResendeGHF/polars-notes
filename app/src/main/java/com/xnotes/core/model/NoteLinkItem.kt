@@ -3,6 +3,7 @@ package com.xnotes.core.model
 import com.xnotes.core.geometry.Affine
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.links.LinkTarget
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.FontSpec
@@ -54,6 +55,7 @@ class NoteLinkItem(
     var targetName: String = "",
     pages: List<Int> = emptyList(),
     var color: Rgba = DEFAULT_COLOR,
+    var targetPoint: LinkTarget.Point? = null,
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
@@ -75,14 +77,24 @@ class NoteLinkItem(
     /** True when this links within its own document (tap jumps instead of opening a tab). */
     val isSelf: Boolean get() = targetUri.isBlank()
 
+    init {
+        // A spot target always carries its page too, so export/graph page lists stay complete.
+        targetPoint?.let { p -> if (p.page >= 0 && p.page !in pages) this.pages = (pages + p.page).distinct().sorted() }
+    }
+
+    /** The exact spot inside this note, when one was picked; null for a plain page link. */
+    fun targetSpot(): LinkTarget.Point? = targetPoint?.takeIf {
+        isSelf && it.page >= 0 && it.x.isFinite() && it.y.isFinite()
+    }
+
     /** First linked page, or null when no pages are set. */
-    val firstPage: Int? get() = pages.firstOrNull()
+    val firstPage: Int? get() = pages.firstOrNull() ?: targetSpot()?.page
 
     /** The label painted on the button: the custom name, else the file name, else a fallback. */
     fun label(): String = displayName.ifBlank { targetName.ifBlank { "Note link" } }
 
     /** Human 1-based "p. 5" / "pp. 5-7" summary of [pages], or "" when empty. */
-    fun pagesLabel(): String = formatPages(pages)
+    fun pagesLabel(): String = formatPages(pages.ifEmpty { targetSpot()?.let { listOf(it.page) } ?: emptyList() })
 
     /** Coloured outer margin between the item box and the larger background. */
     fun frameMargin(): Double =

@@ -46,6 +46,17 @@ class NoteLinkItemTest {
         assertEquals("Custom", NoteLinkItem(Rect(0.0, 0.0, 10.0, 10.0), "Custom", "u", "Other", listOf(0)).label())
     }
 
+    @Test fun selfPointTargetProvidesPageAndSpotWhileExternalIgnoresIt() {
+        val point = com.xnotes.core.links.LinkTarget.Point(2, 40.0, 80.0)
+        val self = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "Jump", "", "", emptyList(), targetPoint = point)
+        assertEquals(point, self.targetSpot())
+        assertEquals(listOf(2), self.pages)
+        assertEquals(2, self.firstPage)
+        assertEquals("p. 3", self.pagesLabel())
+        val external = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "Ext", "uri", "Other", listOf(0), targetPoint = point)
+        assertEquals(null, external.targetSpot())
+    }
+
     @Test fun innerButtonIsInsetInsideTheOuterBackgroundAndColouredMargin() {
         val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "A", "", "", listOf(0))
         val outer = item.outerBackgroundRect()

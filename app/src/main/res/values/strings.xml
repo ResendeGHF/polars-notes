@@ -2238,6 +2238,9 @@
     <string name="note_link_another_note">Another note</string>
     <string name="note_link_browse_notes_help">Pick a note in app storage.</string>
     <string name="note_link_choose_file_help">Link to a note file at another location.</string>
+    <string name="note_link_location">Location on page (optional)</string>
+    <string name="note_link_location_selected_detail">Page %1$d · jumps to the chosen spot.</string>
+    <string name="note_link_location_clear">Use page only</string>
 
     <string name="clickable_link">Clickable link</string>
     <string name="clickable_link_intro">Opens a website or jumps to a location in this note. To link to another note and add it to the Graph, use Insert → Insert note link.</string>
