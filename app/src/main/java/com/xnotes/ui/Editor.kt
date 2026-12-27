@@ -395,7 +395,7 @@ private val FIELD_CTRL_KEYS = setOf(
 /** How far off an address written in a PDF's text a tap may land and still open it. */
 private const val AUTO_LINK_SLOP_DP = 4.0
 
-/** How many internal PDF link jumps [Editor.pdfLinkBackStack] keeps; a pathological link loop must not grow it without bound. */
+/** How many in-note link jumps [Editor.pdfLinkBackStack] keeps; a pathological link loop must not grow it without bound. */
 private const val MAX_LINK_BACK_STACK = 50
 
 /** How near ink a finger tap during playback may land to play from it. */
@@ -2947,15 +2947,16 @@ class Editor(
 
     private val linkOverlay = com.xnotes.canvas.LinkOverlay(state) { notePage -> linkBoxes(notePage) }.also { controller.linkOverlay = it }
 
-    /** Where each internal PDF link jump came from, oldest first: the view before each tap.
-     *  [goBackPdfLink] pops one at a time; [forgetPdfLinkHistory] drops them all. */
+    /** Where each in-note link jump came from, oldest first: shared by self note-link buttons,
+     *  PDF link annotations and clickable links to coordinates in this note. [goBackPdfLink]
+     *  pops one at a time; [forgetPdfLinkHistory] drops them all. */
     var pdfLinkBackStack by mutableStateOf<List<com.xnotes.canvas.CanvasState.ViewSnapshot>>(emptyList())
         private set
 
-    /** A link jump can be undone while anything is on [pdfLinkBackStack]. */
+    /** A link jump can be undone while anything is on the shared [pdfLinkBackStack]. */
     val canGoBackPdfLink: Boolean get() = pdfLinkBackStack.isNotEmpty()
 
-    /** Return to the view before the last PDF link jump (one jump per press, back to the start). */
+    /** Return to the view before the last in-note link jump (one jump per press, back to the start). */
     fun goBackPdfLink() {
         if (pdfLinkBackStack.isEmpty()) return
         val top = pdfLinkBackStack.last()
@@ -2964,9 +2965,21 @@ class Editor(
         afterView()
     }
 
-    /** Dismiss the link buttons and forget every view saved by PDF link jumps. */
+    /** Dismiss the link buttons and forget every view saved by in-note link jumps. */
     fun forgetPdfLinkHistory() {
         if (pdfLinkBackStack.isNotEmpty()) pdfLinkBackStack = emptyList()
+    }
+
+    /** Remember the current view before following any in-note link (note button, PDF or clickable). */
+    private fun pushLinkBack() {
+        pdfLinkBackStack = (pdfLinkBackStack + state.snapshotView()).takeLast(MAX_LINK_BACK_STACK)
+    }
+
+    /** Follow an in-note page destination, remembering the view it was tapped from. */
+    private fun jumpToPageFromLink(pageIndex: Int) {
+        if (pageIndex !in state.document.pages.indices) return
+        pushLinkBack()
+        goToPage(pageIndex)
     }
 
     /**
@@ -4259,8 +4272,7 @@ class Editor(
         val dest = link.destPage ?: return
         val docPage = state.document.pages.indexOfFirst { it.pdfPage == dest }
         if (docPage < 0) return
-        pdfLinkBackStack = (pdfLinkBackStack + state.snapshotView()).takeLast(MAX_LINK_BACK_STACK)
-        goToPage(docPage)
+        jumpToPageFromLink(docPage)
     }
 
     /**
@@ -4314,6 +4326,7 @@ class Editor(
             say(appContext.getString(R.string.link_location_missing))
             return
         }
+        pushLinkBack()
         state.goToPage(point.page)
         val content = state.fromPageSpace(point.page, Pt(point.x, point.y))
         state.centerOnContent(content)
@@ -4695,7 +4708,7 @@ class Editor(
                 return
             }
             val idx = (first ?: 0).coerceIn(0, state.document.pages.lastIndex.coerceAtLeast(0))
-            if (state.document.pages.isNotEmpty()) goToPage(idx)
+            if (state.document.pages.isNotEmpty()) jumpToPageFromLink(idx)
             return
         }
         if (first == null) {

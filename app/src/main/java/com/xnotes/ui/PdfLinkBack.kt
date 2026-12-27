@@ -25,9 +25,10 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
 /**
- * Floating "Go Back" + "Forget" buttons over the canvas's right-bottom corner, shown while an
- * internal PDF link jump can be undone ([Editor.pdfLinkBackStack] non-empty). "Go Back" pops
- * one jump at a time back to the start; "Forget" drops the whole trail and the buttons vanish.
+ * Floating "Go Back" + "Forget" buttons over the canvas's right-bottom corner, shown while any
+ * in-note link jump can be undone ([Editor.pdfLinkBackStack] non-empty). The shared trail covers
+ * self note-link buttons and PDF/clickable links to pages or coordinates in this note. "Go Back"
+ * pops one jump at a time back to the start; "Forget" drops the whole trail and the buttons vanish.
  */
 @Composable
 fun BoxScope.PdfLinkBackButtons(editor: Editor) {
