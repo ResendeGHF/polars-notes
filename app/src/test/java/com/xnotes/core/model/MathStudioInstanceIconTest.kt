@@ -62,4 +62,37 @@ class MathStudioInstanceIconTest {
         assertEquals(MathStudioInstanceItem.INK_ON_LIGHT, yellow.textColor())
         assertEquals(MathStudioInstanceItem.INK_ON_DARK, blue.textColor())
     }
+
+    @Test fun labelBoundsCoverTheFullCaptionAndFollowMoves() {
+        val item = MathStudioInstanceItem(box, name = "Projectile Motion")
+        val label = item.labelRect()!!
+        assertTrue(label.w >= 100.0)
+        val bounds = item.paintBounds()
+        assertTrue(bounds.left <= label.left && bounds.right >= label.right)
+        assertTrue(bounds.top <= label.top && bounds.bottom >= label.bottom)
+        val moved = MathStudioInstanceItem(Rect(200.0, 300.0, MathStudioInstanceItem.ICON_SIZE, MathStudioInstanceItem.ICON_SIZE), "Projectile Motion")
+        assertTrue(moved.paintBounds().right > item.paintBounds().right + 100.0)
+        val unnamed = MathStudioInstanceItem(box, name = MathStudioInstanceItem.DEFAULT_NAME)
+        assertEquals(null, unnamed.labelRect())
+        assertTrue(unnamed.paintBounds().w < item.paintBounds().w)
+    }
+
+    @Test fun labelLayoutFitsLongNamesAndPreservesShortOnes() {
+        val item = MathStudioInstanceItem(box, name = "Damped Oscillation")
+        val short = item.labelLayout { text, font -> text.length * font.pointSize * 0.9 }!!
+        assertEquals("Damped Oscillation", short.text)
+        val long = MathStudioInstanceItem(box, name = "A very long Math Studio instance name that must fit")
+        val layout = long.labelLayout { text, font -> text.length * font.pointSize * 0.9 }!!
+        assertTrue(layout.text.endsWith("…"))
+        assertTrue(layout.text.length * layout.font.pointSize * 0.9 <= MathStudioInstanceItem.LABEL_WIDTH)
+    }
+
+    @Test fun paletteColorsRoundTripAndHaveUniqueNames() {
+        assertEquals(MathStudioInstanceItem.PALETTE.size, MathStudioInstanceItem.COLOR_NAMES.size)
+        assertEquals(MathStudioInstanceItem.COLOR_NAMES.size, MathStudioInstanceItem.COLOR_NAMES.toSet().size)
+        for ((index, color) in MathStudioInstanceItem.PALETTE.withIndex()) {
+            assertEquals(index, MathStudioInstanceItem.colorIndex(color))
+            assertEquals(index, MathStudioInstanceItem.colorIndex(color.withAlpha(180)))
+        }
+    }
 }

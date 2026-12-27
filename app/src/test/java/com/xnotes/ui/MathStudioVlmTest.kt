@@ -250,6 +250,12 @@ class MathStudioVlmTest {
         assertTrue((MathStudioInstanceNaming.clean(long) ?: "").length <= MathStudioInstanceNaming.MAX_NAME_CHARS)
         assertEquals(4, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", "purple")))
         assertEquals(2, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", 2)))
+        for ((index, name) in com.xnotes.core.model.MathStudioInstanceItem.COLOR_NAMES.withIndex()) {
+            assertEquals(index, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", name.uppercase())))
+            assertEquals(index, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", index)))
+            val hex = com.xnotes.core.model.Rgba.toHex(com.xnotes.core.model.MathStudioInstanceItem.PALETTE[index])
+            assertEquals(index, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", hex)))
+        }
         assertEquals(null, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", "chartreuse")))
     }
 

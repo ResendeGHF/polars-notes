@@ -2051,7 +2051,9 @@
     <string name="math_instance_insert">Instância do Math Studio</string>
     <string name="math_instance_edit">Editar instância do Math Studio</string>
     <string name="math_instance_edit_title">Editar instância do Math Studio</string>
+    <string name="math_instance_edit_intro">Dê um nome a esta instância do Math Studio e escolha sua cor de destaque. Seu espaço de trabalho e cálculos ficam salvos de forma privada na nota.</string>
     <string name="math_instance_name_hint">Nome da instância</string>
+    <string name="math_instance_color">Cor da instância</string>
     <string name="math_instance_open">Abrir Math Studio</string>
     <string name="note_link_display_name">Rótulo exibido no canvas</string>
     <string name="note_link_target">Nota vinculada</string>

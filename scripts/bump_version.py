@@ -32,8 +32,8 @@ from pathlib import Path
 
 VERSION_CODE_RE = re.compile(r"(^\s*versionCode\s*=\s*)(\d+)(\s*$)", re.MULTILINE)
 VERSION_NAME_RE = re.compile(r'(^\s*versionName\s*=\s*")([^"]+)(")', re.MULTILINE)
-README_FORK_RE = re.compile(
-    r"(?m)^(- \*\*Fork version:\*\* `)([^`]+)(` \(`versionCode` )(\d+)(\))"
+README_APP_RE = re.compile(
+    r"(?m)^(- \*\*APP version:\*\* `)([^`]+)(` \(`versionCode` )(\d+)(\))"
 )
 README_IN_APP_RE = re.compile(r"(?m)(The in-app version is `)([^`]+)(`)")
 
@@ -150,8 +150,8 @@ def main() -> int:
     new_readme = readme
     readme_changed = False
     if readme is not None:
-        new_readme, changed_fork = replace_optional(
-            README_FORK_RE,
+        new_readme, changed_app = replace_optional(
+            README_APP_RE,
             readme,
             lambda m: f"{m.group(1)}{new_name}{m.group(3)}{new_code}{m.group(5)}",
         )
@@ -161,7 +161,7 @@ def main() -> int:
             lambda m: f"{m.group(1)}{new_name}{m.group(3)}",
         )
         # Older README wording may refer to the in-app version without this exact phrase.
-        readme_changed = changed_fork or changed_in_app
+        readme_changed = changed_app or changed_in_app
 
     label = {
         "major": "major version bump",

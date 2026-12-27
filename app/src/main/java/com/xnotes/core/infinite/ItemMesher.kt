@@ -298,7 +298,7 @@ object ItemMesher {
         val body = MathStudioInstanceItem.bodyRect(b)
         val radius = MathStudioInstanceItem.bodyRadius()
         val outline = MathStudioInstanceItem.bodyOutline(b)
-        // Soft shadow under the symmetric badge.
+        // Quiet shadow under the symmetric badge.
         MeshBuilder().also { shadow ->
             shadow.polygon(
                 MathStudioInstanceItem.roundedOutline(
@@ -306,7 +306,7 @@ object ItemMesher {
                     radius, 6,
                 ),
             )
-            add(shadow, Rgba(0, 0, 0, 36))
+            add(shadow, Rgba(0, 0, 0, MathStudioInstanceItem.ICON_SHADOW_ALPHA))
         }
         MeshBuilder().also { fill ->
             fill.polygon(outline)
@@ -319,43 +319,33 @@ object ItemMesher {
         MeshBuilder().also { rim ->
             rim.polylineRibbon(
                 MathStudioInstanceItem.roundedOutline(
-                    Rect(body.x + 1.1, body.y + 1.1, body.w - 2.2, body.h - 2.2),
-                    (radius - 1.1).coerceAtLeast(1.0), 5,
+                    Rect(body.x + 1.0, body.y + 1.0, body.w - 2.0, body.h - 2.0),
+                    (radius - 1.0).coerceAtLeast(1.0), 5,
                 ),
-                0.5, true, tolerance,
+                0.4, true, tolerance,
             )
-            add(rim, Rgba(255, 255, 255, 46))
+            add(rim, Rgba(255, 255, 255, MathStudioInstanceItem.ICON_RIM_ALPHA))
         }
         // Symmetric display bar + 3×3 rounded keypad.
         val fg = item.textColor()
         MeshBuilder().also { display ->
             display.polygon(roundedRect(MathStudioInstanceItem.displayRect(b), MathStudioInstanceItem.DISPLAY_RADIUS))
-            add(display, fg.withAlpha(246))
+            add(display, fg.withAlpha(MathStudioInstanceItem.DISPLAY_ALPHA))
         }
         for (key in MathStudioInstanceItem.keyRects(b)) {
             MeshBuilder().also { chip ->
                 chip.polygon(roundedRect(key, MathStudioInstanceItem.KEY_RADIUS))
-                add(chip, fg.withAlpha(218))
+                add(chip, fg.withAlpha(MathStudioInstanceItem.KEY_ALPHA))
             }
         }
-        // Label under icon — meshed for GL so infinite canvas shows it without needing a zoom.
-        if (item.name.isNotBlank() && item.name != MathStudioInstanceItem.DEFAULT_NAME) {
-            val label = item.name.take(18)
-            val font = FontSpec(7.0, FontFace.SANS)
-            val flags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
-            val labelBox = com.xnotes.core.geometry.Rect(b.left - 12, b.bottom + 2, b.w + 24, 12.0)
-            val labelColor = Rgba(35, 35, 35, 255)
-            val haloColor = Rgba(255, 255, 255, 220)
-            for (dx in -1..1) {
-                for (dy in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    for (line in labelMeasurer.outlineLines(label, font, labelBox.w, flags)) {
-                        ShapeTessellator.textPart(line.contours, haloColor) { Pt(labelBox.x + line.origin.x + it.x + dx * 0.6, labelBox.y + line.origin.y + it.y + dy * 0.6) }?.let { parts.add(it) }
-                    }
-                }
-            }
-            for (line in labelMeasurer.outlineLines(label, font, labelBox.w, flags)) {
-                ShapeTessellator.textPart(line.contours, labelColor) { Pt(labelBox.x + line.origin.x + it.x, labelBox.y + line.origin.y + it.y) }?.let { parts.add(it) }
+        // One clean caption under the icon — meshed for GL so infinite canvas shows it at any zoom.
+        val labelBox = item.labelRect()
+        val labelLayout = item.labelLayout { text, font ->
+            labelMeasurer.advances(text, font).sum()
+        }
+        if (labelBox != null && labelLayout != null) {
+            for (line in labelMeasurer.outlineLines(labelLayout.text, labelLayout.font, labelBox.w, MathStudioInstanceItem.LABEL_FLAGS)) {
+                ShapeTessellator.textPart(line.contours, item.labelColor()) { Pt(labelBox.x + line.origin.x + it.x, labelBox.y + line.origin.y + it.y) }?.let { parts.add(it) }
             }
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())

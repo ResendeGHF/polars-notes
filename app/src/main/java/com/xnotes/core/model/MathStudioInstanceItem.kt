@@ -46,71 +46,97 @@ class MathStudioInstanceItem(
 
     override fun bounds(): Rect = iconRect()
 
-    private fun labelRect(): Rect? {
-        if (name.isBlank() || name == DEFAULT_NAME) return null
+    /** Bounded caption area under the badge; wide enough for the fitted, ellipsized label. */
+    fun labelRect(): Rect? {
+        if (displayLabel() == null) return null
         val b = iconRect()
-        return Rect(b.left - 12, b.bottom + 2, b.w + 24, 12.0)
+        return Rect(b.centerX - LABEL_WIDTH / 2.0, b.bottom + LABEL_GAP, LABEL_WIDTH, LABEL_HEIGHT)
+    }
+
+    private fun displayLabel(): String? {
+        if (name.isBlank()) return null
+        val clean = name.trim().replace(Regex("\\s+"), " ")
+        if (clean.isEmpty() || clean == DEFAULT_NAME) return null
+        return if (clean.length <= LABEL_MAX_CHARS) clean
+        else clean.take(LABEL_MAX_CHARS - 1).trimEnd() + "…"
+    }
+
+    /**
+     * Fits the caption into [LABEL_WIDTH] by gently reducing its size, then ellipsizing only
+     * when necessary. Shared by the paged/PDF painter and the infinite-canvas outline mesher so
+     * both render identical bounds and text.
+     */
+    fun labelLayout(measure: (String, FontSpec) -> Double): LabelLayout? {
+        var text = displayLabel() ?: return null
+        val maxWidth = LABEL_WIDTH - LABEL_INSET_X * 2.0
+        var point = LABEL_POINT_SIZE
+        var font = FontSpec(point, FontFace.SANS)
+        var width = measure(text, font)
+        if (width > maxWidth) {
+            point = (point * (maxWidth / width) * 0.99).coerceIn(LABEL_MIN_POINT_SIZE, point)
+            font = FontSpec(point, FontFace.SANS)
+            width = measure(text, font)
+        }
+        var guard = 0
+        while (width > maxWidth && text.length > 1 && guard++ < 64) {
+            val keep = if (text.endsWith("…")) (text.length - 2).coerceAtLeast(1) else text.length - 1
+            text = text.take(keep).trimEnd() + "…"
+            width = measure(text, font)
+        }
+        return LabelLayout(text, font)
     }
 
     override fun paintBounds(): Rect {
         val b = bounds().outset(4.0)
         val l = labelRect() ?: return b
-        return b.union(l.outset(2.0))
+        return b.union(l.outset(1.0))
     }
 
     override fun paint(r: Renderer) {
         val b = iconRect()
         val body = bodyRect(b)
         val outline = bodyOutline(b)
-        // Soft offset shadow keeps the button lifted off both light and dark pages.
+        // Quiet offset shadow keeps the badge lifted without a heavy drop-shadow look.
         r.fillPolygon(
             roundedOutline(Rect(body.x, body.y + ICON_SHADOW_DY, body.w, body.h), bodyRadius(), 6),
-            Rgba(0, 0, 0, 36),
+            Rgba(0, 0, 0, ICON_SHADOW_ALPHA),
         )
         r.fillPolygon(outline, paperColor())
         r.strokePolygon(outline, com.xnotes.core.pal.Pen(borderColor(), ICON_EDGE_WIDTH, cosmetic = false))
-        // Subtle inset rim gives the rounded badge a crisp, even edge at every zoom.
+        // One hairline inset rim gives the rounded badge a crisp, even edge at every zoom.
         r.strokePolygon(
-            roundedOutline(Rect(body.x + 1.1, body.y + 1.1, body.w - 2.2, body.h - 2.2), (bodyRadius() - 1.1).coerceAtLeast(1.0), 5),
-            com.xnotes.core.pal.Pen(Rgba(255, 255, 255, 46), 1.0, cosmetic = false),
+            roundedOutline(Rect(body.x + 1.0, body.y + 1.0, body.w - 2.0, body.h - 2.0), (bodyRadius() - 1.0).coerceAtLeast(1.0), 5),
+            com.xnotes.core.pal.Pen(Rgba(255, 255, 255, ICON_RIM_ALPHA), 0.8, cosmetic = false),
         )
 
         // Symmetric calculator glyph: a rounded display bar over an evenly spaced 3×3 keypad.
         val fg = textColor()
         r.fillPolygon(
             roundedOutline(displayRect(b), DISPLAY_RADIUS, 4),
-            fg.withAlpha(246),
+            fg.withAlpha(DISPLAY_ALPHA),
         )
         for (key in keyRects(b)) {
             r.fillPolygon(
                 roundedOutline(key, KEY_RADIUS, 3),
-                fg.withAlpha(218),
+                fg.withAlpha(KEY_ALPHA),
             )
         }
 
-        // Name label below icon — inverse of page colour (dark on light, light on dark via inversion).
-        // Draw with halo for contrast on any page colour, and keep inside paintBounds for immediate show.
-        labelRect()?.let { lb ->
-            val label = name.take(18)
-            val font = FontSpec(7.0, FontFace.SANS, bold = false)
-            val flags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
-            val labelColor = Rgba(35, 35, 35, 255)
-            val haloColor = Rgba(255, 255, 255, 220)
-            for (dx in -1..1) {
-                for (dy in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val haloBox = Rect(lb.x + dx * 0.6, lb.y + dy * 0.6, lb.w, lb.h)
-                    r.drawText(label, haloBox, font, haloColor, flags)
-                }
-            }
-            r.drawText(label, lb, font, labelColor, flags)
+        // One clean, minimalist caption under the badge — no halo, shadow or background plate.
+        val layout = labelLayout { text, font -> r.textWidth(text, font) }
+        val lb = labelRect()
+        if (layout != null && lb != null) {
+            r.drawText(layout.text, lb, layout.font, labelColor(), LABEL_FLAGS)
         }
     }
 
+    /** Soft colour-derived caption ink; the page inversion wrapper/GL inversion flips it on dark pages. */
+    fun labelColor(): Rgba = shade(color, 0.5).withAlpha(LABEL_INK_ALPHA)
+
     fun paperColor(): Rgba = color.withAlpha(255)
     fun edgeColor(): Rgba = borderColor()
-    fun borderColor(): Rgba = shade(color, 0.16)
-    fun foldColor(): Rgba = shade(color, 0.16)
+    fun borderColor(): Rgba = shade(color, 0.18)
+    fun foldColor(): Rgba = shade(color, 0.18)
     fun textColor(): Rgba = if (color.luminance() > 0.72) INK_ON_LIGHT else INK_ON_DARK
 
     private fun shade(c: Rgba, toBlack: Double): Rgba {
@@ -174,20 +200,42 @@ class MathStudioInstanceItem(
         const val ICON_SIZE = 48.0
         const val ICON_RADIUS = 12.0
         const val ICON_FOLD = 9.0 // retained for old snapshots/tests; the new badge is symmetric
-        const val ICON_EDGE_WIDTH = 1.4
+        const val ICON_EDGE_WIDTH = 1.25
         const val ICON_INSET = 2.0
-        const val ICON_SHADOW_DY = 1.2
-        const val GLYPH_WIDTH = 21.2
-        const val DISPLAY_HEIGHT = 5.4
+        const val ICON_SHADOW_DY = 1.0
+        const val ICON_SHADOW_ALPHA = 26
+        const val ICON_RIM_ALPHA = 34
+        const val GLYPH_WIDTH = 20.0
+        const val DISPLAY_HEIGHT = 5.0
         const val DISPLAY_RADIUS = 2.5
-        const val DISPLAY_GAP = 3.8
-        const val KEY_SIZE = 4.4
+        const val DISPLAY_GAP = 4.0
+        const val KEY_SIZE = 4.0
         const val KEY_GAP_X = 4.0
-        const val KEY_GAP_Y = 2.8
-        const val KEY_RADIUS = 1.25
+        const val KEY_GAP_Y = 3.0
+        const val KEY_RADIUS = 1.3
+        const val DISPLAY_ALPHA = 255
+        const val KEY_ALPHA = 205
+
+        const val LABEL_POINT_SIZE = 6.5
+        const val LABEL_MIN_POINT_SIZE = 5.2
+        const val LABEL_WIDTH = 124.0
+        const val LABEL_HEIGHT = 12.0
+        const val LABEL_GAP = 3.0
+        const val LABEL_INSET_X = 2.0
+        const val LABEL_MAX_CHARS = 22
+        const val LABEL_INK_ALPHA = 235
+        val LABEL_FLAGS = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
+        val COLOR_NAMES = listOf("blue", "green", "red", "yellow", "purple", "orange")
 
         val INK_ON_LIGHT = Rgba(35, 35, 35, 255)
         val INK_ON_DARK = Rgba(245, 245, 245, 255)
+
+        fun colorIndex(color: Rgba): Int {
+            val opaque = color.withAlpha(255)
+            return PALETTE.indexOfFirst { it.withAlpha(255) == opaque }.takeIf { it >= 0 } ?: 0
+        }
+
+        fun labelColorName(index: Int): String = COLOR_NAMES[index.coerceIn(COLOR_NAMES.indices)]
 
         fun boxAt(center: Pt, name: String = DEFAULT_NAME, color: Rgba = DEFAULT_COLOR, json: String = ""): Rect =
             Rect(center.x - ICON_SIZE / 2.0, center.y - ICON_SIZE / 2.0, ICON_SIZE, ICON_SIZE)
@@ -256,6 +304,11 @@ class MathStudioInstanceItem(
         }
     }
 }
+
+data class LabelLayout(
+    val text: String,
+    val font: FontSpec,
+)
 
 private data class InstanceSnapshot(
     val rect: Rect,

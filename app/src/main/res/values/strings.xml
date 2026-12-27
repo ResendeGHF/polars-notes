@@ -2238,7 +2238,9 @@
     <string name="math_instance_insert">Math Studio instance</string>
     <string name="math_instance_edit">Edit Math Studio instance</string>
     <string name="math_instance_edit_title">Edit Math Studio instance</string>
+    <string name="math_instance_edit_intro">Name this Math Studio instance and choose its accent colour. Its workspace and calculations are stored privately in the note.</string>
     <string name="math_instance_name_hint">Instance name</string>
+    <string name="math_instance_color">Instance colour</string>
     <string name="math_instance_open">Open Math Studio</string>
     <string name="note_link_display_name">Label shown on canvas</string>
     <string name="note_link_target">Linked note</string>

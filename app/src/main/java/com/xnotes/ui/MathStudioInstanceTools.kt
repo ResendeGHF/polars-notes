@@ -1,6 +1,8 @@
 package com.xnotes.ui
 
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.MathStudioInstanceItem
+import com.xnotes.core.model.Rgba
 import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,7 +34,7 @@ internal object MathStudioInstanceArgs {
 internal object MathStudioInstanceNaming {
     const val MAX_NAME_CHARS = 80
     private val whitespace = Regex("\\s+")
-    private val colorNames = listOf("blue", "green", "red", "yellow", "purple", "orange")
+    private val colorNames = MathStudioInstanceItem.COLOR_NAMES
 
     fun clean(raw: String?): String? =
         raw?.replace(whitespace, " ")?.trim()?.take(MAX_NAME_CHARS)?.takeIf { it.isNotEmpty() }
@@ -46,6 +48,12 @@ internal object MathStudioInstanceNaming {
                 val text = raw?.toString()?.trim()?.lowercase().orEmpty()
                 text.toIntOrNull()?.takeIf { it in colorNames.indices }
                     ?: colorNames.indexOf(text).takeIf { it >= 0 }
+                    ?: run {
+                        val hex = if (text.startsWith("#")) text else "#$text"
+                        MathStudioInstanceItem.PALETTE.indexOfFirst {
+                            Rgba.toHex(it).equals(hex, ignoreCase = true)
+                        }.takeIf { it >= 0 }
+                    }
             }
         }
     }

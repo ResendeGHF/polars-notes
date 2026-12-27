@@ -34,7 +34,7 @@ from pathlib import Path
 
 VERSION_CODE_RE = re.compile(r"^\s*versionCode\s*=\s*(\d+)\s*$", re.MULTILINE)
 VERSION_NAME_RE = re.compile(r'^\s*versionName\s*=\s*"([^"]+)"', re.MULTILINE)
-README_FORK_RE = re.compile(r"^- \*\*Fork version:\*\* `([^`]+)` \(`versionCode` (\d+)\)", re.MULTILINE)
+README_APP_RE = re.compile(r"^- \*\*APP version:\*\* `([^`]+)` \(`versionCode` (\d+)\)", re.MULTILINE)
 CHANGELOG_HEAD_RE = re.compile(r"^##\s+", re.MULTILINE)
 
 
@@ -178,9 +178,9 @@ def check_readme(root: Path, version: str, code: int) -> None:
     path = root / "README.md"
     if not path.is_file():
         return
-    result = README_FORK_RE.search(path.read_text(encoding="utf-8"))
+    result = README_APP_RE.search(path.read_text(encoding="utf-8"))
     if result is None:
-        print("warning: README.md has no 'Fork version' line to verify", file=sys.stderr)
+        print("warning: README.md has no 'APP version' line to verify", file=sys.stderr)
         return
     readme_version, readme_code = result.group(1), int(result.group(2))
     if readme_version != version or readme_code != code:
