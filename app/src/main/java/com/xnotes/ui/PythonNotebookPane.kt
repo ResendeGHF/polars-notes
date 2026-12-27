@@ -315,10 +315,12 @@ internal fun PythonPane(
 
     // Shared pieces ----------------------------------------------------------------
     val engineCard: @Composable () -> Unit = {
-        PythonEngineCard(engine, session, onToggleBackground = { enabled ->
-            ComputeManager.setAllowBackground(noteKey, enabled)
-            python.allowBackground = enabled
-        })
+        TutorialAnchorBox(TutorialAnchor.MATH_PYTHON_ENGINE) {
+            PythonEngineCard(engine, session, onToggleBackground = { enabled ->
+                ComputeManager.setAllowBackground(noteKey, enabled)
+                python.allowBackground = enabled
+            })
+        }
     }
     val sandboxBar: @Composable () -> Unit = {
         SandboxBar(

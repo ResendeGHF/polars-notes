@@ -4,60 +4,81 @@
 
 Home is the file browser and the root of the app. The sidebar jumps to collections and tools:
 
-- **Home** — the notes folder.
+- **Home** — the notes folder you selected through Android's folder picker, or the app-owned **Internal storage** provider (`getExternalFilesDir(null)/Notes`).
 - **Recent** — recently opened notes and canvases.
-- **Templates** — saved note and page templates, including templates created from images or imported `.xtemplate` files.
+- **Templates** — saved note/canvas templates and page templates, including templates created from images or imported `.xtemplate` files.
 - **Pinned** — folders pinned to the sidebar.
-- **Colours** — folders/files grouped by colour labels.
+- **Colours** — folders/files grouped by user-named colour labels.
 - **Files** — the full storage tree.
-- **Sync** — Google Drive sync status and controls.
-- **Trash** — deleted items kept for the retention period you choose.
+- **Sync** — cloud sync status/controls (Google Drive, Nextcloud, Filen, Dropbox, WebDAV).
+- **Trash** — deleted items kept for the configured retention period.
 - **About** — app identity, **Interactive tutorial**, **Wiki**, updates, licenses, and project links.
 
-Sidebar sections can be hidden in Preferences → Home and files. Home can open to the top folder, the last folder used, or the Recent and Pinned shelves.
+Sidebar sections can be toggled in **Preferences → Home and files**. Home can open to the top folder, the last folder used, or the Recent and Pinned shelves. When **Open files in tabs** is enabled, opening a file can reuse tabs or create new ones with per-tab history and split view.
 
 ## Explorer and organising
 
-- **Layouts:** list, grid, gallery, column, and timeline layouts. Choose which layouts appear in the switcher and optionally remember a separate view per folder.
-- **Sorting and display:** sort by name, modified, created, or size; toggle folder counts, extensions, dot files/folders, and date style.
-- **Create:** New note, New canvas, New folder, encrypted folder, template, and file imports from the New button or Explorer menu.
-- **Selection actions:** move, copy, cut, duplicate, merge notes, rename, delete, pin, colour-label, share, save a copy, export, and convert supported reader files to notes.
-- **Search:** the quick filter and search panel find files by name, metadata, note text, abstracts, keywords, and tags. Explorer name/keyword search uses a local normalized inverted index (updated incrementally from folder metadata), so it answers quickly even in very large libraries. Search results can open directly or filter the explorer.
-- **Trash:** deleted items stay for the chosen number of days (or forever); restore them or empty Trash permanently. Tabs of deleted files are closed automatically.
-- **Colour names:** Preferences → Home and files lets you name each colour code so labels read as meaningful names.
+- **Layouts:** List, Grid, Gallery, Column, and Timeline. Choose which layouts appear in the switcher and optionally keep a separate view per folder. Views remember sort/scroll/folder state; sidebar can auto-collapse on narrow layouts.
+- **Sorting/display:** sort by name, modified, created, or size; natural numeric-aware ordering for names (so file 2 precedes file 10), folder counts, extensions, hidden dot files/folders, relative/day/date styles. Sorting respects scripts/RTL where applicable.
+- **Tile presentation:** item colour codes render as external borders; folder icons use matching border colour with selection tint. Open tabs are marked in the explorer; sync states badge tiles/folders.
+- **Create menu (+):** New note (`.pnote`), New canvas (`.pcanva`), Use template, Import file, Trace scan, Trace from camera, New folder, New encrypted folder, Import encrypted note, and file creation flows. The Home menu and note tile menus group actions into compact submenus.
+- **Selection actions:** long-press to select tiles, then use the selection bar plus its 3-dot overflow: move, copy, cut, duplicate, merge notes, rename, delete, pin, colour-label, share, save a copy, export, convert supported reader files, **Don't sync**, and sync-specific actions. Overflow menus also expose Rename, Move to folder, Colour, Copy/Cut/Merge, Use in (LLM to Abstract, Convert to LaTeX/Markdown, Save as template, Convert/Import), Export (PDF, `.sdocx`, OpenPGP, Save copy), Preview, File info, and Trash/Delete.
+- **Search:** the quick filter and Search side panel find files by name, keywords, abstracts, tags, and note text. Explorer name/keyword/abstract matching uses an app-private normalized SQLite inverted index (`note_keywords.db`) with terms, Unicode trigrams, and posting lists updated incrementally from folder listings/metadata; content search uses the document search engine and highlights/jumps inside notes. The index is a rebuildable cache excluded from backup.
+- **Colour names:** Preferences → Home and files → Colour names lets you name each colour code so labels read meaningfully. Names live in `.xnote/color-names.json`.
+- **Notes metadata:** abstracts (up to 4,000 chars) and up to 32 keywords (64 chars each) live in `.xnote/metadata.json`, edit in the shared metadata editor/info card, appear in Preview/Info, are searchable, and can be generated by **LLM to Abstract**. Abstract/keyword metadata travels with the notes folder and is encrypted inside vaults.
+- **Trash:** deleted items go to `.xnote/trash/` (never synced) for the configured days (0 deletes immediately; `TRASH_FOREVER` keeps until emptied). Restore items or empty Trash permanently; tabs of deleted files close automatically. Deleting a file outside a folder or with Trash disabled may delete immediately.
+- **Pins/Recent/Templates:** pins live in `.xnote/pins.json`; recent entries and UI state live in app-private storage; templates live in `.xnote/templates/` and `.xnote/note-templates/`.
 
-## Creating and importing
+## Templates and stickers
 
-- **New note:** choose a template, page style/size/orientation, colour, and optional AI-generated template.
-- **New canvas:** choose a background pattern/size/colour; canvases are endless.
-- **Import into an existing note:** append images, PDFs, files, or scanned pages.
-- **Import files:** PDF, images, TXT, Markdown, Office formats (DOCX, PPTX, XLSX), CSV, HTML, EPUB, RTF, Samsung Notes `.sdocx`, and bundled templates.
-- **PDF import policy:** Keep as PDF, convert to editable note, or ask each time (Preferences → Home and files).
-- **Automatic `.sdocx` import:** when enabled, scans the notes folder recursively on app open/folder change, converts each Samsung Notes file to `.pnote`, and deletes the source only after the new note is written successfully.
-- **Reading files:** open MD/DOCX/PPTX/XLSX/CSV/PDF in the read-only reader, then convert to a Polars note or print/export as PDF.
+- **Templates sidebar:** searchable/grid-or-list template picker for saved page/note/canvas templates. Bundled templates include ruled/grid/dots/planner/isometric/storyboard/music/engineering/cover artwork and more; `.xtemplate` files can be imported.
+- **Save as template:** save a completed note or canvas as a reusable template from the note menu; new notes/canvases can start from it.
+- **Image-derived and AI templates:** Trace/Scan workflows and **New note** can create page templates from images; an AI assistant can generate a template/style from the bundled guide if a model is configured.
+- **Stickers/stamps:** insert stickers from the sticker library; imported sticker assets live under `filesDir/stamps` and are included in settings backups. Stickers behave as image items/captions/labels where applicable.
 
-## Insert tools on a note or canvas
+## Creating, importing, and reading
 
-- **Camera / Image:** take a photo or choose images from storage.
-- **Scan pages:** multi-page document scanning with automatic or draggable four-corner crop, Original/Grey/Ink/Enhanced filters, rotation, brightness/contrast, reorder/delete, and cascading insertion into pages or canvases. Trace from camera can save a filtered scan or hand it to Trace scan into strokes.
-- **Image page:** place images across pages; insert stickers from your sticker library.
-- **Audio:** record or attach audio files; transcriptions/links can be inserted on pages.
-- **Note links:** create button cards from a page point to other notes/canvases or pages of this note; links open in a new tab or split pane and appear in the Graph. Links stay in the note, and the graph cache self-heals from opened notes and Graph rescans after reinstall or backup restore.
-- **Clickable links:** link selected flow text, text boxes/items, or PDF text to a website or to a location in the current paged note; coordinate links use the page marker picker with pan/zoom/scroll navigation, red X cancel, and green check confirm.
-- **Sticky notes:** insert movable post-it notes with typed text and freehand ink clipped to the paper; collapse to an icon, recolour, resize, and edit.
-- **Text to handwriting:** convert typed text, a selected text box, TXT/Markdown/LaTeX files, or PDF pages into editable handwritten strokes/objects on fresh pages.
-- **Math Studio instance:** insert a movable independent math workspace icon onto a page or canvas.
-- **Scan pages and Trace camera** are documented in detail in [Study, OCR, handwriting, and AI](study-ai.md).
+### New note/canvas
 
-## Exports and sharing
+- **New note:** choose a template, page style/size/orientation (A4, Letter, custom mm, etc.), paper colour, inversion default, filename template, and optional AI-generated template. Page settings can also be changed later via Styles/Margins/settings.
+- **New canvas:** choose a background pattern/spacing/colour/opacity, paper colour, inversion, and zoom limits. New canvas background can be saved as default from Styles.
 
-- Export notes/canvases as **PDF**, **images**, **Markdown**, **LaTeX**, **`.sdocx`**, or **OpenPGP-encrypted `.pnote`** copies.
-- PDF export optionally adds bookmarks from headings and can include linked notes.
-- Share files with Android's share sheet; the desktop companion can share selected files over the local network.
-- **Settings backup:** Preferences → About/backups can export/import a zip containing settings, preferences, imported fonts, templates, stickers, code themes, and other allowlisted appearance assets. Notes, encrypted folders, device-local state, and API keys/secrets are not included.
+### Import formats and policies
 
-## Scan pages
+- **Into an existing note:** insert images/photos, **Scan pages**, image pages, PDFs, text/files, templates, audio, and note links. **Insert space** and **Text to handwriting** are available from Insert/selection actions.
+- **Files import:** PDF, images, TXT, Markdown, RTF, HTML, EPUB, Office formats (DOCX, PPTX, XLSX), CSV, Samsung Notes `.sdocx`, templates, and supported reader files via Android document picker/share intents.
+- **PDF import policy:** **Ask** each time (default), keep as **PDF**, or convert to editable **note**. Folder scans auto-import `.pdf` files as PDF-backed notes beside the source (no dialog) so existing notes track prior imports; manual imports follow the configured policy. PDF changes in other apps prompt which version to keep. PDF-backed notes render through PDFium and keep source bytes embedded; conversion creates editable Polars objects.
+- **Automatic `.sdocx` import (opt-in):** Preferences → Home and files → Automatically import `.sdocx` files recursively scans the notes tree on app open/folder change/enable, converts each Samsung Notes file to `.pnote` beside it, and deletes the source only after the new note is written successfully. Existing same-stem notes are skipped and their source kept; parse/write failures keep the source for retry. Off by default; manual conversion remains available.
+- **Read-only reader:** open MD, DOCX, PPTX, XLSX, CSV, and PDF as read-only documents in a scriptless/network-disabled WebView with find-in-page, zoom, light/dark mode, outlines/links, and conversion to editable notes or PDF print/export. Reader output uses high-fidelity print-to-PDF before note conversion; unsupported files report an error.
+- **Samsung `.sdocx`:** import/export pages, ink, flattened shapes/tables, text, images, PDFs, voice memos, nested sticky notes where present. Autosave/round-trip may flatten unsupported Samsung-specific constructs.
 
-- Open from **Insert → Scan pages** or the long-press context menu.
-- Add pages from camera or gallery, auto-detect or drag four corners, tune with filters and brightness/contrast, rotate in quarter turns, reorder/delete, and insert all pages at once into a paged note or canvas.
-- Each page uses a live preview; inserted pages cascade from the target page/canvas point.
+## Scan pages and Trace from camera
+
+- **Scan pages:** multi-page document scanning from **Insert → Scan pages**, a photo-picker/camera source, or the page/canvas long-press menu at a chosen point.
+- **Capture and crop:** add pages from camera or gallery; automatically detect page boundaries or drag four corners with a magnifier; adjust for perspective. Each page shows a live preview.
+- **Filters and adjustments:** Original, Grey, Ink, and Enhanced filters; brightness/contrast sliders; quarter-turn rotation; reorder and delete pages before insertion.
+- **Insertion:** pages become filtered images on the current paged note or cascade onto the canvas from the target point. Scans are ordinary image assets in the note/canvas and can be annotated or traced further.
+- **Trace from camera:** photo → corner de-warp → filter/brighten/contrast/invert/enhance → save as a filtered scan note or hand directly to **Trace scan into strokes** for editable vector ink. See [Study, OCR, handwriting, and AI](study-ai.md).
+
+## Audio and media
+
+- Record audio from the `+`/Insert actions; recordings are attached to pages, synchronized with ink replay, and shown with waveform/playback UI. Audio can be renamed, saved, shared, or unlinked from selection menus; recordings stay in the note bundle/assets.
+- Insert images/photos/stickers; crop images; captions group with their image/shape; hyperlinks/clickable links work on items and text. Recording/background playback has a foreground service; audio playback closes when no longer needed.
+
+## Exports, sharing, and backups
+
+- **Exports:** PDF (vector ink, selectable text, links, bookmarks, optional heading bookmarks and linked notes), images/page images, Markdown, LaTeX, `.sdocx`, OpenPGP-encrypted `.pnote`, `.pnote`/`.pcanva` copies, and audio files. Multi-page PDF export runs in a foreground service.
+- **Share:** Android share sheet for files/pages/images/text/audio; desktop companion can share selected files over the local network with per-companion policies. **Share pages** dialogs support page selection and PDF/image output.
+- **Encrypted notes:** OpenPGP export/import under Preferences → Security and Home `+` → Import encrypted note; original stays unchanged. See [Sync, security, backups, and updates](sync-security.md).
+- **Settings backup ZIP:** Preferences → Device → Export settings / Import settings stores every app preference (appearance, toolbars, pens, gestures, defaults, explorer, imports, sync, OCR/AI profiles without keys, performance, updates) plus imported fonts, templates, stickers, and code theme. Device-local state (notes folder URI, pins, recents, per-folder views, window/session flags, onboarding/notification flags) and secrets (API keys, cloud credentials, PGP private keys, companion pairing, Python packages) are excluded. Import validates entry paths and applies live; notes are never included.
+- **Note bundles:** `.pnote`/`.pcanva` self-contained ZIPs with manifest + assets; copying/sharing carries images, audio, Math Studio/Python snapshots, and editable items. `.pnote` with owner-protected PDF uses the PDF layer supported by the app.
+
+## Storage, privacy, and troubleshooting
+
+- **Folder permissions:** Polars reads/writes only the SAF tree you grant plus files you share/pick and the app-owned Internal storage provider. Revoking/removing folder access prevents autosave; use Save As/copy.
+- **Autosave/save conflicts:** folder notes/canvases autosave after roughly 1.2 s idle via temp-validated writes; if another app changed a PDF, a conflict dialog asks which version to keep. Opening files outside the granted folder behaves like holding changes until Save As.
+- **Search index missing/stale:** `note_keywords.db`, `note_links.db`, and `llm_rag.db` are rebuildable caches excluded from backup; they repopulate from folder metadata sidecars/note files when listed, opened, prewarmed, or refreshed. Reopen the folder or trigger search/Graph refresh after restore.
+- **Deleted file gone immediately:** check Trash retention (`0` means immediate delete) and whether the file was inside the managed notes tree; encrypted-vault deletions remove opaque entries directly and do not restore through plaintext Trash.
+- **Automatic `.sdocx` import didn't delete source:** conversion failed or a same-stem note already exists; inspect the error/report and source file. Polars keeps the source until a successful note write.
+- **Large libraries slow:** lower thumbnail prefetch? caches are bounded; folder listings use count caches and keyword index; use filters/search and per-folder view memory as needed. See [Architecture, file formats, and technical reference](architecture-and-formats.md) for cache/index limits.
+- **Export fails:** check free storage, PDF input validity, and whether a multi-page export foreground notification/permission is available; reader conversion errors are shown inline.

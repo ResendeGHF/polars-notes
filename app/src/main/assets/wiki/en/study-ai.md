@@ -1,95 +1,99 @@
 # Study, OCR, handwriting, and AI
 
-Every tool on this page is optional and only runs when you invoke it. API keys stay in a private key store and are never included in settings backups.
+Every feature on this page is optional and runs only when you invoke it. OCR/ML processing is local; AI features contact only the provider/endpoint you configure. API keys stay in private storage and are never included in settings backups. For the complete chatbot, secure Math Studio tool catalog, and VLM policy reference, see [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md). For Python runtime details see [Python Notebook](python-notebook.md).
 
 ## Handwriting recognition (Convert to text)
 
-- **ML Kit Digital Ink** recognizes selected handwriting into editable text completely on-device.
-- Language is chosen in **Preferences → OCR** (default `pt-BR`); the model is fetched the first time it is needed.
-- Select handwriting, then choose **Convert to text**; the result becomes editable text so you can correct mistakes.
+- **Engine:** ML Kit Digital Ink Recognition processes selected strokes directly (vector ink → ML Kit `Ink`), completely on-device once the language model is downloaded.
+- **Language:** choose the BCP-47 language in **Preferences → OCR** (default `pt-BR`; offered languages include `pt-BR`, `pt`, `cs`, `sk`, `en`, `de`, `fr`, `es`, `it`, `nl`, `pl`, `da`, `sv`, `fi`, `hu`, `ro`, `el`, `tr`, `ru`, `uk`, `ja`, `ko` filtered to those ML Kit supports). The model downloads on first use or via the Download control; downloaded models can be deleted.
+- **Usage:** select handwriting with Select/Lasso, then choose **Convert to text** from the selection bar/actions. The recognized text becomes editable text (or fills the target text/cell context). Correct any mistakes normally.
+- **Table cells:** table-cell recognition uses the same configured language/model in plain-text numeric-first mode with fractions normalised to `a/b`; see [Tables and data](tables-and-data.md).
+- **Privacy/trade-offs:** strokes are processed locally by the ML Kit SDK; model downloads/diagnostics may contact Google under ML Kit terms (disclosed in `PRIVACY.md`/`SECURITY.md`). Recognition quality depends on model, language, handwriting neatness, and stroke grouping.
 
 ## Handwriting to mathematics
 
-- Optional on-device formula model (`pix2text-mfr 1.5`, downloaded once from a pinned Hugging Face revision as three SHA-256-verified files) converts selected handwriting to LaTeX, including stacked fractions, integrals, sums, roots, derivatives, multi-variable expressions, and Greek notation.
-- ONNX Runtime is bundled; inference works offline after download.
-- Without the model, a built-in structural fallback provides basic formula recognition. Install/remove the model in **Preferences → OCR**.
+- **Optional formula model:** `pix2text-mfr 1.5` (ONNX) downloaded once from a pinned Hugging Face revision as three files (encoder/decoder/tokenizer, 119,650,191 bytes total), each verified by pinned size + SHA-256 before installation. ONNX Runtime is bundled; inference works offline after download.
+- **What it handles:** stacked fractions, integrals, sums/products, roots, derivatives, multi-variable expressions, Greek symbols, matrices/vectors where recognized, and general handwritten maths; output is LaTeX that can be inserted/edited.
+- **Fallback:** without the model, a built-in structural recognizer handles basic formulas.
+- **Install/remove:** **Preferences → OCR → Math OCR**. Removal restores fallback; the model never leaves the device after download.
+- **Routing results:** recognized equations can be inserted into notes or sent to Math Studio destinations (Solver/Symbolic/2D/3D/Data lab/Matrix depending on content). The same placement rules are described in [Math Studio and Calculator](math-studio.md).
+- **Limitations:** very small strokes, overwritten symbols, multi-column layouts, or unusual notation may misrecognize; use the formula editor/maths keyboard to correct. ONNX Runtime's bundled telemetry caveat is documented in `PRIVACY.md`/`SECURITY.md`.
+
+## Writing to code
+
+Python Notebook cells support **handwriting-to-code** via the cell action: draw code with stylus/finger on the practice pad and ML Kit converts it into editable Python inserted at the cell caret. Review/correct indentation and symbols before running; use the normal code editor for fixes.
 
 ## AI profiles and providers
 
-- Save any number of named profiles under **Preferences → OCR**.
-- Supported providers: **Gemini**, **OpenAI**, **Claude (Anthropic)**, and **Custom** OpenAI-compatible endpoints (Ollama, LM Studio, llama.cpp, self-hosted servers).
-- Each profile stores provider, model name, optional base URL, and a separately stored API key.
-- Two role pickers:
-  - **Light default** — quick tasks: chat summaries, image text extraction, AI chat naming, **LLM to Abstract**, background lightweight model work.
-  - **Reasoning default** — **Convert handwritten to LaTeX/Markdown**, chatbot default model.
-- Built-in default IDs use current GA free-tier-friendly models: Gemini `gemini-3.5-flash-lite`, OpenAI `gpt-6-luna`, Claude `claude-sonnet-5-5`. Retired/quota-heavy saved IDs are upgraded on load; custom model IDs are preserved.
-- **Background task model** preference chooses whether lightweight background tasks prefer Light or Reasoning; if the preferred role is unavailable/unconfigured, Polars falls back to the other usable role.
+- **Named profiles:** **Preferences → OCR → AI models**. Add/edit/delete profiles with provider, model, optional base URL, and API key. Supported providers: **Gemini**, **OpenAI** (OpenAI-compatible), **Claude (Anthropic)**, and **Custom** OpenAI-compatible endpoints (Ollama, LM Studio, llama.cpp, self-hosted).
+- **Role defaults:** **Light default** (quick/background tasks: summaries, image text extraction, AI chat naming, LLM to Abstract, background role) and **Reasoning default** (handwritten-to-LaTeX/Markdown, chatbot default). **Background task model role** chooses Light or Reasoning preference for background jobs with fallback to the other usable profile.
+- **Built-in model IDs:** current GA/free-tier-friendly defaults Gemini `gemini-3.5-flash-lite`, OpenAI `gpt-6-luna`, Claude `claude-sonnet-5-5`; retired/quota-heavy saved IDs migrate on load, custom IDs preserved.
+- **Key storage:** API keys are stored per profile in app-private SharedPreferences (`latex_ai.xml`), never in profile JSON in `config/` exports, settings backups, or Android backup/device transfer. Deleting a profile removes its key.
+- **Provider protocol details:** Gemini `x-goog-api-key`; OpenAI `/v1/chat/completions` with `max_completion_tokens` and reasoning effort (low/disabled thinking for thinking-by-default models); Anthropic `/v1/messages` with version-normalized URLs and preserved thinking blocks across tool rounds; custom endpoints use OpenAI chat-completions. Error/empty/truncated replies surface readable errors instead of silent blanks. One image per request for lightweight vision tasks, bounded by max edge/detail settings. See [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md) for full chat/tools details.
 
-## Chatbot panel
+## Chatbot overview
 
-- Floating draggable/resizable chat pane (28%–100% width and 35%–100% height, persisted with edge/corner drag handles) that opens on a separate chat list for each note or canvas, with multiple named chats per session kept across tab switches and replies/AI naming continuing in the background.
-- Attach pages with specs such as `1-10`, `1,3,5`, current page, or selected pages (up to 10,000; more than five pages are sent as one PDF instead of individual images).
-- Replies use **the language of your latest prompt**, regardless of note or interface language; notes, highlights, and page attachments provide context.
-- **Name with AI** asks the background (or selected) model for a short chat title from the chat context.
-- **Optimizations:**
-  - **Use RAG retrieval** with configurable **RAG chunk size** and **top-K chunks**; **embed notes on save** builds local deterministic 64-dimension embeddings.
-  - **Lazy note tools:** send note metadata and a `read_note` tool instead of preloading whole notes.
-  - **Chat window** keeps recent messages verbatim; **rolling summary** summarizes older turns with the background model.
-  - **Send only active selection:** while editing, attach selected paragraph/highlight/text instead of the whole note.
-  - **Extract images to text once:** each page image is converted once by the background vision model and cached as OCR text/visual description; later turns send text.
-  - **Strip images from chat history:** older turns replace images with a short placeholder.
-  - **Max image edge (256–2048 px)**, **low-detail image tiles**, **prompt caching**, **trim formatting bloat**, **max output tokens (128–8192)**, and **chat pane width and height**.
+- Floating, draggable/resizable chat pane with per-document multiple named chats kept for the app session, background replies/naming across tab switches, automatic initial names, rename, **Name with AI**, delete, and same-language replies.
+- Page attachment specs (`1-10`, `1,3,5`, empty, current page default), up to 10,000 pages; more than 5 pages sent as one PDF instead of many images. On canvases, pages are replaced by active selection/context.
+- Rich Markdown/LaTeX/code rendering; code blocks have language label, syntax colors, copy button, horizontal/vertical scroll capped so they do not cover prose; equations size to body text and available width.
+- **Token-saving options** under Preferences → OCR: RAG retrieval (chunk size, top-K, embed-on-save), lazy note metadata + `read_note`, active-selection-only sending, verbatim chat window + rolling summary, image extraction once + cached text/description, strip old history images, max image edge, low-detail tiles, prompt caching, background role, formatting trim, max output tokens, chat pane size.
+- **Secure Math Studio tools:** 39 tools controlled by Allow/Ask/Deny per tool in **Preferences → VLM policies**; default Ask shows arguments and Python code; LLM work defaults to a new named Math Studio instance saved with the note. Full catalog and workflows: [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md).
 
 ## LLM to Abstract
 
-- Generates an abstract and keywords using the **Light default** model.
-- Samples at most **four representative pages** (first two opening pages for cover/title/course/instructor details, a middle page, and the last page for longer works) at a bounded **768 px** edge, rendered directly in one request rather than looping or rendering the whole book.
-- Prompt asks for plain abstract text (max 600 chars) and up to 12 keywords, includes visible professor/instructor/lecturer/author names with roles plus specific book/lecture topics, and never invents names.
-- Output is normalized, bounded, and written in the **app interface language** regardless of note language; names/proper nouns/maths stay intact.
-- Result opens in the shared metadata editor for review before saving. Trigger from selection bar/per-note menus.
+- Uses the **Light default** model. Samples at most **four representative pages** (both opening pages for cover/title/course/instructor details, a middle page, and the last page for longer works) rendered at a bounded **768 px** edge, directly in one request instead of looping/rendering the whole book.
+- Prompt asks for plain abstract text (max 600 chars) and up to 12 keywords, extracts visible professor/instructor/lecturer/author names with roles plus specific book/lecture topics, never invents names; output is normalized/bounded and written in the app interface language regardless of note language (proper nouns/maths preserved).
+- Result opens in the shared metadata editor for review before saving to `.xnote/metadata.json`; trigger from selection bar/explorer overflow. Requires a configured vision-capable Light/default model; failures show an error.
 
 ## Convert handwritten to LaTeX
 
-- From a note's explorer overflow menu: whole paged note → temporary PDF → rasterized pages (long edge up to 1600 px) → configured **Reasoning default** vision model.
-- Prompt: plain LaTeX body only; handwriting becomes paragraphs, inline maths `$...$`, display maths `\[...\]`, drawings ignored, only basic LaTeX commands; never invent unreadable content.
-- Output is sanitized: code fences, echoed preamble/documentclass/usepackage stripped; `\text{...}` rewritten to `\mathrm{...}`; assembled as a bare `\documentclass{article}` document with `\newpage` between non-empty pages.
-- Saved through Android's create-document picker as `<name>.tex`, with progress and cancel support. Requires configured Reasoning model; does not run on infinite canvases.
+- From a note's explorer overflow menu (paged notes only): renders the whole note to a temporary PDF, rasterizes each page (long edge up to 1600 px), and asks the configured **Reasoning default** vision model to transcribe plain LaTeX body text.
+- Prompt rules: drawings/graphs/doodles/crossings-out ignored; body text plain; inline maths `$...$`; display maths `\[...\]`; basic LaTeX only; never invent unreadable content.
+- Output sanitization: strips code fences, echoed preamble/documentclass/usepackage, non-article wrappers; rewrites `\text{...}` to `\mathrm{...}`; assembles a bare `\documentclass{article}` document with `\newpage` between non-empty pages.
+- Saved through Android's create-document picker as `<name>.tex` with progress/cancel. Requires a configured Reasoning model; respects language request/app language rules.
 
 ## Convert handwritten to Markdown
 
-- Same whole-note PDF/vision pipeline and Reasoning default model.
+- Same whole-note PDF/vision pipeline and Reasoning default model (paged notes only).
 - Prompt requests Markdown headings, lists, and tables where layout clearly shows them, with `$...$` inline and `\[...\]` display maths; drawings ignored; no LaTeX preamble.
-- Code fences stripped, empty pages skipped, pages joined with invisible `<!-- Page N -->` markers.
-- Saved as `<name>.md` through the create-document picker with progress/cancel; paged notes only.
+- Sanitizer strips code fences, skips empty pages, joins pages with invisible `<!-- Page N -->` markers. Saved as `<name>.md` via create-document picker with progress/cancel.
 
 ## Trace scan into strokes
 
-Converts a photo, scan image, or PDF of handwritten or printed paper into a new editable `.pnote` of real pressure-sensitive strokes, discarding the scanned background.
+Converts a photo, scan image, or PDF of handwritten/printed paper into a new editable `.pnote` of real pressure-sensitive strokes, discarding the scanned background.
 
-- **Source:** image or multi-page PDF; live black-on-white edges preview.
-- **Geometry:** page selector, crop margins, quarter-turn rotation, ±15° fine rotation.
-- **Filters:** brightness/contrast, auto/Sauvola local or manual threshold, auto-enhance, light-on-dark invert, speckle cleanup (denoise), ruled-line/furniture removal, handwriting vs printed-text mode.
-- **Output styling:** ink colour (5 presets), ink width, note naming.
-- **Per-page recipes:** multi-page PDFs support per-page custom settings or one recipe applied to every page.
-- **AI Tune:** asks the configured background vision model for per-page trace parameters, showing the photo beside current edges; the answer is normalized to an explicit manual-threshold, no-auto-enhance recipe and applied as the page's custom recipe. Errors/provider messages appear inline.
-- **Trace from camera:** take a photo, drag four corners to de-warp, filter/brighten/contrast, invert/enhance, save as filtered scan note or hand to Trace scan into strokes.
-- Each traced page becomes one note page sized to aspect ratio; pressure comes from stroke radius, single-point dots preserved; background removed.
+- **Source and geometry:** image or multi-page PDF; page selector; live black-on-white edge preview; crop margins; quarter-turn rotation; ±15° fine rotation.
+- **Filters:** brightness/contrast; auto/Sauvola local or manual threshold; auto-enhance; light-on-dark inversion; speckle/denoise cleanup; ruled-line/furniture removal; handwriting vs printed-text content mode.
+- **Output:** ink colour presets (5), ink width, note naming; each traced page becomes one note page sized to source aspect ratio; pressure from stroke radius, single-point dots preserved, no background left behind.
+- **Multi-page recipes:** per-page custom settings or one recipe applied to every page.
+- **AI Tune:** asks the configured background vision model for per-page trace parameters, shows photo beside current edges; answer normalized to an explicit manual-threshold/no-auto-enhance recipe and applied as the page's custom recipe. Provider/format errors appear inline; no note files are modified unless you apply/save.
+- **Trace from camera:** capture photo → drag four corners to de-warp → filter/brighten/contrast/invert/enhance → save as filtered scan note or hand to Trace scan into strokes.
 
 ## Text to handwriting
 
-- Open from **Insert → Text to handwriting** on paged notes.
-- Inputs: typed text, selected text box, imported `.txt`/Markdown/LaTeX file, or PDF (up to 100 pages).
-- Markdown/LaTeX preserve headings, lists, tables, inline/display maths as editable maths/text/table objects; body text becomes solid glyph-outline handwriting shapes flowing onto fresh appended pages.
-- Choose hand size 12–32 pt; optionally replace the selected text box; an entire conversion is one undoable edit.
+- Open from **Insert → Text to handwriting** on paged notes. Inputs: typed text, selected text box, imported `.txt`/Markdown/LaTeX file, or PDF (up to 100 pages).
+- Markdown/LaTeX preserve headings, lists, inline/display maths (as editable maths), tables (as editable tables), and code blocks; body text becomes solid vector glyph shapes from the handwriting font outline flowing onto appended fresh pages.
+- Choose hand size 12–32 pt; optionally replace the selected text box; entire conversion is one undoable edit.
 - PDFs: text-layer pages are structured into handwriting/maths/table objects; image-only pages are traced into pen strokes; unreadable pages are reported.
 
 ## Scan pages
 
-- Multi-page document scanning under **Insert → Scan pages** or long-press.
-- Camera/gallery capture, auto-detected or draggable four-corner crop with magnifier, Original/Grey/Ink/Enhanced filters, brightness/contrast, quarter-turn rotation, reorder/delete, live preview, then insert all pages into paged notes or canvases cascading from the target point.
+- Multi-page document scanning under **Insert → Scan pages** or long-press: camera/gallery capture, auto-detected or draggable four-corner crop with magnifier, Original/Grey/Ink/Enhanced filters, brightness/contrast, quarter-turn rotation, reorder/delete, live preview, insertion into paged notes or canvases cascading from the target point.
+- See [Home, files, imports, and exports](home-and-files.md) and [Notes, drawing, and pages](notes-and-drawing.md) for insertion behaviour.
 
-## AI provider request behaviour
+## AI request behaviour and safety
 
-- Gemini uses `x-goog-api-key` header; OpenAI uses `/v1/chat/completions` with `max_completion_tokens` and reasoning effort; Anthropic uses `/v1/messages`; custom endpoints use the OpenAI-compatible chat-completions format.
-- Empty/length-truncated replies surface a readable error instead of silent blanks.
-- One image per request is used for lightweight vision tasks to avoid quota-heavy batching. Images are bounded by the max-edge preference.
+- Requests go directly from the device to the selected provider; no Polars relay. HTTPS is normal; a user-supplied custom `http://` endpoint is unencrypted.
+- Sent data depends on the feature: prompts, chat history/summary, selected note text/chunks/metadata, rendered page images/PDFs, attachment text, API key auth header, standard request metadata; with tools, tool names/arguments/results including approved Python output previews.
+- Local caches/indexes (`llm_rag.db`, RAG embeddings, image OCR summaries) are app-private and excluded from backup. Encrypted-vault notes are excluded from RAG/indexes.
+- Model-proposed Math Studio actions pass the per-tool VLM policy gate (default Ask). Deny/dismiss blocks execution; approved Python executes locally under the Python runtime's path guard (not an OS jail)—only approve code you trust.
+- **Troubleshooting:** no model configured → add profile under Preferences → OCR; provider errors/quota → check key/model/base URL and try another profile; empty reply → retry or increase output tokens; tools unsupported → older/custom endpoint may reject tool schemas and the client falls back to no-tool answers; images skipped → model may not support vision or max-edge constraints; AI Tune/LaTeX/Markdown conversion requires a vision-capable profile with sufficient output token budget; huge notes may hit caps—split pages/notes.
+
+## Related pages
+
+- [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md)
+- [Python Notebook](python-notebook.md)
+- [Math Studio and Calculator](math-studio.md)
+- [Tables and data](tables-and-data.md)
+- [Preferences reference](preferences.md)
+- [Sync, security, backups, and updates](sync-security.md)

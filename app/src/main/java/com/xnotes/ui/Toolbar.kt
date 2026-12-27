@@ -155,6 +155,7 @@ fun Toolbar(
         TutorialStep.NOTE_HIGHLIGHTER_SETTINGS -> Tool.HIGHLIGHTER
         TutorialStep.NOTE_ERASER -> Tool.ERASER
         TutorialStep.NOTE_SHAPE -> Tool.SHAPE
+        TutorialStep.NOTE_TABLE -> Tool.TABLE
         else -> null
     } else null
     var tutorialDrivenTool by remember { mutableStateOf<Tool?>(null) }

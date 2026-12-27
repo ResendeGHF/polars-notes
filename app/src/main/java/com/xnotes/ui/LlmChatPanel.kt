@@ -797,7 +797,8 @@ private fun ChatConversationScreen(
         )
         HorizontalDivider(color = palette.border.toComposeColor())
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                .tutorialAnchor(TutorialAnchor.CHAT_ACTIONS),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -929,7 +930,8 @@ private fun ChatConversationScreen(
                 placeholder = { Text(stringResource(R.string.llm_chat_pages_placeholder), fontSize = 12.sp) },
                 textStyle = TextStyle(fontSize = 13.sp, color = palette.text.toComposeColor()),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { pageFocused = it.isFocused },
+                modifier = Modifier.fillMaxWidth().onFocusChanged { pageFocused = it.isFocused }
+                    .tutorialAnchor(TutorialAnchor.CHAT_PAGES),
             )
             val pageHint = when {
                 editor.canvasOpen -> stringResource(R.string.llm_chat_canvas_no_pages)

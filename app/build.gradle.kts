@@ -41,8 +41,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
-        versionCode = 108
-        versionName = "1.0.03"
+        versionCode = 109
+        versionName = "1.0.04"
         buildConfigField("String", "DRIVE_CLIENT_ID", buildConfigString(driveCredential("drive.client.id")))
         buildConfigField("String", "DRIVE_CLIENT_SECRET", buildConfigString(driveCredential("drive.client.secret")))
         ndk {

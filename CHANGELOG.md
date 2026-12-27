@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.0.04 — 2026-12-27
+
+Version code: `109`
+
+### Tables, OCR, and data workflows
+
+- Added solid, theme-derived table styling (`TableVisualLook`) shared by native canvas/page tables and flow tables, with opaque surface/header/band shades and accent frames/separators instead of transparent alternating rows.
+- Unified table-cell presentation: numeric cells right-align consistently, shrink to fit long decimals, and show clean spreadsheet-style `#` overflow marks instead of ellipses or clipped glyphs; table dialogs show a live solid-surface preview.
+- Added inline table-cell editing, row/column add/delete/reorder/resize controls, per-row/column styling, CSV/LaTeX/Markdown copy-out, and Data lab/Matrix hand-off.
+- Added fast plain-text table-cell OCR (numeric-first, fractions normalised to `a/b`) with automatic post-stroke conversion and manual **Read table cells**; consumed ink is replaced atomically as one undoable edit.
+- Added Matrix result placement as native tables, numbers, and labelled LU/SVD/eigen/QR bundle parts, including the `math_matrix_insert_result` VLM tool.
+
+### Python Notebook and Compute Manager
+
+- Added the full on-demand Jupyter-style Python Notebook: code and Markdown cells, `In [n]`/`Out [n]`, stdout/stderr/traceback, SymPy LaTeX, Polars/NumPy table previews, headless Matplotlib Agg plots, Pillow images, line magics, variable inspector, and sandbox files.
+- Opening the Python tab now registers the session and restores files without starting CPython; the engine boots only on **Start engine** or an approved VLM Python call. Added Start/Stop engine, Power/Stop engine, per-note/instance isolated kernel sessions/sandboxes, background execution with a Stop notification, idle auto-reclaim, and the Compute Manager badge/sheet.
+- Added native insertion of Python outputs into notes/canvases as editable Markdown text, formulas, tables/arrays/matrices/tensors, and resizable images.
+- Added the curated pure-Python package manager (search, Installed/Updates, refresh, install/update/uninstall) with HTTPS-only allowlisted PyPI hosts, `py3-none-any` per-wheel checks, SHA-256 verification, archive/size/path/native-extension rejection, transactional staged install, dependency allowlisting, and live module reload.
+
+### Math Studio and LLM/VLM automation
+
+- Isolated every Math Studio instance workspace from the note's main workspace and from other instances, including private Python kernels/sandboxes; restored the saved pane and pending tutorial/animation requests synchronously before first composition.
+- Added 39 policy-gated LLM/VLM Math Studio tools spanning Calculator, Solver, 2D/3D graphs, Fields, Calculus, Symbolic, Units, Data lab, Matrix, Python Notebook, catalogue search, tab switching, and instance management.
+- Added **Preferences → VLM policies** with per-tool **Allow / Ask / Deny** choices (default Ask); the wide approval dialog shows the pane/tool/description, bounded argument JSON, and separate syntax-coloured, copyable Python code before execution. Denied tools return an explicit refusal to the model.
+- LLM Math Studio work now defaults to creating a new descriptively named Math Studio instance button on the active note/canvas, saves all calculations/graphs/matrices/data/Python cells and outputs in that instance and the note, reuses it for related calls in the request, avoids overlapping buttons, and supports `instance_id`/`instance_name` targeting, `math_studio_create_instance`, `math_studio_list_instances`, and explicit `note` targeting.
+- Fixed chat rendering: WebView height follows CSS pixels and re-measures after load/resize so responses do not collapse; inline/block equations support `$...$`, `$$...$$`, `\(...\)`, and `\[...\]`, match body-text size via display density, and scale wide equations to fit; fenced code blocks show language labels, syntax colours, copy buttons, horizontal scrolling, and a capped 360 dp vertical scroll so long code cannot cover prose.
+- Completed the floating multi-chat pane with draggable/resizable geometry, per-document chat lists, persistent session chats across tab switches, background replies/AI naming, page attachments (more than five pages as one PDF), token-saving RAG/lazy `read_note`/rolling summaries/image extraction/prompt caching, language-matched replies, and rich Markdown/LaTeX/code display.
+
+### Navigation, sync, Cast, UI, and ink
+
+- Added shared Back navigation across self note links and PDF clickable links, self note-link coordinate picking, long-press insertion anchoring to the requested page, layered note-link cards, clickable links on infinite-canvas items, and a rebuildable/self-healing link graph and fast keyword search index.
+- Added Nextcloud, Filen, Dropbox, and WebDAV cloud sync alongside Google Drive, sharing the Git-style three-way planner, `.xnote/syncignore`, conflict/delete prompts, queue/retry dashboard, explorer badges, format-2 opaque-vault handling, secure AndroidKeyStore credential storage, and per-provider no-backup state.
+- Added encrypted-folder format 2 (AES-256-GCM contents + deterministic AES-256-GCM-SIV encrypted names with directory-binding AAD, zeroed plaintext work files, legacy format-1 reading) and signed/encrypted OpenPGP note exchange.
+- Added local-network Cast with Page/Screen MJPEG modes, adaptive capture/quality, cached still pages, live stroke compositing for paged notes and infinite canvases, both-GL-layer canvas capture, and buffered no-delay streaming.
+- Added persistent browser-style tabs and split panes, configurable tray/tab/selection bars, Sponka-style toolbar studio/live preview, pencilcase, zoom bar, read-only reading mode, complete Brazilian Portuguese UI, redesigned color picker/dialogs/sheets, light/dark theme and icon systems, Liquid glass chrome, rich flow Text Boxes, and expanded note/abstract/keyword metadata.
+- Expanded ink and tools: speed/taper/dashed/calligraphy pens with stabilization/opacity/top-speed/smoothing, highlighter tips/intensity/background/round-square/expand-range, lasso eraser/grow-with-speed/erase filters/scribble erase, selection Size dialog/rotation snapping, new shape families and snapping, Pan modal, tape preview/patterns, screenshot region resize/move, Insert space/Omit options with marker show/hide/remove and persistence, and reading islands.
+
+### Documentation, tutorial, and policies
+
+- Rebuilt the in-app technical wiki into 12 English and Brazilian Portuguese pages (plus updated Chinese index and Math Studio) with new pages for tables/data, Python Notebook, LLM/VLM tools, architecture/file formats, and a consolidated "What's new since the last push" inventory; expanded every existing page for technical users.
+- Expanded the interactive tutorial with hands-on table drawing, Matrix result placement, Python Notebook (including dormant engine/Start engine), named Math Studio instances, LLM tools, VLM policy preferences, and LLM chat history/context/tools/rich replies.
+- Updated README, PRIVACY, SECURITY, and this changelog for the new features, Python runtime/package data flows and limits, VLM policy/approval/code execution, Cast live strokes, and `python_notes/` backup exclusions.
+- Bumped version to `1.0.04` (version code `109`).
+
 ## 1.0.03 — 2026-12-24
 
 Version code: `108`

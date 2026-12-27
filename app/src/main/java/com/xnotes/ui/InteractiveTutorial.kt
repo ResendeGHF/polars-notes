@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolbarItem
@@ -96,6 +97,7 @@ internal enum class TutorialAnchor {
     TOOL_ERASER,
     TOOL_SELECT,
     TOOL_SHAPE,
+    TOOL_TABLE,
     TOOL_TEXT,
     TOOL_PAN,
     TOOL_INSERT,
@@ -112,7 +114,12 @@ internal enum class TutorialAnchor {
     MATH_TABS,
     MATH_EXPRESSION,
     MATH_TAB_GRAPH2D,
+    MATH_TAB_MATRIX,
+    MATH_TAB_PYTHON,
+    MATH_PYTHON_ENGINE,
     CHAT_MODEL,
+    CHAT_ACTIONS,
+    CHAT_PAGES,
     CHAT_PROMPT,
     PREFS_SEARCH,
     PREFS_CATEGORY,
@@ -138,6 +145,7 @@ internal enum class TutorialAnchor {
     PREFS_OCR_MATH,
     PREFS_OCR_AI,
     PREFS_OCR_LLM,
+    PREFS_VLM_POLICIES,
     PREFS_SECURITY_OPENPGP,
     PREFS_SECURITY_PORT,
     PREFS_DEVICE_MEMORY,
@@ -167,6 +175,7 @@ internal enum class TutorialStep {
     PREFS_OCR,
     PREFS_LLM_PROVIDER,
     PREFS_LLM_OPTIONS,
+    PREFS_VLM_POLICIES,
     PREFS_DEVICE,
     HOME_ENCRYPTED_FOLDER,
     HOME_ENCRYPTED_FOLDER_DIALOG,
@@ -182,6 +191,8 @@ internal enum class TutorialStep {
     PRACTICE_ERASE,
     NOTE_SHAPE,
     PRACTICE_SHAPE,
+    NOTE_TABLE,
+    PRACTICE_TABLE,
     PRACTICE_ZOOM,
     PRACTICE_SELECT,
     PRACTICE_TEXT,
@@ -189,9 +200,14 @@ internal enum class TutorialStep {
     NOTE_LONG_PRESS,
     NOTE_SETTINGS,
     NOTE_MATH,
+    NOTE_MATH_INSTANCE,
     MATH_STUDIO_TABS,
     MATH_CALCULATOR,
     MATH_GRAPH,
+    MATH_MATRIX,
+    MATH_PYTHON,
+    MATH_INSTANCE,
+    MATH_VLM,
     CANVAS_BASICS,
     CANVAS_DRAW,
     CANVAS_PAN,
@@ -205,14 +221,18 @@ internal enum class TutorialStep {
     CANVAS_SETTINGS,
     CANVAS_ZOOM,
     LLM_CHAT_MODEL,
+    LLM_CHAT_HISTORY,
     LLM_CHAT_PROMPT,
+    LLM_CHAT_CONTEXT,
+    LLM_CHAT_TOOLS,
     ABOUT_WIKI,
     DONE;
 
     val isPractice: Boolean
         get() = this in setOf(
             PRACTICE_DRAW, PRACTICE_UNDO, PRACTICE_COLOR, PRACTICE_HIGHLIGHT,
-            PRACTICE_ERASE, PRACTICE_SHAPE, PRACTICE_ZOOM, PRACTICE_SELECT, PRACTICE_TEXT, CANVAS_DRAW,
+            PRACTICE_ERASE, PRACTICE_SHAPE, PRACTICE_TABLE, PRACTICE_ZOOM, PRACTICE_SELECT,
+            PRACTICE_TEXT, CANVAS_DRAW,
         )
 
     /** Steps where the highlighted control itself stays live for the learner to tap. */
@@ -220,10 +240,10 @@ internal enum class TutorialStep {
         get() = this == HOME_NOTES
 
     val usesPracticeDoc: Boolean
-        get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= LLM_CHAT_PROMPT.ordinal
+        get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= LLM_CHAT_TOOLS.ordinal
 
     val isMath: Boolean
-        get() = this == MATH_STUDIO_TABS || this == MATH_CALCULATOR || this == MATH_GRAPH
+        get() = ordinal in MATH_STUDIO_TABS.ordinal..MATH_VLM.ordinal
 
     val isCanvas: Boolean
         get() = ordinal in CANVAS_BASICS.ordinal..CANVAS_ZOOM.ordinal
@@ -232,10 +252,10 @@ internal enum class TutorialStep {
         get() = ordinal >= PREFS_SEARCH.ordinal && ordinal <= PREFS_DEVICE.ordinal
 
     val isChat: Boolean
-        get() = this == LLM_CHAT_MODEL || this == LLM_CHAT_PROMPT
+        get() = ordinal in LLM_CHAT_MODEL.ordinal..LLM_CHAT_TOOLS.ordinal
 
     val isNote: Boolean
-        get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= NOTE_MATH.ordinal && !isMath
+        get() = ordinal >= NOTE_BASICS.ordinal && ordinal <= NOTE_MATH_INSTANCE.ordinal && !isMath
 
     fun prefCategory(): PrefCategory? = when (this) {
         PREFS_APPEARANCE -> PrefCategory.APPEARANCE
@@ -249,6 +269,7 @@ internal enum class TutorialStep {
         PREFS_SYNC -> PrefCategory.SYNC
         PREFS_SECURITY -> PrefCategory.SECURITY
         PREFS_OCR, PREFS_LLM_PROVIDER, PREFS_LLM_OPTIONS -> PrefCategory.OCR
+        PREFS_VLM_POLICIES -> PrefCategory.VLM_POLICIES
         PREFS_DEVICE -> PrefCategory.DEVICE
         else -> null
     }
@@ -268,6 +289,7 @@ internal enum class TutorialStep {
         NOTE_HIGHLIGHTER_SETTINGS, PRACTICE_HIGHLIGHT -> listOf(TutorialAnchor.TOOL_HIGHLIGHTER, TutorialAnchor.NOTE_TOOLBAR)
         NOTE_ERASER, PRACTICE_ERASE -> listOf(TutorialAnchor.TOOL_ERASER, TutorialAnchor.NOTE_TOOLBAR)
         NOTE_SHAPE, PRACTICE_SHAPE -> listOf(TutorialAnchor.TOOL_SHAPE, TutorialAnchor.NOTE_TOOLBAR)
+        NOTE_TABLE, PRACTICE_TABLE -> listOf(TutorialAnchor.TOOL_TABLE, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_ZOOM -> listOf(TutorialAnchor.TOOL_ZOOM, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_SELECT -> listOf(TutorialAnchor.TOOL_SELECT, TutorialAnchor.NOTE_TOOLBAR)
         PRACTICE_TEXT -> listOf(TutorialAnchor.TOOL_TEXT, TutorialAnchor.NOTE_TOOLBAR)
@@ -275,9 +297,14 @@ internal enum class TutorialStep {
         NOTE_LONG_PRESS -> listOf(TutorialAnchor.LONG_PRESS_TARGET, TutorialAnchor.NOTE_CANVAS)
         NOTE_SETTINGS -> listOf(TutorialAnchor.TOOL_SETTINGS, TutorialAnchor.NOTE_TOOLBAR)
         NOTE_MATH -> listOf(TutorialAnchor.TOOL_MATH, TutorialAnchor.NOTE_TOOLBAR)
+        NOTE_MATH_INSTANCE -> listOf(TutorialAnchor.TOOL_INSERT, TutorialAnchor.TOOL_MATH, TutorialAnchor.NOTE_TOOLBAR)
         MATH_STUDIO_TABS -> listOf(TutorialAnchor.MATH_TABS)
         MATH_CALCULATOR -> listOf(TutorialAnchor.MATH_EXPRESSION, TutorialAnchor.MATH_TABS)
         MATH_GRAPH -> listOf(TutorialAnchor.MATH_TAB_GRAPH2D, TutorialAnchor.MATH_TABS)
+        MATH_MATRIX -> listOf(TutorialAnchor.MATH_TAB_MATRIX, TutorialAnchor.MATH_TABS)
+        MATH_PYTHON -> listOf(TutorialAnchor.MATH_PYTHON_ENGINE, TutorialAnchor.MATH_TAB_PYTHON, TutorialAnchor.MATH_TABS)
+        MATH_INSTANCE -> listOf(TutorialAnchor.MATH_TABS)
+        MATH_VLM -> listOf(TutorialAnchor.MATH_TABS)
         CANVAS_BASICS -> listOf(TutorialAnchor.CANVAS_TOOLBAR, TutorialAnchor.TOOL_PEN)
         CANVAS_DRAW -> listOf(TutorialAnchor.TOOL_PEN, TutorialAnchor.CANVAS_TOOLBAR)
         CANVAS_PAN -> listOf(TutorialAnchor.TOOL_PAN, TutorialAnchor.CANVAS_TOOLBAR)
@@ -305,9 +332,13 @@ internal enum class TutorialStep {
         PREFS_OCR -> listOf(TutorialAnchor.PREFS_OCR_LANGUAGE, TutorialAnchor.PREFS_OCR_MATH)
         PREFS_LLM_PROVIDER -> listOf(TutorialAnchor.PREFS_OCR_AI)
         PREFS_LLM_OPTIONS -> listOf(TutorialAnchor.PREFS_OCR_LLM)
+        PREFS_VLM_POLICIES -> listOf(TutorialAnchor.PREFS_VLM_POLICIES)
         PREFS_DEVICE -> listOf(TutorialAnchor.PREFS_DEVICE_MEMORY, TutorialAnchor.PREFS_DEVICE_BACKUP, TutorialAnchor.PREFS_DEVICE_RESET)
         LLM_CHAT_MODEL -> listOf(TutorialAnchor.CHAT_MODEL)
+        LLM_CHAT_HISTORY -> listOf(TutorialAnchor.CHAT_ACTIONS, TutorialAnchor.CHAT_MODEL)
         LLM_CHAT_PROMPT -> listOf(TutorialAnchor.CHAT_PROMPT)
+        LLM_CHAT_CONTEXT -> listOf(TutorialAnchor.CHAT_PAGES, TutorialAnchor.CHAT_PROMPT)
+        LLM_CHAT_TOOLS -> listOf(TutorialAnchor.CHAT_PROMPT, TutorialAnchor.CHAT_MODEL)
         ABOUT_WIKI -> listOf(TutorialAnchor.ABOUT_WIKI)
         else -> emptyList()
     }
@@ -327,6 +358,7 @@ internal fun toolbarAnchorFor(item: ToolbarItem, canvas: Boolean = false): Tutor
     ToolbarItem.ERASER -> TutorialAnchor.TOOL_ERASER
     ToolbarItem.SELECT -> TutorialAnchor.TOOL_SELECT
     ToolbarItem.SHAPE -> TutorialAnchor.TOOL_SHAPE
+    ToolbarItem.TABLE -> TutorialAnchor.TOOL_TABLE
     ToolbarItem.TEXT -> if (canvas) null else TutorialAnchor.TOOL_TEXT
     ToolbarItem.TEXT_BOX -> if (canvas) TutorialAnchor.TOOL_TEXT else null
     ToolbarItem.PAN -> TutorialAnchor.TOOL_PAN
@@ -511,12 +543,14 @@ fun InteractiveTutorialOverlay(editor: Editor) {
     val inkCount = remember(version) { pageItems.count { it is Stroke || it is ShapeItem } }
     val highlighterCount = remember(version) { pageItems.count { it is Stroke && it.tool == Tool.HIGHLIGHTER } }
     val shapeCount = remember(version) { pageItems.count { it is ShapeItem } }
+    val tableCount = remember(version) { pageItems.count { it is TableItem } }
     val textCount = remember(version) { pageItems.count { it is TextItem } }
 
     var baseInk by remember(step) { mutableIntStateOf(inkCount) }
     var baseColor by remember(step) { mutableIntStateOf(color) }
     var baseHigh by remember(step) { mutableIntStateOf(highlighterCount) }
     var baseShapes by remember(step) { mutableIntStateOf(shapeCount) }
+    var baseTables by remember(step) { mutableIntStateOf(tableCount) }
     var baseZoom by remember(step) { mutableIntStateOf(zoom) }
     var baseText by remember(step) { mutableIntStateOf(textCount) }
     var baseCanvasUndo by remember(step) { mutableStateOf(canvasCanUndo) }
@@ -528,6 +562,7 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PRACTICE_HIGHLIGHT -> highlighterCount > baseHigh
         TutorialStep.PRACTICE_ERASE -> inkCount != baseInk
         TutorialStep.PRACTICE_SHAPE -> shapeCount > baseShapes
+        TutorialStep.PRACTICE_TABLE -> tableCount > baseTables
         TutorialStep.PRACTICE_ZOOM -> zoom != baseZoom
         TutorialStep.PRACTICE_SELECT -> selection
         TutorialStep.PRACTICE_TEXT -> editingText || textCount > baseText || flowTextPresent
@@ -595,7 +630,13 @@ fun InteractiveTutorialOverlay(editor: Editor) {
                 editor.dismissContextMenu()
                 editor.tray.preferencesOpen = false
                 editor.tutorialFocusAnchor = step.targetAnchors().firstOrNull()
-                editor.requestTutorialMathStudio(if (step == TutorialStep.MATH_GRAPH) "GRAPH_2D" else "CALCULATOR")
+                val mathTab = when (step) {
+                    TutorialStep.MATH_GRAPH -> "GRAPH_2D"
+                    TutorialStep.MATH_MATRIX -> "MATRIX"
+                    TutorialStep.MATH_PYTHON -> "PYTHON"
+                    else -> "CALCULATOR"
+                }
+                editor.requestTutorialMathStudio(mathTab)
             }
             step.isCanvas -> {
                 editor.dismissContextMenu()
@@ -622,6 +663,7 @@ fun InteractiveTutorialOverlay(editor: Editor) {
                     }
                     TutorialStep.PRACTICE_ERASE -> editor.selectTool(Tool.ERASER)
                     TutorialStep.NOTE_SHAPE, TutorialStep.PRACTICE_SHAPE -> editor.selectTool(Tool.SHAPE)
+                    TutorialStep.NOTE_TABLE, TutorialStep.PRACTICE_TABLE -> editor.selectTool(Tool.TABLE)
                     else -> Unit
                 }
                 if (step == TutorialStep.NOTE_LONG_PRESS) editor.openTutorialLongPressMenu() else editor.dismissContextMenu()
@@ -685,6 +727,8 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PRACTICE_ERASE -> { titleRes = R.string.tutorial_step_erase_title; bodyRes = R.string.tutorial_step_erase_body }
         TutorialStep.NOTE_SHAPE -> { titleRes = R.string.tutorial_note_shape_title; bodyRes = R.string.tutorial_note_shape_body }
         TutorialStep.PRACTICE_SHAPE -> { titleRes = R.string.tutorial_step_shape_title; bodyRes = R.string.tutorial_step_shape_body }
+        TutorialStep.NOTE_TABLE -> { titleRes = R.string.tutorial_note_table_title; bodyRes = R.string.tutorial_note_table_body }
+        TutorialStep.PRACTICE_TABLE -> { titleRes = R.string.tutorial_step_table_title; bodyRes = R.string.tutorial_step_table_body }
         TutorialStep.PRACTICE_ZOOM -> { titleRes = R.string.tutorial_step_zoom_title; bodyRes = R.string.tutorial_step_zoom_body }
         TutorialStep.PRACTICE_SELECT -> { titleRes = R.string.tutorial_step_select_title; bodyRes = R.string.tutorial_step_select_body }
         TutorialStep.PRACTICE_TEXT -> { titleRes = R.string.tutorial_step_text_title; bodyRes = R.string.tutorial_step_text_body }
@@ -692,9 +736,14 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.NOTE_LONG_PRESS -> { titleRes = R.string.tutorial_long_press_title; bodyRes = R.string.tutorial_long_press_body }
         TutorialStep.NOTE_SETTINGS -> { titleRes = R.string.tutorial_note_settings_title; bodyRes = R.string.tutorial_note_settings_body }
         TutorialStep.NOTE_MATH -> { titleRes = R.string.tutorial_note_math_title; bodyRes = R.string.tutorial_note_math_body }
+        TutorialStep.NOTE_MATH_INSTANCE -> { titleRes = R.string.tutorial_note_math_instance_title; bodyRes = R.string.tutorial_note_math_instance_body }
         TutorialStep.MATH_STUDIO_TABS -> { titleRes = R.string.tutorial_math_tabs_title; bodyRes = R.string.tutorial_math_tabs_body }
         TutorialStep.MATH_CALCULATOR -> { titleRes = R.string.tutorial_math_calculator_title; bodyRes = R.string.tutorial_math_calculator_body }
         TutorialStep.MATH_GRAPH -> { titleRes = R.string.tutorial_math_graph_title; bodyRes = R.string.tutorial_math_graph_body }
+        TutorialStep.MATH_MATRIX -> { titleRes = R.string.tutorial_math_matrix_title; bodyRes = R.string.tutorial_math_matrix_body }
+        TutorialStep.MATH_PYTHON -> { titleRes = R.string.tutorial_math_python_title; bodyRes = R.string.tutorial_math_python_body }
+        TutorialStep.MATH_INSTANCE -> { titleRes = R.string.tutorial_math_instance_title; bodyRes = R.string.tutorial_math_instance_body }
+        TutorialStep.MATH_VLM -> { titleRes = R.string.tutorial_math_vlm_title; bodyRes = R.string.tutorial_math_vlm_body }
         TutorialStep.CANVAS_BASICS -> { titleRes = R.string.tutorial_canvas_basics_title; bodyRes = R.string.tutorial_canvas_basics_body }
         TutorialStep.CANVAS_DRAW -> { titleRes = R.string.tutorial_canvas_draw_title; bodyRes = R.string.tutorial_canvas_draw_body }
         TutorialStep.CANVAS_PAN -> { titleRes = R.string.tutorial_canvas_pan_title; bodyRes = R.string.tutorial_canvas_pan_body }
@@ -722,9 +771,13 @@ fun InteractiveTutorialOverlay(editor: Editor) {
         TutorialStep.PREFS_OCR -> { titleRes = R.string.tutorial_prefs_ocr_title; bodyRes = R.string.tutorial_prefs_ocr_body }
         TutorialStep.PREFS_LLM_PROVIDER -> { titleRes = R.string.tutorial_prefs_llm_provider_title; bodyRes = R.string.tutorial_prefs_llm_provider_body }
         TutorialStep.PREFS_LLM_OPTIONS -> { titleRes = R.string.tutorial_prefs_llm_options_title; bodyRes = R.string.tutorial_prefs_llm_options_body }
+        TutorialStep.PREFS_VLM_POLICIES -> { titleRes = R.string.tutorial_prefs_vlm_policies_title; bodyRes = R.string.tutorial_prefs_vlm_policies_body }
         TutorialStep.PREFS_DEVICE -> { titleRes = R.string.tutorial_prefs_device_title; bodyRes = R.string.tutorial_prefs_device_body }
         TutorialStep.LLM_CHAT_MODEL -> { titleRes = R.string.tutorial_chat_model_title; bodyRes = R.string.tutorial_chat_model_body }
+        TutorialStep.LLM_CHAT_HISTORY -> { titleRes = R.string.tutorial_chat_history_title; bodyRes = R.string.tutorial_chat_history_body }
         TutorialStep.LLM_CHAT_PROMPT -> { titleRes = R.string.tutorial_chat_prompt_title; bodyRes = R.string.tutorial_chat_prompt_body }
+        TutorialStep.LLM_CHAT_CONTEXT -> { titleRes = R.string.tutorial_chat_context_title; bodyRes = R.string.tutorial_chat_context_body }
+        TutorialStep.LLM_CHAT_TOOLS -> { titleRes = R.string.tutorial_chat_tools_title; bodyRes = R.string.tutorial_chat_tools_body }
         TutorialStep.ABOUT_WIKI -> { titleRes = R.string.tutorial_about_wiki_title; bodyRes = R.string.tutorial_about_wiki_body }
         TutorialStep.DONE -> { titleRes = R.string.tutorial_step_done_title; bodyRes = R.string.tutorial_step_done_body }
     }

@@ -226,11 +226,13 @@ internal fun vlmPolicyGroups(s: PrefsState): List<PrefGroup> {
         VLM_POLICY_ASK to stringResource(R.string.vlm_policy_ask),
         VLM_POLICY_DENY to stringResource(R.string.vlm_policy_deny),
     )
+    val firstPane = MathStudioCatalog.panes().firstOrNull()
     return MathStudioCatalog.panes().map { pane ->
         val specs = MathStudioCatalog.specsForPane(pane)
         PrefGroup(
             items = specs.map { spec ->
-                PrefItem(spec.title, spec.description) {
+                val anchor = if (pane == firstPane && spec === specs.firstOrNull()) TutorialAnchor.PREFS_VLM_POLICIES else null
+                PrefItem(spec.title, spec.description, anchor = anchor) {
                     PrefRow {
                         PrefLabel(spec.title, spec.description, modifier = Modifier.weight(1f))
                         ChoiceField(options, MathStudioCatalog.policy(p, spec.name)) { policy ->

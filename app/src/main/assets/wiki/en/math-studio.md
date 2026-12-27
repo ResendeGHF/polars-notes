@@ -1,28 +1,32 @@
 # Math Studio and Calculator
 
-Math Studio is Polars' full-screen mathematics workspace. It combines a scientific and complex calculator, symbolic algebra, numerical calculus, 2D and 3D graphing, vector/scalar fields, a data lab, unit conversion, and a searchable formula reference. Each note or canvas keeps its own saved workspace, and results can be inserted back as editable maths or as images.
+Math Studio is Polars' full-screen mathematics workspace. It combines a scientific and complex calculator, symbolic algebra, numerical calculus, 2D/3D graphing, vector/scalar fields, a Data lab, **Matrix** calculator, **Python Notebook**, unit conversion, and a searchable formula reference. Each note has a main saved workspace, and every placed **Math Studio instance** button has its own complete private workspace. Results can be inserted back as editable maths/formulas, native tables/numbers, or images.
 
-The same expression language is used on every tab. Once you understand the calculator syntax below, it works in Solver, plots, and the Data lab too.
+The same expression language is used on every tab. Once you understand the calculator syntax below, it works in Solver, plots, Data lab, and Matrix too. The optional LLM/VLM can drive every tab through 39 secure tools (see [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md)).
 
 ## Quick start
 
-1. Open **Math Studio** from the `ƒ` button on a note or canvas toolbar. The Calculator tab opens first.
+1. Open **Math Studio** from the `ƒ` button on a note or canvas toolbar. It restores the last saved pane before first frame (Calculator only if no pane was saved).
 2. Type `2 + 3 * 4` and press **Evaluate**. The answer is `14`. The result replaces the input so an operator can continue from it.
 3. Clear, then type `x = 3` and press **Evaluate**. Next type `x^2 + 2x + 1`: implicit multiplication gives `16`.
 4. Try `sqrt(-1)` (shows `i`), `exp(i*pi)` (shows `-1`), and `sin(pi/2)` (shows `1` in RAD mode).
 5. Switch to **Solver** to get exact forms, derivatives, integrals, limits, roots, or ODEs. Use **Insert result** there to place a formula in the note.
 6. Switch to **2D plot** and enter `sin(x)` or `x^2 - 2`, then use **Insert graph** to place a PNG on the page.
-7. Press the back button to close the studio. The workspace is saved to the note; reopening restores the calculator input, variables, history, plots, Solver choices, fields, data, units, and symbolic entries.
+7. Try **Matrix** (e.g. add `A = [[1,2],[3,4]]` and evaluate `det(A)`, then **Insert result** to place a native table/number) and **Python** (press **Start engine**, run a cell, and **Place** its output). Opening Python does not start the engine automatically.
+8. Press the back button to close the studio. The workspace is saved; reopening restores the exact pane plus calculator input/variables/history, Solver choices, plots, fields, calculus, data, matrix entries, Python cells/outputs, units, and symbolic entries.
 
 ## Getting in, getting out, and inserting work
 
 - **From the toolbar:** tap `ƒ` on a paged note or canvas toolbar.
 - **From a selection:** select an equation, expression, or table and choose a Math Studio destination from the selection menu. Tables/CSV go to the Data lab; equations with `y = …`/`f(x) = …` go to 2D Cartesian; `r = …` goes to Polar; `x`/`y` equations go to 2D Implicit; `z = …` goes to 3D Cartesian; other expressions go to Solver/Symbolic.
-- **Math Studio instance:** **Insert → Math Studio instance** puts a movable icon on a page or canvas. Its workspace is private to that instance, separate from the note's main workspace. Multiple instances can coexist; deleting the icon closes its studio.
-- **Close and save:** the back arrow stores the workspace in the note and returns to the page. A debounced live save runs while the studio is open, so a sudden app exit still preserves the work.
+- **Math Studio instance:** **Insert → Math Studio instance** (or the Insert menu's Math Studio instance card) puts a movable 48 px calculator badge on a page or canvas. Give it a name and one of six palette colours from its selection menu; tap it to open its own private workspace, separate from the note's main workspace and from every other instance. Deleting the icon closes its studio; a deleted icon's open Studio detects staleness and closes.
+- **LLM-created instances:** by default, when the chatbot performs Math Studio work it creates a new instance with a descriptive task-specific name, places its button, stores all work inside it, and reuses it for related steps in that request. You can also ask the model to create or continue a named instance. See [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md).
+- **Close and save:** the back arrow stores the workspace to the note/instance and returns to the page. A debounced live save also runs while the studio is open, and instance snapshot changes schedule note/canvas autosave, so a sudden app exit preserves the work.
 - **Insert from Solver or Symbolic:** after a calculation, tap **Insert result** to place the formula as editable maths on the current note or canvas.
-- **Insert from plots or fields:** tap **Insert graph** for a PNG image, or **Insert animation** to insert a strip with a play badge. Tapping that badge reopens Math Studio with the same setup restored and playing.
-- **Calculator note:** the Calculator tab itself has no Insert button. To put a numeric formula into a note, use Solver → `=` Evaluate → **Insert result**, or use a Math Studio instance. Calculator results can also be sent to the **Units** tab.
+- **Insert from plots or fields:** tap **Insert graph** for a PNG image, or **Insert animation** to insert a strip with a play badge. Tapping that badge reopens Math Studio with the setup restored and playing.
+- **Insert from Matrix:** **Insert result** places matrices as native tables, scalars as numbers, and multi-part results (LU, SVD, eigen, QR) as labelled native tables/numbers stacked as one selection.
+- **Insert from Python:** rich outputs (Markdown, text/LaTeX, tables/arrays/matrices, plots/images) have **Place** actions that create native text/formula/table/image items on the active note or canvas.
+- **Calculator note:** the Calculator tab itself has no Insert button in the UI. To put a numeric formula into a note, use Solver → `=` Evaluate → **Insert result**, or use the `math_calculator_insert_result` VLM tool from chat. Calculator results can also be sent to the **Units** tab.
 
 ## Expression syntax
 
@@ -251,6 +255,49 @@ The Data lab turns tables into plots and fits. It accepts numeric data pasted as
 - **Scales & ticks:** x/y scale Linear, Log10, or Power (with custom exponent), tick target, grid, and auto-fit domain. Tangents can be drawn at up to a chosen count within a range, or across the data range when blank.
 - **Insert graph** exports the complete chart as PNG; the legend, axis labels, title, fit, error bars, and tangents are rendered through the same pipeline.
 
+## Matrix tab
+
+The Matrix tab is a full complex-matrix calculator with any number of named matrices.
+
+### Managing matrices
+
+- Matrices are created automatically with default names (`A`, `B`, …) and can be renamed. Select a matrix entry to edit cells in a grid; use row/column steppers to add/remove rows and columns and the row/column menus to permuate/reorder them.
+- Cell edits accept plain numbers, complex values (`2+3i`), fractions (`1/2`), expressions, and symbols; invalid input is reported at evaluation time.
+- **Import:** paste/import CSV/TSV rows, or send a native/flow table from the note (**Send table to Matrix**). If the table contains handwritten cells, Polars reads them into numeric values first. Vectors keep row/column orientation.
+- **Fraction display:** toggle decimal vs exact fraction output; `fractions` is also a tool argument.
+- Matrices and their snapshot are isolated per note/main workspace or per Math Studio instance.
+
+### Expression syntax and operations
+
+The expression line accepts matrix algebra with usual precedence and parentheses. Examples: `A^3 + B - C*(D+E^9)`, `A*B`, `transpose(A)`, `2*A - 3*B`.
+
+| Operation | Syntax | Notes |
+| --- | --- | --- |
+| Arithmetic | `+`, `-`, `*`, `/`, integer powers `A^n` | Matrix multiplication is `*`; scalar/matrix combos follow matrix rules; division uses inverse when valid. |
+| Determinant / inverse | `det(A)`, `inv(A)` | Singular matrices report an error. |
+| Structure | `transpose(A)`, `rank(A)`, `trace(A)`, `rref(A)`, `ref(A)`, `adj(A)`, `cofactor`, `minor` | Works with complex entries. |
+| Characteristic | `charpoly(A)`, `eigenvalues(A)`, `eigenvectors(A)`, `eigen(A)` | Eigen results return structured values/bundles as appropriate. |
+| Factorisations | `lu(A)`, `qr(A)`, `chol(A)`, `SVD(A)`/`SDV(A)`, `singularValues(A)`, `svdU(A)`, `svdS(A)`, `svdVh(A)` | Multi-part results are shown as labelled bundle cards/parts and can be placed individually or together. |
+| Matrix functions | `exp(A,n)` (Taylor series), `solve(A,b)`, `pinv(A)` | Shape/rank errors are reported inline. |
+| Constructors | `diag(...)`, `identity(n)`, `zeros(r,c)`, `ones(r,c)`, swaps | Useful in expressions without creating grids manually. |
+| Vector helpers | `dot(u,v)`, `norm(v)` | Row/column orientation preserved. |
+| Literals/import | Matrix cells, CSV/TSV, table hand-off | Values evaluate with complex arithmetic and angle mode. |
+
+Evaluation runs off the main thread (`state.busy`); errors appear below the expression field and leave the last result selectable.
+
+### Placing Matrix results
+
+After evaluating (or supplying `expression`/`fractions`/`part`), choose **Insert result**:
+
+- A **matrix** becomes one or more native `TableItem` cells (right-aligned numeric table styling) on the active note/canvas.
+- A **scalar** (e.g. `det(A)`, `rank(A)`, `trace(A)`) becomes an editable number/text item.
+- A **bundle** (LU, SVD, eigen, QR, etc.) becomes labelled native parts: `L`, `U`, `U`/`Σ`/`V` etc. stacked as one selection. Use the optional `part` argument to place a single labelled part.
+- Placement uses `MatrixOutputFormat` to build layouts within the page/visible canvas (max width/height fractions) and selects the placed items so they can be dragged immediately. The same action is available to the LLM as `math_matrix_insert_result`.
+
+## Python tab
+
+The Python tab is a full on-demand Jupyter-style notebook integrated into Math Studio. Opening the pane registers the session and restores sandbox files but **does not start the engine**; press **Start engine** (or let an approved VLM Python tool run) to boot CPython. It provides code and Markdown cells, rich outputs (stdout/stderr, LaTeX, tables, Matplotlib/Pillow images), sandbox files, the curated package manager, variable inspector, Compute Manager, and **Place** actions that insert Markdown/text/maths/tables/images as native note/canvas objects. Each note and each instance has its own isolated namespace/session/sandbox. Full details, bundled packages, limits, and security boundaries are in [Python Notebook](python-notebook.md).
+
 ## Symbolic tab
 
 Enter an expression, a variable (default `x`), an optional **At** point, and an **order**, then press a button:
@@ -291,11 +338,14 @@ The on-screen **maths keyboard** appears while editing inline formulas in flowin
 - Swipeable page dots and controls for clear/dismiss, backspace, caret left/right, **space**, and **Enter**. `#` marks where the caret lands inside a template, and selected text is wrapped/replaced when a template is inserted.
 - **Enter** runs the current Solver/Symbolic operation or finishes the formula; **C** clears the focused entry or closes the inline keyboard from text.
 
-## Animations and Math Studio instances
+## Animations, snapshots, and Math Studio instances
 
 - **Animation:** Graph 2D, Graph 3D, and Fields share a time parameter `t` with min/max range, step count, play/pause, and optional **Share t**. In parametric modes, Share t sweeps the curve/surface over `t`; otherwise `t` is available as a variable in the expression. Insert animation creates an image strip with a play badge; tapping the badge reopens the studio with the setup restored and plays it.
 - **Static inserts** create PNG images in the note/canvas. The current view (including legend, axes, fit, and probe readout where applicable) determines the exported image.
-- **Math Studio instance** is a separate movable icon created from **Insert → Math Studio instance**. Each instance has its own private workspace snapshot (`studioJson`) inside the page/canvas; it does not share the note's main workspace and is not resized by object handles. Deleting or replacing the document removes its stored instance data.
+- **Main workspace snapshot:** the note keeps its main Math Studio workspace in `math_studio` JSON on the document (`Document.mathStudioJson` / `InfiniteDocument.mathStudioJson`). It covers every tab: calculator input/result/variables/history, Solver fields/result, 2D/3D plots, Fields, Calculus, Data lab series/fit, Matrix entries/input/fraction mode, Python state, Symbolic, Units, and the selected tab.
+- **Math Studio instance:** a separate movable 48 px rounded calculator badge created from **Insert → Math Studio instance**. Each instance stores its own complete private snapshot (`studioJson`) inside its document item (`math_instance` / `math_json`) and has its own `workspaceKey` used to isolate its Python kernel/sandbox. Multiple instances can coexist in one note/canvas. It is not resizable by object handles; tap it to open its workspace, or use rename/edit/recolour from the selection menu. Deleting the badge closes its open studio and removes its stored workspace.
+- **Isolation and restore:** a brand-new instance starts from fresh defaults and never inherits the note's main workspace or another instance's data. Opening Math Studio or any instance restores the saved snapshot and any pending animation/request synchronously before first composition, so the saved pane never flashes Calculator first. Math Studio instance snapshots, including Matrix and Python cells/outputs/variables/sandbox files, persist with the note/canvas file, exports, copies, sync, and vaults.
+- **LLM/VLM automation:** the chatbot can create/list/target instances and run every Math Studio tab through policy-gated tools. By default its Math Studio work creates a new descriptively named instance button and persists calculations/graphs/matrices/Python in that instance; see [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md).
 
 ## Worked examples
 
@@ -312,6 +362,10 @@ The on-screen **maths keyboard** appears while editing inline formulas in flowin
 | Convert `100 km/h` to `m/s` | **Units** → choose **Speed** → From `km/h`, To `m/s`, Value `100` → **Converted**; tap **Use in Calculator** to return with `27.777…`. |
 | Fit a line to data | **Data lab** → **Paste** `x,y` rows or select a table and send it to Data → choose **Linear** fit, adjust labels/scale → **Insert graph**. |
 | Explore a complex function | **2D plot** → **Complex** → `exp(z)` or `z^2`; hue is phase, brightness is magnitude. |
+| Compute a determinant and inverse | **Matrix** → add/edit `A` or import a table → evaluate `det(A)` or `inv(A)` → **Insert result** places a native table/number on the note/canvas. |
+| Decompose a matrix into labelled parts | **Matrix** → evaluate `SVD(A)` or `lu(A)` → **Insert result** places all labelled parts together; use `part="U"`/`"Σ"`/`"L"` for one part. |
+| Plot with Python | **Python** → **Start engine** → run Matplotlib code → **Place** the image output (or ask the chatbot to run `math_python_run_cell` with `place_image=true`). Only the engine starts on demand. |
+| Keep separate projects | Create a named **Math Studio instance** (or ask the LLM for one), do all work inside it, and leave the note's main workspace untouched. Copy/export the note and the instance snapshot travels in the item. |
 | Insert a reusable calculator-note | **Insert → Math Studio instance**, tap the icon, build the workspace; copy the note/canvas file and both carry their own instance data. |
 
 ## Common errors and fixes
@@ -324,10 +378,19 @@ The on-screen **maths keyboard** appears while editing inline formulas in flowin
 - **Blank graphs** — check expressions are non-blank, variables use the right names, the visible domain covers the interesting region, and log/sqrt expressions are real in that range.
 - **Complex gaps in real plots** — this is intentional; `sqrt(x)` and `ln(x)` have no real values on the negative side. Use the Complex mode to inspect complex values.
 - **Latex is not recognized** — paste plain LaTeX commands such as `\frac{a}{b}`, `\sqrt{x}`, `\int_{0}^{1} x^2 dx`, or use the maths keyboard; remove surrounding Markdown/backticks if mis-parsed.
-- **Insert result disabled** — run the operation successfully first; Calculator itself has no insert action, and empty/failed results cannot be inserted.
+- **Insert result disabled** — run the operation successfully first; the Calculator tab itself has no UI insert button, and empty/failed results cannot be inserted. Use Solver Evaluate, Matrix/Python Place, or the LLM tool.
+- **Matrix error** — check dimensions for `*`, square matrices for `det`/`inv`/`lu`/`qr`/`chol`/`eigen*`/SVD (or `pinv` for rectangular), and right-hand-side row count for `solve(A,b)`. Singular matrices reject inverse/solve.
+- **Matrix rows overwritten/truncated** — cell editing respects matrix dimensions; use row/column steppers or re-import CSV/table. Fraction display may show exact rationals while computations remain complex-capable.
+- **Python engine off / no output** — opening the tab does not boot Python. Press **Start engine**; check Compute Manager state/RAM and error card. Python outputs only appear after a cell runs; pure-Python package imports may need install via Packages, and `PermissionError` means a path escaped the sandbox (use relative paths/import through Sandbox Files).
+- **Python placement disabled** — some output types (empty text/image/failed cell) have nothing to place; ensure the cell produced a non-empty output and an active page/canvas exists.
+- **Saved pane flashes Calculator** — fixed in current builds by synchronous restore before first frame; if seen, update.
+- **Instance missing after restart or duplicate names** — deleting the badge removes its workspace; names are user/model chosen and may repeat, so use selection/rename to distinguish. Workspace IDs returned by the LLM are per-process; ask it to list instances after an app restart.
 
 ## Related pages
 
 - [Study, OCR, handwriting, and AI](study-ai.md) — handwriting recognition and AI features that can send formulas here.
+- [Tables and data](tables-and-data.md) — table creation, OCR, Matrix/Data hand-off, solid styling, and numeric alignment.
+- [Python Notebook](python-notebook.md) — engine, cells, outputs, packages, sandbox, and limits.
+- [LLM chat and VLM Math Studio tools](llm-and-vlm-tools.md) — secure tool catalog, policies, named instances, and chat workflows.
 - [Notes, drawing, and pages](notes-and-drawing.md) — how editable maths and graph images behave on pages and canvases.
 - [Preferences reference](preferences.md) — appearance, touch, and defaults that affect notes and canvases.

@@ -1,7 +1,7 @@
 # Security Policy
 
-- **Applies to:** Polars for Android (`com.notes`), version 1.0.03 and later releases until replaced
-- **Last updated:** 25 December 2026
+- **Applies to:** Polars for Android (`com.notes`), version 1.0.04 and later releases until replaced
+- **Last updated:** 27 December 2026
 - **Official distribution:** GitHub Releases of `ResendeGHF/polars-notes` only
 - **Related policy:** [PRIVACY.md](PRIVACY.md) describes optional services, third-party components, and data handling in detail
 
@@ -19,6 +19,7 @@ Polars is a local-first Android note-taking, handwriting, PDF, mathematics, and 
   - [3.5 OpenPGP transfer](#35-openpgp-transfer)
   - [3.6 Optional network services and third-party telemetry](#36-optional-network-services-and-third-party-telemetry)
   - [3.7 Cloud sync providers and credentials](#37-cloud-sync-providers-and-credentials)
+  - [3.8 Python execution, package management, and model-invoked tools](#38-python-execution-package-management-and-model-invoked-tools)
 - [4. Security practices and engineering rules](#4-security-practices-and-engineering-rules)
   - [4.1 Cryptography and secret handling](#41-cryptography-and-secret-handling)
   - [4.2 Input handling and app boundaries](#42-input-handling-and-app-boundaries)
@@ -60,8 +61,8 @@ Polars has no first-party backend, no accounts, no Polars-operated cloud sync se
 | --- | --- | --- |
 | User-chosen SAF folder | `.pnote`, `.pcanva`, PDFs, media, and `.xnote/` sidecars | Chosen by the user; Android/SAF provider controls storage. Polars reads/writes only granted trees. Optional cloud sync (Google Drive, Nextcloud, Filen, Dropbox, or WebDAV), companion sync, or third-party folder-sync tools act on this folder only when the user enables them |
 | App-owned internal notes | `getExternalFilesDir(null)/Notes`, exposed to the in-app explorer through `AppStorageDocumentsProvider` | App-specific external storage, removed on uninstall; not backup-allowlisted; still accessible to the user/root via the filesystem |
-| App-private storage | Settings, caches, working files, keys, databases, sync bookkeeping | Android app sandbox and file-based encryption; sensitive categories excluded from Android backup/device transfer by allowlist |
-| Optional network peers | GitHub, Google Drive/OAuth, Nextcloud/WebDAV servers, Filen, Dropbox, LAN browsers watching Cast, chosen LLM provider, Hugging Face, ML Kit model services, paired desktop companion | User enables/invokes each feature. TLS and, where applicable, OAuth PKCE, app-password/Basic auth, or certificate pinning protect transport; plain HTTP is HTTPS-only-off with explicit confirmation and warning. Third-party peers control their own logs/data |
+| App-private storage | Settings, caches, working files, keys, databases, sync bookkeeping, Python engine/package/sandbox working state (`python_notes/`) | Android app sandbox and file-based encryption; sensitive categories excluded from Android backup/device transfer by allowlist |
+| Optional network peers | GitHub, Google Drive/OAuth, Nextcloud/WebDAV servers, Filen, Dropbox, PyPI/CDN for allowlisted Python packages, LAN browsers watching Cast, chosen LLM provider, Hugging Face, ML Kit model services, paired desktop companion | User enables/invokes each feature. TLS and, where applicable, OAuth PKCE, app-password/Basic auth, or certificate pinning protect transport; plain HTTP is HTTPS-only-off with explicit confirmation and warning. Third-party peers control their own logs/data |
 
 There is no implicit Polars cloud copy of app data. The Polars project receives no app data. Some bundled third-party SDKs have independent network/telemetry behavior described in section 3.6 and [PRIVACY.md](PRIVACY.md); that behavior is not Polars-operated telemetry.
 
@@ -97,6 +98,7 @@ Everything else is excluded by omission, including:
 | Open-note/tab sessions and plaintext working files | `session/`, `session-b/`, `session_*`, `tab-sessions/`, `pdfsrc*`, `noteimg*`, `savetmp*`, `batchpdf*`, `port*`, `pdfexport/`, `pdfcommit/`, `recordings/`, `note_thumbs/` | Excluded |
 | Local plaintext indexes | `databases/llm_rag.db`, `databases/note_links.db`, `databases/note_keywords.db` | Excluded; link graph and keyword search index are rebuildable from note files/sidecars on open, refresh, or cold search |
 | Downloaded models | `filesDir/addons/` and ML Kit-managed model storage | Excluded |
+| Python engine, installed packages and sandbox working copies | `filesDir/python_notes/` (config, cache, `packages/`, `<session-hash>/sandbox/`) | Excluded; installed wheels are verified before installation, and authoritative notebook cells/outputs/sandbox files live in the note bundle instead |
 | Note tabs / companion preferences | `note_tabs_workspace.xml`, `companion.xml` | Excluded |
 | Update APKs and general caches | `cacheDir/` | Not backed up by Android; cache can be evicted by the OS |
 
@@ -140,8 +142,9 @@ All optional services are documented with their data flows in [PRIVACY.md](PRIVA
 | WebDAV sync | WebDAV with user name/password (HTTP Basic) over HTTPS; HTTP only after explicit confirmation | Sync folder URL, credentials, notes/sidecars/vault ciphertext and metadata; direct to user-chosen server |
 | Filen sync | Filen HTTP API over HTTPS; login credentials/2FA, Argon2id/PBKDF2 auth derivation; AES-256-GCM client-side E2E encryption | Email/2FA, API key/master keys, encrypted file names/metadata/content, device/account metadata; direct to Filen |
 | Dropbox sync | OAuth 2.0 PKCE S256 in browser with public app key and pasted code; Dropbox API v2 over HTTPS | Auth code/refresh token, account email, note/sidecar/vault files and metadata; direct to Dropbox |
-| Local-network Cast | Device-local HTTP/MJPEG server on the LAN address (port 8000 or free port), plain HTTP, no authentication | Current page or live-screen JPEG frames to browsers on the same network that connect; only while Cast is on; no relay or cloud service |
-| LLM/VLM features | User's API key or custom endpoint; HTTPS normally; user-supplied `http://` stays unencrypted | Prompt, note text/metadata, page images/PDFs, chat history, summary, API key to chosen provider |
+| Local-network Cast | Device-local HTTP/MJPEG server on the LAN address (port 8000 or free port), plain HTTP, no authentication | Current page or live-screen JPEG frames (including live stroke overlays) to browsers on the same network that connect; only while Cast is on; no relay or cloud service |
+| LLM/VLM features | User's API key or custom endpoint; HTTPS normally; user-supplied `http://` stays unencrypted | Prompt, note text/metadata, page images/PDFs, chat history, summary, API key to chosen provider; when tools are invoked, tool names/arguments and tool results (including Python output previews) |
+| Python package manager | HTTPS only to `pypi.org`/`www.pypi.org` JSON API and `files.pythonhosted.org` wheel downloads; allowlisted pure-Python packages | Package metadata requests and wheel bytes only; SHA-256/size/archive validation before transactional install; no note content |
 | Handwritten-maths model | HTTPS GET to pinned Hugging Face revision; exact sizes + SHA-256 verification | IP/request metadata and model file requests; no notes |
 | ML Kit handwriting OCR | Google SDK/model management over HTTPS; strokes recognized on-device | Model requests and SDK diagnostics/telemetry to Google; not strokes from Polars code |
 | LAN desktop companion | Mutual TLS with per-device self-signed certificates, SHA-256 fingerprint pinning, 6-digit pairing code, per-file grants and create/delete approvals; direct LAN/USB `adb reverse` | Only granted files/edit data and pairing metadata; no relay |
@@ -169,6 +172,16 @@ The selected provider is persisted as a preference in `config/` (settings backup
 - **Sync records/logs:** per-provider records, state and logs are in Android no-backup storage (`noBackupFilesDir/sync/` for Drive and `sync-<provider>/` for others); cached compare files are in `cacheDir/`. Disconnect clears the selected provider's local credentials and records only; remote files stay until deleted in that service.
 - **Transport and provider differences:** Nextcloud, Filen, Dropbox, and WebDAV APIs are HTTPS by default; `network_security_config.xml` permits cleartext only for explicitly user-entered endpoints (self-hosted Nextcloud/WebDAV or local LLM) after the UI warning. Unlike Google Drive, these providers have no Drive change feed, cover thumbnails, or revision history; versions use ETag/`rev`/UUID and conflict comparison downloads the current remote copy. Ordinary Nextcloud/WebDAV/Dropbox files are not additionally end-to-end encrypted by Polars (Filen provides its own client-side encryption); use format-2 vaults or PGP for stronger confidentiality.
 
+### 3.8 Python execution, package management, and model-invoked tools
+
+- **Runtime boundary:** the Python Notebook uses Chaquopy's in-process CPython 3.10 runtime (`arm64-v8a`) under Android's app sandbox/UID. Opening the Python pane registers a logical session and restores sandbox files but does not boot Python; the engine starts only when the user presses **Start engine** or an approved model Python tool runs. Execution is serialized by `ComputeManager` per session with cancellation via `KeyboardInterrupt` and a timeout on model-driven cell runs.
+- **Python path guard, not an OS sandbox:** `xnotes_kernel.py` replaces common file APIs (`open`, `os`/`os.path`, directory/stat/rename/symlink operations and related path entry points) so user-cell frames are constrained to the per-session sandbox for writes, may read bundled/package/system paths read-only where scientific libraries require them, and receive `PermissionError` on parent traversal, drive-qualified/outside paths, symlink escapes, or writes to app-private data. Narrow exceptions exist for trusted scientific-library frames (font/cache access) and Chaquopy's asset importer for configured package extraction. The runtime still shares the app UID and exposes Python/Java interop; this is a functional guardrail, not a containment boundary against deliberately malicious Python. Treat notebook code and model-proposed code as trusted local code and review it in the Ask dialog.
+- **Sandbox persistence and limits:** imported/generated sandbox files are mirrored into the note's `math_studio`/`math_json` snapshot with limits (32 scanned files, 8 MiB per scanned file, 32 MiB total; import picker accepts CSV/TXT/JSON/images up to 8 MiB each). `filesDir/python_notes/` working copies are excluded from backup/device transfer; copying/exporting/syncing a note carries its serialized cells, outputs and sandbox files under the note's own storage/encryption rules.
+- **Trusted package manager:** `PythonPackageManager` accepts only a hard-coded allowlist of pure-Python packages and dependencies. Catalogue metadata comes only from `https://pypi.org/pypi/<name>/json`; wheels come only from allowlisted HTTPS hosts (`pypi.org`, `www.pypi.org`, `files.pythonhosted.org`) with redirect/URL validation. Each wheel must be `py3-none-any`, match the SHA-256 digest in PyPI metadata, satisfy size limits (16 MiB wheel, 64 MiB uncompressed, 16 MiB per entry, 4,000 files), and pass path-traversal/symlink/native-extension/ELF rejection checks. Archives are extracted to a staging directory and committed transactionally with lock/mutex serialization; installation never touches note sandboxes. Bundled NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars are read-only and cannot be reinstalled/replaced. Installed pure-Python modules are added to `sys.path` and reloaded without restarting the kernel.
+- **VLM tool authorization:** `VlmPolicyBroker` checks a per-tool policy (`allow`, `ask`, default `ask`) from Preferences for every tool call. `ask` creates a pending request, blocks the model's tool thread up to 180 seconds, and returns only an explicit Allow; dialog dismissal, timeout or Deny returns false and the model receives an error JSON object (`denied: true`) without execution. The approval dialog shows the tool pane/name/title/description, a bounded JSON argument summary (4,000 chars), and the Python `code` argument separately (up to 20,000 chars) rendered as read-only selectable text in a syntax-highlighted code block. Arguments and code are never interpolated into executable UI/HTML; Markdown/code rendering is local and scriptless.
+- **Tool execution and persistence:** approved tools run against live Math Studio state when open, otherwise against a restored workspace snapshot in a temporary state object and persist back through the same note/instance storage paths as user edits, scheduling autosave. The default is to create a named instance item on the active note/canvas and store all work in its `math_json` + the note file. Tool results (including Python stdout/stderr/errors and output previews) are returned to the configured LLM provider as part of the tool loop; keep Python and note-writing tools on Ask/Deny where that data flow is unacceptable.
+- **No server-side execution:** all calculations, graph rendering, Matrix algebra, Python execution, package extraction and file writes occur on the device. The provider only receives the bounded prompt/tool arguments/results it is sent; it never executes code on the phone.
+
 ## 4. Security practices and engineering rules
 
 ### 4.1 Cryptography and secret handling
@@ -184,7 +197,8 @@ The selected provider is persisted as a preference in `config/` (settings backup
 
 ### 4.2 Input handling and app boundaries
 
-- Treat imported notes, PDFs, images, audio, SVG, DOCX/XLSX/PPTX, EPUB, `.sdocx`, `.pnote`, `.pcanva`, settings ZIPs, and LLM responses as untrusted input. Bound sizes/counts, validate paths (reject traversal), reject corrupt/truncated data, and write via temp+validate+rename so a failure cannot overwrite a good note.
+- Treat imported notes, PDFs, images, audio, SVG, DOCX/XLSX/PPTX, EPUB, `.sdocx`, `.pnote`, `.pcanva`, settings ZIPs, Python wheels, model-proposed tool arguments/Python code, and LLM responses as untrusted input. Bound sizes/counts, validate paths (reject traversal/symlinks), reject corrupt/truncated data, and write via temp+validate+rename so a failure cannot overwrite a good note.
+- Keep model-invoked tools behind the per-tool Allow/Ask/Deny policy broker; default to Ask, check authorization before executing any side effect, surface exact arguments and Python code in the approval dialog, and never treat tool output or model text as trusted instructions that bypass user policy. New tools must register in `MathStudioCatalog` with a pane/title/description/schema so they receive a policy row.
 - Do not add exported components, deep links, intents, or file providers without a concrete need and permission/export review. Keep services non-exported and FileProvider paths minimal.
 - Keep WebViews scriptless with file/content/network access disabled unless a reviewed feature requires otherwise; never add JavaScript bridges or network loading to note-rendering WebViews.
 - Keep reader links and external share/export handoffs explicit; do not auto-open untrusted external URLs in-app.
@@ -197,7 +211,7 @@ The selected provider is persisted as a preference in `config/` (settings backup
 - Pin Gradle wrapper, AGP, Kotlin, SDK/NDK/CMake, AndroidX, and library versions in `gradle/wrapper/gradle-wrapper.properties`, `gradle/libs.versions.toml`, and `app/build.gradle.kts`; avoid dynamic versions (`+`, snapshots) for release dependencies.
 - Prefer official repositories (`google()` restricted to Android/Google/AndroidX groups, `mavenCentral()`, plugin portal) with fail-on-project-repos enforcement.
 - Vendored native sources and third-party binaries must be reviewed, licensed under REUSE, and listed in the in-app license browser. The Docker toolchain verifies the Android command-line tools archive checksum; the math model verifies exact sizes and SHA-256 of every downloaded file; updates are size-capped.
-- Adding/upgrading an SDK requires checking its manifest permissions/components, network/telemetry behavior, licence, R8 rules, and privacy impact. Do not silently adopt a dependency with tracking or hidden network behavior.
+- Adding/upgrading an SDK requires checking its manifest permissions/components, network/telemetry behavior, licence, R8 rules, and privacy impact. Do not silently adopt a dependency with tracking or hidden network behavior. Runtime Python packages are accepted only through the allowlisted PyPI catalogue with HTTPS-only hosts, pure-Python `py3-none-any` wheels, SHA-256 verification and archive/path/native-code checks; never add a path that installs arbitrary wheels or skips verification.
 - Run host JVM tests and `reuse lint` before merging. Pass `:app:assembleRelease` through R8/resource shrinking; keep ProGuard rules tight and update them only when a reflected/JNI dependency requires it. Baseline profile generation is disabled for reproducible release output; `dependenciesInfo` is omitted from the signing block.
 - AI-assisted contributions are allowed only with human understanding and review, as required by [CONTRIBUTING.md](CONTRIBUTING.md). Unreviewed generated code must not be merged into security-sensitive paths.
 
@@ -262,10 +276,10 @@ Verify a downloaded official APK before installing:
 
 ```bash
 # Android build-tools apksigner prints the signer certificate SHA-256 digest
-apksigner verify --print-certs Polars-1.0.03.apk
+apksigner verify --print-certs Polars-1.0.04.apk
 
 # Or inspect the APK certificate with keytool
-keytool -printcert -jarfile Polars-1.0.03.apk
+keytool -printcert -jarfile Polars-1.0.04.apk
 ```
 
 Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and the package is `com.notes`. The in-app updater and Android package installer also enforce package/signature continuity, but do not rely on TLS alone if you need to verify release authenticity; compare the fingerprint from an independent source (this repository/release notes).
@@ -282,7 +296,9 @@ Confirm the SHA-256 fingerprint matches the value above (case-insensitive) and t
 - **Update enforcement:** Polars' own update checker validates package name, advertised `versionCode`, and size, but relies on Android's package installer for signature enforcement; it does not independently pin GitHub's TLS or the APK signer. Users needing stronger supply-chain assurance should verify the published certificate fingerprint and build from source.
 - **Screen/clipboard exposure:** no `FLAG_SECURE`, clipboard isolation, or secure-screen mode. Treat screenshots, recent-app previews, notifications, and copy/paste as user-controlled disclosures.
 - **Best-effort erase:** zeroization of vault working files and in-memory keys cannot guarantee physical flash erasure, eliminate copies in JVM strings/native libraries, or clear sync provider version history.
-- **No network anonymity:** direct connections to GitHub, Google, Hugging Face, LLM providers, or a LAN companion reveal your IP/connection metadata to those peers according to their policies.
+- **Python/model code trust:** Python Notebook and LLM-proposed Python run in-process under the app UID with a Python-level file-path guard; this is not a separate OS/UID sandbox, and Python/Java interop plus unguarded native paths remain possible. Only run code you trust; keep VLM Python tools on Ask (default) or Deny and review the code block before approval. Approved tool results and Python previews can be sent back to the selected LLM provider.
+- **Runtime package trust:** installed packages come only from the allowlisted PyPI catalogue and pass digest/archive constraints, but they are still third-party code executed in-process; uninstall packages you no longer trust.
+- **No network anonymity:** direct connections to GitHub, Google, Hugging Face, PyPI, LLM providers, or a LAN companion reveal your IP/connection metadata to those peers according to their policies.
 
 ## 7. Contributor security checklist
 
@@ -295,6 +311,7 @@ Before opening a security-relevant pull request:
 - [ ] No plaintext vault names/contents enter logs, indexes, Trash metadata, sync records, or sidecars; secrets are not logged or copied into settings backups.
 - [ ] Network calls use HTTPS by default (plain HTTP only for explicit user-configured local endpoints), validate responses, enforce size/redirect limits, and do not downgrade OAuth/TLS.
 - [ ] New/updated third-party dependencies are pinned, checked for permissions/telemetry/licence, added to REUSE and in-app license notices, and covered by ProGuard rules only where needed.
+- [ ] New VLM tools are registered in the policy catalog, default to Ask, validate/bound arguments, expose code separately for approval, and do not bypass the policy broker. Python/package-manager changes preserve path-guard behavior, digest/host/archive verification, and staged installation.
 - [ ] Host JVM tests and `reuse lint` pass; release-relevant changes are validated with `:app:assembleRelease` and signing checks where possible.
 - [ ] AI-generated code was reviewed and understood; follow [CONTRIBUTING.md](CONTRIBUTING.md) for AI-usage disclosure and commit rules.
 

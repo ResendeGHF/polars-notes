@@ -430,8 +430,14 @@ internal fun MathStudioScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 for (entry in MathTab.entries) {
-                    if (entry == MathTab.GRAPH_2D) {
-                        TutorialAnchorBox(TutorialAnchor.MATH_TAB_GRAPH2D) {
+                    val anchor = when (entry) {
+                        MathTab.GRAPH_2D -> TutorialAnchor.MATH_TAB_GRAPH2D
+                        MathTab.MATRIX -> TutorialAnchor.MATH_TAB_MATRIX
+                        MathTab.PYTHON -> TutorialAnchor.MATH_TAB_PYTHON
+                        else -> null
+                    }
+                    if (anchor != null) {
+                        TutorialAnchorBox(anchor) {
                             MathTabChip(entry, selected = entry == tab) { tabName = entry.name }
                         }
                     } else {
