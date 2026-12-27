@@ -744,7 +744,6 @@ class DocumentCodec(
         }
         j.name("color")
         writeRgba(j, item.color)
-        if (item.rounded) j.name("rounded").value(true)
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
@@ -1476,7 +1475,6 @@ class DocumentCodec(
         var displayName = ""
         var notePages: List<Int>? = null
         var linkColor: Rgba? = null
-        var linkRounded = false
         var rid = 0
         var name = ""
         var durationMs = 0
@@ -1601,7 +1599,6 @@ class DocumentCodec(
                 "display_name" -> s.displayName = stringOr(p, "")
                 "pages" -> s.notePages = intListOrNull(p)
                 "color" -> s.linkColor = rgbaOrNull(p)
-                "rounded" -> s.linkRounded = boolOr(p, false)
                 "locked" -> s.locked = boolOr(p, false)
                 "link" -> s.link = stringOr(p, "").ifEmpty { null }
                 "group" -> s.group = intOrNull(p)
@@ -1975,7 +1972,6 @@ class DocumentCodec(
             targetName = s.targetName,
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
-            rounded = s.linkRounded,
         )
     }
 

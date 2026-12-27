@@ -2037,10 +2037,7 @@
     <string name="note_link_choose_file">Escolher arquivo…</string>
     <string name="note_link_pages">Páginas (ex.: 1, 3-5)</string>
     <string name="note_link_pages_hint">Números de página começando em 1</string>
-    <string name="note_link_color">Cor da borda</string>
-    <string name="note_link_shape">Forma</string>
-    <string name="note_link_shape_rect">Retângulo</string>
-    <string name="note_link_shape_rounded">Arredondado</string>
+    <string name="note_link_color">Cor da margem</string>
     <string name="note_link_browse_notes">Navegar pelas notas do app…</string>
     <string name="note_link_pick_title">Escolher uma nota</string>
     <string name="note_link_pick_root">Arquivos</string>

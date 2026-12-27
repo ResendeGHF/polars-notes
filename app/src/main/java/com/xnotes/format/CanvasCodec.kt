@@ -501,7 +501,6 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         }
         j.name("color")
         writeRgba(j, item.color)
-        if (item.rounded) j.name("rounded").value(true)
         if (item.locked) j.name("locked").value(true)
         item.group?.let { j.name("group").value(it) }
         j.endObject()
@@ -1006,7 +1005,6 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var displayName = ""
         var notePages: List<Int>? = null
         var linkColor: Rgba? = null
-        var linkRounded = false
         var collapsed = false
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
@@ -1122,7 +1120,6 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "display_name" -> s.displayName = stringOr(p, "")
                 "pages" -> s.notePages = intListOrNull(p)
                 "color" -> s.linkColor = rgbaOrNull(p)
-                "rounded" -> s.linkRounded = boolOr(p, false)
                 "collapsed" -> s.collapsed = boolOr(p, false)
                 "ink" -> s.stickyInk = parseStickyInk(p)
                 "math_json" -> s.mathInstanceJson = stringOr(p, "")
@@ -1251,7 +1248,6 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             targetName = s.targetName,
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
-            rounded = s.linkRounded,
         )
     }
 

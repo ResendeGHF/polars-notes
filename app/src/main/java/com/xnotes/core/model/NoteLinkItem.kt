@@ -40,11 +40,12 @@ data class NoteLinkTextLayout(
  *   within the same document ("jump" instead of opening another tab).
  * - [targetName] is the linked file's display name (for the button + dialogs).
  * - [pages] are 0-based page indices in the linked document (one or more).
- * - [color] tints the button border and its text.
- * - [rounded] draws a rounded button instead of a sharp rectangle.
+ * - [color] fills the outer margin around the button.
  *
- * The painted text always scales with the box and is truncated to fit inside it,
- * so shrinking the button can never push text outside of it.
+ * The button is layered: a coloured margin, a larger background, then a lighter inner
+ * button carrying the text. Its corner shape follows the app's corner preference. The
+ * painted text always scales with the box and is truncated to fit inside the inner button,
+ * so shrinking it can never push text outside.
  */
 class NoteLinkItem(
     var rect: Rect,
@@ -53,7 +54,6 @@ class NoteLinkItem(
     var targetName: String = "",
     pages: List<Int> = emptyList(),
     var color: Rgba = DEFAULT_COLOR,
-    var rounded: Boolean = false,
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
@@ -84,29 +84,58 @@ class NoteLinkItem(
     /** Human 1-based "p. 5" / "pp. 5-7" summary of [pages], or "" when empty. */
     fun pagesLabel(): String = formatPages(pages)
 
-    /** The button outline in page space: sharp corners, or arcs when [rounded]. */
-    fun outline(): List<Pt> = if (rounded) roundedOutline(rect, cornerRadius(rect)) else listOf(
-        rect.topLeft, Pt(rect.right, rect.top), Pt(rect.right, rect.bottom), Pt(rect.left, rect.bottom),
-    )
+    /** Coloured outer margin between the item box and the larger background. */
+    fun frameMargin(): Double =
+        (minOf(rect.w, rect.h) * FRAME_FRACTION).coerceIn(MIN_FRAME_MARGIN, MAX_FRAME_MARGIN)
+
+    /** Gap between the larger background and the inner button. */
+    fun innerGap(): Double =
+        (minOf(rect.w, rect.h) * INNER_GAP_FRACTION).coerceIn(MIN_INNER_GAP, MAX_INNER_GAP)
+
+    /** The larger outer background, inset by [frameMargin]. */
+    fun outerBackgroundRect(): Rect = insetRect(rect, frameMargin())
+
+    /** The lighter inner button that holds the text. */
+    fun innerButtonRect(): Rect = insetRect(rect, frameMargin() + innerGap())
+
+    /** The item's full outline in page space using the current corner preference. */
+    fun outline(look: NoteLinkLook = NoteLinkLook.current): List<Pt> =
+        roundedOutline(rect, cornerRadius(rect, look.cornerScale.toDouble()))
 
     override fun paint(r: Renderer) {
-        val outline = outline()
         val look = NoteLinkLook.current
-        // Solid, opaque theme gradient card with the user's chosen colour as a solid border.
-        r.fillPolygonGradient(
-            outline, look.gradientStart, look.gradientEnd,
-            Pt(rect.left, rect.top), Pt(rect.right, rect.bottom), FillRule.NONZERO,
+        val radius = cornerRadius(rect, look.cornerScale.toDouble())
+        val margin = frameMargin()
+        val gap = innerGap()
+        val outer = outerBackgroundRect()
+        val inner = innerButtonRect()
+        // Outside both: the user's chosen colour as a solid margin.
+        r.fillPolygon(
+            roundedOutline(rect, radius),
+            color.withAlpha(255),
+            FillRule.NONZERO,
         )
-        r.strokePolygon(outline, Pen(color.withAlpha(255), width = BORDER_WIDTH, cosmetic = false))
+        // Larger background: the app's default background colour.
+        r.fillPolygon(
+            roundedOutline(outer, (radius - margin).coerceAtLeast(0.0)),
+            look.background.withAlpha(255),
+            FillRule.NONZERO,
+        )
+        // Inner button: a lighter shade of the same background, carrying the text.
+        r.fillPolygon(
+            roundedOutline(inner, (radius - margin - gap).coerceAtLeast(0.0)),
+            look.innerBackground.withAlpha(255),
+            FillRule.NONZERO,
+        )
         val layout = layoutText { text, font, width, flags -> r.textHeight(text, font, width, flags) } ?: return
         if (layout.blocks.isEmpty()) return
         val clip = Rect(
-            rect.x + layout.pad, rect.y + layout.pad,
-            (rect.w - layout.pad * 2.0).coerceAtLeast(1.0),
-            (rect.h - layout.pad * 2.0).coerceAtLeast(1.0),
+            inner.x + layout.pad, inner.y + layout.pad,
+            (inner.w - layout.pad * 2.0).coerceAtLeast(1.0),
+            (inner.h - layout.pad * 2.0).coerceAtLeast(1.0),
         )
-        // The layout fits every run inside the padded box; the clip is a final guard against
-        // any backend's glyph overhang painting outside the button.
+        // The layout fits every run inside the padded inner button; the clip is a final guard
+        // against any backend's glyph overhang painting outside it.
         r.save()
         r.clipRect(clip)
         for (block in layout.blocks) {
@@ -116,16 +145,27 @@ class NoteLinkItem(
         r.restore()
     }
 
+    private fun insetRect(source: Rect, by: Double): Rect {
+        val d = by.coerceAtLeast(0.0)
+        return Rect(
+            source.x + d,
+            source.y + d,
+            (source.w - 2.0 * d).coerceAtLeast(0.0),
+            (source.h - 2.0 * d).coerceAtLeast(0.0),
+        )
+    }
+
     /**
-     * Lay out the full label and page summary in [rect], wrapped and centred as a single stack.
-     * Both runs are always kept whole and scaled down together when needed; adding or removing
-     * text or resizing the button never drops characters. [measure] supplies wrapped text height
-     * using the same font/wrap contract as the target renderer.
+     * Lay out the full label and page summary inside the inner button, wrapped and centred as a
+     * single stack. Both runs are always kept whole and scaled down together when needed; adding
+     * or removing text or resizing the button never drops characters. [measure] supplies wrapped
+     * text height using the same font/wrap contract as the target renderer.
      */
     fun layoutText(measure: (String, FontSpec, Double, TextFlags) -> Double): NoteLinkTextLayout? {
-        val pad = min(PAD, min(rect.w, rect.h) * PAD_FRACTION).coerceAtLeast(0.0)
-        val availW = rect.w - pad * 2.0
-        val availH = rect.h - pad * 2.0
+        val inner = innerButtonRect()
+        val pad = min(PAD, min(inner.w, inner.h) * PAD_FRACTION).coerceAtLeast(0.0)
+        val availW = inner.w - pad * 2.0
+        val availH = inner.h - pad * 2.0
         if (availW <= 0.0 || availH <= 0.0) return null
         val labelText = label()
         val pagesText = pagesLabel()
@@ -163,16 +203,16 @@ class NoteLinkItem(
         val pagesH = pagesFont?.let { measure(pagesText, it, availW, flags).coerceAtLeast(0.0) } ?: 0.0
         val gap = gapAt(scale)
         val total = labelH + gap + pagesH
-        val top = rect.y + pad + max(0.0, (availH - total) / 2.0)
+        val top = inner.y + pad + max(0.0, (availH - total) / 2.0)
         val blocks = ArrayList<NoteLinkTextBlock>(if (pagesFont == null) 1 else 2)
         blocks += NoteLinkTextBlock(
             labelText, labelFont,
-            Rect(rect.x + pad, top, availW, max(1.0, labelH)),
+            Rect(inner.x + pad, top, availW, max(1.0, labelH)),
         )
         if (pagesFont != null) {
             blocks += NoteLinkTextBlock(
                 pagesText, pagesFont,
-                Rect(rect.x + pad, top + labelH + gap, availW, max(1.0, pagesH)),
+                Rect(inner.x + pad, top + labelH + gap, availW, max(1.0, pagesH)),
                 secondary = true,
             )
         }
@@ -250,7 +290,7 @@ class NoteLinkItem(
     companion object {
         const val KIND = "notelink"
         val DEFAULT_COLOR = Rgba(64, 156, 255)
-        /** Legacy constant kept for API compatibility; cards now use an opaque theme gradient. */
+        /** Legacy constants kept for API compatibility; buttons paint opaque layers instead. */
         const val FILL_ALPHA = 255
         const val BORDER_WIDTH = 2.5
 
@@ -263,9 +303,17 @@ class NoteLinkItem(
         const val MAX_LABEL_PT = 16.0
         const val MAX_PAGES_PT = 10.5
         const val MIN_FIT_SCALE = 0.05
-        const val PAD_FRACTION = 0.15
+        const val PAD_FRACTION = 0.10
         const val BASE_GAP_PX = 4.0
         const val SECONDARY_ALPHA = 0.82f
+
+        /** Coloured outer margin and the gap showing the larger background around the inner button. */
+        const val FRAME_FRACTION = 0.06
+        const val INNER_GAP_FRACTION = 0.06
+        const val MIN_FRAME_MARGIN = 2.0
+        const val MAX_FRAME_MARGIN = 5.0
+        const val MIN_INNER_GAP = 1.5
+        const val MAX_INNER_GAP = 4.5
 
         /** Legacy single-line layout constants kept for API compatibility; paint uses [layoutText]. */
         const val WIDTH_EMS = 9.0
@@ -274,19 +322,21 @@ class NoteLinkItem(
         const val MAX_TEXT_SIZE = 24.0
         const val LINE_HEIGHT = 1.25
         const val CHAR_WIDTH = 0.64
-        const val PAD = 8.0
+        const val PAD = 5.0
 
-        /** Corner radius of a rounded button, relative to the box's smaller side. */
-        const val CORNER_FRACTION = 0.28
+        /** Base corner radius relative to the box's smaller side, scaled by the app corner preference. */
+        const val CORNER_FRACTION = 0.16
         const val CORNER_SEGMENTS = 5
 
         /** Box of the default size centred on [center]. */
         fun boxAt(center: Pt): Rect =
             Rect(center.x - DEFAULT_WIDTH / 2.0, center.y - DEFAULT_HEIGHT / 2.0, DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
-        /** Corner radius for [rect]'s rounded outline, clamped so arcs never overlap. */
-        fun cornerRadius(rect: Rect): Double =
-            (minOf(rect.w, rect.h) * CORNER_FRACTION).coerceIn(0.0, minOf(rect.w, rect.h) / 2.0)
+        /** Corner radius for [rect] under the app corner preference [cornerScale]. */
+        fun cornerRadius(rect: Rect, cornerScale: Double): Double {
+            val short = minOf(rect.w, rect.h).coerceAtLeast(0.0)
+            return (short * CORNER_FRACTION * cornerScale.coerceAtLeast(0.0)).coerceIn(0.0, short / 2.0)
+        }
 
         /** Clockwise rounded-rectangle outline of [rect] with corner [radius]. */
         fun roundedOutline(rect: Rect, radius: Double): List<Pt> {

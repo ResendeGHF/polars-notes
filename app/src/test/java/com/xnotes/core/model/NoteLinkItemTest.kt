@@ -46,25 +46,37 @@ class NoteLinkItemTest {
         assertEquals("Custom", NoteLinkItem(Rect(0.0, 0.0, 10.0, 10.0), "Custom", "u", "Other", listOf(0)).label())
     }
 
-    @Test fun roundedDefaultsOffAndSurvivesGeometry() {
-        val item = NoteLinkItem(Rect(10.0, 20.0, 50.0, 30.0), "A", "", "", listOf(0))
-        assertEquals(false, item.rounded)
-        item.rounded = true
-        val snap = item.snapshotGeometry()
-        item.translate(1000.0, 1000.0)
-        item.restoreGeometry(snap)
-        assertEquals(Rect(10.0, 20.0, 50.0, 30.0), (item.geometry() as RectHandle).rect)
-        assertEquals(true, item.rounded)
+    @Test fun innerButtonIsInsetInsideTheOuterBackgroundAndColouredMargin() {
+        val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "A", "", "", listOf(0))
+        val outer = item.outerBackgroundRect()
+        val inner = item.innerButtonRect()
+        assertTrue(item.frameMargin() > 0.0)
+        assertTrue(item.innerGap() > 0.0)
+        assertTrue(outer.left > item.rect.left)
+        assertTrue(outer.top > item.rect.top)
+        assertTrue(inner.left > outer.left)
+        assertTrue(inner.top > outer.top)
+        assertEquals(item.rect.centerX, inner.centerX, 1e-9)
+        assertEquals(item.rect.centerY, inner.centerY, 1e-9)
     }
 
-    @Test fun outlineIsClosedLoop() {
-        val sharp = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "A", "", "", listOf(0), rounded = false)
-        assertEquals(4, sharp.outline().size)
-        val round = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "A", "", "", listOf(0), rounded = true)
-        val outline = round.outline()
-        assertTrue(outline.size > 8)
-        // Closed: last point meets the first arc's start region (all points inside the box).
-        for (p in outline) {
+    @Test fun outlineFollowsAppCornerScaleAndStaysInsideTheBox() {
+        val item = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "A", "", "", listOf(0))
+        val sharp = item.outline(NoteLinkLook.DEFAULT.copy(cornerScale = 0.35f))
+        val rounded = item.outline(NoteLinkLook.DEFAULT.copy(cornerScale = 1f))
+        val soft = item.outline(NoteLinkLook.DEFAULT.copy(cornerScale = 1.75f))
+        fun cornerCut(o: List<Pt>) = o.minOf { it.distanceTo(Pt(100.0, 40.0)) }
+        assertTrue(cornerCut(sharp) < cornerCut(rounded))
+        assertTrue(cornerCut(rounded) < cornerCut(soft))
+        assertTrue(
+            NoteLinkItem.cornerRadius(item.rect, 0.35) <
+                NoteLinkItem.cornerRadius(item.rect, 1.0),
+        )
+        assertTrue(
+            NoteLinkItem.cornerRadius(item.rect, 1.0) <
+                NoteLinkItem.cornerRadius(item.rect, 1.75),
+        )
+        for (p in soft) {
             assertTrue(p.x in -1.0..101.0)
             assertTrue(p.y in -1.0..41.0)
         }
@@ -116,8 +128,9 @@ class NoteLinkItemTest {
         val top = layout.blocks.first().box.y
         val bottom = layout.blocks.last().box.bottom
         assertEquals(item.rect.y + item.rect.h / 2.0, (top + bottom) / 2.0, 1e-6)
-        val innerLeft = item.rect.x + layout.pad
-        val innerRight = item.rect.right - layout.pad
+        val inner = item.innerButtonRect()
+        val innerLeft = inner.x + layout.pad
+        val innerRight = inner.right - layout.pad
         for (block in layout.blocks) {
             assertEquals(innerLeft, block.box.x, 1e-6)
             assertEquals(innerRight, block.box.right, 1e-6)
@@ -137,11 +150,12 @@ class NoteLinkItemTest {
         assertEquals("pp. 1, 3-5", small.blocks[1].text)
         assertTrue(big.blocks[0].font.pointSize >= small.blocks[0].font.pointSize)
         val item = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), label, "u", "Other", pages)
-        val innerTop = item.rect.y + small.pad
-        val innerBottom = item.rect.bottom - small.pad
+        val inner = item.innerButtonRect()
+        val innerTop = inner.y + small.pad
+        val innerBottom = inner.bottom - small.pad
         assertTrue(small.blocks.first().box.y >= innerTop - 1e-6)
         assertTrue(small.blocks.last().box.bottom <= innerBottom + 1.0)
-        assertEquals(item.rect.x + small.pad, small.blocks.first().box.x, 1e-6)
+        assertEquals(inner.x + small.pad, small.blocks.first().box.x, 1e-6)
     }
 
     @Test fun veryLongTextStaysWholeInsideTheCard() {
@@ -150,8 +164,9 @@ class NoteLinkItemTest {
         val layout = item.layoutText(measureHeight)!!
         assertEquals(huge, layout.blocks[0].text)
         assertEquals("pp. 1, 3-5", layout.blocks[1].text)
-        val innerTop = item.rect.y + layout.pad
-        val innerBottom = item.rect.bottom - layout.pad
+        val inner = item.innerButtonRect()
+        val innerTop = inner.y + layout.pad
+        val innerBottom = inner.bottom - layout.pad
         assertTrue(layout.blocks.first().box.y >= innerTop - 1e-6)
         assertTrue(layout.blocks.last().box.bottom <= innerBottom + 1e-6)
     }
@@ -166,17 +181,20 @@ class NoteLinkItemTest {
         assertEquals(item.rect.centerX, box.centerX, 1e-6)
     }
 
-    @Test fun cardPaintsOpaqueThemeGradientWithChosenSolidBorderAndReadableText() {
+    @Test fun cardPaintsColouredMarginOuterBackgroundThenLighterInnerButtonWithReadableText() {
         val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "Go", "u", "Other", listOf(4), color = Rgba(244, 67, 54))
-        var gradient: Pair<Rgba, Rgba>? = null
-        var border: Rgba? = null
+        val look = NoteLinkLook.current
+        val fills = ArrayList<Rgba>()
+        val shapes = ArrayList<List<Pt>>()
+        var gradients = 0
         val inks = ArrayList<Rgba>()
         val probe = object : Renderer by FakeRenderer() {
-            override fun fillPolygonGradient(points: List<Pt>, start: Rgba, end: Rgba, from: Pt, to: Pt, rule: FillRule) {
-                gradient = start to end
+            override fun fillPolygon(points: List<Pt>, color: Rgba, rule: FillRule) {
+                shapes += points
+                fills += color
             }
-            override fun strokePolygon(points: List<Pt>, pen: Pen) {
-                if (border == null) border = pen.color
+            override fun fillPolygonGradient(points: List<Pt>, start: Rgba, end: Rgba, from: Pt, to: Pt, rule: FillRule) {
+                gradients++
             }
             override fun textHeight(text: String, font: com.xnotes.core.pal.FontSpec, wrapWidth: Double, flags: com.xnotes.core.pal.TextFlags): Double = 16.0
             override fun drawText(text: String, rect: Rect, font: com.xnotes.core.pal.FontSpec, color: Rgba, flags: com.xnotes.core.pal.TextFlags) {
@@ -184,14 +202,20 @@ class NoteLinkItemTest {
             }
         }
         item.paint(probe)
-        assertNotNull("expected a gradient fill", gradient)
-        assertEquals(NoteLinkLook.current.gradientStart, gradient!!.first)
-        assertEquals(NoteLinkLook.current.gradientEnd, gradient!!.second)
-        assertEquals(255, gradient!!.first.a)
-        assertEquals(255, gradient!!.second.a)
-        assertEquals(Rgba(244, 67, 54, 255), border)
+        assertEquals("no gradient fill", 0, gradients)
+        assertEquals(3, fills.size)
+        assertEquals(Rgba(244, 67, 54, 255), fills[0])
+        assertEquals(look.background.withAlpha(255), fills[1])
+        assertEquals(look.innerBackground.withAlpha(255), fills[2])
+        val outerBounds = Rect.bounding(shapes[1])
+        val innerBounds = Rect.bounding(shapes[2])
+        assertTrue(outerBounds.left > item.rect.left)
+        assertTrue(innerBounds.left > outerBounds.left)
+        assertTrue(innerBounds.right < outerBounds.right)
         assertEquals(2, inks.size)
-        assertTrue("all text uses the high-contrast look ink", inks.all { it == NoteLinkLook.current.text && it.a == 255 })
+        assertEquals(look.text, inks[0])
+        assertEquals(look.secondaryText, inks[1])
+        assertTrue(inks.all { it.a == 255 })
     }
 
     @Test fun resizingAndTransformsLockAspectRatioAndKeepWholeText() {

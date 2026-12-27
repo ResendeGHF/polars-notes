@@ -36,7 +36,6 @@ class NoteLinkCodecTest {
             targetName = "Physics.pnote",
             pages = listOf(0, 2, 3),
             color = Rgba(244, 67, 54),
-            rounded = true,
         )
         val doc = Document(mutableListOf(Page(400.0, 600.0, mutableListOf(link))))
 
@@ -48,7 +47,6 @@ class NoteLinkCodecTest {
         assertEquals("Physics.pnote", item.targetName)
         assertEquals(listOf(0, 2, 3), item.pages)
         assertEquals(Rgba(244, 67, 54), item.color)
-        assertEquals(true, item.rounded)
     }
 
     @Test fun selfLinkAndEmptyPagesRoundTrip() {

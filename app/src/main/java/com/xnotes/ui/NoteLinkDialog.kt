@@ -42,7 +42,6 @@ data class NoteLinkForm(
     val self: Boolean,
     val pages: List<Int>,
     val color: Rgba,
-    val rounded: Boolean,
 )
 
 /**
@@ -55,27 +54,26 @@ class NoteLinkFormState {
     var self by mutableStateOf(true)
     var spec by mutableStateOf("")
     var color by mutableStateOf(NoteLinkItem.DEFAULT_COLOR)
-    var rounded by mutableStateOf(false)
 
     fun reset() {
         displayName = ""
         self = true
         spec = ""
         color = NoteLinkItem.DEFAULT_COLOR
-        rounded = false
     }
 
     /** The validated form, or null when no parseable pages were entered. */
     fun toForm(): NoteLinkForm? {
         val pages = NoteLinkItem.parsePages(spec)
         if (pages.isEmpty()) return null
-        return NoteLinkForm(displayName.trim(), self, pages, color, rounded)
+        return NoteLinkForm(displayName.trim(), self, pages, color)
     }
 }
 
 /**
  * Dialog for creating a note link: a label, a target (this note, an app note or a
- * file), 1-based pages, the shared colour picker and a button shape.
+ * file), 1-based pages and the shared colour picker. The button shape follows the app's
+ * corner preference.
  * [targetName] is the picked file's display name ("" = none yet).
  *
  * A note link is the button-and-graph link family. Clickable text/element links
@@ -212,15 +210,6 @@ fun NoteLinkDialog(
                         )
                     }
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                FieldLabel(stringResource(R.string.note_link_shape))
-                PanelSegmented(
-                    listOf(stringResource(R.string.note_link_shape_rect), stringResource(R.string.note_link_shape_rounded)),
-                    if (form.rounded) 1 else 0,
-                    { form.rounded = it == 1 },
-                    sunken = false,
-                )
             }
         }
     }

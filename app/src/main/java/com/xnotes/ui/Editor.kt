@@ -4541,7 +4541,6 @@ class Editor(
         pages: List<Int>,
         color: com.xnotes.core.model.Rgba,
         atContent: com.xnotes.core.geometry.Pt? = null,
-        rounded: Boolean = false,
     ): com.xnotes.core.model.NoteLinkItem? {
         if (canvasOpen) return null
         val doc = state.document
@@ -4566,7 +4565,7 @@ class Editor(
                 box0.w, box0.h,
             )
         }
-        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, pages, color, rounded)
+        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, pages, color)
         page.items.add(item)
         // Index at once, not only on the next save, so the Graph screen sees the
         // link even if the note is closed before an autosave lands.
@@ -5093,7 +5092,7 @@ class Editor(
         // Boxes following the theme take its text colour afresh.
         for (page in state.document.pages) for (item in page.items) if (item is TextItem) item.reflow()
         com.xnotes.core.model.AudioLook.current = palette.audioLook()
-        com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook()
+        com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook(p.cornerStyle.scale)
         infiniteOrNull?.applyPalette(palette)
         infiniteOrNull?.applyInputPrefs(
             p.fingerDraws,
@@ -5268,6 +5267,7 @@ class Editor(
         applyGeometryPrefs(p)
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         cornerStyle = p.cornerStyle
+        com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook(p.cornerStyle.scale)
         toolbarLook = p.toolbarLook
         selectionBarLayout = p.selectionBarLayout
         toolbarWorkspaces = settings.effectiveToolbarWorkspaces()

@@ -2428,7 +2428,6 @@ private fun EditorScreen(
                         }
                         req.editor.insertNoteLink(
                             form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at,
-                            rounded = form.rounded,
                         )
                         noteLinkRequest = null
                         noteLinkTargetUri = null

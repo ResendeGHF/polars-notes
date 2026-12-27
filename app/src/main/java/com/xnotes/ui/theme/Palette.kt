@@ -134,21 +134,16 @@ fun Palette.audioLook(): AudioLook = with(materialColors) {
     AudioLook.of(primary, onPrimary, primaryContainer, onPrimaryContainer, paper)
 }
 
-/** The note-link card's gradient and text: two Material container tones with maximum-contrast ink. */
-fun Palette.noteLinkLook(): NoteLinkLook {
-    val m = materialColors
-    val start = m.primaryContainer.withAlpha(255)
-    val end = m.tertiaryContainer.withAlpha(255)
-    val candidates = listOf(
-        m.onPrimaryContainer, m.onTertiaryContainer, m.onSecondaryContainer,
-        m.onSurface, Rgba(255, 255, 255, 255), Rgba(20, 20, 20, 255),
-    ).map { it.withAlpha(255) }
-    fun score(c: Rgba): Double = minOf(
-        ColorMath.contrastRatio(c, start),
-        ColorMath.contrastRatio(c, end),
-    )
-    val ink = candidates.maxByOrNull { score(it) } ?: m.onSurface.withAlpha(255)
-    return NoteLinkLook(start, end, ink, ink)
+/**
+ * The note-link button's layered colours: the app background, a lighter inner button shade and
+ * high-contrast text on it. [cornerScale] follows the app's Sharp/Rounded/Soft preference.
+ */
+fun Palette.noteLinkLook(cornerScale: Float = NoteLinkLook.DEFAULT_CORNER_SCALE): NoteLinkLook {
+    val outer = bg.withAlpha(255)
+    val inner = ColorMath.mix(outer, Rgba(255, 255, 255, 255), if (isDark) 0.12 else 0.60).withAlpha(255)
+    val ink = ColorMath.readableOn(inner).withAlpha(255)
+    val secondary = ColorMath.mix(ink, inner, 0.22).withAlpha(255)
+    return NoteLinkLook(outer, inner, ink, secondary, cornerScale)
 }
 
 /** Small pure colour math for accent derivations (spec 11 §1). */
