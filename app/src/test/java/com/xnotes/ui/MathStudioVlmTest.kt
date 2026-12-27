@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import com.xnotes.core.geometry.Rect
 import com.xnotes.math.MatrixEvalValue
 import com.xnotes.math.MatrixObject
 import com.xnotes.math.MatrixScalar
@@ -153,5 +154,111 @@ class MathStudioVlmTest {
         val prefs = Preferences(vlmToolPolicies = mapOf("math_calculator_evaluate" to "deny"))
         val spec = MathStudioCatalog.find("math_calculator_evaluate")!!
         assertFalse(VlmPolicyBroker.authorize(prefs, spec, JSONObject().put("expression", "1+1")))
+    }
+
+    @Test fun instanceToolsAreCataloguedAndActionToolsAcceptInstanceTargets() {
+        val create = MathStudioCatalog.find("math_studio_create_instance")!!
+        assertEquals("Math Studio", create.pane)
+        assertTrue(create.parameters.getJSONArray("required").let { req ->
+            (0 until req.length()).any { req.getString(it) == "name" }
+        })
+        assertTrue(MathStudioCatalog.find("math_studio_list_instances") != null)
+        val evalProps = MathStudioCatalog.find("math_calculator_evaluate")!!.parameters.getJSONObject("properties")
+        assertTrue(evalProps.has("instance_id"))
+        assertTrue(evalProps.has("instance_name"))
+        assertFalse(create.parameters.getJSONObject("properties").has("instance_id"))
+    }
+
+    @Test fun createInstancePlacesNamedButtonThroughCallbackAndReportsId() = runBlocking {
+        val states = MathStudioStates()
+        var gotName: String? = null
+        var gotColor: Int? = null
+        var selectedTab: String? = null
+        val ctx = context(states, MathStudioCallbacks(
+            createInstance = { name, color ->
+                gotName = name
+                gotColor = color
+                "workspace-42"
+            },
+            selectTab = { selectedTab = it },
+        ))
+        val result = MathStudioApi.execute(
+            "math_studio_create_instance",
+            JSONObject()
+                .put("name", "  Projectile   Motion ")
+                .put("color", "green")
+                .put("tab", "graph_2d"),
+            ctx,
+        )
+        assertTrue(result.payload.optBoolean("ok"))
+        assertEquals("Projectile Motion", gotName)
+        assertEquals(1, gotColor)
+        assertEquals("GRAPH_2D", selectedTab)
+        assertEquals("workspace-42", result.payload.optString("instance_id"))
+        assertEquals("Projectile Motion", result.payload.optString("instance_name"))
+        assertTrue(result.changed)
+
+        val missing = MathStudioApi.execute(
+            "math_studio_create_instance",
+            JSONObject(),
+            ctx,
+        )
+        assertFalse(missing.payload.optBoolean("ok"))
+    }
+
+    @Test fun listInstancesReturnsPlacedRefsWithoutChangingWorkspace() = runBlocking {
+        val ctx = context(MathStudioStates(), MathStudioCallbacks(
+            listInstances = {
+                listOf(
+                    MathStudioInstanceRef("id-1", "Sine Wave", "GRAPH_2D"),
+                    MathStudioInstanceRef("id-2", "Matrix Work", "MATRIX"),
+                )
+            },
+        ))
+        val result = MathStudioApi.execute("math_studio_list_instances", JSONObject(), ctx)
+        assertTrue(result.payload.optBoolean("ok"))
+        assertFalse(result.changed)
+        assertEquals(2, result.payload.optInt("count"))
+        val list = result.payload.getJSONArray("instances")
+        assertEquals("id-1", list.getJSONObject(0).getString("instance_id"))
+        assertEquals("Sine Wave", list.getJSONObject(0).getString("name"))
+        assertEquals("GRAPH_2D", list.getJSONObject(0).getString("tab"))
+    }
+
+    @Test fun automaticInstanceNamesAreDescriptiveAndNormalized() {
+        val calc = JSONObject().put("expression", "2 + 3 * 4")
+        assertEquals(
+            "Calculation: 2 + 3 * 4",
+            MathStudioInstanceNaming.defaultName("math_calculator_evaluate", calc, "Evaluate expression"),
+        )
+        val graph = JSONObject().put("expressions", JSONArray().put("sin(x)"))
+        assertEquals(
+            "2D Graph: sin(x)",
+            MathStudioInstanceNaming.defaultName("math_graph2d_insert", graph, "Insert 2D graph"),
+        )
+        val plot = JSONObject().put("code", "import matplotlib.pyplot as plt\nplt.plot([1,2])")
+        assertEquals("Python Plot", MathStudioInstanceNaming.defaultName("math_python_run_cell", plot, "Run Python cell"))
+        assertEquals(
+            "Named by model",
+            MathStudioInstanceNaming.defaultName(
+                "math_matrix_evaluate",
+                JSONObject().put("expression", "det(A)").put("instance_name", "  Named by   model "),
+                "Evaluate matrix expression",
+            ),
+        )
+        val long = "x".repeat(200)
+        assertTrue((MathStudioInstanceNaming.clean(long) ?: "").length <= MathStudioInstanceNaming.MAX_NAME_CHARS)
+        assertEquals(4, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", "purple")))
+        assertEquals(2, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", 2)))
+        assertEquals(null, MathStudioInstanceNaming.colorIndex(JSONObject().put("color", "chartreuse")))
+    }
+
+    @Test fun automaticInstancePlacementAvoidsStackingButtons() {
+        val base = Rect(100.0, 100.0, 48.0, 48.0)
+        val occupied = listOf(base.outset(6.0))
+        val moved = MathStudioInstanceLayout.avoidOverlap(base, Rect(0.0, 0.0, 400.0, 600.0), occupied)
+        assertFalse(moved.intersects(occupied[0]))
+        assertTrue(moved.left >= 0.0 && moved.right <= 400.0 && moved.top >= 0.0 && moved.bottom <= 600.0)
+        assertEquals(base, MathStudioInstanceLayout.avoidOverlap(base, null, emptyList()))
     }
 }

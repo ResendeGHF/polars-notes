@@ -3550,10 +3550,20 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         name: String = com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_NAME,
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_COLOR,
         studioJson: String = "",
+        avoidOverlap: Boolean = false,
     ): com.xnotes.core.model.MathStudioInstanceItem {
         val centre = atContent ?: viewport.centerContent
         val size = com.xnotes.core.model.MathStudioInstanceItem.ICON_SIZE / viewport.zoom.coerceAtLeast(0.5)
-        val rect = com.xnotes.core.geometry.Rect(centre.x - size / 2.0, centre.y - size / 2.0, size, size)
+        val base = com.xnotes.core.geometry.Rect(centre.x - size / 2.0, centre.y - size / 2.0, size, size)
+        val rect = if (avoidOverlap) {
+            com.xnotes.ui.MathStudioInstanceLayout.avoidOverlap(
+                base,
+                null,
+                document.items.filterIsInstance<com.xnotes.core.model.MathStudioInstanceItem>()
+                    .map { it.paintBounds().outset(size * 0.12) },
+                gap = size * 0.22,
+            )
+        } else base
         val item = com.xnotes.core.model.MathStudioInstanceItem(rect, name, color, studioJson)
         commitItem(item)
         selection.select(listOf(item))

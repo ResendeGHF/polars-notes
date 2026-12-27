@@ -2173,12 +2173,14 @@ class Editor(
             if (doc.mathStudioJson != json) {
                 doc.mathStudioJson = json
                 doc.dirty = true
+                infiniteOrNull?.onContentChanged?.invoke()
             }
         } else {
             val doc = state.document
             if (doc.mathStudioJson != json) {
                 doc.mathStudioJson = json
                 doc.dirty = true
+                refreshContent()
             }
         }
     }
@@ -2672,6 +2674,19 @@ class Editor(
     fun holdsMathInstance(item: com.xnotes.core.model.MathStudioInstanceItem): Boolean =
         if (canvasOpen) infiniteOrNull?.document?.items?.any { it === item } == true
         else state.document.pages.any { p -> p.items.any { it === item } }
+
+    /** Math Studio instance buttons on the active note/canvas, in page/item order. */
+    private fun mathStudioInstances(): List<com.xnotes.core.model.MathStudioInstanceItem> =
+        if (canvasOpen) {
+            infiniteOrNull?.document?.items?.filterIsInstance<com.xnotes.core.model.MathStudioInstanceItem>().orEmpty()
+        } else {
+            state.document.pages.flatMap { p -> p.items.filterIsInstance<com.xnotes.core.model.MathStudioInstanceItem>() }
+        }
+
+    private fun mathStudioTabOf(json: String?): String? = runCatching {
+        if (json.isNullOrBlank()) return@runCatching null
+        org.json.JSONObject(json).optString("tab", "").takeIf { t -> MathTab.entries.any { it.name == t } }
+    }.getOrNull()
 
     private fun clearStaleMathInstanceTargets() {
         mathInstanceEditTarget?.let { if (!holdsMathInstance(it)) mathInstanceEditTarget = null }
@@ -4696,8 +4711,9 @@ class Editor(
         name: String = com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_NAME,
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_COLOR,
         studioJson: String = "",
+        avoidOverlap: Boolean = false,
     ): com.xnotes.core.model.MathStudioInstanceItem? {
-        if (canvasOpen) return infinite.insertMathInstance(atContent, name, color, studioJson)
+        if (canvasOpen) return infinite.insertMathInstance(atContent, name, color, studioJson, avoidOverlap)
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4709,7 +4725,15 @@ class Editor(
         val size = com.xnotes.core.model.MathStudioInstanceItem.ICON_SIZE
         val x = (local.x - size / 2.0).coerceIn(cover.left, (cover.right - size).coerceAtLeast(cover.left))
         val y = (local.y - size / 2.0).coerceIn(cover.top, (cover.bottom - size).coerceAtLeast(cover.top))
-        val rect = com.xnotes.core.geometry.Rect(x, y, size, size)
+        val base = com.xnotes.core.geometry.Rect(x, y, size, size)
+        val rect = if (avoidOverlap) {
+            MathStudioInstanceLayout.avoidOverlap(
+                base,
+                cover,
+                page.items.filterIsInstance<com.xnotes.core.model.MathStudioInstanceItem>()
+                    .map { it.paintBounds().outset(6.0) },
+            )
+        } else base
         val item = com.xnotes.core.model.MathStudioInstanceItem(rect, name, color, studioJson)
         page.items.add(item)
         state.appendToCache(page, item)
@@ -13222,6 +13246,7 @@ class Editor(
             if (prefs.llmLazyNoteTools) add(com.xnotes.platform.VlmClient.readNoteTool())
             addAll(MathStudioCatalog.vlmTools())
         }
+        val mathSession = MathStudioToolSession()
         val handler: (String, org.json.JSONObject) -> String = { name, args ->
             if (name == "read_note") {
                 readLlmNoteText(source, args.optString("note_id").ifBlank { args.optString("id") })
@@ -13238,7 +13263,7 @@ class Editor(
                         .toString()
                 } else {
                     runCatching {
-                        kotlinx.coroutines.runBlocking { runMathStudioTool(name, args) }.payload.toString().take(14_000)
+                        kotlinx.coroutines.runBlocking { runMathStudioTool(name, args, mathSession) }.payload.toString().take(14_000)
                     }.getOrElse { failure ->
                         org.json.JSONObject()
                             .put("ok", false)
@@ -13289,75 +13314,239 @@ class Editor(
     }
 
     /**
-     * Execute one policy-approved Math Studio tool. Uses the live Studio state when it is open,
-     * otherwise restores the note's persisted snapshot, applies the action and writes it back.
-     * Python actions run even when Studio is closed through the shared ComputeManager.
+     * Execute one policy-approved Math Studio tool. By default a new descriptively named Math
+     * Studio instance button is placed on the active note/canvas and all work is persisted in that
+     * instance plus the note, exactly like user edits. Related calls in one request reuse the same
+     * instance; explicit `instance_id` / `instance_name` arguments can target an existing button or
+     * `note` for the note's main Math Studio. Python runs through the shared ComputeManager even
+     * when Studio is closed.
      */
     private suspend fun runMathStudioTool(
         name: String,
         args: org.json.JSONObject,
-    ): MathStudioToolResult {
-        val localKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
-        val live = MathStudioAutomation.current()?.takeIf { it.ownerKey == localKey }
-        if (live != null) {
-            return withContext(Dispatchers.Main) {
-                val result = live.execute(name, args)
-                if (result.changed) live.persist()
-                result
-            }
+        session: MathStudioToolSession = MathStudioToolSession(),
+    ): MathStudioToolResult = withContext(Dispatchers.Main) {
+        val spec = MathStudioCatalog.find(name)
+            ?: return@withContext MathStudioToolResult(
+                org.json.JSONObject().put("ok", false).put("error", "Unknown tool: $name"),
+                false,
+            )
+        fun fail(message: String): MathStudioToolResult =
+            MathStudioToolResult(org.json.JSONObject().put("ok", false).put("error", message), false)
+
+        fun enrich(
+            result: MathStudioToolResult,
+            item: com.xnotes.core.model.MathStudioInstanceItem,
+            created: Boolean,
+        ): MathStudioToolResult {
+            result.payload.put("instance_id", item.workspaceKey)
+            result.payload.put("instance_name", item.name)
+            if (created) result.payload.put("instance_created", true)
+            return result
         }
-        val json = withContext(Dispatchers.Main) { mathStudioJson() }
-        val states = MathStudioStates()
-        var tab = runCatching {
-            json?.let { org.json.JSONObject(it).optString("tab", "CALCULATOR") }
-        }.getOrNull()?.takeIf { t -> MathTab.entries.any { it.name == t } } ?: "CALCULATOR"
-        if (!json.isNullOrBlank()) {
-            withContext(Dispatchers.Main) {
+
+        fun itemComputeKey(item: com.xnotes.core.model.MathStudioInstanceItem): String =
+            "instance:" + (openDocumentUri ?: "unsaved") + ":" + item.workspaceKey
+
+        fun buildContext(
+            states: MathStudioStates,
+            targetKey: String,
+            targetTitle: String,
+            initialTab: String,
+            created: com.xnotes.core.model.MathStudioInstanceItem?,
+        ): Pair<MathStudioApiContext, () -> String> {
+            var tab = initialTab
+            val callbacks = MathStudioCallbacks(
+                insertImage = { bytes -> insertMathStudioImage(bytes) },
+                insertMath = { latex -> if (canvasOpen) infinite.placeMathResult(latex) else placeMathResult(latex) },
+                placePython = { output -> placePythonOutput(output) },
+                placeMatrix = { value, fraction -> placeMatrixResult(value, fraction) },
+                selectTab = { requested -> MathStudioToolRouting.tabOrNull(requested)?.let { tab = it } },
+                createInstance = { _, _ -> created?.workspaceKey },
+                listInstances = {
+                    mathStudioInstances().map { item ->
+                        MathStudioInstanceRef(item.workspaceKey, item.name, mathStudioTabOf(item.studioJson).orEmpty())
+                    }
+                },
+            )
+            val ctx = MathStudioApiContext(
+                calculator = states.calculator,
+                solver = states.solver,
+                plot2d = states.plot2d,
+                plot3d = states.plot3d,
+                fields = states.fields,
+                calculus = states.calculus,
+                symbolic = states.symbolic,
+                units = states.units,
+                data = states.data,
+                matrix = states.matrix,
+                python = states.python,
+                noteKey = targetKey,
+                noteTitle = targetTitle,
+                graphTheme = graphThemeFor(palette),
+                tableStyle = newTableDefaults.style,
+                callbacks = callbacks,
+            )
+            return ctx to { tab }
+        }
+
+        fun restoreStates(states: MathStudioStates, json: String?): String {
+            val initial = mathStudioTabOf(json) ?: "CALCULATOR"
+            if (!json.isNullOrBlank()) {
                 MathStudioData.restore(
                     json, states.calculator, states.solver, states.plot2d, states.plot3d,
                     states.fields, states.calculus, states.symbolic, states.units,
                     states.data, states.matrix, states.python,
                 )
             }
+            return initial
         }
-        val noteKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
-        val ctx = MathStudioApiContext(
-            calculator = states.calculator,
-            solver = states.solver,
-            plot2d = states.plot2d,
-            plot3d = states.plot3d,
-            fields = states.fields,
-            calculus = states.calculus,
-            symbolic = states.symbolic,
-            units = states.units,
-            data = states.data,
-            matrix = states.matrix,
-            python = states.python,
-            noteKey = noteKey,
-            noteTitle = openDocumentTitle,
-            graphTheme = graphThemeFor(palette),
-            tableStyle = newTableDefaults.style,
-            callbacks = MathStudioCallbacks(
-                insertImage = { bytes -> insertMathStudioImage(bytes) },
-                insertMath = { latex -> if (canvasOpen) infinite.placeMathResult(latex) else placeMathResult(latex) },
-                placePython = { output -> placePythonOutput(output) },
-                placeMatrix = { value, fraction -> placeMatrixResult(value, fraction) },
-                selectTab = { requested -> tab = requested },
-            ),
-        )
-        val result = withContext(Dispatchers.Main) { MathStudioApi.execute(name, args, ctx) }
-        if (result.changed) {
-            withContext(Dispatchers.Main) {
-                storeMathStudioJson(
-                    MathStudioData.capture(
-                        tab, states.calculator, states.solver, states.plot2d, states.plot3d,
-                        states.fields, states.calculus, states.symbolic, states.units,
-                        states.data, states.matrix, states.python,
-                    ),
-                )
+
+        fun captureStates(states: MathStudioStates, tab: String): String =
+            MathStudioData.capture(
+                tab, states.calculator, states.solver, states.plot2d, states.plot3d,
+                states.fields, states.calculus, states.symbolic, states.units,
+                states.data, states.matrix, states.python,
+            )
+
+        if (MathStudioToolRouting.isPure(name)) {
+            val states = MathStudioStates()
+            val noteKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
+            val (ctx, _) = buildContext(states, noteKey, openDocumentTitle, "CALCULATOR", null)
+            return@withContext MathStudioApi.execute(name, args, ctx)
+        }
+
+        val instances = mathStudioInstances()
+        val explicitId = MathStudioInstanceArgs.str(args, "instance_id", "workspace_id")
+        val explicitName = MathStudioInstanceArgs.str(args, "instance_name", "instance_title")
+        val createTool = name == "math_studio_create_instance"
+        val autoCreate = MathStudioToolRouting.autoCreatesInstance(name)
+        var targetNote = false
+        var targetExisting: com.xnotes.core.model.MathStudioInstanceItem? = null
+        var targetNewName: String? = null
+        var explicitSelection = false
+        var newTarget = false
+
+        if (createTool) {
+            val nm = MathStudioInstanceNaming.clean(MathStudioInstanceArgs.str(args, "name", "instance_name", "instance_title"))
+                ?: return@withContext fail("Missing a descriptive name for the new Math Studio instance")
+            val rawTab = MathStudioInstanceArgs.str(args, "tab")
+            if (rawTab != null && MathStudioToolRouting.tabOrNull(rawTab) == null) {
+                return@withContext fail("Unknown tab '$rawTab'")
+            }
+            targetNewName = nm
+            explicitSelection = true
+            newTarget = true
+        } else if (explicitId != null) {
+            if (MathStudioToolRouting.isNoteAlias(explicitId)) {
+                targetNote = true
+                explicitSelection = true
+            } else {
+                val found = instances.firstOrNull { it.workspaceKey == explicitId }
+                    ?: return@withContext fail("Math Studio instance '$explicitId' was not found on this note/canvas")
+                targetExisting = found
+                explicitSelection = true
+            }
+        } else if (explicitName != null) {
+            val found = instances.firstOrNull { it.name.trim().equals(explicitName, ignoreCase = true) }
+            if (found != null) {
+                targetExisting = found
+                explicitSelection = true
+            } else if (autoCreate) {
+                targetNewName = MathStudioInstanceNaming.clean(explicitName) ?: explicitName
+                explicitSelection = true
+                newTarget = true
+            } else {
+                return@withContext fail("Math Studio instance '$explicitName' was not found on this note/canvas")
+            }
+        } else {
+            val sessionItem = session.currentInstance?.takeIf { holdsMathInstance(it) }
+            if (session.currentInstance != null && sessionItem == null) {
+                session.currentInstance = null
+                session.currentIsNote = false
+            }
+            when {
+                autoCreate && sessionItem != null -> targetExisting = sessionItem
+                autoCreate && session.currentIsNote -> targetNote = true
+                autoCreate -> {
+                    targetNewName = MathStudioInstanceNaming.defaultName(name, args, spec.title)
+                    newTarget = true
+                }
+                sessionItem != null -> targetExisting = sessionItem
+                else -> targetNote = true
             }
         }
-        return result
+
+        if (targetNote) {
+            val noteKey = "note:" + (openDocumentUri ?: "doc-${System.identityHashCode(state.document)}")
+            val live = MathStudioAutomation.current()?.takeIf { it.ownerKey == noteKey }
+            if (live != null) {
+                val result = live.execute(name, args)
+                if (result.changed || name == "math_studio_open_tab") live.persist()
+                if (explicitSelection) {
+                    session.currentInstance = null
+                    session.currentIsNote = true
+                }
+                return@withContext result
+            }
+            val states = MathStudioStates()
+            val json = mathStudioJson()
+            val initialTab = restoreStates(states, json)
+            val (ctx, currentTab) = buildContext(states, noteKey, openDocumentTitle, initialTab, null)
+            val result = MathStudioApi.execute(name, args, ctx)
+            if (result.changed || currentTab() != initialTab) {
+                storeMathStudioJson(captureStates(states, currentTab()))
+            }
+            if (name == "math_studio_open_tab") session.pendingTab = currentTab()
+            if (explicitSelection) {
+                session.currentInstance = null
+                session.currentIsNote = true
+            }
+            return@withContext result
+        }
+
+        val existing = targetExisting
+        if (existing != null) {
+            if (!holdsMathInstance(existing)) {
+                if (session.currentInstance === existing) session.currentInstance = null
+                return@withContext fail("The Math Studio instance '${existing.name}' is no longer on this note/canvas")
+            }
+            session.currentInstance = existing
+            session.currentIsNote = false
+            val key = itemComputeKey(existing)
+            val live = MathStudioAutomation.current()?.takeIf { it.ownerKey == key }
+            if (live != null) {
+                val result = live.execute(name, args)
+                if (result.changed || name == "math_studio_open_tab") live.persist()
+                return@withContext enrich(result, existing, false)
+            }
+            val states = MathStudioStates()
+            val initialTab = restoreStates(states, existing.studioJson)
+            val (ctx, currentTab) = buildContext(states, key, "${existing.name} · Python", initialTab, null)
+            val result = MathStudioApi.execute(name, args, ctx)
+            if (result.changed || currentTab() != initialTab) {
+                storeMathInstanceJson(existing, captureStates(states, currentTab()))
+            }
+            return@withContext enrich(result, existing, false)
+        }
+
+        val nm = targetNewName?.let { MathStudioInstanceNaming.clean(it) }
+            ?: MathStudioInstanceNaming.clean(MathStudioInstanceNaming.defaultName(name, args, spec.title))
+            ?: "Math Studio Session"
+        val paletteColors = com.xnotes.core.model.MathStudioInstanceItem.PALETTE
+        val color = MathStudioInstanceNaming.colorIndex(args)?.let { paletteColors[it.coerceIn(paletteColors.indices)] }
+            ?: paletteColors[instances.size % paletteColors.size]
+        val item = insertMathInstance(name = nm, color = color, avoidOverlap = true)
+            ?: return@withContext fail("Could not place a Math Studio instance button on the active note/canvas")
+        val states = MathStudioStates()
+        val initialTab = session.pendingTab ?: "CALCULATOR"
+        val (ctx, currentTab) = buildContext(states, itemComputeKey(item), "${item.name} · Python", initialTab, item)
+        val result = MathStudioApi.execute(name, args, ctx)
+        storeMathInstanceJson(item, captureStates(states, currentTab()))
+        session.currentInstance = item
+        session.currentIsNote = false
+        session.pendingTab = null
+        enrich(result, item, newTarget)
     }
 
     /**

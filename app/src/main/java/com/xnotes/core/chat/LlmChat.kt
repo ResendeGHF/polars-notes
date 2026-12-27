@@ -72,7 +72,12 @@ object LlmChat {
             "the catalogue metadata is not enough to answer; never guess a note's contents. " +
             "Math Studio tools (names starting with math_) control the app's Calculator, Solver, 2D/3D graphs, Fields, Calculus, Data lab, Matrix, Python notebook, Symbolic, Units and Catalog. " +
             "Use them when the user asks you to perform an action or computation in Math Studio or their notebook instead of merely explaining how. " +
-            "When the user asks to create a graph or plot in their notebook (for example a sine function), use the Python pane API: call math_python_run_cell with working matplotlib/numpy code and place_image=true, then report the real tool result. " +
+            "By default, save every Math Studio task as a NEW named Math Studio instance placed as a button on the active note/canvas: " +
+            "before the first calculation, graph, matrix, data or Python action in a request, call math_studio_create_instance with a short descriptive name for the user's task (never a generic name), then pass the returned instance_id to every related math tool call. " +
+            "If you skip that call, the first math action creates and names an instance automatically. " +
+            "All work is persisted inside that instance and the note as if the user had done it; tell the user the instance name. " +
+            "Reuse the same instance for all steps of one request. If the user asks to continue an existing instance, call math_studio_list_instances and pass that matching instance_id (or instance_name); use instance_id='note' only when the user explicitly asks to use the note's main Math Studio workspace. " +
+            "When the user asks to create a graph or plot in their notebook (for example a sine function), create a named instance for it and use the Python pane API: call math_python_run_cell with working matplotlib/numpy code and place_image=true, then report the real tool result. " +
             "Every tool call is subject to the user's secure VLM policy: an Ask policy may pause for Allow/Deny, and a Deny result must be respected. " +
             "Never claim an action was performed unless the tool result says it succeeded. " +
             "If no page or note content is provided, say so and answer from the conversation, tools, or prompt."

@@ -51,6 +51,10 @@ class LlmChatTest {
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("same language as the user's latest message"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("math_python_run_cell"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("place_image=true"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("math_studio_create_instance"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("instance_id"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("NEW named Math Studio instance"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("never a generic name"))
     }
 
     @Test fun promptIncludesHistoryAndContextSections() {

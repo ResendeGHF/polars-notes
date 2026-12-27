@@ -4960,7 +4960,9 @@ class InteractionController(
         if (item.studioJson == json) return
         item.studioJson = json
         state.document.dirty = true
-        // No invalidation needed: icon appearance does not depend on json, but dirty triggers save
+        // No invalidation needed: icon appearance does not depend on json, but notifying the host
+        // schedules the autosave so the instance workspace is written with the note.
+        onContentChanged()
     }
 
     /** Collapse or expand [item], wherever it sits, as one undo step. */

@@ -63,8 +63,38 @@ internal object MathStudioCatalog {
         JSONObject().put("type", "array").put("description", desc)
             .put("items", JSONObject().put("type", item))
 
-    private fun spec(name: String, pane: String, title: String, desc: String, params: JSONObject) =
-        MathStudioToolSpec(name, pane, title, desc, params)
+    private fun withInstanceTarget(params: JSONObject): JSONObject {
+        val props = params.optJSONObject("properties") ?: JSONObject().also { params.put("properties", it) }
+        if (!props.has("instance_id")) {
+            props.put(
+                "instance_id",
+                str(
+                    "Optional Math Studio instance workspace id returned by math_studio_create_instance " +
+                        "or math_studio_list_instances. Omit it to reuse the instance already active in this request; " +
+                        "use 'note' only to target the note's main Math Studio workspace explicitly.",
+                ),
+            )
+        }
+        if (!props.has("instance_name")) {
+            props.put(
+                "instance_name",
+                str(
+                    "Optional existing instance name to target, or a descriptive name for a new instance " +
+                        "when no instance is active yet in this request.",
+                ),
+            )
+        }
+        return params
+    }
+
+    private fun spec(
+        name: String,
+        pane: String,
+        title: String,
+        desc: String,
+        params: JSONObject,
+        targetable: Boolean = true,
+    ) = MathStudioToolSpec(name, pane, title, desc, if (targetable) withInstanceTarget(params) else params)
 
     val all: List<MathStudioToolSpec> = listOf(
         // Calculator
@@ -389,11 +419,35 @@ internal object MathStudioCatalog {
             schema(emptyMap()),
         ),
 
+        // Instances / workspace persistence
+        spec(
+            "math_studio_create_instance", "Math Studio", "Create Math Studio instance",
+            "Create a NEW named Math Studio instance and place its button on the active note/canvas. " +
+                "This is the default way to start LLM/VLM Math Studio work: choose a short descriptive name " +
+                "from the user's task (for example 'Projectile Motion', 'Sine Wave Plot' or 'Matrix Determinant'), " +
+                "call this first, then pass the returned instance_id to every related Math Studio tool " +
+                "(or omit it to reuse this request's instance). Every calculation, graph, matrix, data series " +
+                "and Python cell/output is saved inside this instance and the note, exactly as if the user had done it.",
+            schema(mapOf(
+                "name" to str("Short descriptive name for the Math Studio instance, e.g. 'Projectile Motion'."),
+                "color" to str("Optional palette color: blue, green, red, yellow, purple, orange or index 0-5."),
+                "tab" to str("Optional opening tab: CALCULATOR, SOLVER, GRAPH_2D, GRAPH_3D, FIELDS, CALCULUS, DATA, MATRIX, PYTHON, SYMBOLIC, UNITS or CATALOG."),
+            ), listOf("name")),
+            targetable = false,
+        ),
+        spec(
+            "math_studio_list_instances", "Math Studio", "List Math Studio instances",
+            "List the Math Studio instance buttons already placed on the active note/canvas with their instance_id, name and saved tab.",
+            schema(emptyMap()),
+            targetable = false,
+        ),
+
         // Catalog / navigation
         spec(
             "math_catalog_search", "Catalog", "Search math catalogue",
             "Search the Math Studio catalogue of functions and constants.",
             schema(mapOf("query" to str("Search text, e.g. sin, pi, determinant.")), listOf("query")),
+            targetable = false,
         ),
         spec(
             "math_studio_open_tab", "Math Studio", "Open Math Studio tab",
@@ -418,6 +472,10 @@ internal data class MathStudioCallbacks(
     val placePython: (PythonOutput) -> Boolean = { false },
     val placeMatrix: (MatrixEvalValue, Boolean) -> Boolean = { _, _ -> false },
     val selectTab: (String) -> Unit = {},
+    /** Places a new named instance button on the active note/canvas and returns its workspace id. */
+    val createInstance: (name: String, colorIndex: Int?) -> String? = { _, _ -> null },
+    /** Existing instance buttons on the active note/canvas. */
+    val listInstances: () -> List<MathStudioInstanceRef> = { emptyList() },
 )
 
 internal class MathStudioStates {
@@ -532,6 +590,8 @@ internal object MathStudioApi {
                 "math_python_interrupt" -> pythonInterrupt(ctx)
                 "math_python_clear_outputs" -> { ctx.python.clearAllOutputs(); MathStudioToolResult(ok("ok" to true), true) }
                 "math_python_read_notebook" -> pythonReadNotebook(ctx)
+                "math_studio_create_instance" -> studioCreateInstance(args, ctx)
+                "math_studio_list_instances" -> studioListInstances(ctx)
                 "math_catalog_search" -> catalogSearch(args)
                 "math_studio_open_tab" -> studioOpenTab(args, ctx)
                 else -> MathStudioToolResult(fail("Tool not implemented: ${spec.name}"), false)
@@ -1321,6 +1381,45 @@ internal object MathStudioApi {
             cells.put(o)
         }
         return MathStudioToolResult(ok("ok" to true, "cells" to cells), false)
+    }
+
+    private fun studioCreateInstance(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val rawName = MathStudioInstanceArgs.str(args, "name", "instance_name", "instance_title")
+        val name = MathStudioInstanceNaming.clean(rawName)
+            ?: return MathStudioToolResult(fail("Missing a descriptive name for the new Math Studio instance"), false)
+        val rawTab = MathStudioInstanceArgs.str(args, "tab")
+        val tab = if (rawTab != null) {
+            MathStudioToolRouting.tabOrNull(rawTab)
+                ?: return MathStudioToolResult(fail("Unknown tab '$rawTab'"), false)
+        } else null
+        val colorIndex = MathStudioInstanceNaming.colorIndex(args)
+        val id = ctx.callbacks.createInstance(name, colorIndex)
+            ?: return MathStudioToolResult(fail("Could not place the Math Studio instance button on the active note/canvas"), false)
+        if (tab != null) ctx.callbacks.selectTab(tab)
+        return MathStudioToolResult(
+            ok(
+                "ok" to true,
+                "instance_id" to id,
+                "instance_name" to name,
+                "placed" to true,
+            ).apply { if (tab != null) put("tab", tab) },
+            true,
+        )
+    }
+
+    private fun studioListInstances(ctx: MathStudioApiContext): MathStudioToolResult {
+        val instances = JSONArray()
+        for (ref in ctx.callbacks.listInstances().take(200)) {
+            val item = JSONObject()
+                .put("instance_id", ref.id)
+                .put("name", ref.name)
+            if (ref.tab.isNotBlank()) item.put("tab", ref.tab)
+            instances.put(item)
+        }
+        return MathStudioToolResult(
+            ok("ok" to true, "instances" to instances, "count" to instances.length()),
+            false,
+        )
     }
 
     private fun catalogSearch(args: JSONObject): MathStudioToolResult {
