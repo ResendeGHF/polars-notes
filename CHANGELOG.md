@@ -19,6 +19,7 @@ Version code: `109`
 
 ### Pixel painting
 
+- Clipped the paint canvas (both the Compose interop bounds and the native `onDraw`) to its own viewport so zoomed/panned strokes and selection outlines can no longer draw over the paint toolbar or other overlays.
 - Added a pixel-by-pixel painting editor accessible from the explorer's **New Painting** action (screen, 2048×2048 or 4096×4096). Paintings are stored as normal `.pcanva` bundles holding one `paint` item with a white background layer and transparent ink layer; no new `.spkp` container or third-party engine is introduced, and existing `.pnote`/`.pcanva` readers remain compatible.
 - Added brushes (Round Pen, Ink Pen, Soft Round, Marker, Airbrush, Pencil, Charcoal, Chalk, Flat Brush, Dry Brush, Splatter) with size, opacity, stabilization, pressure and live previews, smudge, soft/hard eraser, bucket fill, colour picker, shapes from the existing shape picker, hold-to-snap shape recognition, and rectangle/lasso selection with move, scale and rotate. Shape previews and selection marching-ants overlay draw over the canvas while editing.
 - Added full layer management inside the painting editor: add, rename, show/hide, opacity, blend modes, alpha lock, duplicate, merge down, clear, flip horizontally/vertically, reorder and delete, with thumbnails and complete undo/redo for pixel operations and layer edits.

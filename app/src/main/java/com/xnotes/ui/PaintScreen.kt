@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -560,7 +561,7 @@ internal fun PaintScreen(
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             when {
                 failed -> Text(
                     stringResource(R.string.paint_open_failed),
@@ -590,7 +591,7 @@ internal fun PaintScreen(
                                 onEdit = { tick++ },
                             ).also { viewRef = it }
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
                     )
                     if (ui.selectionActive || ui.moving) {
                         Row(
@@ -1145,6 +1146,8 @@ private class PaintCanvasView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // Never let zoomed/panned paint pixels escape the canvas bounds into the toolbar or overlays.
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         val px = ui.view[0]
         val py = ui.view[1]
         val z = ui.view[2]
