@@ -858,7 +858,13 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private var stampKeyOpacity = Float.NaN
     /** Distance walked since the last stamp for each mirror copy (0 = main, 1 = X, 2 = Y, 3 = XY). */
     private val stampCarry = FloatArray(4)
-    private var smudgePrev = 0
+    // Smudge carries the actual pixels (colour + alpha, grain and soft edges included) under the
+    // brush as a patch per mirror copy, so smearing preserves how the original tool laid them down.
+    private var smudgeDim = 0
+    private var smudgeFresh = IntArray(0)
+    private val smudgePatches = arrayOfNulls<IntArray>(4)
+    private val smudgeSeeded = BooleanArray(4)
+    private val smudgeCarry = FloatArray(4)
     // World-aligned dry-media grain shader (charcoal, pencil, chalk, dry brush).
     private var grainTile: Bitmap? = null
     private var grainKey = ""
@@ -898,6 +904,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         strokeLayerId = layer.id
         strokeActive = true
         stampCarry.fill(0f)
+        smudgeCarry.fill(0f)
         stampVariantSeq = 0
         return true
     }
@@ -920,15 +927,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         strokeX = x; strokeY = y
         strokeSmoothX = x; strokeSmoothY = y
         strokePressure = pressure.coerceIn(0.05f, 1f)
-        if (strokeKind == PaintStrokeKind.SMUDGE) {
-            smudgePrev = layerPixel(active() ?: return, x.toInt().coerceIn(0, width - 1), y.toInt().coerceIn(0, height - 1))
-        }
         val cx = x.coerceIn(0f, width.toFloat() - 0.001f)
         val cy = y.coerceIn(0f, height.toFloat() - 0.001f)
         val layer = active() ?: return
         val hardLine = strokeBrush.round && strokeBrush.texture == 0f
-        if (strokeKind == PaintStrokeKind.SMUDGE || hardLine) {
-            // A tiny line gives a round-cap dot for hard pens; smudge seeds its own first sample.
+        if (strokeKind == PaintStrokeKind.SMUDGE) {
+            beginSmudge(layer, cx, cy)
+        } else if (hardLine) {
+            // A tiny line gives a round-cap dot for hard pens.
             drawSymmetric(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
         } else if (strokeBrush.grainStroke) {
             // A single grain dot on touch-down; strokes keep the same paper-grain pattern aligned to
@@ -973,6 +979,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val layerId = strokeLayerId
         strokeActive = false
         clearStampCache()
+        clearSmudgeState()
         val layer = layerById(layerId)
         if (layer != null) {
             val cmd = commitCapture()
@@ -992,6 +999,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (!strokeActive) return
         strokeActive = false
         clearStampCache()
+        clearSmudgeState()
         revertCapture()
         onDirty?.invoke(0, 0, width, height, true)
     }
@@ -1033,7 +1041,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun drawSegment(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float, mirrorIndex: Int) {
         val layer = active() ?: return
         if (strokeKind == PaintStrokeKind.SMUDGE) {
-            smudgeSegment(layer, x0, y0, x1, y1, strokeOpacity, strokeSize)
+            smudgeSegment(layer, x0, y0, p0, x1, y1, p1, mirrorIndex)
             return
         }
         val dist = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
@@ -1303,24 +1311,206 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    private fun smudgeSegment(layer: PLayer, x0: Float, y0: Float, x1: Float, y1: Float, opacity: Float, size: Float) {
-        val steps = max(1, ceil(hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat() / max(1f, size * 0.18f)).toInt())
-        for (i in 1..steps) {
-            val t = i.toFloat() / steps
-            val x = x0 + (x1 - x0) * t
-            val y = y0 + (y1 - y0) * t
-            val r = size * 0.5f
-            val src = smudgePrev
-            val p = linePaintScratch.apply {
-                style = Paint.Style.FILL
-                color = src
-                alpha = (opacity * 28f).toInt().coerceIn(1, 255)
-                xfermode = if (layer.alphaLock) xferSrcAtop else null
+    private fun clearSmudgeState() {
+        smudgeDim = 0
+        smudgeFresh = IntArray(0)
+        for (i in smudgePatches.indices) {
+            smudgePatches[i] = null
+            smudgeSeeded[i] = false
+        }
+        smudgeCarry.fill(0f)
+    }
+
+    /** Seed each mirror's carried patch from the pixels under the pen at touch-down. */
+    private fun beginSmudge(layer: PLayer, cx: Float, cy: Float) {
+        val dim = ceil(strokeSize).toInt().coerceAtLeast(3)
+        if (smudgeFresh.size != dim * dim) smudgeFresh = IntArray(dim * dim)
+        smudgeDim = dim
+        for (i in smudgePatches.indices) {
+            smudgePatches[i] = null
+            smudgeSeeded[i] = false
+        }
+        smudgeCarry.fill(0f)
+        seedSmudge(layer, cx, cy, 0)
+        if (strokeMirrorX) seedSmudge(layer, width - cx, cy, 1)
+        if (strokeMirrorY) seedSmudge(layer, cx, height - cy, 2)
+        if (strokeMirrorX && strokeMirrorY) seedSmudge(layer, width - cx, height - cy, 3)
+    }
+
+    private fun seedSmudge(layer: PLayer, x: Float, y: Float, mirrorIndex: Int) {
+        val dim = smudgeDim
+        if (dim <= 0) return
+        val patch = IntArray(dim * dim)
+        val left = Math.round(x - dim * 0.5f)
+        val top = Math.round(y - dim * 0.5f)
+        readLayerRect(layer, left, top, dim, dim, patch)
+        smudgePatches[mirrorIndex] = patch
+        smudgeSeeded[mirrorIndex] = true
+    }
+
+    private fun smudgeSegment(
+        layer: PLayer,
+        x0: Float, y0: Float, p0: Float,
+        x1: Float, y1: Float, p1: Float,
+        mirrorIndex: Int,
+    ) {
+        if (smudgeDim <= 0 || smudgePatches[mirrorIndex] == null) return
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (dist < 0.0001f) return
+        val spacing = max(1f, strokeSize * 0.14f)
+        var travelled = spacing - smudgeCarry[mirrorIndex]
+        if (travelled > dist) {
+            smudgeCarry[mirrorIndex] += dist
+            return
+        }
+        var guard = 0
+        while (travelled <= dist && guard++ < 4096) {
+            val t = (travelled / dist).coerceIn(0f, 1f)
+            smudgeDab(
+                layer,
+                x0 + dx * t,
+                y0 + dy * t,
+                p0 + (p1 - p0) * t,
+                mirrorIndex,
+            )
+            travelled += spacing
+        }
+        smudgeCarry[mirrorIndex] = (dist - (travelled - spacing)).coerceAtLeast(0f)
+        // smudgeDab already unions its own changed rects into pendingDirty.
+    }
+
+    /**
+     * One smudge dab: blend a little fresh source into the carried pixel patch (premultiplied mix,
+     * so alpha fades naturally when leaving paint), then deposit that patch with the brush's own
+     * mask, pressure and opacity. The patch keeps the original pixels' grain/softness intact.
+     */
+    private fun smudgeDab(layer: PLayer, x: Float, y: Float, pressure: Float, mirrorIndex: Int) {
+        val dim = smudgeDim
+        val patch = smudgePatches[mirrorIndex] ?: return
+        val n = dim * dim
+        val fresh = smudgeFresh
+        if (fresh.size != n) return
+        val left = Math.round(x - dim * 0.5f)
+        val top = Math.round(y - dim * 0.5f)
+        readLayerRect(layer, left, top, dim, dim, fresh)
+
+        val eff = effectivePressure(pressure)
+        val pickup = (0.14f + 0.22f * strokeOpacity * (0.5f + 0.5f * strokeBrush.flow)).coerceIn(0.06f, 0.55f)
+        for (i in 0 until n) patch[i] = SmudgeMath.mixCarried(patch[i], fresh[i], pickup)
+
+        val pressureOp = (strokeBrush.pressureOpacity * strokePressureOpacityScale).coerceIn(0f, 0.95f)
+        val pressureFactor = 1f - pressureOp * (1f - eff)
+        val strength = (strokeOpacity * (0.08f + 0.18f * strokeBrush.flow) * pressureFactor).coerceIn(0.01f, 0.28f)
+        val radius = (strokeSize * pressureScale(pressure) * 0.5f).coerceAtLeast(0.5f)
+        val softness = when {
+            strokeBrush.soft -> 1f
+            strokeBrush.grainStroke || strokeBrush.texture > 0.45f -> 0.7f
+            else -> 0.28f
+        }
+        val texture = strokeBrush.texture.coerceIn(0f, 1f)
+        val seed = strokeBrush.id.hashCode()
+        val r2 = radius * radius
+        val col0 = max(0, floor(x - radius - left).toInt())
+        val col1 = min(dim - 1, ceil(x + radius - left).toInt())
+        val row0 = max(0, floor(y - radius - top).toInt())
+        val row1 = min(dim - 1, ceil(y + radius - top).toInt())
+        var changed = false
+        for (iy in row0..row1) {
+            val py = top + iy + 0.5f
+            val ddy = py - y
+            val rowBase = iy * dim
+            for (ix in col0..col1) {
+                val px = left + ix + 0.5f
+                val ddx = px - x
+                val d2 = ddx * ddx + ddy * ddy
+                if (d2 > r2) continue
+                val idx = rowBase + ix
+                val src = patch[idx]
+                if ((src ushr 24) == 0) continue
+                var mask = SmudgeMath.edgeMask(sqrt(d2) / radius, softness)
+                if (mask <= 0f) continue
+                if (texture > 0.2f) {
+                    val grain = SmudgeMath.grain(left + ix, top + iy, seed)
+                    val threshold = 0.10f + 0.20f * (1f - texture)
+                    if (grain <= threshold) continue
+                    val cover = ((grain - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+                    mask *= 0.45f + 0.55f * cover
+                }
+                val dst = fresh[idx]
+                var out = SmudgeMath.deposit(dst, src, strength * mask)
+                if (layer.alphaLock) out = (out and 0x00FFFFFF) or (dst and -0x1000000)
+                if (out != dst) {
+                    fresh[idx] = out
+                    changed = true
+                }
             }
-            forTiles(x - r, y - r, x + r, y + r) { _, _, _, canvas ->
-                canvas.drawCircle(x, y, r, p)
+        }
+        if (!changed) return
+        writeLayerRect(layer, left, top, dim, dim, fresh)
+        markDirty(
+            max(0, left), max(0, top),
+            min(width, left + dim), min(height, top + dim),
+        )
+    }
+
+    /** Copy a canvas-space rectangle from [layer] into [out] ([w]×[h], ARGB ints, zero outside). */
+    private fun readLayerRect(layer: PLayer, left: Int, top: Int, w: Int, h: Int, out: IntArray) {
+        java.util.Arrays.fill(out, 0, w * h, 0)
+        val yStart = max(0, top)
+        val yEnd = min(height, top + h)
+        if (yStart >= yEnd) return
+        val xStart = max(0, left)
+        val xEnd = min(width, left + w)
+        if (xStart >= xEnd) return
+        var y = yStart
+        while (y < yEnd) {
+            val ty = y / TILE
+            val tyOff = y - ty * TILE
+            val row = y - top
+            var x = xStart
+            while (x < xEnd) {
+                val tx = x / TILE
+                val txOff = x - tx * TILE
+                val run = min(xEnd - x, TILE - txOff)
+                val tile = layer.tiles[ty * tilesX + tx]
+                val dstOff = row * w + (x - left)
+                if (tile != null && !tile.isRecycled) {
+                    tile.getPixels(out, dstOff, w, txOff, tyOff, run, 1)
+                } else if (layer.baseColor != 0) {
+                    java.util.Arrays.fill(out, dstOff, dstOff + run, layer.baseColor)
+                }
+                x += run
             }
-            smudgePrev = layerPixel(layer, x.toInt().coerceIn(0, width - 1), y.toInt().coerceIn(0, height - 1))
+            y++
+        }
+    }
+
+    /** Write a [w]×[h] ARGB rectangle at canvas ([left], [top]) into [layer]'s copy-on-write tiles. */
+    private fun writeLayerRect(layer: PLayer, left: Int, top: Int, w: Int, h: Int, pixels: IntArray) {
+        val yStart = max(0, top)
+        val yEnd = min(height, top + h)
+        if (yStart >= yEnd) return
+        val xStart = max(0, left)
+        val xEnd = min(width, left + w)
+        if (xStart >= xEnd) return
+        var y = yStart
+        while (y < yEnd) {
+            val ty = y / TILE
+            val tyOff = y - ty * TILE
+            val row = y - top
+            var x = xStart
+            while (x < xEnd) {
+                val tx = x / TILE
+                val txOff = x - tx * TILE
+                val run = min(xEnd - x, TILE - txOff)
+                val tile = ensureTile(layer, tx, ty) ?: continue
+                val srcOff = row * w + (x - left)
+                tile.setPixels(pixels, srcOff, w, txOff, tyOff, run, 1)
+                x += run
+            }
+            y++
         }
     }
 
