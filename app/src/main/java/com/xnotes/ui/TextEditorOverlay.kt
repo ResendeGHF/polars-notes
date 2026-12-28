@@ -106,6 +106,9 @@ interface TextEditHost {
     /** Mirror the field's text back to the model. */
     fun updateEditingText(text: String)
 
+    /** Append locally dictated plain text to the open edit; false when no field is active. */
+    fun insertDictatedText(text: String): Boolean
+
     /** A one-finger drag over the field: scroll the view and keep the edit open. */
     fun panWhileEditing(dxFinger: Float, dyFinger: Float)
 
@@ -135,6 +138,7 @@ interface TextEditHost {
 fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
     val density = LocalDensity.current
     var value by remember { mutableStateOf(TextFieldValue(field.text, TextRange(field.text.length))) }
+    var lastSent by remember { mutableStateOf<String?>(null) }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val focusRequester = remember { FocusRequester() }
 
@@ -142,7 +146,16 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
     // without restarting the IME for the same field while it is being typed in.
     LaunchedEffect(field.session) {
         value = TextFieldValue(field.text, TextRange(field.text.length))
+        lastSent = field.text
         focusRequester.requestFocus()
+    }
+    // Dictation inserts text through the model. Pull external changes into the IME mirror without
+    // disturbing the cursor while the user types normally.
+    LaunchedEffect(field.text) {
+        if (field.text != value.text && field.text != lastSent) {
+            value = TextFieldValue(field.text, TextRange(field.text.length))
+            lastSent = field.text
+        }
     }
 
     // Content-space geometry: the field lays its text out on the box's own pixel grid (the
@@ -173,6 +186,7 @@ fun TextEditorOverlay(editor: TextEditHost, field: EditingField) {
                 } else {
                     value = it
                 }
+                lastSent = value.text
                 editor.updateEditingText(value.text)
             },
             singleLine = field.singleLine,

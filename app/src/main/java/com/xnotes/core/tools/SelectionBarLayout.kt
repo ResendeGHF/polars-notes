@@ -17,6 +17,7 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     AUDIO_SAVE("audio_save", false),
     AUDIO_SHARE("audio_share", false),
     AUDIO_UNLINK("audio_unlink", false),
+    AUDIO_TRANSCRIBE("audio_transcribe", false),
     CHANGE_STYLE("change_style", false),
     EDIT_FUNCTION("edit_function", false),
     EDIT_TEXT("edit_text", true),

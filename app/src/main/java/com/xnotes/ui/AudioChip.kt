@@ -267,7 +267,25 @@ private fun PlayerPanel(session: AudioPlayback.Session, onDismiss: () -> Unit) {
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                val transcribeLabel = stringResource(R.string.audio_transcribe)
+                Tooltip(transcribeLabel) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).clickable {
+                            onDismiss()
+                            session.owner.transcribeAudio(session.item)
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            XnotesIcons.note,
+                            transcribeLabel,
+                            tint = dim,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
             Scrubber(session, accent, palette.border.toComposeColor(), Modifier.padding(top = 10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

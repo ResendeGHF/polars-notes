@@ -99,6 +99,11 @@ fun TextStyleBar(editor: TextEditHost) {
                     Modifier.width(1.dp).fillMaxHeight().padding(vertical = 8.dp)
                         .background(palette.border.toComposeColor()),
                 )
+                DictationMicButton(onText = { editor.insertDictatedText(it) })
+                Box(
+                    Modifier.width(1.dp).fillMaxHeight().padding(vertical = 8.dp)
+                        .background(palette.border.toComposeColor()),
+                )
                 Tooltip(stringResource(R.string.done)) {
                     Box(
                         modifier = Modifier.size(44.dp).clickable { editor.commitText() },

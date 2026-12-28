@@ -118,6 +118,11 @@ fun TextFormatBar(editor: Editor) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            DictationMicButton(
+                onText = { editor.insertDictatedText(it) },
+                enabled = editor.flowEditingActive,
+            )
+            BarDivider()
             BarIcon(Icons.Outlined.CheckBox, stringResource(R.string.checkbox_item), active = para?.list == ListKind.CHECK, enabled = !inCell) {
                 editor.flowToggleList(ListKind.CHECK)
             }

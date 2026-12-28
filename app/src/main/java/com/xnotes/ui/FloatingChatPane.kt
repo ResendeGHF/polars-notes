@@ -433,7 +433,7 @@ internal fun FloatingChatPane(
 
 /** The three diagonal lines of a standard window resize grip in one bottom corner. */
 @Composable
-private fun ResizeCornerGrip(modifier: Modifier, color: Color, mirrored: Boolean = false) {
+internal fun ResizeCornerGrip(modifier: Modifier, color: Color, mirrored: Boolean = false) {
     Canvas(modifier) {
         val stroke = 1.5.dp.toPx()
         val step = 4.dp.toPx()

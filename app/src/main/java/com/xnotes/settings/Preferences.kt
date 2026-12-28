@@ -112,6 +112,14 @@ data class Preferences(
     val llmChatXFraction: Float = LLM_CHAT_X_DEFAULT,
     /** Floating chat pane vertical travel: 0 is the top edge, 1 the bottom edge. */
     val llmChatYFraction: Float = LLM_CHAT_Y_DEFAULT,
+    /** Share of the editor pane width used by the floating audio-transcript pane. */
+    val transcriptWidthFraction: Float = TRANSCRIPT_WIDTH_DEFAULT,
+    /** Share of the editor pane height used by the floating audio-transcript pane. */
+    val transcriptHeightFraction: Float = TRANSCRIPT_HEIGHT_DEFAULT,
+    /** Floating transcript pane horizontal travel: 0 is the left edge, 1 the right edge. */
+    val transcriptXFraction: Float = TRANSCRIPT_X_DEFAULT,
+    /** Floating transcript pane vertical travel: 0 is the top edge, 1 the bottom edge. */
+    val transcriptYFraction: Float = TRANSCRIPT_Y_DEFAULT,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -306,6 +314,10 @@ data class Preferences(
         .put("llm_chat_height_fraction", llmChatHeightFraction.toDouble())
         .put("llm_chat_x_fraction", llmChatXFraction.toDouble())
         .put("llm_chat_y_fraction", llmChatYFraction.toDouble())
+        .put("transcript_width_fraction", transcriptWidthFraction.toDouble())
+        .put("transcript_height_fraction", transcriptHeightFraction.toDouble())
+        .put("transcript_x_fraction", transcriptXFraction.toDouble())
+        .put("transcript_y_fraction", transcriptYFraction.toDouble())
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -471,6 +483,16 @@ data class Preferences(
         /** Default top-right placement (x travel 1, y travel 0). */
         const val LLM_CHAT_X_DEFAULT = 1.0f
         const val LLM_CHAT_Y_DEFAULT = 0.0f
+        /** Bounds and default for the floating audio-transcript pane. */
+        const val TRANSCRIPT_WIDTH_MIN = 0.28f
+        const val TRANSCRIPT_WIDTH_MAX = 1.0f
+        const val TRANSCRIPT_WIDTH_DEFAULT = 0.46f
+        const val TRANSCRIPT_HEIGHT_MIN = 0.35f
+        const val TRANSCRIPT_HEIGHT_MAX = 1.0f
+        const val TRANSCRIPT_HEIGHT_DEFAULT = 0.68f
+        /** Default top-left placement so chat (top-right) and transcript can sit side by side. */
+        const val TRANSCRIPT_X_DEFAULT = 0.0f
+        const val TRANSCRIPT_Y_DEFAULT = 0.0f
 
         /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
@@ -613,6 +635,18 @@ data class Preferences(
                 llmChatYFraction = o.optDouble("llm_chat_y_fraction", LLM_CHAT_Y_DEFAULT.toDouble())
                     .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
                     ?: LLM_CHAT_Y_DEFAULT,
+                transcriptWidthFraction = o.optDouble("transcript_width_fraction", TRANSCRIPT_WIDTH_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(TRANSCRIPT_WIDTH_MIN, TRANSCRIPT_WIDTH_MAX)
+                    ?: TRANSCRIPT_WIDTH_DEFAULT,
+                transcriptHeightFraction = o.optDouble("transcript_height_fraction", TRANSCRIPT_HEIGHT_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(TRANSCRIPT_HEIGHT_MIN, TRANSCRIPT_HEIGHT_MAX)
+                    ?: TRANSCRIPT_HEIGHT_DEFAULT,
+                transcriptXFraction = o.optDouble("transcript_x_fraction", TRANSCRIPT_X_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: TRANSCRIPT_X_DEFAULT,
+                transcriptYFraction = o.optDouble("transcript_y_fraction", TRANSCRIPT_Y_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: TRANSCRIPT_Y_DEFAULT,
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),

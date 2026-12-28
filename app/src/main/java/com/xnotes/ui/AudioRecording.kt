@@ -138,6 +138,10 @@ object AudioRecording {
     fun start(owner: RecordOwner): Boolean {
         if (session != null) return false
         val ctx = app ?: return false
+        if (Dictation.phase == Dictation.Phase.RECORDING) {
+            owner.recordingMessage(ctx.getString(R.string.dictation_busy))
+            return false
+        }
         AudioPlayback.close()
         dropDiscarded()
         val now = System.currentTimeMillis()

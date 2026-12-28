@@ -128,6 +128,9 @@ interface SelectionMenuHost : SwatchHost {
 
     /** Untie the ink written during [selectedAudio] from it, undoably, with Undo on the message. */
     fun unlinkSelectedAudio()
+
+    /** Open the on-device Markdown transcript pane for [selectedAudio]. */
+    fun transcribeSelectedAudio() {}
     fun dismissSelectionMenu()
 
     /** Pin the selection where it is and put it away; a held finger over it offers to release it. */
@@ -383,7 +386,7 @@ fun SelectionMenu(
     }
 
     fun applies(a: SelectionAction): Boolean = when (a) {
-        SelectionAction.PLAY, SelectionAction.AUDIO_RENAME, SelectionAction.AUDIO_UNLINK -> audio != null
+        SelectionAction.PLAY, SelectionAction.AUDIO_RENAME, SelectionAction.AUDIO_UNLINK, SelectionAction.AUDIO_TRANSCRIBE -> audio != null
         SelectionAction.AUDIO_SAVE -> audio != null && onSaveAudio != null
         SelectionAction.AUDIO_SHARE -> audio != null && onShareAudio != null
         SelectionAction.CROP -> host.canCropSelection()
@@ -440,6 +443,7 @@ fun SelectionMenu(
             SelectionAction.AUDIO_SAVE -> audio?.let { onSaveAudio?.invoke(it) }
             SelectionAction.AUDIO_SHARE -> audio?.let { onShareAudio?.invoke(it) }
             SelectionAction.AUDIO_UNLINK -> host.unlinkSelectedAudio()
+            SelectionAction.AUDIO_TRANSCRIBE -> host.transcribeSelectedAudio()
             SelectionAction.CHANGE_STYLE -> styleOpen = true
             SelectionAction.EDIT_FUNCTION -> functionDialogOpen = true
             // A formula is edited as its LaTeX source, not in the text box editor.
@@ -621,6 +625,7 @@ val SelectionAction.icon: ImageVector
         SelectionAction.AUDIO_SAVE -> XnotesIcons.download
         SelectionAction.AUDIO_SHARE -> XnotesIcons.share
         SelectionAction.AUDIO_UNLINK -> XnotesIcons.unlink
+        SelectionAction.AUDIO_TRANSCRIBE -> XnotesIcons.mic
         SelectionAction.CHANGE_STYLE -> XnotesIcons.palette
         SelectionAction.EDIT_FUNCTION -> XnotesIcons.function
         SelectionAction.EDIT_TEXT -> XnotesIcons.edit

@@ -2113,6 +2113,23 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         refreshField()
     }
 
+    /** Append dictated plain text to the open canvas text box or label; false when none is editing. */
+    override fun insertDictatedText(text: String): Boolean {
+        val core = text.trim()
+        if (core.isEmpty()) return false
+        editingTextItem?.let { box ->
+            box.text = box.text + com.xnotes.core.speech.WhisperText.dictatedText(box.text, "", core)
+            refreshField()
+            return true
+        }
+        val shape = editingLabel ?: return false
+        val current = shape.label?.text.orEmpty()
+        shape.label = shape.label?.withText(current + com.xnotes.core.speech.WhisperText.dictatedText(current, "", core))
+        document.itemChanged(shape)
+        refreshField()
+        return true
+    }
+
     override fun panWhileEditing(dxFinger: Float, dyFinger: Float) {
         if (editingLabel == null && editingTextItem == null) return
         viewport.panByViewport(dxFinger.toDouble(), dyFinger.toDouble())
@@ -3422,6 +3439,29 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     /**
+     * Place Markdown as a native rich text item centred in the viewport. Undoable. Used for
+     * transcripts; the paged note version lays the same Markdown across new pages instead.
+     */
+    fun placeMarkdown(markdown: String): Boolean {
+        if (markdown.isBlank()) return false
+        val visible = viewport.visibleContentRect()
+        val w = (visible.w * 0.62).coerceAtLeast(TextItem.MIN_TEXT_WIDTH)
+        val item = PythonOutputFormat.markdownItem(
+            markdown, w, inkColor, textPointSize, textFace, textMeasurer,
+            com.xnotes.core.text.TableStyle(headerRow = true, banded = true),
+        )
+        val centre = viewport.centerContent
+        item.pos = Pt(centre.x - item.content.w / 2.0, centre.y - item.content.h / 2.0)
+        document.add(item)
+        history.push(AddCanvasItem(document, item))
+        selection.select(listOf(item))
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
+    }
+
+    /**
      * Place a Python Notebook result as a native canvas item: Markdown as rich text,
      * text/LaTeX formulas, a real table grid (including NumPy/Polars/builtin arrays) or a
      * resizable image. Returns false when the result has nothing placeable.
@@ -3682,6 +3722,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Reopens a Math Studio animation when its play badge is tapped. */
     var onMathAnimSpec: ((MathAnimSpec) -> Unit)? = null
 
+    /** Asks the owning paged editor to open its floating transcript pane for an audio item. */
+    var onTranscribeAudio: ((com.xnotes.core.model.AudioItem) -> Unit)? = null
+
     fun tapMathAnim(at: Pt): Boolean {
         val item = document.itemsIn(Rect(at.x - 1, at.y - 1, 2.0, 2.0))
             .lastOrNull { it is com.xnotes.core.model.ImageItem && it.contains(at) } as? com.xnotes.core.model.ImageItem
@@ -3735,6 +3778,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     override fun selectedAudio(): com.xnotes.core.model.AudioItem? = selection.items.singleOrNull() as? com.xnotes.core.model.AudioItem
+
+    override fun transcribeSelectedAudio() {
+        selectedAudio()?.let { item ->
+            onTranscribeAudio?.invoke(item) ?: onMessage?.invoke(appContext.getString(com.xnotes.R.string.transcript_failed), null)
+        }
+    }
+
+    override fun transcribeAudio(item: com.xnotes.core.model.AudioItem) {
+        onTranscribeAudio?.invoke(item) ?: onMessage?.invoke(appContext.getString(com.xnotes.R.string.transcript_failed), null)
+    }
 
     override fun playSelectedAudio() {
         val item = selectedAudio() ?: return

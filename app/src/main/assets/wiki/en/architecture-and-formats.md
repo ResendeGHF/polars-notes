@@ -11,7 +11,7 @@ This page is for developers, power users, and anyone auditing how Polars stores,
 | Build | Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, KSP; Docker toolchain optional |
 | Native rendering | Vendored PDFium (`chromium/8076`) and tree-sitter 0.25.6 + grammars built with CMake (16 KB page alignment, reproducible flags) |
 | PDF | PDFium JNI bridge for page rendering; PDFBox-Android for document/font/vector export work |
-| OCR/ML | ML Kit Digital Ink Recognition (handwriting/text); ONNX Runtime 1.30.0 for optional on-device handwritten-maths models (TexTeller 3.0 default, pix2text-mfr 1.5, PP-FormulaNet-L 1.0), or a user-configured custom LLM API |
+| OCR/ML | ML Kit Digital Ink Recognition (handwriting/text); ONNX Runtime 1.30.0 for optional on-device handwritten-maths models (TexTeller 3.0 default, pix2text-mfr 1.5, PP-FormulaNet-L 1.0) and optional on-device Whisper Tiny speech-to-text, or a user-configured custom LLM API |
 | Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, bundled pure-Python Polars-compatible module |
 | Crypto | Bouncy Castle 1.79 (`bcprov`, `bcpg`, `bcpkix`): Argon2id, AES-GCM, AES-GCM-SIV, OpenPGP Ed25519/Curve25519 |
 | Local databases | SQLite/Room for companion devices/grants; SQLite for local LLM RAG index, note-link graph, and normalized keyword/name index |
@@ -83,6 +83,7 @@ App-private databases/caches (excluded from Android backup/device transfer):
 - `latex_ai.xml`: per-profile LLM API keys only (LLM profile definitions and VLM tool policies live in ordinary `config/` preferences without keys).
 - `math_llm_secure.xml`: custom handwritten-math LLM API key only, encrypted with AndroidKeyStore AES-256-GCM SecureBlob; custom math URL/model/prompt and the selected math model live in ordinary `config/` preferences without keys.
 - `addons/math-ocr/models/<id>/`: downloaded on-device math model files (`texteller`, `pix2text-mfr`, or `pp-formulanet-l`) with their version marker; excluded from backup and deletable in Preferences.
+- `addons/speech/whisper-tiny/`: optional on-device speech-to-text model (`encoder_model_quantized.onnx`, `decoder_model_merged_quantized.onnx`, `vocab.json`) with its version marker; excluded from backup and deletable in Preferences. `cache/dictation/dict-*.pcm` holds only transient dictation PCM and is deleted immediately after conversion/cancel/failure/app stop.
 - `note_tabs_workspace.xml`, `companion.xml`, `config/`, `fonts/`, `templates/`, `stamps/`, `theme/`: only `config/`, imported asset dirs, and `zoombar.xml`/`pencilcase.xml` are allowlisted for Android backup.
 
 See the repository `PRIVACY.md` and `SECURITY.md` for the authoritative data-flow and backup tables.

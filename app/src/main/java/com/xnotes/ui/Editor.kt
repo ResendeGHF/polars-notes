@@ -764,6 +764,24 @@ class Editor(
      * editor cancels its chat jobs.
      */
     private val chatBooks = HashMap<String, LlmChatBook>()
+    /**
+     * Audio-transcript session state: the pane, the recording it belongs to, its local transcript
+     * and an in-session cache so reopening the same recording does not re-run inference. Kept in
+     * memory only; the audio itself is always preserved in the note and can be re-transcribed.
+     */
+    private val transcriptScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    private var transcriptJob: kotlinx.coroutines.Job? = null
+    private val transcriptCache = HashMap<String, String>()
+    var transcriptOpen by mutableStateOf(false)
+        private set
+    var transcriptItem by mutableStateOf<com.xnotes.core.model.AudioItem?>(null)
+        private set
+    var transcriptText by mutableStateOf("")
+        private set
+    var transcriptStatus by mutableStateOf(TranscriptStatus.NEEDS_MODEL)
+        private set
+    var transcriptError by mutableStateOf<String?>(null)
+        private set
     private var activeChatDocument: Any? = null
     private var activeChatKey: String? = null
     private var activeChatBook: LlmChatBook? = null
@@ -848,6 +866,7 @@ class Editor(
 
     /** Stop active chat requests for the current tab, keeping their conversations for when it returns. */
     private fun cancelCurrentChat() {
+        closeTranscript()
         val key = chatKey(openDocumentUri, canvasOpen)
         (activeChatBook?.takeIf { activeChatKey == key } ?: chatBooks[key])?.cancelActive()
         activeChatBook = null
@@ -867,6 +886,7 @@ class Editor(
 
     /** Restore the chrome saved for [uri], or the defaults for a tab with nothing saved yet. */
     private fun restoreTabUiState(uri: String?) {
+        closeTranscript()
         if (uri == null) {
             zoomLocked = false
             state.zoomLocked = false
@@ -1842,6 +1862,7 @@ class Editor(
             it.armShapeConfig(settings.shapeConfig)
             it.onDetectShapesChanged = { v -> snapHeldToShapes = v }
             it.preferencesHost = this
+            it.onTranscribeAudio = { item -> openAudioTranscript(item) }
             it.toolbarColors = toolbarColors
             it.recentColors = settings.recentColors
             it.toolbarColorCount = toolbarColorCount
@@ -3101,6 +3122,37 @@ class Editor(
         return Rect(tl.x, tl.y, br.x - tl.x, br.y - tl.y)
     }
 
+    /**
+     * Insert locally dictated plain text into whichever text edit is active: the note's Markdown
+     * flow (including a rich text box) or an open label/sticky/table-cell field. Returns false when
+     * no text field is being edited.
+     */
+    override fun insertDictatedText(text: String): Boolean {
+        val core = text.trim()
+        if (core.isEmpty()) return false
+        if (flowText.active) {
+            val sel = flowText.selection.normalized()
+            val flow = flowText.surface.flow
+            val plain = flow.plainText()
+            val startOff = flow.globalOffset(sel.start).coerceIn(0, plain.length)
+            val endOff = flow.globalOffset(sel.end).coerceIn(startOff, plain.length)
+            val prefix = plain.substring(0, startOff)
+            val suffix = plain.substring(endOff)
+            val piece = com.xnotes.core.speech.WhisperText.dictatedText(prefix, suffix, core)
+            if (piece.isNotEmpty()) flowText.replaceExternal(flowText.selection, piece)
+            return true
+        }
+        if (controller.isEditingText) {
+            val field = controller.editingField() ?: return false
+            val next = field.text + com.xnotes.core.speech.WhisperText.dictatedText(field.text, "", core)
+            controller.updateEditingText(next)
+            editingField = controller.editingField()
+            refreshTextBar()
+            return true
+        }
+        return false
+    }
+
     /** Paste the clipboard's text verbatim at the flow caret. */
     fun pastePlainAtCaret() {
         if (!flowText.active) return
@@ -3473,6 +3525,124 @@ class Editor(
     /** Start recording in this pane, on the canvas when one is open; the microphone is already granted. */
     fun startRecording() {
         if (canvasOpen) AudioRecording.start(infinite) else AudioRecording.start(this)
+    }
+
+    // --- local transcription of stored recordings ---
+
+    private fun transcriptKey(item: com.xnotes.core.model.AudioItem): String =
+        "${item.audio.file.absolutePath}#${item.rid}"
+
+    override fun transcribeAudio(item: com.xnotes.core.model.AudioItem) {
+        openAudioTranscript(item)
+    }
+
+    override fun transcribeSelectedAudio() {
+        selectedAudio()?.let { openAudioTranscript(it) }
+    }
+
+    /** Open the floating transcript pane for [item]; reuse a cached transcript or start local inference. */
+    fun openAudioTranscript(item: com.xnotes.core.model.AudioItem) {
+        transcriptJob?.cancel()
+        transcriptJob = null
+        transcriptItem = item
+        transcriptOpen = true
+        transcriptError = null
+        val cached = transcriptCache[transcriptKey(item)]
+        if (cached != null) {
+            transcriptText = cached
+            transcriptStatus = TranscriptStatus.READY
+            return
+        }
+        transcriptText = ""
+        com.xnotes.platform.SpeechModel.refresh(appContext)
+        if (!com.xnotes.platform.SpeechModel.installed(appContext)) {
+            transcriptStatus = TranscriptStatus.NEEDS_MODEL
+            return
+        }
+        startAudioTranscript(item)
+    }
+
+    /** Start (or restart) local, offline transcription of the recording behind [item]. */
+    private fun startAudioTranscript(item: com.xnotes.core.model.AudioItem) {
+        transcriptJob?.cancel()
+        val file = item.audio.file
+        transcriptItem = item
+        transcriptText = ""
+        transcriptError = null
+        transcriptStatus = TranscriptStatus.TRANSCRIBING
+        lateinit var launched: kotlinx.coroutines.Job
+        launched = transcriptScope.launch {
+            val self = coroutineContext[kotlinx.coroutines.Job]
+            try {
+                val text = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.xnotes.platform.LocalWhisper.transcribeAudioFile(appContext, file) { self?.isActive != true }
+                }
+                if (transcriptItem === item) {
+                    transcriptText = text
+                    transcriptStatus = TranscriptStatus.READY
+                    transcriptError = null
+                    transcriptCache[transcriptKey(item)] = text
+                    if (transcriptCache.size > 16) {
+                        val oldest = transcriptCache.keys.firstOrNull()
+                        if (oldest != null) transcriptCache.remove(oldest)
+                    }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Throwable) {
+                if (transcriptItem === item && self?.isActive == true) {
+                    if (!com.xnotes.platform.SpeechModel.installed(appContext)) {
+                        transcriptStatus = TranscriptStatus.NEEDS_MODEL
+                    } else {
+                        transcriptStatus = TranscriptStatus.FAILED
+                        transcriptError = appContext.getString(R.string.transcript_failed)
+                    }
+                }
+            } finally {
+                if (transcriptJob === self) transcriptJob = null
+            }
+        }
+        transcriptJob = launched
+    }
+
+    /** Retry transcription for the recording in the open transcript pane. */
+    fun retryTranscript() {
+        val item = transcriptItem ?: return
+        transcriptCache.remove(transcriptKey(item))
+        transcriptError = null
+        com.xnotes.platform.SpeechModel.refresh(appContext)
+        if (!com.xnotes.platform.SpeechModel.installed(appContext)) {
+            transcriptStatus = TranscriptStatus.NEEDS_MODEL
+            return
+        }
+        startAudioTranscript(item)
+    }
+
+    /** Called when the optional on-device speech model finishes downloading while a pane waits for it. */
+    fun onSpeechModelInstalled() {
+        if (transcriptOpen && transcriptStatus == TranscriptStatus.NEEDS_MODEL) {
+            transcriptItem?.let { startAudioTranscript(it) }
+        }
+    }
+
+    /** Close the floating transcript pane and stop any inference still running for it. */
+    fun closeTranscript() {
+        transcriptJob?.cancel()
+        transcriptJob = null
+        if (transcriptOpen || transcriptItem != null) {
+            transcriptOpen = false
+            transcriptItem = null
+            transcriptText = ""
+            transcriptError = null
+            transcriptStatus = TranscriptStatus.NEEDS_MODEL
+        }
+    }
+
+    /** Place the active transcript into the current note/canvas as Markdown. */
+    fun placeTranscriptInCanvas(): Boolean {
+        val text = transcriptText
+        if (text.isBlank()) return false
+        return placeMarkdownAsNewPages(text)
     }
 
     override fun freshRecordingId(): Int = com.xnotes.core.audio.RecordingIds.next(state.document.pages.flatMap { it.items })
@@ -4490,6 +4660,75 @@ class Editor(
         refreshContent()
         controller.selectPlaced(index, listOf(box))
         view.requestRender()
+        return true
+    }
+
+    /**
+     * Place Markdown as native rich flow text on new page(s), adding as many pages as needed for
+     * the whole text. On the infinite canvas it becomes a native Markdown text box. Undoable.
+     */
+    fun placeMarkdownAsNewPages(markdown: String): Boolean {
+        if (markdown.isBlank()) return false
+        if (canvasOpen) return infinite.placeMarkdown(markdown)
+        val parsed = com.xnotes.core.text.MarkdownParser.parse(markdown, newTableDefaults.style, toolbarInk())
+        if (parsed.isEmpty()) return false
+        if (flowText.active) flowText.endSession()
+        if (controller.isEditingText) controller.commitTextEdit()
+        val doc = state.document
+        val flow = doc.flow
+        val old = flow.paragraphs.toList()
+        val flowWasEmpty = flow.isEmpty
+        val removed = if (flowWasEmpty) old else emptyList()
+        val insertAt = old.size - removed.size
+        val firstNew = doc.pages.size
+        val (pw, ph) = doc.blankPageSize(doc.pages.lastOrNull())
+        val firstPage = Page(pw, ph)
+        val pageCmd = com.xnotes.core.history.AddPage(doc, firstPage, firstNew).also { it.redo() }
+        // Work out the paragraphs FlowMerge will add without touching the live flow first.
+        val probe = com.xnotes.core.text.TextFlow().apply {
+            defaultFace = flow.defaultFace
+            defaultSizePt = flow.defaultSizePt
+            defaultColor = flow.defaultColor
+            monoFace = flow.monoFace
+            margins = flow.margins
+            if (!flowWasEmpty) paragraphs.addAll(old)
+        }
+        val src = com.xnotes.core.text.TextFlow().apply {
+            defaultFace = flow.defaultFace
+            defaultSizePt = flow.defaultSizePt
+            defaultColor = flow.defaultColor
+            monoFace = flow.monoFace
+            margins = flow.margins
+            paragraphs.addAll(parsed)
+        }
+        com.xnotes.core.text.FlowMerge.append(probe, src, firstNew)
+        val inserted = probe.paragraphs.drop(insertAt)
+        if (inserted.isEmpty()) {
+            history.push(pageCmd)
+        } else {
+            val flowCmd = com.xnotes.core.history.FlowSplice(flow, insertAt, removed, inserted).also { it.redo() }
+            val cmds = arrayListOf<com.xnotes.core.history.Command>(pageCmd, flowCmd)
+            // Add any further pages the newly inserted text needs to finish laying out.
+            var guard = 0
+            while (guard++ < 4000) {
+                val frame = flowLayout.layout(
+                    flow,
+                    doc.pages.map { com.xnotes.core.text.PageBox(it.width, it.height) },
+                    doc.dpi,
+                    firstPage = flowStart(doc),
+                )
+                val need = frame.extraPagesNeeded
+                if (need <= 0) break
+                repeat(need) {
+                    val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                    val p = Page(w, h)
+                    cmds.add(com.xnotes.core.history.AddPage(doc, p, doc.pages.size).also { it.redo() })
+                }
+            }
+            history.push(if (cmds.size == 1) cmds[0] else com.xnotes.core.history.CompositeCommand(cmds))
+        }
+        afterPageEdit()
+        goToPage(firstNew)
         return true
     }
 
@@ -5612,6 +5851,8 @@ class Editor(
      */
     fun retire() {
         secondary?.retire()
+        closeTranscript()
+        transcriptScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         chatBooks.values.forEach { it.close() }
         chatBooks.clear()
         tabChatOpen.clear()

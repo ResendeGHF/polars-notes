@@ -36,6 +36,9 @@ interface AudioOwner {
     /** Nothing plays while something records, since it would be recorded too. */
     fun audioBusy()
 
+    /** Open the local transcript pane for [item], or ask the owner of a canvas to do so. */
+    fun transcribeAudio(item: AudioItem) {}
+
     /**
      * Playback of recording [rid] moved from [from] to [to] ms; [rid] is null once the player has
      * closed. The ink tied to it fades ahead of the playhead, and the view may follow it.

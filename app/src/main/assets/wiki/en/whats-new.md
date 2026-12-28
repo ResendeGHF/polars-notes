@@ -52,6 +52,12 @@ This page is the consolidated feature inventory for the Polars Android work adde
 - **Scan pages / Trace scan / Trace from camera:** Sponka sheet workspace dialogs; four-corner perspective crop with magnifier; Original/Grey/Ink/Enhanced filters; brightness/contrast, quarter turns, reorder/delete, cascading insertion; Trace scan into strokes with page recipes, filters, threshold modes, denoise, ruled-line removal, handwriting/printed mode, ink colour/width, live edge preview, AI Tune, multi-page PDFs, and Trace from camera.
 - **Text to handwriting:** typed text, selected text box, TXT/Markdown/LaTeX file, or PDF up to 100 pages converted into editable handwriting/math/table objects with one undo step, 12–32 pt sizes, optional replacement of the selected box.
 
+## Speech to text
+
+- **On-device dictation:** microphone buttons in the text format bar, text style bar (canvas/note text boxes and labels), and LLM chat prompt convert speech to plain text with optional Whisper Tiny (ONNX Runtime); temporary dictation PCM under `cache/dictation/` is deleted immediately after local conversion, cancellation, failure, or app stop.
+- **Audio transcript pane:** select a recording/attached audio pill and choose **Transcribe** (or the player transcribe button) to decode locally and open a draggable/resizable floating Markdown transcript pane with **Copy transcript**, **Place in canvas as Markdown** (new pages as needed in paged notes, native text box on infinite canvas), and **Transcribe again**. Existing Record audio files, playback, and stroke-sync timestamps are unchanged and never deleted.
+- **Model management and privacy:** download/delete the ~42 MB, size/SHA-256-verified Whisper Tiny model in Preferences → OCR or the prompt; all audio processing and inference stay on-device with no audio/transcript upload, and ONNX Runtime telemetry is opted out at startup.
+
 ## Navigation, links, workspace, and chrome
 
 - **Note links and clickable links:** redesigned layered note-link button cards with theme gradient, locked aspect, one-line/wrapped centred labels, icon/chevron, and coordinate/self-link targeting with marker picker; shared Back stack across self note links and PDF clickable links; clickable links on text, items, and PDF text (website/mailto or in-note location); link graph as rebuildable cache; self-healing from notes.

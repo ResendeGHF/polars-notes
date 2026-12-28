@@ -478,7 +478,7 @@ private fun ChatListRow(chat: LlmChatConversation, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatHeader(
+internal fun ChatHeader(
     title: String,
     subtitle: String?,
     dragModifier: Modifier,
@@ -486,6 +486,7 @@ private fun ChatHeader(
     leadingIcon: ImageVector? = null,
     leadingTint: Color = Color.Unspecified,
     onBack: (() -> Unit)? = null,
+    closeLabelRes: Int = R.string.llm_chat_close,
 ) {
     val palette = LocalPalette.current
     Row(
@@ -543,7 +544,7 @@ private fun ChatHeader(
                 }
             }
         }
-        val closeLabel = stringResource(R.string.llm_chat_close)
+        val closeLabel = stringResource(closeLabelRes)
         Tooltip(closeLabel) {
             IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                 Icon(
@@ -558,7 +559,7 @@ private fun ChatHeader(
 }
 
 @Composable
-private fun ChatActionIcon(
+internal fun ChatActionIcon(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -963,7 +964,14 @@ private fun ChatConversationScreen(
                     ),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(2.dp))
+                DictationMicButton(
+                    onText = { dictated ->
+                        val add = com.xnotes.core.speech.WhisperText.dictatedText(chat.prompt, "", dictated)
+                        chat.prompt = (chat.prompt + add).take(LlmChat.MAX_CURRENT_PROMPT_CHARS)
+                    },
+                )
+                Spacer(Modifier.width(2.dp))
                 val sendLabel = stringResource(R.string.llm_chat_send)
                 val canSend = !chat.busy && chat.prompt.isNotBlank() && selectedModel != null
                 Tooltip(sendLabel) {
@@ -1177,7 +1185,7 @@ private fun ChatErrorCard(message: String) {
 }
 
 @Composable
-private fun ChatMarkdown(
+internal fun ChatMarkdown(
     text: String,
     colors: ReaderHtml.Colors,
     background: Color,

@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### On-device speech to text
+
+- Added fully local **speech-to-plain-text dictation** with microphone buttons in the paged text format bar (Markdown flow and rich text boxes), the text style bar (canvas/note text boxes and labels), and the LLM chat prompt. Optional **Whisper Tiny** (quantized ONNX encoder/merged decoder plus vocabulary, ~42 MB) downloads on demand from a pinned `Xenova/whisper-tiny` Hugging Face revision with exact-size + SHA-256 verification and runs entirely on-device with the bundled ONNX Runtime; temporary dictation PCM under `cache/dictation/` is deleted immediately after conversion, cancellation, failure, or app stop.
+- Preserved the existing **Record audio** feature unchanged (permanent audio in the note, original playback and stroke-time sync untouched) and added local transcription for stored recordings and attached audio: **Transcribe** in the audio selection actions and player panel decodes the file on the fly and opens a draggable/resizable floating **Transcript** pane that renders Markdown and offers **Copy transcript**, **Place in canvas as Markdown** (native rich flow text on new pages, adding as many pages as needed for paged notes; native Markdown text box on infinite canvas), and **Transcribe again**.
+- Added **Preferences → OCR → Speech to text** model download/delete controls and a download prompt when dictating/transcribing without the model; opted ONNX Runtime telemetry out at app startup; added licence entries and English and Brazilian Portuguese strings, wiki documentation, privacy/security policy updates, and unit tests for the model manifest, log-mel feature extractor, token decoding, and dictation text handling.
+
 ### Tables, OCR, and data workflows
 
 - Added solid, theme-derived table styling (`TableVisualLook`) shared by native canvas/page tables and flow tables, with opaque surface/header/band shades and accent frames/separators instead of transparent alternating rows.

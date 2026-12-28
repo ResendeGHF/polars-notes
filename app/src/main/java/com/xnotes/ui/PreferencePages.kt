@@ -250,6 +250,10 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 llmChatHeightFraction = d.llmChatHeightFraction,
                 llmChatXFraction = d.llmChatXFraction,
                 llmChatYFraction = d.llmChatYFraction,
+                transcriptWidthFraction = d.transcriptWidthFraction,
+                transcriptHeightFraction = d.transcriptHeightFraction,
+                transcriptXFraction = d.transcriptXFraction,
+                transcriptYFraction = d.transcriptYFraction,
             ),
         )
         PrefCategory.VLM_POLICIES -> s.update(p.copy(vlmToolPolicies = d.vlmToolPolicies))

@@ -22,6 +22,9 @@ class XnotesApp : Application() {
         // Only stores application context and preferences: Python stays dormant until used.
         com.xnotes.python.PythonPackageManager.init(this)
         com.xnotes.python.ComputeManager.init(this)
+        // Speech and math inference are on-device only: opt the bundled ONNX Runtime out of its
+        // optional telemetry reporting. Failure here must never block app startup.
+        runCatching { ai.onnxruntime.OrtEnvironment.getEnvironment().setTelemetry(false) }
     }
 
     override fun attachBaseContext(base: Context) {

@@ -97,6 +97,7 @@ val com.xnotes.core.tools.SelectionAction.labelRes: Int
         com.xnotes.core.tools.SelectionAction.AUDIO_SAVE -> R.string.audio_save
         com.xnotes.core.tools.SelectionAction.AUDIO_SHARE -> R.string.audio_share
         com.xnotes.core.tools.SelectionAction.AUDIO_UNLINK -> R.string.audio_unlink
+        com.xnotes.core.tools.SelectionAction.AUDIO_TRANSCRIBE -> R.string.audio_transcribe
         com.xnotes.core.tools.SelectionAction.CHANGE_STYLE -> R.string.change_style
         com.xnotes.core.tools.SelectionAction.EDIT_FUNCTION -> R.string.canvas_menu_edit_function
         com.xnotes.core.tools.SelectionAction.EDIT_TEXT -> R.string.canvas_menu_edit

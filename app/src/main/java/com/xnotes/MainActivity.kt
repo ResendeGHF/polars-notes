@@ -205,6 +205,8 @@ class MainActivity : ComponentActivity() {
         com.xnotes.platform.TemplateLibrary.init(this)
         com.xnotes.ui.AudioPlayback.init(this)
         com.xnotes.ui.AudioRecording.init(this)
+        com.xnotes.ui.Dictation.init(this)
+        com.xnotes.platform.SpeechModel.refresh(this)
         setTheme(com.xnotes.R.style.Theme_Xnotes) // leave the dark launch/splash theme behind
         applyFullscreen(!deviceHasDisplayCutout(this)) // provisional; reconciled once the editor loads prefs
         // The intent that started the task comes back whenever Android rebuilds it, from a saved state
@@ -408,6 +410,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         com.xnotes.ui.AudioPlayback.pause()
+        // Dictation audio is transient: leaving the app aborts it and deletes its temp file.
+        com.xnotes.ui.Dictation.cancel()
         // The last moment Android lets a foreground service start, which a PDF's export runs under.
         editor?.leftApp()
     }
@@ -3544,6 +3548,24 @@ private fun EditorPane(
             modifier = Modifier.fillMaxSize(),
             panelModifier = takeFocus,
         )
+    }
+    if (editor.transcriptOpen) {
+        com.xnotes.ui.FloatingTranscriptPane(
+            editor = editor,
+            modifier = Modifier.fillMaxSize(),
+            panelModifier = takeFocus,
+        )
+    }
+    if (focused && com.xnotes.ui.Dictation.isActive) {
+        androidx.compose.foundation.layout.Box(
+            Modifier
+                .fillMaxSize()
+                .padding(com.xnotes.ui.LocalToolbarCover.current)
+                .padding(top = 6.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            com.xnotes.ui.DictationStatusPill()
+        }
     }
     }
     }

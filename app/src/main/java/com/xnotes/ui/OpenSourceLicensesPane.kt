@@ -507,6 +507,13 @@ private val licenseSections = listOf(
                 bodyAsset = "licenses/Apache-2.0.txt",
                 noteRes = R.string.license_note_pp_formulanet,
             ),
+            LicenseEntry(
+                name = "Whisper Tiny ONNX model",
+                license = "Apache License 2.0",
+                copyright = "OpenAI Whisper; ONNX conversion by Xenova/Transformers.js",
+                bodyAsset = "licenses/Apache-2.0.txt",
+                noteRes = R.string.license_note_whisper,
+            ),
         ),
     ),
 )
