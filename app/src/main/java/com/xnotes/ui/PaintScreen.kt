@@ -638,7 +638,7 @@ internal fun PaintScreen(
                 fun brushMenu(title: String) = BrushMenu(
                     title, h?.engine, brush, color, brushSize, opacity, stabilization,
                     pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, previews,
-                    onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
+                    onBrush = { brush = it }, onSize = { brushSize = it; viewRef?.showSizePreview() }, onOpacity = { opacity = it },
                     onStabilization = { stabilization = it }, onPressureSize = { pressureSize = it },
                     onPressureOpacity = { pressureOpacity = it }, onPressureSensitivity = { pressureSensitivity = it },
                     onMirrorX = { mirrorX = it }, onMirrorY = { mirrorY = it },
@@ -647,6 +647,8 @@ internal fun PaintScreen(
                 ToolButton(PaintTool.BRUSH, XnotesIcons.brush, brushLabel, PaintMenu.TOOL) { brushMenu(brushLabel) }
                 ToolButton(PaintTool.SMUDGE, XnotesIcons.smudge, smudgeLabel, PaintMenu.TOOL) { brushMenu(smudgeLabel) }
                 ToolButton(PaintTool.ERASER, XnotesIcons.eraser, eraserLabel, PaintMenu.TOOL) { brushMenu(eraserLabel) }
+                ToolbarSizeSlider(brushSize) { brushSize = it; viewRef?.showSizePreview() }
+                Separator()
                 ToolButton(PaintTool.FILL, XnotesIcons.bucket, stringResource(R.string.paint_fill), null)
                 ToolButton(PaintTool.PICK, XnotesIcons.eyedropper, stringResource(R.string.paint_pick), null)
                 ToolButton(PaintTool.PAN, XnotesIcons.pan, stringResource(R.string.tool_pan), null)
@@ -740,6 +742,41 @@ internal fun PaintScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ToolbarSizeSlider(size: Float, onSize: (Float) -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.width(196.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            stringResource(R.string.paint_size),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
+            maxLines = 1,
+        )
+        CompositionLocalProvider(LocalSliderButtons provides false) {
+            StepSlider(
+                value = size.coerceIn(1f, 400f),
+                onValueChange = { onSize(it.coerceIn(1f, 400f)) },
+                valueRange = 1f..400f,
+                colors = SliderDefaults.colors(),
+                modifier = Modifier.weight(1f).height(26.dp),
+            )
+        }
+        Text(
+            size.roundToInt().toString(),
+            color = palette.text.toComposeColor(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 24.dp),
+        )
     }
 }
 
@@ -1380,6 +1417,22 @@ private class PaintCanvasView(
         color = Color.BLACK
         pathEffect = android.graphics.DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
     }
+    private val sizePreviewOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * density
+        color = Color.WHITE
+    }
+    private val sizePreviewInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f * density
+        color = Color.BLACK
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(5 * density, 4 * density), 0f)
+    }
+    private var sizePreviewVisible = false
+    private val hideSizePreviewRunnable = Runnable {
+        sizePreviewVisible = false
+        invalidate()
+    }
     private val shapePath = Path()
     private val outlinePath = Path()
     private var outlineScratch = FloatArray(0)
@@ -1417,6 +1470,25 @@ private class PaintCanvasView(
         ui.moving = false
     }
 
+    fun showSizePreview() {
+        removeCallbacks(hideSizePreviewRunnable)
+        sizePreviewVisible = true
+        postDelayed(hideSizePreviewRunnable, SIZE_PREVIEW_MS)
+        invalidate()
+    }
+
+    private fun hideSizePreview() {
+        if (!sizePreviewVisible) return
+        removeCallbacks(hideSizePreviewRunnable)
+        sizePreviewVisible = false
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hideSizePreviewRunnable)
+        super.onDetachedFromWindow()
+    }
+
     fun onToolChanged() {
         if (stroking) endStroke()
         removeCallbacks(dwell)
@@ -1427,6 +1499,7 @@ private class PaintCanvasView(
         ui.selectionPath = null
         ui.selectionBounds = null
         cancelLiftIfMoving()
+        hideSizePreview()
         invalidate()
     }
 
@@ -1533,11 +1606,25 @@ private class PaintCanvasView(
             canvas.drawPath(outlinePath, outlineWhitePaint)
             canvas.drawPath(outlinePath, outlineDarkPaint)
         }
+
+        // Brush-size ring, shown while the toolbar size slider (or brush settings) is adjusted.
+        // Drawn in view space so its diameter matches what the brush will paint at the current zoom.
+        if (sizePreviewVisible && width > 0 && height > 0) {
+            val radius = (sizeOf() * z * 0.5f).coerceAtLeast(2.5f * density)
+            val centerX = width * 0.5f
+            val centerY = height * 0.5f
+            canvas.save()
+            canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.drawCircle(centerX, centerY, radius, sizePreviewOuterPaint)
+            canvas.drawCircle(centerX, centerY, radius, sizePreviewInnerPaint)
+            canvas.restore()
+        }
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         PaintPenButton.onMotion(e)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) hideSizePreview()
         if (ui.moving) return moveSelection(e)
         if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
             if (stroking) endStroke()
@@ -1887,5 +1974,6 @@ private class PaintCanvasView(
 
     private companion object {
         const val SNAP_DWELL_MS = 500L
+        const val SIZE_PREVIEW_MS = 2000L
     }
 }
