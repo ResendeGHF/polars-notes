@@ -3439,6 +3439,7 @@
     <string name="paint_move_up">Move up</string>
     <string name="paint_move_down">Move down</string>
     <string name="paint_brushes">Brushes</string>
+    <string name="paint_brush_sets">Brush sets</string>
     <string name="paint_rename_layer">Rename layer</string>
     <string name="paint_merge_down">Merge down</string>
     <string name="paint_clear_layer">Clear layer</string>

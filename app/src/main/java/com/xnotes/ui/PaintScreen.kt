@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,6 +36,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +45,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SliderDefaults
@@ -75,8 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.canvas.ResizeMath
 import com.xnotes.canvas.StylusButtonLatch
@@ -773,182 +773,180 @@ private fun BrushMenu(
     val current = PaintBrushes.of(brush)
     var selectedSet by remember { mutableStateOf(current.set) }
     var settingsMode by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(max = 700.dp).fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(palette.panel.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(20.dp)),
-            ) {
+    val setListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = PaintBrushes.SETS.indexOfFirst { it.first == selectedSet }.coerceAtLeast(0),
+    )
+    LaunchedEffect(selectedSet) {
+        val idx = PaintBrushes.SETS.indexOfFirst { it.first == selectedSet }
+        if (idx >= 0) setListState.animateScrollToItem(idx)
+    }
+    SheetDialog(
+        title = title,
+        text = "${current.set} · ${current.name}",
+        onDismiss = onDismiss,
+        width = 360.dp,
+        gap = 10.dp,
+        foot = {
+            DialogButtons {
+                DialogButton(stringResource(R.string.done), kind = ButtonKind.CONFIRM, onClick = onDismiss)
+            }
+        },
+    ) {
+        PanelSegmented(
+            options = listOf(stringResource(R.string.paint_brushes), stringResource(R.string.settings)),
+            selected = if (settingsMode) 1 else 0,
+            onSelect = { settingsMode = it == 1 },
+            height = 34.dp,
+            sunken = true,
+        )
+        if (!settingsMode) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().height(54.dp).padding(start = 16.dp, end = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Icon(XnotesIcons.brush, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                    Text(
+                        stringResource(R.string.paint_brush_sets),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        PaintBrushes.SETS.size.toString(),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                    )
+                }
+                LazyRow(
+                    state = setListState,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                ) {
+                    items(PaintBrushes.SETS, key = { it.first }) { (setName, _) ->
+                        PanelChip(setName, selected = setName == selectedSet) { selectedSet = setName }
+                    }
+                }
+                val brushes = remember(selectedSet) { PaintBrushes.brushesIn(selectedSet) }
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        selectedSet,
+                        color = palette.text.toComposeColor(),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(panelColors().raised)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
                         Text(
-                            title,
-                            color = palette.text.toComposeColor(),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            "${current.set} · ${current.name}",
+                            brushes.size.toString(),
                             color = palette.textDim.toComposeColor(),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
-                    PaintChip(
-                        if (settingsMode) stringResource(R.string.paint_brushes) else stringResource(R.string.settings),
-                        selected = settingsMode,
-                    ) { settingsMode = !settingsMode }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) {
-                        Icon(XnotesIcons.close, stringResource(R.string.close), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                }
+                LazyColumn(
+                    Modifier.fillMaxWidth().height(292.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = 4.dp),
+                ) {
+                    items(brushes, key = { it.id }) { b ->
+                        BrushLibraryRow(
+                            brush = b,
+                            engine = engine,
+                            ink = palette.text,
+                            previews = previews,
+                            selected = b.id == current.id,
+                        ) { onBrush(b.id) }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
-                if (!settingsMode) {
-                    Row(Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            Modifier.width(116.dp).fillMaxHeight().background(palette.surface.toComposeColor()),
-                        ) {
-                            items(PaintBrushes.SETS, key = { it.first }) { (setName, names) ->
-                                val selected = setName == selectedSet
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { selectedSet = setName }
-                                        .background(if (selected) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            setName,
-                                            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            names.size.toString(),
-                                            color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
-                                            fontSize = 9.5.sp,
-                                        )
-                                    }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PanelCard(padding = PaddingValues(8.dp)) {
+                    Box(
+                        Modifier.fillMaxWidth().height(64.dp).clip(MaterialTheme.shapes.small)
+                            .background(panelColors().well),
+                    ) {
+                        LaunchedEffect(engine, current.id, palette.text) {
+                            if (current.id !in previews) {
+                                val bmp = withContext(Dispatchers.Default) {
+                                    runCatching { engine?.brushPreview(current.id, palette.text, 520, 112) }.getOrNull()
+                                }
+                                if (bmp != null) {
+                                    if (previews.size > 180) previews.clear()
+                                    previews[current.id] = bmp.asImageBitmap()
                                 }
                             }
                         }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
-                        val brushes = remember(selectedSet) { PaintBrushes.brushesIn(selectedSet) }
-                        LazyColumn(
-                            Modifier.weight(1f).fillMaxHeight().padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            item(key = "header_$selectedSet") {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        selectedSet,
-                                        color = palette.text.toComposeColor(),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        "${brushes.size}",
-                                        color = palette.textDim.toComposeColor(),
-                                        fontSize = 10.5.sp,
-                                    )
-                                }
-                            }
-                            items(brushes, key = { it.id }) { b ->
-                                BrushLibraryRow(
-                                    brush = b,
-                                    engine = engine,
-                                    ink = palette.text,
-                                    previews = previews,
-                                    selected = b.id == current.id,
-                                ) { onBrush(b.id) }
-                            }
-                        }
-                    }
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                        Column(
-                            Modifier.fillMaxWidth().widthIn(max = 420.dp).fillMaxHeight()
-                                .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(palette.surface.toComposeColor())
-                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp)),
-                            ) {
-                                LaunchedEffect(engine, current.id, palette.text) {
-                                    if (current.id !in previews) {
-                                        val bmp = withContext(Dispatchers.Default) {
-                                            runCatching { engine?.brushPreview(current.id, palette.text, 520, 112) }.getOrNull()
-                                        }
-                                        if (bmp != null) {
-                                            if (previews.size > 180) previews.clear()
-                                            previews[current.id] = bmp.asImageBitmap()
-                                        }
-                                    }
-                                }
-                                BrushPreviewBox(previews[current.id], Modifier.fillMaxSize(), framed = false)
-                            }
-                            MenuCard(listOf<MenuGroup>({
-                                PaintSlider(stringResource(R.string.paint_size), "${size.roundToInt()}", size, 1f..400f, onSize)
-                                PaintSlider(stringResource(R.string.paint_opacity), "${(opacity * 100f).roundToInt()}%", opacity * 100f, 1f..100f) { onOpacity(it / 100f) }
-                                PaintSlider(stringResource(R.string.caption_stabilization), "${(stabilization * 100f).roundToInt()}%", stabilization * 100f, 0f..100f) { onStabilization(it / 100f) }
-                            }))
-                            MenuCard(listOf<MenuGroup>({
-                                Row(
-                                    Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.paint_pressure),
-                                        color = palette.textDim.toComposeColor(),
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.width(88.dp),
-                                    )
-                                    PressureCurvePreview(
-                                        pressureSize, pressureOpacity, pressureSensitivity,
-                                        Modifier.weight(1f).height(22.dp),
-                                    )
-                                }
-                                PaintSlider(stringResource(R.string.paint_pressure_size), "${(pressureSize * 100f).roundToInt()}%", pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) }
-                                PaintSlider(stringResource(R.string.paint_pressure_opacity), "${(pressureOpacity * 100f).roundToInt()}%", pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) }
-                                PaintSlider(stringResource(R.string.paint_pressure_sensitivity), "${(pressureSensitivity * 100f).roundToInt()}%", pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) }
-                            }))
-                            MenuCard(listOf<MenuGroup>({
-                                Row(
-                                    Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.paint_symmetry),
-                                        color = palette.textDim.toComposeColor(),
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    PaintChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
-                                    PaintChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
-                                }
-                            }))
-                        }
+                        BrushPreviewBox(previews[current.id], Modifier.fillMaxSize(), framed = false)
                     }
                 }
+                MenuCard(listOf<MenuGroup>({
+                    PaintSlider(stringResource(R.string.paint_size), "${size.roundToInt()}", size, 1f..400f, onSize)
+                    PaintSlider(stringResource(R.string.paint_opacity), "${(opacity * 100f).roundToInt()}%", opacity * 100f, 1f..100f) { onOpacity(it / 100f) }
+                    PaintSlider(stringResource(R.string.caption_stabilization), "${(stabilization * 100f).roundToInt()}%", stabilization * 100f, 0f..100f) { onStabilization(it / 100f) }
+                }))
+                MenuCard(listOf<MenuGroup>({
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(XnotesIcons.sliders, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                        Text(
+                            stringResource(R.string.paint_pressure),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 2.dp)) {
+                        PressureCurvePreview(
+                            pressureSize, pressureOpacity, pressureSensitivity,
+                            Modifier.fillMaxWidth().height(38.dp),
+                        )
+                    }
+                    PaintSlider(stringResource(R.string.paint_pressure_size), "${(pressureSize * 100f).roundToInt()}%", pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) }
+                    PaintSlider(stringResource(R.string.paint_pressure_opacity), "${(pressureOpacity * 100f).roundToInt()}%", pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) }
+                    PaintSlider(stringResource(R.string.paint_pressure_sensitivity), "${(pressureSensitivity * 100f).roundToInt()}%", pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) }
+                }))
+                MenuCard(listOf<MenuGroup>({
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(XnotesIcons.mirror, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                            Text(
+                                stringResource(R.string.paint_symmetry),
+                                color = palette.text.toComposeColor(),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PanelChip(stringResource(R.string.paint_mirror_h), selected = mirrorX) { onMirrorX(!mirrorX) }
+                            PanelChip(stringResource(R.string.paint_mirror_v), selected = mirrorY) { onMirrorY(!mirrorY) }
+                        }
+                    }
+                }))
             }
         }
     }
@@ -975,54 +973,40 @@ private fun BrushLibraryRow(
             }
         }
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = MaterialTheme.shapes.medium
+    val previewShape = MaterialTheme.shapes.small
     Row(
-        Modifier.fillMaxWidth().height(52.dp).clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
-            .border(1.dp, if (selected) palette.accent.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().height(58.dp).clip(shape)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else panelColors().card)
+            .border(
+                1.dp,
+                if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor().copy(alpha = 0.55f),
+                shape,
+            )
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(start = 8.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.weight(0.46f).height(38.dp).clip(RoundedCornerShape(8.dp))
-                .background(palette.surface.toComposeColor()),
+            Modifier.weight(0.42f).height(40.dp).clip(previewShape)
+                .background(panelColors().well)
+                .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.45f), previewShape),
         ) {
             BrushPreviewBox(previews[brush.id], Modifier.fillMaxSize(), framed = false)
         }
         Text(
             brush.name,
             color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(0.54f),
+            modifier = Modifier.weight(0.58f),
         )
         if (selected) {
             Icon(XnotesIcons.check, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
         }
-    }
-}
-
-@Composable
-private fun PaintChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        Modifier.clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
-        Text(
-            label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-        )
     }
 }
 
@@ -1075,7 +1059,7 @@ private fun PressureCurvePreview(sizeInfluence: Float, opacityInfluence: Float, 
     Box(
         modifier
             .clip(MaterialTheme.shapes.small)
-            .background(palette.panel.toComposeColor())
+            .background(panelColors().well)
             .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
             .padding(5.dp),
     ) {
