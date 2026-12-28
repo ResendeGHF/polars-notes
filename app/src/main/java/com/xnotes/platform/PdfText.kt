@@ -368,7 +368,7 @@ internal class PdfText(private val doc: PDDocument) {
     private fun paintFor(font: FontSpec): TextPaint = paints.getOrPut(font) { AndroidText.textPaint(font) }
 
     private fun refPaint(font: FontSpec): TextPaint = refPaints.getOrPut(styleKey(font)) {
-        AndroidText.textPaint(font).apply { textSize = REF_PX }
+        TextPaint(AndroidText.textPaint(font)).apply { textSize = REF_PX }
     }
 
     private fun faceFor(font: FontSpec): Face = faces.getOrPut(styleKey(font)) {

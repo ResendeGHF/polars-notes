@@ -39,9 +39,12 @@ data class Rect(val x: Double, val y: Double, val w: Double, val h: Double) {
     }
 
     /** Shortest distance from [p] to the rectangle (0 inside). */
-    fun distanceTo(p: Pt): Double {
-        val dx = max(max(left - p.x, p.x - right), 0.0)
-        val dy = max(max(top - p.y, p.y - bottom), 0.0)
+    fun distanceTo(p: Pt): Double = distanceTo(p.x, p.y)
+
+    /** Allocation-free shortest distance from ([x], [y]) to the rectangle (0 inside). */
+    fun distanceTo(x: Double, y: Double): Double {
+        val dx = max(max(left - x, x - right), 0.0)
+        val dy = max(max(top - y, y - bottom), 0.0)
         return kotlin.math.hypot(dx, dy)
     }
 

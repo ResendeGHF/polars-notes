@@ -131,8 +131,7 @@ object FlowPainter {
         val page = frame.pages.getOrNull(pageIndex) ?: return
         paintFlowBands(r, region, omissions) { band, _ ->
             val strict = omissions.isNotEmpty()
-            for (line in page.lines) {
-                if (line.mathStarts.isEmpty()) continue
+            for (line in page.mathLines) {
                 if (if (strict) line.bottom <= band.top || line.top >= band.bottom else line.bottom < band.top || line.top > band.bottom) continue
                 for (seg in line.segs) {
                     if (seg.math) drawFormula(r, line, seg, inkOf(seg.style, frame))

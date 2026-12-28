@@ -626,6 +626,9 @@ class CanvasState(
     @Volatile
     private var cacheGen = 0
 
+    /** Monotonic generation of content/cache edits; draw-side caches key off this. */
+    val viewGeneration: Int get() = cacheGen
+
     // --- sharp viewport (past the resolution cap) ---
 
     // Two layers, like the page cache, so an erase can clear ink in a region without
@@ -683,10 +686,21 @@ class CanvasState(
      * Single = one page per row, Double = pairs (1-2, 3-4, …), Cover = the first page
      * alone, then pairs (2-3, 4-5, …) so facing pages line up like a book.
      */
+    private var cachedRowsN = -1
+    private var cachedRowsMode: ViewingMode? = null
+    private var cachedRows: List<IntRange> = emptyList()
+
     fun rowRanges(): List<IntRange> {
         val n = document.pages.size
-        if (n == 0) return emptyList()
-        return when (viewingMode) {
+        val mode = viewingMode
+        if (n == cachedRowsN && mode == cachedRowsMode) return cachedRows
+        if (n == 0) {
+            cachedRowsN = n
+            cachedRowsMode = mode
+            cachedRows = emptyList()
+            return cachedRows
+        }
+        val rows = when (mode) {
             ViewingMode.SINGLE -> (0 until n).map { it..it }
             ViewingMode.DOUBLE -> (0 until n step 2).map { it..min(it + 1, n - 1) }
             ViewingMode.COVER -> buildList {
@@ -698,6 +712,10 @@ class CanvasState(
                 }
             }
         }
+        cachedRowsN = n
+        cachedRowsMode = mode
+        cachedRows = rows
+        return rows
     }
 
     /** The layout row containing [pageIndex]. */
@@ -825,14 +843,39 @@ class CanvasState(
 
     // --- transforms ---
 
+    private var oScrollX = Double.NaN
+    private var oScrollY = Double.NaN
+    private var oZoom = Double.NaN
+    private var oContentW = Double.NaN
+    private var oContentH = Double.NaN
+    private var oViewportW = -1
+    private var oViewportH = -1
+    private var oFlip = Double.NaN
+    private var oOverscroll = Double.NaN
+    private var oVertical = true
+    private var oInsetL = Double.NaN
+    private var oInsetT = Double.NaN
+    private var oInsetR = Double.NaN
+    private var oInsetB = Double.NaN
+    private var cachedOrigin = Pt(0.0, 0.0)
+
     fun origin(): Pt {
+        if (scrollX == oScrollX && scrollY == oScrollY && zoom == oZoom && contentW == oContentW &&
+            contentH == oContentH && viewportW == oViewportW && viewportH == oViewportH &&
+            flipOffsetX == oFlip && overscrollY == oOverscroll && verticalScroll == oVertical &&
+            insetLeft == oInsetL && insetTop == oInsetT && insetRight == oInsetR && insetBottom == oInsetB
+        ) return cachedOrigin
         val cw = contentW * zoom
         val ch = contentH * zoom
         // Paginated: the row clamp centres the row when it fits, so the scroll always wins; the
         // whole strip must never be centred (a spread or a taller page would push a page off centre).
         val ox = (if (!verticalScroll || cw >= clearW) -scrollX else insetLeft + (clearW - cw) / 2.0) - flipOffsetX
         val oy = (if (!verticalScroll || ch >= clearH) -scrollY else insetTop + (clearH - ch) / 2.0) - overscrollY
-        return Pt(ox, oy)
+        oScrollX = scrollX; oScrollY = scrollY; oZoom = zoom; oContentW = contentW; oContentH = contentH
+        oViewportW = viewportW; oViewportH = viewportH; oFlip = flipOffsetX; oOverscroll = overscrollY
+        oVertical = verticalScroll; oInsetL = insetLeft; oInsetT = insetTop; oInsetR = insetRight; oInsetB = insetBottom
+        cachedOrigin = Pt(ox, oy)
+        return cachedOrigin
     }
 
     fun contentToViewport(p: Pt): Pt {
@@ -845,8 +888,53 @@ class CanvasState(
         return Pt((p.x - o.x) / zoom, (p.y - o.y) / zoom)
     }
 
-    fun visibleContentRect(): Rect =
-        Rect.fromPoints(viewportToContent(Pt(0.0, 0.0)), viewportToContent(Pt(viewportW.toDouble(), viewportH.toDouble())))
+    private var cachedVisibleOrigin: Pt? = null
+    private var cachedVisibleZoom = Double.NaN
+    private var cachedVisibleW = -1
+    private var cachedVisibleH = -1
+    private var cachedVisible = Rect(0.0, 0.0, 0.0, 0.0)
+
+    fun visibleContentRect(): Rect {
+        val o = origin()
+        if (o === cachedVisibleOrigin && zoom == cachedVisibleZoom && viewportW == cachedVisibleW && viewportH == cachedVisibleH) {
+            return cachedVisible
+        }
+        val l = -o.x / zoom
+        val t = -o.y / zoom
+        val r = (viewportW - o.x) / zoom
+        val b = (viewportH - o.y) / zoom
+        cachedVisibleOrigin = o
+        cachedVisibleZoom = zoom
+        cachedVisibleW = viewportW
+        cachedVisibleH = viewportH
+        cachedVisible = Rect(l, t, r - l, b - t)
+        return cachedVisible
+    }
+
+    private var lastVisiblePagesRect: Rect? = null
+    private var lastVisiblePagesRects: List<Rect>? = null
+    private var lastVisiblePagesRange: IntRange? = null
+    private var lastVisiblePages: List<Int> = emptyList()
+
+    /** Pages intersecting [visible] for the current frame/drawable range, cached while the view is still. */
+    fun visiblePages(visible: Rect): List<Int> {
+        val range = drawablePageRange()
+        if (visible === lastVisiblePagesRect && pageRects === lastVisiblePagesRects && range == lastVisiblePagesRange) {
+            return lastVisiblePages
+        }
+        val out = ArrayList<Int>()
+        if (pageRects.isNotEmpty()) {
+            for (i in range) {
+                if (i !in pageRects.indices) continue
+                if (pageRects[i].intersects(visible)) out.add(i)
+            }
+        }
+        lastVisiblePagesRect = visible
+        lastVisiblePagesRects = pageRects
+        lastVisiblePagesRange = range
+        lastVisiblePages = out
+        return out
+    }
 
     private fun freeVertical(): Boolean = freeMovement && verticalScroll && pageRects.isNotEmpty()
 
@@ -2269,17 +2357,8 @@ class CanvasState(
      * document with many rows never scans hidden rows per frame.
      */
     fun visiblePageRange(): IntRange? {
-        val visible = visibleContentRect()
-        val drawable = drawablePageRange()
-        var first = -1
-        var last = -1
-        for (i in drawable) {
-            val pr = pageRects.getOrNull(i) ?: continue
-            if (!pr.intersects(visible)) continue
-            if (first < 0) first = i
-            last = i
-        }
-        return if (first < 0) null else first..last
+        val pages = visiblePages(visibleContentRect())
+        return if (pages.isEmpty()) null else pages.first()..pages.last()
     }
 
     // --- sharp viewport ---

@@ -30,20 +30,27 @@ class AndroidTextMeasurer : TextMeasurer, BoxTextHost {
 
     private data class LayoutKey(val text: String, val font: FontSpec, val width: Int, val flags: TextFlags)
     private data class LineKey(val text: String, val start: Int, val end: Int, val font: FontSpec)
-    private var lastLayout: Pair<LayoutKey, StaticLayout>? = null
+    private val layouts = ThreadLocal.withInitial { LinkedHashMap<LayoutKey, StaticLayout>(16, 0.75f, true) }
+    private val metricsCache = ThreadLocal.withInitial { HashMap<FontSpec, LineMetrics>(8) }
     private val lines = WeightedLruCache<LineKey, List<VectorContour>>(200_000) { key, value ->
         key.text.length + value.sumOf { 1 + it.segments.size }
     }
 
-    @Synchronized
     private fun layout(text: String, font: FontSpec, width: Double, flags: TextFlags): StaticLayout {
         val key = LayoutKey(text.ifEmpty { " " }, font, width.toInt().coerceAtLeast(1), flags)
-        lastLayout?.let { if (it.first == key) return it.second }
+        val cache = layouts.get()!!
+        cache[key]?.let { return it }
         Trace.beginSection("Xnotes.text.layout")
         try {
-            return AndroidText.layout(key.text, key.width, AndroidText.textPaint(font), flags).also {
-                lastLayout = key to it
+            val result = AndroidText.layout(key.text, key.width, AndroidText.textPaint(font), flags)
+            cache[key] = result
+            while (cache.size > 12) {
+                val it = cache.entries.iterator()
+                if (!it.hasNext()) break
+                it.next()
+                it.remove()
             }
+            return result
         } finally {
             Trace.endSection()
         }
@@ -58,9 +65,13 @@ class AndroidTextMeasurer : TextMeasurer, BoxTextHost {
     override fun lineHeight(font: FontSpec): Double = AndroidText.lineHeight(font)
 
     override fun metrics(font: FontSpec): LineMetrics {
+        val cache = metricsCache.get()!!
+        cache[font]?.let { return it }
         val fm = AndroidText.textPaint(font).fontMetrics
         // Paint ascent is negative (above baseline); expose both as positive distances.
-        return LineMetrics(ascent = -fm.ascent.toDouble(), descent = fm.descent.toDouble())
+        return LineMetrics(ascent = -fm.ascent.toDouble(), descent = fm.descent.toDouble()).also {
+            if (cache.size < 32) cache[font] = it
+        }
     }
 
     override fun outline(text: String, font: FontSpec, wrapWidth: Double, flags: TextFlags): List<VectorContour> =

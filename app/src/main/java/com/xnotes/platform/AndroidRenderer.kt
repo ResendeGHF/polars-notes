@@ -35,7 +35,18 @@ import kotlin.math.atan2
  * Only translation and uniform scaling are used; the cumulative scale is tracked
  * so a cosmetic pen's width stays constant in device pixels regardless of zoom.
  */
-class AndroidRenderer(private val canvas: Canvas) : Renderer {
+class AndroidRenderer(private var canvas: Canvas) : Renderer {
+
+    /** Rebind this renderer to [target] for a new frame, resetting per-frame state. */
+    fun bind(target: Canvas) {
+        canvas = target
+        scaleStack.clear()
+        scaleX = 1f
+        scaleY = 1f
+        invertImageContent = false
+        mathPace = MathRendering.Pace.WAIT
+        standIns = 0
+    }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,6 +107,9 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
     }
 
     private val clipBounds = android.graphics.Rect()
+    private val scratchSrc = android.graphics.Rect()
+    private val scratchDst = RectF()
+    private val scratchPath = Path()
     private val scaleStack = ArrayDeque<Float>()
     private var scaleX = 1f
     private var scaleY = 1f
@@ -228,7 +242,9 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
     override fun fillDiskRibbon(centers: FloatArray, radii: FloatArray, from: Int, count: Int, color: Rgba) {
         if (count <= 0) return
         fillPaint.color = color.toArgb()
-        val path = Path().apply { fillType = Path.FillType.WINDING }
+        val path = scratchPath
+        path.rewind()
+        path.fillType = Path.FillType.WINDING
         if (count == 1 && radii[from] > 0f) path.addCircle(centers[2 * from], centers[2 * from + 1], radii[from], Path.Direction.CW)
         for (i in from until from + count - 1) {
             addCapsule(path, centers[2 * i], centers[2 * i + 1], radii[i], centers[2 * i + 2], centers[2 * i + 3], radii[i + 1])
@@ -319,7 +335,8 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
     override fun strokePolyline(pts: FloatArray, from: Int, count: Int, pen: Pen) {
         if (count < 2) return
         applyPen(pen)
-        val path = Path()
+        val path = scratchPath
+        path.rewind()
         path.moveTo(pts[2 * from], pts[2 * from + 1])
         for (i in 1 until count) path.lineTo(pts[2 * (from + i)], pts[2 * (from + i) + 1])
         canvas.drawPath(path, strokePaint)
@@ -355,11 +372,12 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
     override fun drawRaster(raster: RasterSurface, dest: Rect, src: Rect?) {
         val bmp = (raster as? AndroidRasterSurface)?.bitmap ?: return
         if (bmp.isRecycled) return
-        val srcRect = src?.let {
-            android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
-        }
-        val destRect = RectF(dest.left.toFloat(), dest.top.toFloat(), dest.right.toFloat(), dest.bottom.toFloat())
-        canvas.drawBitmap(bmp, srcRect, destRect, if (invertImageContent) invertBitmapPaint else bitmapPaint)
+        val srcRect = if (src != null) {
+            scratchSrc.set(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt())
+            scratchSrc
+        } else null
+        scratchDst.set(dest.left.toFloat(), dest.top.toFloat(), dest.right.toFloat(), dest.bottom.toFloat())
+        canvas.drawBitmap(bmp, srcRect, scratchDst, if (invertImageContent) invertBitmapPaint else bitmapPaint)
     }
 
     // MULTIPLY uses the W3C separable blend (API 29+); below that (and for SRC_OVER) it falls back
@@ -368,16 +386,16 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
     override fun drawRasterBlended(raster: RasterSurface, dest: Rect, alpha: Double, blend: BlendMode, src: Rect?) {
         val bmp = (raster as? AndroidRasterSurface)?.bitmap ?: return
         if (bmp.isRecycled) return
-        rasterBlendPaint.reset()
         rasterBlendPaint.isFilterBitmap = true
         rasterBlendPaint.isDither = true
         rasterBlendPaint.alpha = (alpha.coerceIn(0.0, 1.0) * 255).toInt()
-        nativeBlend(blend)?.let { rasterBlendPaint.blendMode = it }
-        val srcRect = src?.let {
-            android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
-        }
-        val destRect = RectF(dest.left.toFloat(), dest.top.toFloat(), dest.right.toFloat(), dest.bottom.toFloat())
-        canvas.drawBitmap(bmp, srcRect, destRect, rasterBlendPaint)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) rasterBlendPaint.blendMode = nativeBlend(blend)
+        val srcRect = if (src != null) {
+            scratchSrc.set(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt())
+            scratchSrc
+        } else null
+        scratchDst.set(dest.left.toFloat(), dest.top.toFloat(), dest.right.toFloat(), dest.bottom.toFloat())
+        canvas.drawBitmap(bmp, srcRect, scratchDst, rasterBlendPaint)
     }
 
     // Decode the source only to the destination's device-pixel size (capped, never upscaled past the

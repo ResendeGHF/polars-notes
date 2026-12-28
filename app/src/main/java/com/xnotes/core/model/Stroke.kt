@@ -158,6 +158,14 @@ class Stroke(
 
     /** Number of raw samples. */
     val sampleCount get() = pts.n
+    val hasSamples get() = pts.n > 0
+
+    val firstX: Double get() = pts.let { it.ox + it.xa[0] }
+    val firstY: Double get() = pts.let { it.oy + it.ya[0] }
+    val lastX: Double get() = pts.let { it.ox + it.xa[it.n - 1] }
+    val lastY: Double get() = pts.let { it.oy + it.ya[it.n - 1] }
+    val lastPressure: Double get() = pts.pa[pts.n - 1].toDouble()
+    val lastT: Double get() = pts.ta?.get(pts.n - 1)?.toDouble() ?: 0.0
 
     fun xAt(i: Int): Double = pts.let { it.ox + it.xa[i] }
     fun yAt(i: Int): Double = pts.let { it.oy + it.ya[i] }
@@ -435,15 +443,21 @@ class Stroke(
     }
 
     /** Draw [s] as the [tip], rounded as a stored sample would be, so committing it draws exactly what was shown. */
-    fun setTip(s: Sample) {
+    fun setTip(s: Sample) = setTip(s.x, s.y, s.pressure, s.t)
+
+    /** Allocation-free [setTip] overload for the per-sample live path. */
+    fun setTip(x: Double, y: Double, pressure: Double, t: Double) {
         val cur = pts
         if (cur.n == 0 || finished) return
-        val at = Sample(cur.ox + (s.x - cur.ox).toFloat(), cur.oy + (s.y - cur.oy).toFloat(), s.pressure.toFloat().toDouble(), s.t.toFloat().toDouble())
-        tip = at
+        val rx = cur.ox + (x - cur.ox).toFloat()
+        val ry = cur.oy + (y - cur.oy).toFloat()
+        val rp = pressure.toFloat().toDouble()
+        val rt = t.toFloat().toDouble()
+        tip = Sample(rx, ry, rp, rt)
         cachedGeometry = null
         cachedBounds = null
         cachedClipped = null
-        liveRibbon()?.setTip(at.x, at.y, at.pressure, at.t)
+        liveRibbon()?.setTip(rx, ry, rp, rt)
         liveRevision++
     }
 
@@ -892,7 +906,7 @@ class Stroke(
         val s = pts
         if (s.n == 0) return false
         // Reject against the *raw* sample box (the smoothed geometry lags inward).
-        if (rawBounds().distanceTo(Pt(cx, cy)) > radius) return false
+        if (rawBounds().distanceTo(cx, cy) > radius) return false
         val c = cuts
         if (c.isNotEmpty() && !CutEdges.keeps(c, cx, cy, radius)) return false
         // A straight stroke carries only its two endpoints, so a mid-line tap falls between
@@ -950,7 +964,7 @@ class Stroke(
     fun erasedBy(cx: Double, cy: Double, radius: Double): List<Stroke>? {
         val s = pts
         if (s.n == 0) return null
-        if (rawBounds().distanceTo(Pt(cx, cy)) > radius) return null
+        if (rawBounds().distanceTo(cx, cy) > radius) return null
         if (cuts.isNotEmpty() && !CutEdges.keeps(cuts, cx, cy, radius)) return null
         // A straight stroke has no mid-line samples to split on, so it is cut along its segments.
         if (straight) return straightErasedBy(s, cx, cy, radius)

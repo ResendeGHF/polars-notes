@@ -95,6 +95,7 @@ class PaintLayerSnapshot internal constructor(
     internal val tilesX: Int,
     internal val tileMap: Map<Int, Bitmap>,
     internal val revision: Long,
+    internal val dirty: Boolean,
 )
 
 /** Full-state snapshot of a painting for saving. */
@@ -165,6 +166,38 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     var onDirty: ((Int, Int, Int, Int, Boolean) -> Unit)? = null
     /** Called when the layer stack, undo state, or saved state changes. */
     var onChange: (() -> Unit)? = null
+
+    // --- reusable draw scratch (engine state is main-thread except explicit snapshot/encode) ---
+    private val tileCanvases = java.util.IdentityHashMap<Bitmap, Canvas>()
+    private fun tileCanvas(bmp: Bitmap): Canvas = tileCanvases.getOrPut(bmp) { Canvas(bmp) }
+
+    private val linePaintScratch = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stampPaintScratch = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val stampDst = RectF()
+    private val layerPaintScratch = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val layerBasePaintScratch = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val xferDstOut by lazy { PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val xferSrcAtop by lazy { PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP) }
+    private val blendXferCache = HashMap<String, PorterDuffXfermode>()
+
+    private var pendingDirty: RectF? = null
+
+    private fun markDirty(l: Int, t: Int, r: Int, b: Int) {
+        val acc = pendingDirty
+        if (acc == null) pendingDirty = RectF(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
+        else {
+            if (l < acc.left) acc.left = l.toFloat()
+            if (t < acc.top) acc.top = t.toFloat()
+            if (r > acc.right) acc.right = r.toFloat()
+            if (b > acc.bottom) acc.bottom = b.toFloat()
+        }
+    }
+
+    private fun flushDirty() {
+        val d = pendingDirty ?: return
+        pendingDirty = null
+        onDirty?.invoke(d.left.toInt(), d.top.toInt(), d.right.toInt(), d.bottom.toInt(), false)
+    }
 
     // --- undo/redo ---
     private class Swap(val layerId: Int, val key: Int, var bitmap: Bitmap?)
@@ -617,17 +650,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
-    private fun blendXfer(blend: String): PorterDuffXfermode = PorterDuffXfermode(
-        when (blend) {
-            "multiply" -> PorterDuff.Mode.MULTIPLY
-            "screen" -> PorterDuff.Mode.SCREEN
-            "overlay" -> PorterDuff.Mode.OVERLAY
-            "darken" -> PorterDuff.Mode.DARKEN
-            "lighten" -> PorterDuff.Mode.LIGHTEN
-            "add" -> PorterDuff.Mode.ADD
-            else -> PorterDuff.Mode.SRC_OVER
-        },
-    )
+    private fun blendXfer(blend: String): PorterDuffXfermode = blendXferCache.getOrPut(blend) {
+        PorterDuffXfermode(
+            when (blend) {
+                "multiply" -> PorterDuff.Mode.MULTIPLY
+                "screen" -> PorterDuff.Mode.SCREEN
+                "overlay" -> PorterDuff.Mode.OVERLAY
+                "darken" -> PorterDuff.Mode.DARKEN
+                "lighten" -> PorterDuff.Mode.LIGHTEN
+                "add" -> PorterDuff.Mode.ADD
+                else -> PorterDuff.Mode.SRC_OVER
+            },
+        )
+    }
 
     // --- rendering ---
     /**
@@ -642,12 +677,13 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val ty1 = floor((clip.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
         for (layer in layers) {
             if (!layer.visible || layer.opacity <= 0f) continue
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
-                xfermode = blendXfer(layer.blend)
-            }
+            val paint = layerPaintScratch
+            paint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
+            paint.xfermode = blendXfer(layer.blend)
             if (layer.baseColor != 0) {
-                val basePaint = Paint(paint)
+                val basePaint = layerBasePaintScratch
+                basePaint.alpha = paint.alpha
+                basePaint.xfermode = paint.xfermode
                 basePaint.color = layer.baseColor
                 // alpha for flat colour is carried in its alpha channel & paint alpha
                 canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, basePaint)
@@ -682,7 +718,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val b = floor(y1 / TILE).toInt().coerceIn(0, tilesY - 1)
         for (ty in t..b) for (tx in l..r) {
             val tile = ensureTile(layer, tx, ty) ?: continue
-            val canvas = Canvas(tile)
+            val canvas = tileCanvas(tile)
             canvas.save()
             canvas.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
             block(layer, tx, ty, canvas)
@@ -692,7 +728,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val ry0 = floor(y0).toInt().coerceIn(0, height)
         val rx1 = ceil(x1).toInt().coerceIn(0, width)
         val ry1 = ceil(y1).toInt().coerceIn(0, height)
-        if (rx1 > rx0 && ry1 > ry0) onDirty?.invoke(rx0, ry0, rx1, ry1, false)
+        if (rx1 > rx0 && ry1 > ry0) markDirty(rx0, ry0, rx1, ry1)
     }
 
     // --- brush strokes ---
@@ -711,8 +747,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private var strokeSmoothY = 0f
     private var stamp: Bitmap? = null
     private var stampKey = ""
+    private var stampKeyErase = false
+    private var stampKeyBrush = ""
+    private var stampKeySize = Float.NaN
+    private var stampKeyColor = 0
+    private var stampKeyOpacity = Float.NaN
     private var smudgePrev = 0
 
+    @Synchronized
     fun beginStroke(kind: PaintStrokeKind, brush: String, color: Rgba, size: Float, opacity: Float, stabilization: Float): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
@@ -729,6 +771,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         return true
     }
 
+    @Synchronized
     fun strokeBegin(x: Float, y: Float, pressure: Float) {
         if (!strokeActive) return
         strokeX = x; strokeY = y
@@ -740,8 +783,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val cx = x.coerceIn(0f, width.toFloat() - 0.001f)
         val cy = y.coerceIn(0f, height.toFloat() - 0.001f)
         drawSegment(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
+        flushDirty()
     }
 
+    @Synchronized
     fun strokeMove(x: Float, y: Float, pressure: Float) {
         if (!strokeActive) return
         val p = pressure.coerceIn(0.05f, 1f)
@@ -756,16 +801,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             strokeSmoothX = targetX; strokeSmoothY = targetY
         }
         drawSegment(strokeX, strokeY, strokePressure, strokeSmoothX, strokeSmoothY, p)
+        flushDirty()
         strokeX = strokeSmoothX; strokeY = strokeSmoothY
         strokePressure = p
     }
 
+    @Synchronized
     fun strokeEnd() {
         if (!strokeActive) return
         val layerId = strokeLayerId
         strokeActive = false
         stamp = null
         stampKey = ""
+        stampKeySize = Float.NaN
         val layer = layerById(layerId)
         if (layer != null) {
             val cmd = commitCapture()
@@ -777,14 +825,16 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         } else {
             discardCapture()
         }
-        onChange?.invoke()
+        pendingDirty = null
     }
 
+    @Synchronized
     fun cancelStroke() {
         if (!strokeActive) return
         strokeActive = false
         stamp = null
         stampKey = ""
+        stampKeySize = Float.NaN
         revertCapture()
         onDirty?.invoke(0, 0, width, height, true)
     }
@@ -794,18 +844,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun segmentPaint(layer: PLayer, pressure: Float): Paint {
         val erase = strokeKind == PaintStrokeKind.ERASER
         val alpha = (strokeOpacity * (1f - strokeBrush.pressureOpacity * (1f - pressure)) * strokeBrush.flow).coerceIn(0.01f, 1f)
-        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        return linePaintScratch.apply {
             style = Paint.Style.STROKE
             strokeCap = if (strokeBrush.name == "Flat Brush") Paint.Cap.SQUARE else Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             strokeWidth = (strokeSize * pressureScale(pressure)).coerceAtLeast(1f)
+            xfermode = null
             if (erase) {
                 color = Color.BLACK
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+                xfermode = xferDstOut
             } else {
                 color = strokeColor
                 this.alpha = (Color.alpha(strokeColor) * alpha).toInt().coerceIn(1, 255)
-                if (layer.alphaLock) xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                if (layer.alphaLock) xfermode = xferSrcAtop
             }
         }
     }
@@ -839,9 +890,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     private fun stampFor(): Bitmap {
         val erase = strokeKind == PaintStrokeKind.ERASER
-        val key = "${strokeBrush.name}|$strokeSize|${if (erase) 0 else strokeColor}|$strokeOpacity"
+        val colorKey = if (erase) 0 else strokeColor
         val cached = stamp
-        if (key == stampKey && cached != null && !cached.isRecycled) return cached
+        if (cached != null && !cached.isRecycled && stampKeyErase == erase && stampKeyBrush == strokeBrush.name &&
+            stampKeySize == strokeSize && stampKeyColor == colorKey && stampKeyOpacity == strokeOpacity
+        ) return cached
         stamp?.recycle()
         val diameter = ceil(strokeSize + 4f).toInt().coerceAtLeast(3)
         val bmp = Bitmap.createBitmap(diameter, diameter, Bitmap.Config.ARGB_8888)
@@ -881,7 +934,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             c.drawCircle(r, r, r - 1f, p)
         }
         stamp = bmp
-        stampKey = key
+        stampKeyErase = erase
+        stampKeyBrush = strokeBrush.name
+        stampKeySize = strokeSize
+        stampKeyColor = colorKey
+        stampKeyOpacity = strokeOpacity
         return bmp
     }
 
@@ -892,12 +949,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val drawSize = strokeSize * scale
         val half = drawSize / 2f
         val alphaVal = (strokeOpacity * (1f - strokeBrush.pressureOpacity * (1f - pressure))).coerceIn(0.01f, 1f)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        val p = stampPaintScratch.apply {
             alpha = (alphaVal * 255f).toInt().coerceIn(1, 255)
-            if (erase) xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
-            else if (layer.alphaLock) xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            xfermode = null
+            if (erase) xfermode = xferDstOut
+            else if (layer.alphaLock) xfermode = xferSrcAtop
         }
-        val dst = RectF(x - half, y - half, x + half, y + half)
+        val dst = stampDst
+        dst.set(x - half, y - half, x + half, y + half)
         forTiles(dst.left - 1f, dst.top - 1f, dst.right + 1f, dst.bottom + 1f) { _, _, _, canvas ->
             canvas.drawBitmap(bmp, null, dst, p)
         }
@@ -911,10 +970,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             val y = y0 + (y1 - y0) * t
             val r = size * 0.5f
             val src = smudgePrev
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val p = linePaintScratch.apply {
+                style = Paint.Style.FILL
                 color = src
                 alpha = (opacity * 28f).toInt().coerceIn(1, 255)
-                if (layer.alphaLock) xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                xfermode = if (layer.alphaLock) xferSrcAtop else null
             }
             forTiles(x - r, y - r, x + r, y + r) { _, _, _, canvas ->
                 canvas.drawCircle(x, y, r, p)
@@ -924,6 +984,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     }
 
     // --- fill / pick ---
+    @Synchronized
     fun fill(x: Float, y: Float, color: Rgba): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
@@ -984,17 +1045,20 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             if (xr > maxX) maxX = xr
             if (yy < minY) minY = yy
             if (yy > maxY) maxY = yy
-            for (ny in intArrayOf(yy - 1, yy + 1)) {
-                if (ny !in 0 until height) continue
-                val nr = ny * width
-                var k = xl
-                while (k <= xr) {
-                    if (match(pixels[nr + k])) {
-                        push(k, ny)
-                        // Skip the rest of this contiguous matching run; the span fill handles it.
-                        while (k <= xr && match(pixels[nr + k])) k++
-                    } else k++
+            var ny = yy - 1
+            while (ny <= yy + 1) {
+                if (ny in 0 until height) {
+                    val nr = ny * width
+                    var k = xl
+                    while (k <= xr) {
+                        if (match(pixels[nr + k])) {
+                            push(k, ny)
+                            // Skip the rest of this contiguous matching run; the span fill handles it.
+                            while (k <= xr && match(pixels[nr + k])) k++
+                        } else k++
+                    }
                 }
+                ny += 2
             }
         }
         // Write back only the bounding tile rectangle; copy-on-write captures previous tiles.
@@ -1217,19 +1281,42 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 PaintLayerSnapshot(
                     l.id, l.name, l.visible, l.opacity, l.blend, l.alphaLock, l.clipped,
                     width, height, l.baseColor, TILE, tilesX, HashMap(l.tiles), l.revision,
+                    l.revision != l.savedRevision,
                 ),
             )
         }
         return PaintSnapshot(out, revision)
     }
 
-    fun encodeSnapshot(snap: PaintSnapshot, dir: File): List<PaintLayer>? {
+    fun encodeSnapshot(snap: PaintSnapshot, dir: File, previous: List<PaintLayer>? = null): List<PaintLayer>? {
         val out = ArrayList<PaintLayer>(snap.layers.size)
+        val created = ArrayList<File>()
+        val oldById = previous?.associateBy { it.id }.orEmpty()
         try {
             for (l in snap.layers) {
+                val prev = oldById[l.id]
+                // Unchanged layers reuse their already-encoded PNG file instead of re-encoding
+                // a full canvas bitmap every autosave tick.
+                if (!l.dirty && prev != null && prev.image.file.isFile && prev.image.width == (if (l.tileMap.isEmpty()) 1 else l.width) &&
+                    prev.image.height == (if (l.tileMap.isEmpty()) 1 else l.height)
+                ) {
+                    out.add(
+                        PaintLayer(
+                            l.id, l.name, l.visible, l.opacity.toDouble(), l.blend,
+                            prev.image,
+                            l.alphaLock, l.clipped,
+                        ),
+                    )
+                    continue
+                }
                 val file = File.createTempFile("paintlayer", ".png", dir)
+                created.add(file)
                 val ok = writeLayerPng(l, file)
-                if (!ok) { file.delete(); for (x in out) x.image.file.delete(); return null }
+                if (!ok) {
+                    file.delete()
+                    for (x in created) x.delete()
+                    return null
+                }
                 out.add(
                     PaintLayer(
                         l.id, l.name, l.visible, l.opacity.toDouble(), l.blend,
@@ -1239,7 +1326,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 )
             }
         } catch (_: Throwable) {
-            for (x in out) x.image.file.delete()
+            for (x in created) x.delete()
             return null
         }
         return out

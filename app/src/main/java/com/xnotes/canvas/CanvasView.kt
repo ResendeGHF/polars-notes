@@ -17,6 +17,7 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.StickyNoteItem
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.platform.AndroidRenderer
@@ -161,6 +162,44 @@ class CanvasView @JvmOverloads constructor(
 
     // The page outline sits on whole device pixels, so it needs no antialiasing.
     private val borderPaint = Paint()
+
+    /** Reused frame renderer so onDraw does not rebuild paints/scratch structures every frame. */
+    private val frameRenderer by lazy { AndroidRenderer(Canvas()) }
+
+    private class HlPlanEntry(
+        val index: Int,
+        val item: Stroke,
+        val tapesAfter: List<TapeItem>,
+        val stickies: List<StickyNoteItem>,
+    )
+    private var hlPlanGen = -1
+    private var hlPlanFade: com.xnotes.core.audio.InkFade? = null
+    private val hlPlans = HashMap<Page, List<HlPlanEntry>>()
+
+    private fun highlighterPlan(st: CanvasState, page: Page): List<HlPlanEntry> {
+        val gen = st.viewGeneration
+        val fade = st.fade
+        if (gen != hlPlanGen || fade !== hlPlanFade) {
+            hlPlanGen = gen
+            hlPlanFade = fade
+            hlPlans.clear()
+        }
+        return hlPlans.getOrPut(page) {
+            val items = page.items
+            val stickies = items.filterIsInstance<StickyNoteItem>().filter { it.omittedBy == 0 }
+            val out = ArrayList<HlPlanEntry>()
+            for (i in items.indices) {
+                val item = items[i]
+                if (item is Stroke && item.omittedBy == 0 && item.isHighlighterInk()) {
+                    val tapes = if (i + 1 < items.size) {
+                        items.subList(i + 1, items.size).filterIsInstance<TapeItem>()
+                    } else emptyList()
+                    out.add(HlPlanEntry(i, item, tapes, stickies))
+                }
+            }
+            out
+        }
+    }
 
     // Reused paints for the elastic "pull to add page" badge, so onDraw allocates nothing.
     private val overscrollStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -515,7 +554,9 @@ class CanvasView @JvmOverloads constructor(
         st.roomView?.let { v -> if (!v.live && st.roomSettled(v.page)) st.roomView = null }
         val room = st.roomView
 
-        val r = AndroidRenderer(canvas).apply { mathPace = MathRendering.Pace.LIVE }
+        val r = frameRenderer
+        r.bind(canvas)
+        r.mathPace = MathRendering.Pace.LIVE
         val origin = st.origin()
         val effZoom = st.zoom
         r.save()
@@ -523,9 +564,10 @@ class CanvasView @JvmOverloads constructor(
         r.scale(effZoom, effZoom)
 
         val visible = st.visibleContentRect()
-        // Paginated mode shows only the current row; neighbours never draw. Iterate the range
-        // directly instead of scanning every page on every animation frame in a large document.
+        // Paginated mode shows only the current row; neighbours never draw. Iterate only the pages
+        // intersecting the viewport (cached for still frames) instead of scanning all pages.
         val drawable = st.drawablePageRange()
+        val visiblePages = st.visiblePages(visible)
 
         // Resolve the sharp viewport once: the page loop below and the sharp block after it
         // must agree, and when it sits exactly over this frame its opaque base already holds
@@ -541,9 +583,8 @@ class CanvasView @JvmOverloads constructor(
         val sharpExact = sharpBlit != null && sharpBlit.scale == 1.0 && sharpBlit.dx == 0.0 &&
             sharpBlit.dy == 0.0 && st.rotationDeg == 0
 
-        for (i in drawable) {
+        for (i in visiblePages) {
             val pr = st.pageRects.getOrNull(i) ?: continue
-            if (!pr.intersects(visible)) continue
             val page = st.document.pages[i]
             if (room != null && room.page === page) {
                 drawRoomPage(r, st, page, pr, room, visible)
@@ -634,9 +675,8 @@ class CanvasView @JvmOverloads constructor(
                         r.clipRect(Rect(blit.dx, blit.dy, dw, dh))
                         r.translate(origin.x, origin.y)
                         r.scale(st.zoom, st.zoom)
-                        for (i in drawable) {
+                        for (i in visiblePages) {
                             val pr = st.pageRects.getOrNull(i) ?: continue
-                            if (!pr.intersects(visible)) continue
                             val page = st.document.pages[i]
                             r.withSave {
                                 r.clipRect(pr)
@@ -665,9 +705,8 @@ class CanvasView @JvmOverloads constructor(
         r.withSave {
             r.translate(origin.x, origin.y)
             r.scale(st.zoom, st.zoom)
-            for (i in drawable) {
+            for (i in visiblePages) {
                 val pr = st.pageRects.getOrNull(i) ?: continue
-                if (!pr.intersects(visible)) continue
                 val page = st.document.pages[i]
                 // Page-space visible rect, so off-band highlighters on a tall page skip the composite.
                 val visLocal = st.displayRectToPage(page, visible.translate(-pr.left, -pr.top))
@@ -679,32 +718,28 @@ class CanvasView @JvmOverloads constructor(
                     r.clipRect(pr)
                     r.translate(pr.left, pr.top)
                     st.applyPageTransform(r, page)
-                    // During an active pinch the per-frame cover walks (tapes + stickies over every
-                    // highlighter) are O(H*(T+S)) intersects; the ribbon itself is baked off-thread
-                    // and the stale bitmap is reused scaled meanwhile, so gestures stay smooth.
-                    // Cut-outs are always applied: tape over ink must stay cut out even mid-gesture.
-                    for ((k, item) in page.items.withIndex()) {
-                        if (item is Stroke && item.omittedBy == 0 && item.isHighlighterInk() && !st.isLiftedItem(item) &&
-                            st.document.layers.shows(item) && item.bounds().intersects(visLocal)
-                        ) {
-                            // Blit the pre-rendered opaque ribbon at the ink's alpha and blend,
-                            // instead of re-tessellating the ribbon every frame. Rebuilds go to
-                            // the worker; a highlighter with nothing reusable yet skips frames
-                            // until its first bake lands (cold open builds it synchronously).
-                            val hc = st.highlighterForDraw(item, page) ?: continue
-                            val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
-                            // Composited over the finished page, so tape laid over it has to be cut out by hand.
-                            val covers = coveringTapes(st, page.items, k, item.bounds())
-                            val stickyCovers = coveringStickies(st, page, item.bounds())
-                            val allCovers = when {
-                                covers != null && stickyCovers != null -> covers + stickyCovers
-                                covers != null -> covers
-                                else -> stickyCovers
-                            }
-                            r.withSave {
-                                if (allCovers != null) r.clipOutPolygons(allCovers)
-                                r.drawRasterBlended(hc.surface, hc.cover, item.renderColor.a / 255.0 * faint, item.blendMode)
-                            }
+                    val plan = highlighterPlan(st, page)
+                    for (entry in plan) {
+                        val item = entry.item
+                        if (st.isLiftedItem(item) || !st.document.layers.shows(item) || !item.bounds().intersects(visLocal)) continue
+                        // Blit the pre-rendered opaque ribbon at the ink's alpha and blend,
+                        // instead of re-tessellating the ribbon every frame. Rebuilds go to
+                        // the worker; a highlighter with nothing reusable yet skips frames
+                        // until its first bake lands (cold open builds it synchronously).
+                        val hc = st.highlighterForDraw(item, page) ?: continue
+                        val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
+                        // Composited over the finished page, so tape laid over it has to be cut out by hand.
+                        val bounds = item.bounds()
+                        val covers = coveringTapes(st, entry, bounds)
+                        val stickyCovers = coveringStickies(st, entry, bounds)
+                        val allCovers = when {
+                            covers == null -> stickyCovers
+                            stickyCovers == null -> covers
+                            else -> ArrayList<List<Pt>>(covers.size + stickyCovers.size).apply { addAll(covers); addAll(stickyCovers) }
+                        }
+                        r.withSave {
+                            if (allCovers != null) r.clipOutPolygons(allCovers)
+                            r.drawRasterBlended(hc.surface, hc.cover, item.renderColor.a / 255.0 * faint, item.blendMode)
                         }
                     }
                 }
@@ -714,9 +749,9 @@ class CanvasView @JvmOverloads constructor(
         // Outlines go on last, over each page's soft edge and the sharp viewport alike.
         if (st.pageBorders) {
             borderPaint.color = st.palette.paperBorder.toArgb()
-            for (i in drawable) {
+            for (i in visiblePages) {
                 val pr = st.pageRects.getOrNull(i) ?: continue
-                if (pr.intersects(visible)) drawPageBorder(canvas, pr, st.zoom, origin)
+                drawPageBorder(canvas, pr, st.zoom, origin)
             }
             neighbour?.let { (row, offset) ->
                 for (i in st.rowRanges()[row]) {
@@ -859,14 +894,16 @@ class CanvasView @JvmOverloads constructor(
             r.clipRect(pr)
             r.translate(pr.left, pr.top)
             st.applyPageTransform(r, page)
-            for ((k, item) in page.items.withIndex()) {
-                if (item.omittedBy != 0 || item !is Stroke || !item.isHighlighterInk() || st.isLiftedItem(item) || !st.document.layers.shows(item)) continue
+            for (entry in highlighterPlan(st, page)) {
+                val item = entry.item
+                if (item.omittedBy != 0 || st.isLiftedItem(item) || !st.document.layers.shows(item)) continue
                 if (drewOver && item in v.anchored) continue // drew with the fills/over
                 val hc = st.highlighterCacheFor(item, page)
                 val faint = if (st.fade?.fades(item) == true) com.xnotes.core.audio.InkFade.ALPHA else 1.0
                 val alpha = item.renderColor.a / 255.0 * faint
-                val covers = coveringTapes(st, page.items, k, item.bounds())
-                val stickyCovers = coveringStickies(st, page, item.bounds())
+                val bounds = item.bounds()
+                val covers = coveringTapes(st, entry, bounds)
+                val stickyCovers = coveringStickies(st, entry, bounds)
                 val allCovers = when {
                     covers != null && stickyCovers != null -> covers + stickyCovers
                     covers != null -> covers
@@ -881,13 +918,12 @@ class CanvasView @JvmOverloads constructor(
     }
 
     /**
-     * The bodies of the covered tapes laid after item [index] of [items] over [bounds], or null for
-     * none. A lifted tape is drawn over everything with the selection, so it needs no cut.
+     * The bodies of the covered tapes laid after a highlighter over [bounds], or null for none.
+     * Uses the cached plan's candidate tapes instead of rescanning every later page item.
      */
-    private fun coveringTapes(st: CanvasState, items: List<com.xnotes.core.model.CanvasItem>, index: Int, bounds: Rect): List<List<Pt>>? {
+    private fun coveringTapes(st: CanvasState, plan: HlPlanEntry, bounds: Rect): List<List<Pt>>? {
         var out: ArrayList<List<Pt>>? = null
-        for (k in index + 1 until items.size) {
-            val t = items[k] as? TapeItem ?: continue
+        for (t in plan.tapesAfter) {
             if (t.omittedBy != 0 || t.peeled || st.isLiftedItem(t) || !st.document.layers.shows(t) || !t.bounds().intersects(bounds)) continue
             (out ?: ArrayList<List<Pt>>().also { out = it }).addAll(t.shape.body)
         }
@@ -895,14 +931,12 @@ class CanvasView @JvmOverloads constructor(
     }
 
     /**
-     * Every sticky note on [page] overlapping [bounds], as paper quads. Sticky notes always sit
-     * in front of page ink, so a highlighter composited live over the finished page must be cut
-     * round all of them — not just the ones after it in document order.
+     * Every sticky note on the page overlapping [bounds], as paper quads. Uses the cached plan's
+     * sticky candidates instead of walking every item per highlighter per frame.
      */
-    private fun coveringStickies(st: CanvasState, page: Page, bounds: Rect): List<List<Pt>>? {
+    private fun coveringStickies(st: CanvasState, plan: HlPlanEntry, bounds: Rect): List<List<Pt>>? {
         var out: ArrayList<List<Pt>>? = null
-        for (item in page.items) {
-            val s = item as? com.xnotes.core.model.StickyNoteItem ?: continue
+        for (s in plan.stickies) {
             if (s.omittedBy != 0 || st.isLiftedItem(s) || !st.document.layers.shows(s) || !s.bounds().intersects(bounds)) continue
             val b = s.bounds()
             val quad = listOf(b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom), Pt(b.left, b.bottom))

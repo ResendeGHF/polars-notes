@@ -169,8 +169,9 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
     suspend fun saveNow(h: PaintFileHolder): Boolean = saveLock.withLock {
         val engine = h.engine
         if (!engine.isDirty() || engine.busy) return@withLock false
-        val snap = withContext(Dispatchers.Main) { engine.snapshot() }
-        val layers = withContext(Dispatchers.IO) { engine.encodeSnapshot(snap, editor.paintWorkDir) } ?: return@withLock false
+        val snap = withContext(Dispatchers.IO) { engine.snapshot() }
+        val previousLayers = h.item.layers.toList()
+        val layers = withContext(Dispatchers.IO) { engine.encodeSnapshot(snap, editor.paintWorkDir, previousLayers) } ?: return@withLock false
         val old: List<com.xnotes.core.model.PaintLayer>? = withContext(Dispatchers.Main) {
             if (engine.revision != snap.revision) {
                 null
@@ -193,7 +194,21 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
             } else {
                 h.item.layers.clear()
                 h.item.layers.addAll(old)
-                layers.forEach { runCatching { it.image.file.delete() } }
+            }
+        }
+        if (written) {
+            // Remove superseded layer temp files that are no longer referenced by the saved doc.
+            val keep = layers.map { it.image.file }.toSet()
+            withContext(Dispatchers.IO) {
+                for (p in old) {
+                    val f = p.image.file
+                    if (f !in keep) runCatching { f.delete() }
+                }
+            }
+        } else {
+            val previousFiles = old.map { it.image.file }.toSet()
+            withContext(Dispatchers.IO) {
+                layers.forEach { if (it.image.file !in previousFiles) runCatching { it.image.file.delete() } }
             }
         }
         written
@@ -760,6 +775,44 @@ private class PaintCanvasView(
         }
     }
 
+    private val density = resources.displayMetrics.density
+    private val checkerBitmap: Bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).also { bmp ->
+        val c = Canvas(bmp)
+        val p = Paint()
+        p.color = Color.rgb(245, 245, 245)
+        c.drawRect(0f, 0f, 24f, 24f, p)
+        c.drawRect(24f, 24f, 48f, 48f, p)
+        p.color = Color.rgb(225, 225, 225)
+        c.drawRect(24f, 0f, 48f, 24f, p)
+        c.drawRect(0f, 24f, 24f, 48f, p)
+    }
+    private val checkerShader = android.graphics.BitmapShader(checkerBitmap, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+    private val checkerPaint = Paint().apply { shader = checkerShader }
+    private val checkerMatrix = Matrix()
+    private val scratchPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scratchPaint2 = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val liftedPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2 * density
+        color = Color.argb(255, 0, 140, 200)
+    }
+    private val outlineWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2 * density
+        color = Color.WHITE
+    }
+    private val outlineDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+        color = Color.BLACK
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(6 * density, 4 * density), 0f)
+    }
+    private val shapePath = Path()
+    private val outlinePath = Path()
+    private var outlineScratch = FloatArray(0)
+    private val drawClip = RectF()
+
     init { isClickable = true }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -825,11 +878,13 @@ private class PaintCanvasView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val (px, py, z) = Triple(ui.view[0], ui.view[1], ui.view[2])
+        val px = ui.view[0]
+        val py = ui.view[1]
+        val z = ui.view[2]
         val cw = engine.width.toFloat()
         val ch = engine.height.toFloat()
-        // Checkerboard under the painting so transparent pixels are visible. Only the visible
-        // screen region is tiled, so zooming far in never walks millions of off-screen squares.
+        // Checkerboard under the painting so transparent pixels are visible, drawn as one tiled
+        // shader rect instead of thousands of per-square draw calls.
         val viewL = max(0f, px)
         val viewT = max(0f, py)
         val viewR = min(width.toFloat(), px + cw * z)
@@ -837,19 +892,9 @@ private class PaintCanvasView(
         if (viewR > viewL && viewB > viewT) {
             canvas.save()
             canvas.clipRect(viewL, viewT, viewR, viewB)
-            val sq = 24f
-            val i0 = floor((viewL - px) / sq).toInt()
-            val i1 = ceil((viewR - px) / sq).toInt()
-            val j0 = floor((viewT - py) / sq).toInt()
-            val j1 = ceil((viewB - py) / sq).toInt()
-            val light = Color.rgb(245, 245, 245)
-            val dark = Color.rgb(225, 225, 225)
-            val bg = Paint()
-            for (j in j0 until j1) for (i in i0 until i1) {
-                bg.color = if ((i + j) and 1 == 0) light else dark
-                val l = px + i * sq; val t = py + j * sq
-                canvas.drawRect(l, t, l + sq, t + sq, bg)
-            }
+            checkerMatrix.setTranslate(((px % 48f) + 48f) % 48f, ((py % 48f) + 48f) % 48f)
+            checkerShader.setLocalMatrix(checkerMatrix)
+            canvas.drawRect(viewL, viewT, viewR, viewB, checkerPaint)
             canvas.restore()
         }
         canvas.save()
@@ -860,51 +905,49 @@ private class PaintCanvasView(
         val clipR = ceil((width - px) / z).coerceAtMost(cw)
         val clipB = ceil((height - py) / z).coerceAtMost(ch)
         canvas.clipRect(0f, 0f, cw, ch)
-        if (clipR > clipL && clipB > clipT) engine.drawLayers(canvas, RectF(clipL, clipT, clipR, clipB))
+        if (clipR > clipL && clipB > clipT) {
+            drawClip.set(clipL, clipT, clipR, clipB)
+            engine.drawLayers(canvas, drawClip)
+        }
         // Lifted selection bitmap being moved/scaled.
         val lifted = ui.lifted
         val liftM = ui.liftedMatrix
         if (lifted != null && !lifted.isRecycled && liftM != null) {
-            canvas.drawBitmap(lifted, liftM, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(lifted, liftM, liftedPaint)
         }
         canvas.restore()
 
         // Shape preview and selection outline in screen space.
-        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2 * resources.displayMetrics.density
-            color = android.graphics.Color.argb(255, 0, 140, 200)
-        }
         ui.shape?.let { shape ->
             for (p in shape.paths()) for (c in p.contours) {
                 val pts = PathFlattener.flatten(c, 0.5 / z)
-                val path = Path()
+                shapePath.rewind()
                 pts.forEachIndexed { i, pt ->
                     val sx = (pt.x * z + px).toFloat(); val sy = (pt.y * z + py).toFloat()
-                    if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    if (i == 0) shapePath.moveTo(sx, sy) else shapePath.lineTo(sx, sy)
                 }
-                if (c.closed) path.close()
-                canvas.drawPath(path, accent)
+                if (c.closed) shapePath.close()
+                canvas.drawPath(shapePath, accentPaint)
             }
         }
         val outline = ui.outline
         if (outline != null && outline.size >= 6) {
-            val pts = outline.copyOf()
-            ui.liftedMatrix?.takeIf { ui.moving }?.mapPoints(pts)
-            val path = Path()
+            val moving = ui.liftedMatrix?.takeIf { ui.moving }
+            val pts = if (moving != null) {
+                if (outlineScratch.size < outline.size) outlineScratch = FloatArray(outline.size)
+                outline.copyInto(outlineScratch)
+                val view = outlineScratch.copyOf(outline.size)
+                moving.mapPoints(view)
+                view
+            } else outline
+            outlinePath.rewind()
             for (i in pts.indices step 2) {
                 val sx = (pts[i] * z + px).toFloat(); val sy = (pts[i + 1] * z + py).toFloat()
-                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                if (i == 0) outlinePath.moveTo(sx, sy) else outlinePath.lineTo(sx, sy)
             }
-            path.close()
-            val dash = android.graphics.DashPathEffect(floatArrayOf(6 * resources.displayMetrics.density, 4 * resources.displayMetrics.density), 0f)
-            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 2 * resources.displayMetrics.density; color = Color.WHITE
-            })
-            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.2f * resources.displayMetrics.density
-                color = Color.BLACK; pathEffect = dash
-            })
+            outlinePath.close()
+            canvas.drawPath(outlinePath, outlineWhitePaint)
+            canvas.drawPath(outlinePath, outlineDarkPaint)
         }
     }
 

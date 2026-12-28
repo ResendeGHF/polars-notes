@@ -217,7 +217,12 @@ class PageFlow(
     val tables: List<TableFrag> = emptyList(),
     val breaks: List<BreakMark> = emptyList(),
     val callouts: List<CalloutTitle> = emptyList(),
-)
+) {
+    /** Lines that actually contain at least one formula; avoids scanning all lines every frame. */
+    val mathLines: List<PlacedLine> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        lines.filter { it.mathStarts.isNotEmpty() }
+    }
+}
 
 /** What a text-tool tap landed on. */
 sealed class FlowHit {

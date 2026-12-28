@@ -497,7 +497,9 @@ class FlowLayout(private val measurer: TextMeasurer, private val math: MathTypes
         if (pageBoxes.isEmpty()) return FlowFrame(emptyList(), flow.rev, 0, defColor, codeBackground(), cells)
         pass++
         math?.beginLayout()
-        pruneCaches(flow)
+        // Pruning walks every paragraph; only do it when the cache has clearly outgrown the flow
+        // (or periodically), not on every keystroke/layout pass.
+        if (shapes.size > flow.paragraphs.size * 2 + 256) pruneCaches(flow)
         val contentRects = pageBoxes.map { contentRectOf(it, flow.margins, dpi) }
         val spare = addedPage?.let { contentRectOf(it, flow.margins, dpi) } ?: contentRects.last()
         val pageLines = List(pageBoxes.size) { mutableListOf<PlacedLine>() }

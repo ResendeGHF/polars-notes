@@ -4420,8 +4420,7 @@ class Editor(
         state.prefetchMath = prefetch@{ page, scale ->
             val frame = publishedFlow?.frame ?: return@prefetch
             val idx = publishedFlow?.indexOf?.get(page) ?: return@prefetch
-            for (line in frame.pages.getOrNull(idx)?.lines.orEmpty()) {
-                if (line.mathStarts.isEmpty()) continue
+            for (line in frame.pages.getOrNull(idx)?.mathLines.orEmpty()) {
                 for (seg in line.segs) {
                     if (!seg.math) continue
                     val color = seg.style.color ?: frame.defaultColor

@@ -14,15 +14,41 @@ object AndroidText {
     /** points -> page pixels at 150 DPI (1pt = 1/72 inch). */
     const val POINTS_TO_PX = 150f / 72f
 
-    fun textPaint(font: FontSpec, argb: Int = 0xFF000000.toInt()): TextPaint =
-        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+    private data class PaintKey(val font: FontSpec, val argb: Int, val underline: Boolean, val strike: Boolean)
+    private val paintCache = ThreadLocal.withInitial { LinkedHashMap<PaintKey, TextPaint>(16, 0.75f, true) }
+
+    /**
+     * Cached per-thread paint for measuring/drawing text. Returned paints are shared and must
+     * be treated as read-only by callers (copy before changing fields).
+     */
+    fun textPaint(
+        font: FontSpec,
+        argb: Int = 0xFF000000.toInt(),
+        underline: Boolean = false,
+        strike: Boolean = false,
+    ): TextPaint {
+        val cache = paintCache.get()!!
+        val key = PaintKey(font, argb, underline, strike)
+        cache[key]?.let { return it }
+        val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             val r = FontCatalog.resolve(font.face, font.bold, font.italic)
             typeface = r.typeface
             if (r.fakeBold) isFakeBoldText = true
             if (r.fakeItalic) textSkewX = -0.25f
             textSize = (font.pointSize * POINTS_TO_PX).toFloat()
             color = argb
+            isUnderlineText = underline
+            isStrikeThruText = strike
         }
+        cache[key] = paint
+        while (cache.size > 64) {
+            val it = cache.entries.iterator()
+            if (!it.hasNext()) break
+            it.next()
+            it.remove()
+        }
+        return paint
+    }
 
     fun layout(text: CharSequence, widthPx: Int, paint: TextPaint, flags: TextFlags = TextFlags()): StaticLayout =
         StaticLayout.Builder
@@ -46,10 +72,7 @@ object AndroidText {
         var chars = 0
         fun get(key: DrawKey): StaticLayout {
             layouts[key]?.let { return it }
-            val paint = textPaint(key.font, key.color).apply {
-                isUnderlineText = key.flags.underline
-                isStrikeThruText = key.flags.strike
-            }
+            val paint = textPaint(key.font, key.color, key.flags.underline, key.flags.strike)
             val result = layout(key.text, key.width, paint, key.flags)
             // Don't retain exceptionally large selections, and cap both entry count and text budget.
             if (key.text.length > 16_000) return result

@@ -2358,22 +2358,20 @@ class InteractionController(
             // Straight-line mode: the stroke is always pen-down → current point, so the moving
             // endpoint just tracks the pointer (decimation/spacing gates don't apply). It snaps to
             // the configured angle step like a dragged line, unless the ruler is already steering it.
-            val start = stroke.samples.firstOrNull()
-            val end = if (start != null && !ruler.visible) ResizeMath.snapAbout(Pt(start.x, start.y), local) else local
+            val end = if (stroke.hasSamples && !ruler.visible) ResizeMath.snapAbout(Pt(stroke.firstX, stroke.firstY), local) else local
             stroke.setStraightEnd(Sample(end.x, end.y, pressure.coerceIn(0.0, 1.0), t))
             if (stickyDrawTarget == null) onStrokeSample?.invoke(pi, end.x, end.y, pressure.coerceIn(0.0, 1.0))
             return
         }
-        val last = stroke.samples.lastOrNull()
+        val hasLast = stroke.hasSamples
         // Decimate by on-screen spacing, not content spacing: the gate is MIN_SAMPLE_DIST
         // viewport px (content px ÷ zoom), capped so it never coarsens past the old 1-content-px
         // floor when zoomed out. A fixed content-px gate discarded ever-finer detail the more you
         // zoomed in, so strokes drawn while zoomed faceted into ~zoom-px chords.
         val gate = (MIN_SAMPLE_DIST / state.zoom).coerceAtMost(MIN_SAMPLE_DIST)
-        // Manhattan distance inline: Pt.manhattanTo allocates a point per sample, and this runs
-        // once per pen sample at the display's full rate while drawing.
-        val farEnough = last == null ||
-            kotlin.math.abs(last.x - local.x) + kotlin.math.abs(last.y - local.y) >= gate
+        // Manhattan distance inline: no Sample/Pt boxing on the per-sample hot path.
+        val farEnough = !hasLast ||
+            kotlin.math.abs(stroke.lastX - local.x) + kotlin.math.abs(stroke.lastY - local.y) >= gate
         if (force || farEnough) {
             val clampedP = pressure.coerceIn(0.0, 1.0)
             stroke.addSample(local.x, local.y, clampedP, t)
@@ -2394,7 +2392,7 @@ class InteractionController(
         val stroke = liveStroke ?: return
         val pi = strokePageIndex ?: return
         val local = state.toPageSpace(pi, content)
-        stroke.setTip(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), t))
+        stroke.setTip(local.x, local.y, pressure.coerceIn(0.0, 1.0), t)
     }
 
     /**
@@ -2408,8 +2406,8 @@ class InteractionController(
         val stroke = liveStroke ?: return
         if (mode != PointerMode.DRAW || stroke.straight) return
         val pi = strokePageIndex ?: return
-        val last = stroke.samples.lastOrNull() ?: return
-        val lastVp = state.contentToViewport(state.fromPageSpace(pi, Pt(last.x, last.y)))
+        if (!stroke.hasSamples) return
+        val lastVp = state.contentToViewport(state.fromPageSpace(pi, Pt(stroke.lastX, stroke.lastY)))
         val dx = vx - lastVp.x
         val dy = vy - lastVp.y
         val dist = sqrt(dx * dx + dy * dy)
@@ -2427,7 +2425,7 @@ class InteractionController(
                 local.y.coerceIn(sticky.rect.top, sticky.rect.bottom),
             )
         }
-        stroke.setTip(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), (timeMs - strokeStartTimeMs).toDouble()))
+        stroke.setTip(local.x, local.y, pressure.coerceIn(0.0, 1.0), (timeMs - strokeStartTimeMs).toDouble())
     }
 
     /** Test seam: start a draw at page-local [local], without a MotionEvent. */
@@ -2472,7 +2470,11 @@ class InteractionController(
         // A stroke long enough to reach the next page is a line, not a held shape.
         cancelDwell()
         dwellEligible = false
-        val last = stroke.samples.lastOrNull()
+        val hadLast = stroke.hasSamples
+        val lastX = if (hadLast) stroke.lastX else 0.0
+        val lastY = if (hadLast) stroke.lastY else 0.0
+        val lastP = if (hadLast) stroke.lastPressure else 0.0
+        val lastT = if (hadLast) stroke.lastT else 0.0
         retireCrossedSegment(stroke, fromPage)
         val next = Stroke(
             stroke.tool,
@@ -2481,12 +2483,12 @@ class InteractionController(
             smoothScale = stroke.smoothScale,
         )
         next.finished = false
-        if (last != null) {
-            val bridge = state.toPageSpace(toPage, state.fromPageSpace(fromPage, Pt(last.x, last.y)))
-            next.addSample(Sample(bridge.x, bridge.y, last.pressure, last.t))
+        if (hadLast) {
+            val bridge = state.toPageSpace(toPage, state.fromPageSpace(fromPage, Pt(lastX, lastY)))
+            next.addSample(bridge.x, bridge.y, lastP, lastT)
         }
         val local = state.toPageSpace(toPage, content)
-        next.addSample(Sample(local.x, local.y, pressure.coerceIn(0.0, 1.0), t))
+        next.addSample(local.x, local.y, pressure.coerceIn(0.0, 1.0), t)
         liveStroke = next
         strokePageIndex = toPage
         requestRender()
@@ -3203,6 +3205,74 @@ class InteractionController(
 
     private val eraserSpeed = EraserSpeed()
 
+    /** Lazily built per-page spatial grid used during an eraser drag. */
+    private class EraseGrid(val items: List<CanvasItem>, private val cell: Double = 256.0) {
+        private val cells = HashMap<Long, ArrayList<CanvasItem>>()
+
+        private fun key(cx: Int, cy: Int): Long = (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
+        private fun cellIndex(v: Double): Int = kotlin.math.floor(v / cell).toInt()
+
+        init {
+            for (item in items) {
+                if (item.omittedBy != 0) continue
+                val b = item.paintBounds()
+                val x0 = cellIndex(b.left)
+                val x1 = cellIndex(b.right)
+                val y0 = cellIndex(b.top)
+                val y1 = cellIndex(b.bottom)
+                for (cy in y0..y1) for (cx in x0..x1) {
+                    cells.getOrPut(key(cx, cy)) { ArrayList() }.add(item)
+                }
+            }
+        }
+
+        fun query(box: Rect): List<CanvasItem> {
+            val x0 = cellIndex(box.left)
+            val x1 = cellIndex(box.right)
+            val y0 = cellIndex(box.top)
+            val y1 = cellIndex(box.bottom)
+            var out: ArrayList<CanvasItem>? = null
+            var seen: java.util.IdentityHashMap<CanvasItem, Boolean>? = null
+            for (cy in y0..y1) for (cx in x0..x1) {
+                val bucket = cells[key(cx, cy)] ?: continue
+                for (item in bucket) {
+                    val s = seen ?: java.util.IdentityHashMap<CanvasItem, Boolean>().also { seen = it }
+                    if (s.put(item, true) != null) continue
+                    if (item.paintBounds().intersects(box)) {
+                        (out ?: ArrayList<CanvasItem>().also { out = it }).add(item)
+                    }
+                }
+            }
+            return out ?: emptyList()
+        }
+    }
+
+    private val eraseGrids = HashMap<Page, EraseGrid>()
+
+    private fun eraseGrid(page: Page): EraseGrid = eraseGrids.getOrPut(page) { EraseGrid(page.items) }
+
+    private fun eraseCandidates(page: Page, cx: Double, cy: Double, radius: Double): List<CanvasItem> =
+        eraseGrid(page).query(Rect(cx - radius, cy - radius, radius * 2, radius * 2))
+
+    private val pendingRepairs = LinkedHashMap<Page, Rect>()
+    private var repairFlushPosted = false
+
+    /** Coalesce eraser cache repairs: one unioned repair per page on the next main-loop turn. */
+    private fun queueRepair(page: Page, rect: Rect) {
+        pendingRepairs[page] = pendingRepairs[page]?.union(rect) ?: rect
+        if (repairFlushPosted) return
+        repairFlushPosted = true
+        state.postToMain {
+            repairFlushPosted = false
+            if (pendingRepairs.isEmpty()) return@postToMain
+            val work = ArrayList(pendingRepairs.entries)
+            pendingRepairs.clear()
+            for ((p, r) in work) {
+                if (!state.repairRegion(p, r)) state.invalidatePage(p)
+            }
+        }
+    }
+
     private fun areaErase(): Boolean = configFor(Tool.ERASER).eraseMode == EraseMode.AREA
 
     private fun beginErase(vx: Double, vy: Double) {
@@ -3211,6 +3281,7 @@ class InteractionController(
         eraseMarkups.clear()
         eraseUnfilled.clear()
         eraseStickySnapshots.clear()
+        eraseGrids.clear()
         mode = PointerMode.ERASE
         lassoErasing = configFor(Tool.ERASER).eraseMode == EraseMode.LASSO
         if (lassoErasing) lassoPoints.clear()
@@ -3240,8 +3311,7 @@ class InteractionController(
             // Note-local ink of expanded stickies erases before page ink does.
             val stickyDirty = eraseStickyInk(page, cx, cy, radius, kinds)
             if (stickyDirty != null) {
-                val rect = stickyDirty.outset(REPAIR_PAD)
-                if (!state.repairRegion(page, rect)) state.invalidatePage(page)
+                queueRepair(page, stickyDirty.outset(REPAIR_PAD))
                 changed = true
             }
             val dirty = if (area) eraseAreaFromPage(page, cx, cy, radius, kinds)
@@ -3249,8 +3319,7 @@ class InteractionController(
             if (dirty != null) {
                 // Repaint only the erased area in place; fall back to a full
                 // rebuild only when the page has no live cache yet.
-                val rect = dirty.outset(REPAIR_PAD)
-                if (!state.repairRegion(page, rect)) state.invalidatePage(page)
+                queueRepair(page, dirty.outset(REPAIR_PAD))
                 changed = true
             }
             if (eraseMarkupsFromPage(page, cx, cy, radius)) changed = true
@@ -3278,14 +3347,17 @@ class InteractionController(
     private fun eraseStrokesFromPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty = unfillOnPage(page, cx, cy, radius, kinds)
         val layers = state.document.layers
-        val toRemove = page.items.filter { layers.editable(it) && it.omittedBy == 0 && EraseRule.takes(it, cx, cy, radius, kinds) }
+        val toRemove = eraseCandidates(page, cx, cy, radius).filter {
+            layers.editable(it) && it.omittedBy == 0 && EraseRule.takes(it, cx, cy, radius, kinds)
+        }
         if (toRemove.isEmpty()) return dirty
         for (item in toRemove) {
-            page.items.remove(item)
+            if (!page.items.remove(item)) continue
             eraseRemovals.add(page to item)
             val b = item.paintBounds()
             dirty = dirty?.union(b) ?: b
         }
+        eraseGrids.remove(page)
         return dirty
     }
 
@@ -3294,9 +3366,9 @@ class InteractionController(
      *  the repaint region, or null if nothing changed. */
     private fun eraseAreaFromPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty = unfillOnPage(page, cx, cy, radius, kinds)
-        var i = 0
-        while (i < page.items.size) {
-            val item = page.items[i]
+        val candidates = eraseCandidates(page, cx, cy, radius)
+        var mutated = false
+        for (item in candidates) {
             val frags: List<CanvasItem>? = if (!state.document.layers.editable(item) || item.omittedBy != 0 || !EraseRule.erasable(item, kinds)) {
                 null
             } else if (EraseRule.whole(item)) {
@@ -3312,10 +3384,10 @@ class InteractionController(
                     else -> null
                 }
             }
-            if (frags == null) {
-                i++
-                continue
-            }
+            if (frags == null) continue
+            var i = 0
+            while (i < page.items.size && page.items[i] !== item) i++
+            if (i >= page.items.size) continue
             // Snapshot the page's items on first contact this gesture, before mutating it.
             if (!eraseSnapshots.containsKey(page)) eraseSnapshots[page] = page.items.toList()
             for (f in frags) {
@@ -3327,15 +3399,16 @@ class InteractionController(
             dirty = dirty?.union(b) ?: b
             page.items.removeAt(i)
             page.items.addAll(i, frags)
-            i += frags.size // step past the freshly-inserted fragments
+            mutated = true
         }
+        if (mutated) eraseGrids.remove(page)
         return dirty
     }
 
     /** Take the fill alone off the filled shapes the eraser touches inside but not on their outline; the repaint region, or null. */
     private fun unfillOnPage(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty: Rect? = null
-        for (item in page.items) {
+        for (item in eraseCandidates(page, cx, cy, radius)) {
             if (!state.document.layers.editable(item) || item.omittedBy != 0 || !EraseRule.takesFill(item, cx, cy, radius, kinds)) continue
             val shape = item as ShapeItem
             eraseUnfilled += RefillShapes.Entry(shape, shape.fillRgba, null)
@@ -3387,6 +3460,7 @@ class InteractionController(
         eraseMarkups.clear()
         eraseUnfilled.clear()
         eraseStickySnapshots.clear()
+        eraseGrids.clear()
         eraserCursor = null
         mode = PointerMode.IDLE
         requestRender()
@@ -5098,7 +5172,7 @@ class InteractionController(
     /** Erase the note-local ink of expanded stickies the eraser circle touches; the repaint region, or null. */
     private fun eraseStickyInk(page: Page, cx: Double, cy: Double, radius: Double, kinds: Set<SelectKind>): Rect? {
         var dirty: Rect? = null
-        for (item in page.items) {
+        for (item in eraseCandidates(page, cx, cy, radius)) {
             if (!state.document.layers.editable(item) || item.omittedBy != 0 || item !is StickyNoteItem || item.collapsed || item.ink.isEmpty()) continue
             // Circle in note-local coordinates.
             val lx = cx - item.rect.x
