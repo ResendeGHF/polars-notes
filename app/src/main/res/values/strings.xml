@@ -1258,7 +1258,7 @@
     <string name="tutorial_study_summary">Optional study tools turn handwriting and equations into editable mathematics and text.</string>
     <string name="tutorial_study_bullet_1">Math Studio plots 2D and 3D graphs, evaluates symbolic and numeric calculations, runs animations, and organizes data tables. Insert it from the toolbar or send a selected expression to it.</string>
     <string name="tutorial_study_bullet_2">Convert to text recognizes handwriting in the language chosen under Preferences → OCR. The recognition model may download the first time it is used.</string>
-    <string name="tutorial_study_bullet_3">Convert handwritten maths to LaTeX uses an optional downloadable math model. Install or remove it in Preferences → OCR.</string>
+    <string name="tutorial_study_bullet_3">Convert handwritten maths to LaTeX can use TexTeller 3.0 (default), pix2text-mfr 1.5, PP-FormulaNet-L 1.0, or a custom LLM API. Choose, download, or remove models in Preferences → OCR.</string>
     <string name="tutorial_study_bullet_4">Math results and OCR output become editable text or math objects, so you can correct mistakes before continuing.</string>
     <string name="tutorial_ai_title">AI assistant and note metadata</string>
     <string name="tutorial_ai_summary">Chat, summaries, AI naming, handwriting conversion, and LLM to Abstract are opt-in and only send data when you invoke them.</string>
@@ -1337,7 +1337,7 @@
     <string name="tutorial_pref_sync_bullet_4">Status: open the Sync page to see uploads, downloads, conflicts, offline state, and choose which version to keep when a note changed on two devices.</string>
     <string name="tutorial_pref_ocr_summary">Configures handwriting recognition and the optional AI models used by conversion, chat, and summaries.</string>
     <string name="tutorial_pref_ocr_bullet_1">Handwriting recognition language: choose what language Convert to text should expect. The recognition model may download the first time you use it.</string>
-    <string name="tutorial_pref_ocr_bullet_2">Math OCR: install or remove the optional model used to turn handwritten maths into LaTeX.</string>
+    <string name="tutorial_pref_ocr_bullet_2">Math OCR: choose TexTeller 3.0 (default), pix2text-mfr 1.5, PP-FormulaNet-L 1.0, or a custom OpenAI-compatible LLM API; install or remove downloaded models.</string>
     <string name="tutorial_pref_ocr_bullet_3">AI models: add Gemini, OpenAI-compatible, Claude, or custom endpoint profiles with a name, model, optional base URL, and API key. Choose a Light default for quick background tasks and a Reasoning default for conversion and chat.</string>
     <string name="tutorial_pref_ocr_bullet_4">Context savings: toggle RAG retrieval, adjust chunk size and top chunks, embed notes when saved, use lazy note tools that read only what is needed, send only the active selection, set the chat history window, and roll older messages into a summary.</string>
     <string name="tutorial_pref_ocr_bullet_5">Image and output savings: extract images to text once, strip old images from chat history, cap image edge size and low-detail mode, enable prompt caching, trim formatting, choose the background model role, set maximum output tokens, and adjust chat width.</string>
@@ -1424,7 +1424,7 @@
     <string name="tutorial_prefs_security_title">Preferences: Security and OpenPGP</string>
     <string name="tutorial_prefs_security_body">OpenPGP keys: New key (name, email, passphrase of at least 8 characters, never stored), Import/Export public keys, and Export private wrapped for backup. Use Export encrypted on a note\'s ⋮ menu to sign with your key and encrypt to a recipient\'s public key; Import encrypted note is in the Home + menu; the original stays unchanged. Port old notes scans and rewrites the old shape format with backups and checked writes.</string>
     <string name="tutorial_prefs_ocr_title">Preferences: OCR, handwriting, and math</string>
-    <string name="tutorial_prefs_ocr_body">Handwriting recognition language controls what Convert to text expects; each language model downloads on first use and can be deleted. The optional Math OCR model turns handwritten math into LaTeX; structural conversion works without it. This page also holds named LLM provider profiles, Light/Reasoning defaults, and token-saving context, image, and output options. Downloads need network once, then run offline. VLM tool permissions live in the separate VLM policies category.</string>
+    <string name="tutorial_prefs_ocr_body">Handwriting recognition language controls what Convert to text expects; each language model downloads on first use and can be deleted. Handwritten math can use TexTeller 3.0 (default), pix2text-mfr 1.5, PP-FormulaNet-L 1.0, or a custom OpenAI-compatible LLM API; structural conversion works without a configured model. This page also holds named LLM provider profiles, Light/Reasoning defaults, and token-saving context, image, and output options. Downloads need network once, then run offline; the custom LLM API sends the handwriting image to your chosen endpoint. VLM tool permissions live in the separate VLM policies category.</string>
     <string name="tutorial_prefs_llm_provider_title">Preferences: LLM providers and profiles</string>
     <string name="tutorial_prefs_llm_provider_body">Add named profiles: Gemini, OpenAI-compatible, Claude (Anthropic), or Custom endpoint with model, optional base URL, and API key. Add model saves the profile. Keys are stored separately using Android Keystore and stay out of preferences and backups. Choose a Light default for quick tasks (summaries, image text extraction, LLM to Abstract) and a Reasoning default for handwriting/Markdown conversion and the chatbot.</string>
     <string name="tutorial_prefs_llm_options_title">Preferences: LLM context, image, and output savings</string>
@@ -1526,7 +1526,10 @@
     <string name="license_note_pdfbox">PDF rendering and export, including PDFBox font support.</string>
     <string name="license_note_commonmark">CommonMark with tables, strikethrough, task lists, autolink, footnotes, front matter and alerts.</string>
     <string name="license_note_latex">latex-base, latex-parser and latex-renderer.</string>
-    <string name="license_note_onnx">On-device inference for the optional handwriting-maths model.</string>
+    <string name="license_note_onnx">On-device inference for the optional handwriting-maths models.</string>
+    <string name="license_note_texteller">Optional on-device handwritten-maths model (TexTeller 3.0), downloaded on demand from Sponka-Math-Models releases; not bundled in the APK.</string>
+    <string name="license_note_pix2text">Optional on-device handwritten-maths model (pix2text-mfr 1.5), downloaded on demand from Sponka-Math-Models releases; not bundled in the APK.</string>
+    <string name="license_note_pp_formulanet">Optional on-device handwritten-maths model (PP-FormulaNet-L 1.0), downloaded on demand from Sponka-Math-Models releases; not bundled in the APK.</string>
     <string name="license_note_material_color">Vendored source for dynamic colour schemes and contrast calculations.</string>
     <string name="license_note_kuiver">Vendored graph-drawing library.</string>
     <string name="license_note_pdfium">PDF rendering engine, including local patches for image caching and transform matrices.</string>
@@ -2780,14 +2783,41 @@
 
     <!-- Fork: handwritten math download and split toolbars -->
     <string name="pref_math_ocr_title">Handwritten math (Convert to math)</string>
-    <string name="pref_math_ocr_help">An on-device formula model that turns selected handwritten mathematics into LaTeX, including complex expressions. Download it once; it works offline after.</string>
+    <string name="pref_math_ocr_help">Choose how selected handwritten maths is recognized: on-device TexTeller 3.0 (default), pix2text-mfr 1.5, PP-FormulaNet-L 1.0, or a custom OpenAI-compatible LLM API. Downloaded models work offline; without one, the built-in structural pass handles basic formulas.</string>
     <string name="pref_math_ocr_download">Download (%1$s MB)</string>
     <string name="pref_math_ocr_progress">%1$s of %2$s MB</string>
     <string name="pref_math_ocr_downloaded">Downloaded</string>
     <string name="pref_math_ocr_download_failed">Download failed: %1$s</string>
     <string name="pref_math_ocr_retry">Retry</string>
     <string name="pref_math_ocr_delete_title">Delete the math model?</string>
-    <string name="pref_math_ocr_delete_body">Convert to math falls back to the built-in pass until you download it again (%1$s MB).</string>
+    <string name="pref_math_ocr_delete_body">Convert to math falls back to the built-in pass until you download this model again (%1$s MB).</string>
+    <string name="math_model_default">default</string>
+    <string name="math_model_desc_texteller">ViT-based formula recognizer trained on a very large dataset. Strong on long and complex formulas; bigger and slower than pix2text-mfr.</string>
+    <string name="math_model_trained_texteller">About 80M formula image and LaTeX pairs, printed and handwritten (latex-formulas-80M)</string>
+    <string name="math_model_desc_pix2text">Small TrOCR-style formula recognizer from the Pix2Text project. Good all-rounder for handwritten formulas and the lightest option.</string>
+    <string name="math_model_trained_pix2text">Printed and handwritten formula images (Pix2Text MFR datasets)</string>
+    <string name="math_model_desc_pp">Large formula recognizer from PaddleOCR with the best accuracy on complex formulas here. The biggest and slowest option.</string>
+    <string name="math_model_trained_pp">Large mix of printed and handwritten formula images (PaddleOCR formula datasets)</string>
+    <string name="math_model_trained_on">Trained on: %1$s</string>
+    <string name="math_model_license">License: %1$s</string>
+    <string name="math_model_size">Download: %1$s MB</string>
+    <string name="math_model_specs">Recommended %1$s GB RAM (at least %2$s GB); about %3$s s per formula on a mid-range phone.</string>
+    <string name="math_model_website">Website</string>
+    <string name="math_llm_option">Custom LLM API</string>
+    <string name="math_llm_description">Send the handwriting to an AI model you choose: a public one with an API key, or one you host yourself. It must read images and use the OpenAI chat completions format, which most providers and self-hosted servers do.</string>
+    <string name="math_llm_url">API URL</string>
+    <string name="math_llm_url_hint">Examples: OpenAI https://api.openai.com/v1 - Gemini https://generativelanguage.googleapis.com/v1beta/openai - Claude https://api.anthropic.com/v1 - OpenRouter https://openrouter.ai/api/v1 - Ollama http://&lt;computer&gt;:11434/v1</string>
+    <string name="math_llm_insecure">This address is not encrypted. Use https for servers outside your home network.</string>
+    <string name="math_llm_key">API key</string>
+    <string name="math_llm_key_hint">Not needed for most self-hosted models</string>
+    <string name="math_llm_model">Model</string>
+    <string name="math_llm_prompt">Prompt</string>
+    <string name="math_llm_prompt_reset">Reset prompt</string>
+    <string name="math_llm_test">Test</string>
+    <string name="math_llm_testing">Sending a sample formula…</string>
+    <string name="math_llm_test_ok">It works. The sample was read as: %1$s</string>
+    <string name="math_llm_test_failed">Test failed: %1$s</string>
+    <string name="math_llm_privacy">Your handwriting image is sent to this server when you convert it. The API key is stored encrypted on this device; no key is sent to Polars.</string>
     <string name="pref_split_toolbars">Split view toolbars</string>
     <!-- File info and note metadata -->
     <string name="file_info">Info</string>

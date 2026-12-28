@@ -11,6 +11,7 @@ Version code: `109`
 - Added inline table-cell editing, row/column add/delete/reorder/resize controls, per-row/column styling, CSV/LaTeX/Markdown copy-out, and Data lab/Matrix hand-off.
 - Added fast plain-text table-cell OCR (numeric-first, fractions normalised to `a/b`) with automatic post-stroke conversion and manual **Read table cells**; consumed ink is replaced atomically as one undoable edit.
 - Added Matrix result placement as native tables, numbers, and labelled LU/SVD/eigen/QR bundle parts, including the `math_matrix_insert_result` VLM tool.
+- Added selectable handwritten-math recognition in Preferences → OCR: **TexTeller 3.0** (default), **pix2text-mfr 1.5**, and **PP-FormulaNet-L 1.0** on-device ONNX models downloaded on demand from pinned `Sponka-Math-Models` GitHub Releases with exact-size + SHA-256 verification and offline inference, or a **Custom LLM API** (OpenAI-compatible URL/model/prompt/key with a sample Test button and AndroidKeyStore-encrypted key storage). Existing pix2text downloads migrate to the new model folder; the built-in structural pass remains the fallback.
 
 ### Python Notebook and Compute Manager
 

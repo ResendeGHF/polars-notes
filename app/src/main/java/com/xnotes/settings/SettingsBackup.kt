@@ -12,9 +12,10 @@ import java.util.zip.ZipOutputStream
  * Settings backups. Two forms share this object:
  *
  * - [export]/[import] write and read one portable zip: `settings.json` plus the user's imported
- *   fonts, templates, stickers and code theme. The math add-on is not in it (it downloads again);
- *   every app preference travels, while device-bound state (the chosen folder, recent files,
- *   window/session flags) is left out on export and kept on import.
+ *   fonts, templates, stickers and code theme. Handwritten-math models are not in it (they download
+ *   again against their pinned hashes), nor are any API keys (including the custom handwritten-math
+ *   key stored in SecureBlob); every ordinary app preference travels, while device-bound state (the
+ *   chosen folder, recent files, window/session flags) is left out on export and kept on import.
  * - [portable]/[merged] form the JSON settings backup the editor shares, taking out only
  *   device-bound state; every preference travels and an import takes on every key a backup holds
  *   and keeps the rest, so an older or newer backup still reads.

@@ -180,6 +180,12 @@ data class Preferences(
     val markdownInput: Boolean = true,
     /** Whether typing "$...$", "$$...$$", "\\(...\\)" or "\\[...\\]" turns it into an equation. */
     val mathInput: Boolean = true,
+    /** Handwritten-maths model: a MathOcrManifest model id ("texteller" default) or "custom-llm". */
+    val mathOcrModel: String = "texteller",
+    /** The custom handwriting-to-LaTeX API: OpenAI-compatible URL, model and optional prompt (key stored separately). */
+    val mathLlmUrl: String = "",
+    val mathLlmModel: String = "",
+    val mathLlmPrompt: String = "",
     /** Whether typing "/" at a word start opens the command menu. */
     val slashCommands: Boolean = true,
     /** Whether callout titles follow the app language; off keeps them in English. */
@@ -360,6 +366,10 @@ data class Preferences(
             lastCodeLanguage.takeIf { it.isNotEmpty() }?.let { put("last_code_language", it) }
             put("markdown_input", markdownInput)
             put("math_input", mathInput)
+            put("math_model", mathOcrModel)
+            put("math_llm_url", mathLlmUrl)
+            put("math_llm_model", mathLlmModel)
+            put("math_llm_prompt", mathLlmPrompt)
             put("slash_commands", slashCommands)
             put("translate_callouts", translateCallouts)
         }
@@ -644,6 +654,12 @@ data class Preferences(
                 lastCodeLanguage = o.optString("last_code_language").lowercase().trim(),
                 markdownInput = o.optBoolean("markdown_input", true),
                 mathInput = o.optBoolean("math_input", true),
+                mathOcrModel = com.xnotes.platform.MathOcrManifest.normalizeId(
+                    o.optString("math_model", com.xnotes.platform.MathOcrManifest.DEFAULT_MODEL),
+                ),
+                mathLlmUrl = o.optString("math_llm_url", "").trim().take(2048),
+                mathLlmModel = o.optString("math_llm_model", "").trim().take(256),
+                mathLlmPrompt = o.optString("math_llm_prompt", "").take(8000),
                 slashCommands = o.optBoolean("slash_commands", true),
                 translateCallouts = o.optBoolean("translate_callouts", true),
                 switcherLayouts = o.optJSONArray("switcher_layouts")?.let { a ->

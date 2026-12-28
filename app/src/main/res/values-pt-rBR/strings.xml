@@ -1174,7 +1174,7 @@
     <string name="tutorial_study_summary">Ferramentas de estudo opcionais transformam caligrafia e equações em matemática e texto editáveis.</string>
     <string name="tutorial_study_bullet_1">O Math Studio plota gráficos 2D e 3D, calcula expressões simbólicas e numéricas, executa animações e organiza tabelas de dados. Insira-o pela barra de ferramentas ou envie uma expressão selecionada para ele.</string>
     <string name="tutorial_study_bullet_2">Converter em texto reconhece caligrafia no idioma escolhido em Configurações → OCR. O modelo de reconhecimento pode ser baixado na primeira vez que for usado.</string>
-    <string name="tutorial_study_bullet_3">Converter matemática manuscrita em LaTeX usa um modelo de matemática opcional para download. Instale ou remova em Configurações → OCR.</string>
+    <string name="tutorial_study_bullet_3">Converter matemática manuscrita em LaTeX pode usar TexTeller 3.0 (padrão), pix2text-mfr 1.5, PP-FormulaNet-L 1.0 ou uma API de LLM personalizada. Escolha, baixe ou remova modelos em Configurações → OCR.</string>
     <string name="tutorial_study_bullet_4">Resultados matemáticos e texto do OCR viram texto ou objetos matemáticos editáveis, para você corrigir erros antes de continuar.</string>
     <string name="tutorial_ai_title">Assistente de IA e metadados da nota</string>
     <string name="tutorial_ai_summary">Chat, resumos, nomes com IA, conversão de caligrafia e LLM para resumo são opcionais e só enviam dados quando você os invoca.</string>
@@ -1253,7 +1253,7 @@
     <string name="tutorial_pref_sync_bullet_4">Status: abra a página Sincronização para ver envios, downloads, conflitos, estado offline e escolher qual versão manter quando uma nota mudou em dois dispositivos.</string>
     <string name="tutorial_pref_ocr_summary">Configura o reconhecimento de caligrafia e os modelos de IA opcionais usados em conversão, chat e resumos.</string>
     <string name="tutorial_pref_ocr_bullet_1">Idioma de reconhecimento de caligrafia: escolha qual idioma Converter em texto deve esperar. O modelo de reconhecimento pode ser baixado na primeira vez que você o usar.</string>
-    <string name="tutorial_pref_ocr_bullet_2">OCR de matemática: instale ou remova o modelo opcional usado para transformar matemática manuscrita em LaTeX.</string>
+    <string name="tutorial_pref_ocr_bullet_2">OCR de matemática: escolha TexTeller 3.0 (padrão), pix2text-mfr 1.5, PP-FormulaNet-L 1.0 ou uma API de LLM personalizada compatível com OpenAI; instale ou remova modelos baixados.</string>
     <string name="tutorial_pref_ocr_bullet_3">Modelos de IA: adicione perfis Gemini, compatível com OpenAI, Claude ou endpoint personalizado com nome, modelo, URL base opcional e chave de API. Escolha um Padrão leve para tarefas rápidas de fundo e um Padrão de raciocínio para conversão e chat.</string>
     <string name="tutorial_pref_ocr_bullet_4">Economia de contexto: ative recuperação RAG, ajuste tamanho e quantidade de blocos, gere embeddings ao salvar, use ferramentas de nota sob demanda que leem só o necessário, envie apenas a seleção ativa, defina a janela de histórico do chat e resuma mensagens antigas.</string>
     <string name="tutorial_pref_ocr_bullet_5">Economia de imagem e saída: extraia imagens para texto uma vez, remova imagens antigas do histórico, limite o maior lado e o modo de baixo detalhe, ative cache de prompt, reduza formatação, escolha o papel do modelo de fundo, defina o máximo de tokens de saída e ajuste a largura do chat.</string>
@@ -1340,7 +1340,7 @@
     <string name="tutorial_prefs_security_title">Configurações: Segurança e OpenPGP</string>
     <string name="tutorial_prefs_security_body">Chaves OpenPGP: Nova chave (nome, email, senha com pelo menos 8 caracteres, nunca armazenada), Importar/Exportar chaves públicas e Exportar chave privada protegida para backup. Use Exportar criptografado no menu ⋮ de uma nota para assinar com sua chave e criptografar para a chave pública do destinatário; Importar nota criptografada fica no menu + do Início; a original não muda. Portar notas antigas examina e reescreve o formato antigo de formas com backups e gravações verificadas.</string>
     <string name="tutorial_prefs_ocr_title">Configurações: OCR, caligrafia e matemática</string>
-    <string name="tutorial_prefs_ocr_body">Idioma de reconhecimento de caligrafia controla o que Converter em texto espera; cada modelo de idioma baixa no primeiro uso e pode ser excluído. O modelo opcional de OCR de matemática transforma matemática manuscrita em LaTeX; a conversão estrutural funciona sem ele. Esta página também contém perfis nomeados de provedores LLM, padrões Claro/Raciocínio e opções de economia de contexto, imagem e saída. Os downloads exigem rede uma vez e depois funcionam offline. Permissões de ferramentas VLM ficam na categoria separada Políticas VLM.</string>
+    <string name="tutorial_prefs_ocr_body">Idioma de reconhecimento de caligrafia controla o que Converter em texto espera; cada modelo de idioma baixa no primeiro uso e pode ser excluído. Matemática manuscrita pode usar TexTeller 3.0 (padrão), pix2text-mfr 1.5, PP-FormulaNet-L 1.0 ou uma API de LLM personalizada compatível com OpenAI; a conversão estrutural funciona sem um modelo configurado. Esta página também contém perfis nomeados de provedores LLM, padrões Claro/Raciocínio e opções de economia de contexto, imagem e saída. Downloads exigem rede uma vez e depois funcionam offline; a API de LLM personalizada envia a imagem da caligrafia ao endpoint escolhido. Permissões de ferramentas VLM ficam na categoria separada Políticas VLM.</string>
     <string name="tutorial_prefs_llm_provider_title">Configurações: Provedores e perfis de LLM</string>
     <string name="tutorial_prefs_llm_provider_body">Adicione perfis nomeados: Gemini, compatível com OpenAI, Claude (Anthropic) ou endpoint personalizado, com modelo, URL base opcional e chave de API. Adicionar modelo salva o perfil. As chaves ficam separadas no Android Keystore e fora das preferências e backups. Escolha um padrão Leve para tarefas rápidas (resumos, extração de texto de imagens, LLM para resumo) e um padrão Raciocínio para conversão de caligrafia/Markdown e chatbot.</string>
     <string name="tutorial_prefs_llm_options_title">Configurações: Economia de contexto, imagem e saída do LLM</string>
@@ -1441,7 +1441,10 @@
     <string name="license_note_pdfbox">Renderização e exportação de PDF, incluindo suporte a fontes do PDFBox.</string>
     <string name="license_note_commonmark">CommonMark com tabelas, tachado, listas de tarefas, autolink, notas de rodapé, front matter e alertas.</string>
     <string name="license_note_latex">latex-base, latex-parser e latex-renderer.</string>
-    <string name="license_note_onnx">Inferência no dispositivo para o modelo opcional de matemática manuscrita.</string>
+    <string name="license_note_onnx">Inferência no dispositivo para os modelos opcionais de matemática manuscrita.</string>
+    <string name="license_note_texteller">Modelo opcional de matemática manuscrita no dispositivo (TexTeller 3.0), baixado sob demanda das versões do Sponka-Math-Models; não incluído no APK.</string>
+    <string name="license_note_pix2text">Modelo opcional de matemática manuscrita no dispositivo (pix2text-mfr 1.5), baixado sob demanda das versões do Sponka-Math-Models; não incluído no APK.</string>
+    <string name="license_note_pp_formulanet">Modelo opcional de matemática manuscrita no dispositivo (PP-FormulaNet-L 1.0), baixado sob demanda das versões do Sponka-Math-Models; não incluído no APK.</string>
     <string name="license_note_material_color">Código incorporado para esquemas de cores dinâmicos e cálculos de contraste.</string>
     <string name="license_note_kuiver">Biblioteca de desenho de grafos incorporada.</string>
     <string name="license_note_pdfium">Mecanismo de renderização de PDF, incluindo patches locais para cache de imagens e matrizes de transformação.</string>
@@ -2677,14 +2680,41 @@
     </plurals>
 
     <string name="pref_math_ocr_title">Matemática manuscrita (Converter em matemática)</string>
-    <string name="pref_math_ocr_help">Um modelo de fórmulas no dispositivo que converte matemática manuscrita selecionada em LaTeX, incluindo expressões complexas. Baixe uma vez; depois funciona offline.</string>
+    <string name="pref_math_ocr_help">Escolha como a matemática manuscrita selecionada será reconhecida: TexTeller 3.0 no dispositivo (padrão), pix2text-mfr 1.5, PP-FormulaNet-L 1.0 ou uma API de LLM personalizada compatível com OpenAI. Modelos baixados funcionam offline; sem um modelo, o processamento estrutural interno trata fórmulas básicas.</string>
     <string name="pref_math_ocr_download">Baixar (%1$s MB)</string>
     <string name="pref_math_ocr_progress">%1$s de %2$s MB</string>
     <string name="pref_math_ocr_downloaded">Baixado</string>
     <string name="pref_math_ocr_download_failed">Falha no download: %1$s</string>
     <string name="pref_math_ocr_retry">Tentar novamente</string>
     <string name="pref_math_ocr_delete_title">Excluir o modelo de matemática?</string>
-    <string name="pref_math_ocr_delete_body">Converter em matemática volta ao processamento interno até você baixá-lo novamente (%1$s MB).</string>
+    <string name="pref_math_ocr_delete_body">Converter em matemática volta ao processamento interno até você baixar este modelo novamente (%1$s MB).</string>
+    <string name="math_model_default">padrão</string>
+    <string name="math_model_desc_texteller">Reconhecedor de fórmulas baseado em ViT treinado em um conjunto de dados muito grande. Forte em fórmulas longas e complexas; maior e mais lento que o pix2text-mfr.</string>
+    <string name="math_model_trained_texteller">Cerca de 80 milhões de pares de imagem de fórmula e LaTeX, impressos e manuscritos (latex-formulas-80M)</string>
+    <string name="math_model_desc_pix2text">Reconhecedor de fórmulas estilo TrOCR do projeto Pix2Text. Boa opção geral para fórmulas manuscritas e a mais leve.</string>
+    <string name="math_model_trained_pix2text">Imagens de fórmulas impressas e manuscritas (conjuntos Pix2Text MFR)</string>
+    <string name="math_model_desc_pp">Reconhecedor grande de fórmulas do PaddleOCR com a melhor precisão em fórmulas complexas aqui. A maior e mais lenta opção.</string>
+    <string name="math_model_trained_pp">Grande mistura de imagens de fórmulas impressas e manuscritas (conjuntos de fórmulas PaddleOCR)</string>
+    <string name="math_model_trained_on">Treinado em: %1$s</string>
+    <string name="math_model_license">Licença: %1$s</string>
+    <string name="math_model_size">Download: %1$s MB</string>
+    <string name="math_model_specs">Recomendado %1$s GB de RAM (mínimo %2$s GB); cerca de %3$s s por fórmula em um celular intermediário.</string>
+    <string name="math_model_website">Site</string>
+    <string name="math_llm_option">API de LLM personalizada</string>
+    <string name="math_llm_description">Envie a caligrafia para um modelo de IA escolhido por você: um público com chave de API ou um hospedado por você. Ele precisa ler imagens e usar o formato de chat completions da OpenAI, suportado pela maioria dos provedores e servidores auto-hospedados.</string>
+    <string name="math_llm_url">URL da API</string>
+    <string name="math_llm_url_hint">Exemplos: OpenAI https://api.openai.com/v1 - Gemini https://generativelanguage.googleapis.com/v1beta/openai - Claude https://api.anthropic.com/v1 - OpenRouter https://openrouter.ai/api/v1 - Ollama http://&lt;computer&gt;:11434/v1</string>
+    <string name="math_llm_insecure">Este endereço não é criptografado. Use https para servidores fora da sua rede doméstica.</string>
+    <string name="math_llm_key">Chave de API</string>
+    <string name="math_llm_key_hint">Não é necessária na maioria dos modelos auto-hospedados</string>
+    <string name="math_llm_model">Modelo</string>
+    <string name="math_llm_prompt">Prompt</string>
+    <string name="math_llm_prompt_reset">Redefinir prompt</string>
+    <string name="math_llm_test">Testar</string>
+    <string name="math_llm_testing">Enviando uma fórmula de exemplo…</string>
+    <string name="math_llm_test_ok">Funcionou. O exemplo foi lido como: %1$s</string>
+    <string name="math_llm_test_failed">Teste falhou: %1$s</string>
+    <string name="math_llm_privacy">Sua imagem de caligrafia é enviada a este servidor quando você converte. A chave de API fica armazenada criptografada neste dispositivo; nenhuma chave é enviada ao Polars.</string>
     <string name="pref_split_toolbars">Barras de ferramentas da exibição dividida</string>
     <!-- File info and note metadata -->
     <string name="file_info">Informações</string>

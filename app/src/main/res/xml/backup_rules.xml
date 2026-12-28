@@ -7,7 +7,8 @@
   placement preferences. Everything else is deliberately omitted, including unlocked working
   files, plaintext sessions, temporary PDFs/images/recordings, plaintext retrieval and link
   indexes, thumbnails, PGP keys, companion TLS/pairing data, update APKs, downloaded models,
-  and LLM API keys. Additions to this list require a privacy/security review.
+  and LLM API keys (including math_llm_secure.xml). Additions to this list require a
+  privacy/security review.
 -->
 <full-backup-content>
     <include domain="file" path="config" />

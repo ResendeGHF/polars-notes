@@ -11,7 +11,7 @@ Esta página é para desenvolvedores, usuários avançados e qualquer pessoa aud
 | Build | Gradle 8.13, AGP 8.12.3, Kotlin 2.2.21, KSP; cadeia de ferramentas Docker opcional |
 | Renderização nativa | PDFium embutido (`chromium/8076`) e tree-sitter 0.25.6 + gramáticas compiladas com CMake (alinhamento de página de 16 KB, flags reproduzíveis) |
 | PDF | Ponte JNI do PDFium para renderização de páginas; PDFBox-Android para trabalho de exportação de documentos/fontes/vetores |
-| OCR/ML | ML Kit Digital Ink Recognition (manuscrito/texto); ONNX Runtime 1.30.0 para modelo opcional pix2text-mfr de matemática manuscrita |
+| OCR/ML | ML Kit Digital Ink Recognition (manuscrito/texto); ONNX Runtime 1.30.0 para modelos opcionais no dispositivo de matemática manuscrita (TexTeller 3.0 padrão, pix2text-mfr 1.5, PP-FormulaNet-L 1.0) ou uma API de LLM personalizada configurada pelo usuário |
 | Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, módulo Polars compatível em Python puro embutido |
 | Cripto | Bouncy Castle 1.79 (`bcprov`, `bcpg`, `bcpkix`): Argon2id, AES-GCM, AES-GCM-SIV, OpenPGP Ed25519/Curve25519 |
 | Bancos de dados locais | SQLite/Room para dispositivos/concessões do companheiro; SQLite para índice RAG de LLM local, grafo de links de notas e índice normalizado de palavras-chave/nomes |
@@ -81,6 +81,8 @@ Bancos/caches privados do app (excluídos do backup Android/transferência de di
 - `noBackupFilesDir/sync*/`: registros/logs/tokens de sincronização do provedor; credenciais de nuvem em prefs `SecureBlob`.
 - `cacheDir/updates/`: APKs de atualização baixados.
 - `latex_ai.xml`: apenas chaves de API de LLM por perfil (definições de perfis LLM e políticas de ferramentas VLM ficam nas preferências comuns em `config/`, sem chaves).
+- `math_llm_secure.xml`: apenas a chave de API da matemática manuscrita personalizada, criptografada com AndroidKeyStore AES-256-GCM SecureBlob; URL/modelo/prompt personalizados e o modelo de matemática selecionado ficam em preferências comuns em `config/`, sem chaves.
+- `addons/math-ocr/models/<id>/`: arquivos dos modelos de matemática baixados (`texteller`, `pix2text-mfr` ou `pp-formulanet-l`) com seu marcador de versão; excluídos de backup e removíveis em Configurações.
 - `note_tabs_workspace.xml`, `companion.xml`, `config/`, `fonts/`, `templates/`, `stamps/`, `theme/`: somente `config/`, diretórios de ativos importados e `zoombar.xml`/`pencilcase.xml` estão na lista de permissões de backup Android.
 
 Veja os arquivos `PRIVACY.md` e `SECURITY.md` do repositório para as tabelas autoritativas de fluxo de dados e backup.

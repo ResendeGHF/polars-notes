@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,7 +90,10 @@ import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.Rgba
 import com.xnotes.settings.ExplorerLayout
 import com.xnotes.core.util.NameTemplate
+import com.xnotes.platform.MathLlm
+import com.xnotes.platform.MathModel
 import com.xnotes.platform.MathOcr
+import com.xnotes.platform.MathOcrManifest
 import com.xnotes.settings.Preferences
 import com.xnotes.settings.MaterialStyle
 import com.xnotes.settings.CornerStyle
@@ -240,53 +245,246 @@ private fun StylusCalibrationSettings(prefs: Preferences, update: (Preferences) 
 }
 
 /**
- * Download or delete the handwritten-maths model: a formula recognizer that reads whole
- * complex expressions (fractions, integrals, derivatives, multi-variable physics notation)
- * into LaTeX, offline after the one download. Without it Convert to math still works via
- * the built-in structural pass, which suits simpler formulas.
+ * Pick the handwritten-maths recognizer, download/delete an on-device model, or configure a
+ * custom OpenAI-compatible LLM API. TexTeller 3.0 is the default; the built-in structural pass
+ * remains the fallback whenever the selected model is not installed/configured.
  */
 @Composable
-private fun MathAddonControls() {
+private fun MathAddonControls(prefs: Preferences, update: (Preferences) -> Unit) {
     val context = LocalContext.current
     val palette = LocalPalette.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(Unit) { MathOcr.refresh(context) }
-    val state by MathOcr.state.collectAsState()
+    val states by MathOcr.states.collectAsState()
     var confirmDelete by remember { mutableStateOf(false) }
-    val sizeMb = MathOcr.DOWNLOAD_BYTES / 1_000_000
+    val selected = MathOcrManifest.normalizeId(prefs.mathOcrModel)
+    val custom = selected == MathOcrManifest.CUSTOM_LLM
+    val model = MathOcrManifest.model(selected) ?: MathOcrManifest.MODELS.first()
+    val state = if (custom) MathOcr.State.Missing else states[model.id] ?: MathOcr.State.Missing
+    val installedIds = MathOcrManifest.MODELS.filter { states[it.id] == MathOcr.State.Installed }.map { it.id }.toSet()
+    val busy = states.any { (id, st) -> st is MathOcr.State.Downloading && id != model.id }
+    val sizeMb = model.downloadBytes / 1_000_000
     Text(
         stringResource(R.string.pref_math_ocr_help),
         color = palette.textDim.toComposeColor(),
         fontSize = 12.sp,
     )
+    val defaultLabel = stringResource(R.string.math_model_default)
+    val options = MathOcrManifest.MODELS.map { m ->
+        m.id to "${m.name} ${m.version}" + if (m.id == MathOcrManifest.DEFAULT_MODEL) " ($defaultLabel)" else ""
+    } + (MathOcrManifest.CUSTOM_LLM to stringResource(R.string.math_llm_option))
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OptionDropdown(options, selected, installedIds) { id -> update(prefs.copy(mathOcrModel = id)) }
+        when (state) {
+            MathOcr.State.Installed -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(stringResource(R.string.pref_math_ocr_downloaded), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete), fontSize = 13.sp) }
+            }
+            MathOcr.State.Missing -> if (!custom) {
+                Row {
+                    TextButton(
+                        onClick = { MathOcr.startDownload(context, model.id) },
+                        enabled = !busy,
+                    ) { Text(stringResource(R.string.pref_math_ocr_download, sizeMb), fontSize = 13.sp) }
+                }
+            }
+            else -> Unit
+        }
+    }
     when (val s = state) {
-        MathOcr.State.Missing ->
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text(stringResource(R.string.pref_math_ocr_download, sizeMb), fontSize = 13.sp) }
         is MathOcr.State.Downloading -> {
             Column {
                 LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.pref_math_ocr_progress, s.done / 1_000_000, s.total / 1_000_000), color = palette.text.toComposeColor(), fontSize = 12.sp)
+                    Text(
+                        stringResource(R.string.pref_math_ocr_progress, s.done / 1_000_000, s.total / 1_000_000),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.sp,
+                    )
                     TextButton(onClick = { MathOcr.cancelDownload(context) }) { Text(stringResource(R.string.cancel), fontSize = 13.sp) }
                 }
             }
         }
-        MathOcr.State.Installed ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.pref_math_ocr_downloaded), color = palette.text.toComposeColor(), fontSize = 12.sp)
-                TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete), fontSize = 13.sp) }
-            }
         is MathOcr.State.Failed -> {
-            Text(stringResource(R.string.pref_math_ocr_download_failed, s.message), color = palette.danger.toComposeColor(), fontSize = 12.sp)
-            TextButton(onClick = { MathOcr.startDownload(context) }) { Text(stringResource(R.string.pref_math_ocr_retry), fontSize = 13.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.pref_math_ocr_download_failed, s.message),
+                    color = palette.danger.toComposeColor(),
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { MathOcr.startDownload(context, model.id) },
+                    enabled = !busy,
+                ) { Text(stringResource(R.string.pref_math_ocr_retry), fontSize = 13.sp) }
+            }
         }
+        else -> Unit
+    }
+    if (custom) {
+        MathLlmControls(prefs, update, scope)
+    } else {
+        MathModelInfo(model)
     }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.pref_math_ocr_delete_title)) },
             text = { Text(stringResource(R.string.pref_math_ocr_delete_body, sizeMb)) },
-            confirmButton = { TextButton(onClick = { MathOcr.delete(context); confirmDelete = false }) { Text(stringResource(R.string.delete)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    MathOcr.delete(context, model.id)
+                    confirmDelete = false
+                }) { Text(stringResource(R.string.delete)) }
+            },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun MathModelInfo(model: MathModel) {
+    val palette = LocalPalette.current
+    val uriHandler = LocalUriHandler.current
+    val desc = when (model.id) {
+        MathOcrManifest.TEXT_TELLER -> stringResource(R.string.math_model_desc_texteller)
+        MathOcrManifest.PIX2TEXT -> stringResource(R.string.math_model_desc_pix2text)
+        MathOcrManifest.PP_FORMULANET -> stringResource(R.string.math_model_desc_pp)
+        else -> model.description
+    }
+    val trained = when (model.id) {
+        MathOcrManifest.TEXT_TELLER -> stringResource(R.string.math_model_trained_texteller)
+        MathOcrManifest.PIX2TEXT -> stringResource(R.string.math_model_trained_pix2text)
+        MathOcrManifest.PP_FORMULANET -> stringResource(R.string.math_model_trained_pp)
+        else -> model.trainedOn
+    }
+    fun gb(mb: Int) = String.format(java.util.Locale.US, "%.1f", mb / 1024.0)
+    fun secs(s: Double) = String.format(java.util.Locale.US, "%.1f", s)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        InfoLine(desc, palette.text.toComposeColor())
+        InfoLine(stringResource(R.string.math_model_trained_on, trained))
+        InfoLine(stringResource(R.string.math_model_license, model.license))
+        InfoLine(stringResource(R.string.math_model_size, model.downloadBytes / 1_000_000))
+        InfoLine(stringResource(R.string.math_model_specs, gb(model.recommendedRamMb), gb(model.minRamMb), secs(model.avgSeconds)))
+        Row {
+            Text("- ", color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+            Text(
+                "${stringResource(R.string.math_model_website)}: ${model.website.removePrefix("https://")}",
+                color = palette.accent.toComposeColor(),
+                fontSize = 12.sp,
+                modifier = Modifier.clickable { runCatching { uriHandler.openUri(model.website) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(text: String, color: Color = LocalPalette.current.textDim.toComposeColor()) {
+    Row {
+        Text("- ", color = LocalPalette.current.textDim.toComposeColor(), fontSize = 12.sp)
+        Text(text, color = color, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun MathLlmControls(
+    prefs: Preferences,
+    update: (Preferences) -> Unit,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val context = LocalContext.current
+    val palette = LocalPalette.current
+    var key by remember { mutableStateOf(MathLlm.key(context)) }
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            stringResource(R.string.math_llm_description),
+            color = palette.text.toComposeColor(),
+            fontSize = 12.sp,
+        )
+        DialogField(
+            value = prefs.mathLlmUrl,
+            onValueChange = { update(prefs.copy(mathLlmUrl = it.trim())) },
+            label = stringResource(R.string.math_llm_url),
+            placeholder = "https://api.openai.com/v1",
+            keyboardType = KeyboardType.Uri,
+        )
+        Text(
+            stringResource(R.string.math_llm_url_hint),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
+        )
+        if (MathLlm.insecure(prefs.mathLlmUrl)) {
+            Text(stringResource(R.string.math_llm_insecure), color = palette.danger.toComposeColor(), fontSize = 12.sp)
+        }
+        DialogField(
+            value = key,
+            onValueChange = {
+                key = it
+                MathLlm.setKey(context, it)
+            },
+            label = stringResource(R.string.math_llm_key),
+            placeholder = stringResource(R.string.math_llm_key_hint),
+            keyboardType = KeyboardType.Password,
+            visualTransformation = PasswordVisualTransformation(),
+        )
+        DialogField(
+            value = prefs.mathLlmModel,
+            onValueChange = { update(prefs.copy(mathLlmModel = it.trim())) },
+            label = stringResource(R.string.math_llm_model),
+            placeholder = "gpt-4o-mini",
+            keyboardType = KeyboardType.Text,
+        )
+        DialogField(
+            value = prefs.mathLlmPrompt,
+            onValueChange = { update(prefs.copy(mathLlmPrompt = it)) },
+            label = stringResource(R.string.math_llm_prompt),
+            placeholder = MathLlm.DEFAULT_PROMPT,
+            lines = 3,
+            keyboardType = KeyboardType.Text,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+                enabled = !testing && prefs.mathLlmUrl.isNotBlank() && prefs.mathLlmModel.isNotBlank(),
+                onClick = {
+                    testing = true
+                    result = null
+                    val testPrefs = prefs
+                    scope.launch {
+                        result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { MathLlm.recognizePng(context, MathLlm.samplePng(), testPrefs) }
+                                .fold({ true to it }, { false to (it.message ?: it.javaClass.simpleName) })
+                        }
+                        testing = false
+                    }
+                },
+            ) {
+                Text(
+                    stringResource(if (testing) R.string.math_llm_testing else R.string.math_llm_test),
+                    fontSize = 13.sp,
+                )
+            }
+            if (prefs.mathLlmPrompt.isNotEmpty()) {
+                TextButton(onClick = { update(prefs.copy(mathLlmPrompt = "")) }) {
+                    Text(stringResource(R.string.math_llm_prompt_reset), fontSize = 13.sp)
+                }
+            }
+        }
+        result?.let { (ok, text) ->
+            Text(
+                if (ok) stringResource(R.string.math_llm_test_ok, text) else stringResource(R.string.math_llm_test_failed, text),
+                color = if (ok) palette.text.toComposeColor() else palette.danger.toComposeColor(),
+                fontSize = 12.sp,
+            )
+        }
+        Text(
+            stringResource(R.string.math_llm_privacy),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
         )
     }
 }
@@ -544,7 +742,7 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
                 PrefItem(stringResource(R.string.pref_math_ocr_title), anchor = TutorialAnchor.PREFS_OCR_MATH) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_math_ocr_title))
-                        MathAddonControls()
+                        MathAddonControls(p, s::update)
                     }
                 },
             ),

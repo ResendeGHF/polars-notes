@@ -3,7 +3,7 @@
   Android 12+ backup and device-transfer allowlist. Keep in sync with backup_rules.xml:
   only portable settings, imported visual assets, and panel placement preferences travel.
   Secrets, working plaintext, sessions, temporary files, indexes, databases, downloaded models,
-  and API keys never leave in a backup or device-to-device transfer.
+  and API keys (including math_llm_secure.xml) never leave in a backup or device-to-device transfer.
 -->
 <data-extraction-rules>
     <cloud-backup>

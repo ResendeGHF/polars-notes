@@ -1375,14 +1375,17 @@ class Editor(
 
     override fun convertSelectionToMath() {
         val sel = controller.inkSelection() ?: return
-        val lang = settings.prefs.ocrLanguage
+        val mathPrefs = settings.prefs
+        val lang = mathPrefs.ocrLanguage
         android.widget.Toast.makeText(appContext, "Recognizing math...", android.widget.Toast.LENGTH_SHORT).show()
         autosaveScope.launch {
-            // The formula model reads whole complex expressions; without it, the built-in
-            // structural pass still reassembles what handwriting recognition spells out.
+            // The selected formula model (or custom LLM API) reads whole complex expressions;
+            // without an installed/configured model the built-in structural pass still runs.
             val latex = try {
-                if (com.xnotes.platform.MathOcr.isInstalled(appContext)) {
-                    withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.recognize(appContext, sel.strokes, sel.bounds) }
+                if (com.xnotes.platform.MathOcr.isInstalled(appContext, mathPrefs.mathOcrModel, mathPrefs)) {
+                    withContext(Dispatchers.IO) {
+                        com.xnotes.platform.MathOcr.recognize(appContext, sel.strokes, sel.bounds, mathPrefs.mathOcrModel, mathPrefs)
+                    }
                 } else {
                     withContext(Dispatchers.IO) { com.xnotes.platform.InkMathOcr.recognize(sel.strokes, lang) }
                 }
@@ -1581,12 +1584,15 @@ class Editor(
             say("Nothing to send: select a formula, text or handwriting first")
             return
         }
-        val lang = settings.prefs.ocrLanguage
+        val mathPrefs = settings.prefs
+        val lang = mathPrefs.ocrLanguage
         android.widget.Toast.makeText(appContext, "Recognizing math...", android.widget.Toast.LENGTH_SHORT).show()
         autosaveScope.launch {
             val latex = try {
-                if (com.xnotes.platform.MathOcr.isInstalled(appContext)) {
-                    withContext(Dispatchers.Default) { com.xnotes.platform.MathOcr.recognize(appContext, sel.strokes, sel.bounds) }
+                if (com.xnotes.platform.MathOcr.isInstalled(appContext, mathPrefs.mathOcrModel, mathPrefs)) {
+                    withContext(Dispatchers.IO) {
+                        com.xnotes.platform.MathOcr.recognize(appContext, sel.strokes, sel.bounds, mathPrefs.mathOcrModel, mathPrefs)
+                    }
                 } else {
                     withContext(Dispatchers.IO) { com.xnotes.platform.InkMathOcr.recognize(sel.strokes, lang) }
                 }

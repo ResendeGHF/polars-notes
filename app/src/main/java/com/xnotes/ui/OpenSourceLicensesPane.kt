@@ -486,6 +486,27 @@ private val licenseSections = listOf(
                 bodyAsset = "licenses/Onyx-SDK.txt",
                 noteRes = R.string.license_note_onyx,
             ),
+            LicenseEntry(
+                name = "TexTeller 3.0 model",
+                license = "Apache License 2.0",
+                copyright = "OleehyO and TexTeller contributors",
+                bodyAsset = "licenses/Apache-2.0.txt",
+                noteRes = R.string.license_note_texteller,
+            ),
+            LicenseEntry(
+                name = "pix2text-mfr 1.5 model",
+                license = "MIT License",
+                copyright = "Pix2Text contributors",
+                bodyAsset = "licenses/MIT.txt",
+                noteRes = R.string.license_note_pix2text,
+            ),
+            LicenseEntry(
+                name = "PP-FormulaNet-L 1.0 model",
+                license = "Apache License 2.0",
+                copyright = "PaddlePaddle and PaddleOCR contributors",
+                bodyAsset = "licenses/Apache-2.0.txt",
+                noteRes = R.string.license_note_pp_formulanet,
+            ),
         ),
     ),
 )
