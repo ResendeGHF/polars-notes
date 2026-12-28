@@ -29,6 +29,17 @@ class SettingsTest {
         assertEquals(com.xnotes.canvas.ViewSettings(), s.viewDefaults)
     }
 
+    @Test fun speechDictationPreferencesRoundTripAndDefaultToSystem() {
+        val defaults = Preferences()
+        assertTrue(defaults.speechUseSystem)
+        assertEquals("", defaults.speechLanguage)
+        val custom = Preferences(speechUseSystem = false, speechLanguage = "pt-BR")
+        val back = Preferences.fromJson(custom.toJson())
+        assertFalse(back.speechUseSystem)
+        assertEquals("pt-BR", back.speechLanguage)
+        assertEquals("", Preferences.fromJson(org.json.JSONObject().put("speech_language", "bad tag!")).speechLanguage)
+    }
+
     @Test fun sidebarTemplatesSectionPreferenceRoundTrips() {
         assertTrue(Preferences().sidebarTemplates)
         val off = Settings(prefs = Preferences(sidebarTemplates = false))

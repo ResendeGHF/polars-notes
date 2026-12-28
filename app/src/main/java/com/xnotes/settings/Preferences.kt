@@ -62,6 +62,10 @@ data class Preferences(
     val snapRotationStep: Int = 1,
     /** Language for handwriting-to-text (Convert to text): a BCP-47 tag ML Kit can recognize. */
     val ocrLanguage: String = "pt-BR",
+    /** Live dictation uses Android's system speech service (no local model needed); off forces local Whisper. */
+    val speechUseSystem: Boolean = true,
+    /** Preferred speech language as a BCP-47 tag, or "" for auto-detection / system default. */
+    val speechLanguage: String = "",
     /** Settings opens as a list of categories. Off keeps every setting in one long list. */
     val prefsCategories: Boolean = true,
     /** Saved, named vision/LLM profiles. API keys live separately and never enter settings backups. */
@@ -303,6 +307,8 @@ data class Preferences(
         .put("snap_rotation", snapRotation)
         .put("snap_rotation_step", snapRotationStep)
         .put("ocr_language", ocrLanguage)
+        .put("speech_use_system", speechUseSystem)
+        .put("speech_language", speechLanguage)
         .put("prefs_categories", prefsCategories)
         .put("llm_models", org.json.JSONArray().apply { llmModels.forEach { put(it.toJson()) } })
         .put("llm_light_default", llmLightDefaultId)
@@ -623,6 +629,10 @@ data class Preferences(
                 ocrLanguage = o.optString("ocr_language", "pt-BR").takeIf { tag ->
                     tag.length in 2..16 && tag.all { it.isLetter() || it == '-' }
                 } ?: "pt-BR",
+                speechUseSystem = o.optBoolean("speech_use_system", true),
+                speechLanguage = o.optString("speech_language", "").takeIf { tag ->
+                    tag.isEmpty() || (tag.length in 2..16 && tag.all { it.isLetterOrDigit() || it == '-' || it == '_' })
+                }.orEmpty(),
                 prefsCategories = o.optBoolean("prefs_categories", true),
                 llmModels = llmModels,
                 llmLightDefaultId = llmLightDefaultId,

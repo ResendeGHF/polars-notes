@@ -2,11 +2,14 @@ package com.xnotes.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,10 +26,76 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.speech.SpeechLanguages
 import com.xnotes.platform.SpeechModel
 import com.xnotes.platform.SpeechModelManifest
+import com.xnotes.settings.Preferences
+import java.util.Locale
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SpeechDictationControls(prefs: Preferences, update: (Preferences) -> Unit) {
+    val palette = LocalPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.pref_speech_system_title),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+                Text(
+                    stringResource(R.string.pref_speech_system_help),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+            Switch(
+                checked = prefs.speechUseSystem,
+                onCheckedChange = { update(prefs.copy(speechUseSystem = it)) },
+            )
+        }
+        Text(
+            stringResource(R.string.pref_speech_language_title),
+            color = palette.text.toComposeColor(),
+            fontSize = 12.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PanelChip(
+                stringResource(R.string.pref_speech_language_auto),
+                selected = prefs.speechLanguage.isEmpty(),
+            ) { update(prefs.copy(speechLanguage = "")) }
+            for (tag in SpeechLanguages.UI_TAGS) {
+                if (tag.isEmpty()) continue
+                val locale = Locale.forLanguageTag(tag)
+                val label = locale.getDisplayName(Locale.getDefault()).replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                }
+                PanelChip(label, selected = prefs.speechLanguage == tag) {
+                    update(prefs.copy(speechLanguage = tag))
+                }
+            }
+        }
+        Text(
+            stringResource(R.string.pref_speech_language_help),
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+        )
+    }
+}
 
 /**
  * Download/remove controls for the optional local speech-to-text model, shared by Preferences and

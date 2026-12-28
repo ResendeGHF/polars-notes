@@ -3207,7 +3207,7 @@
     <string name="compute_open">Open</string>
     <!-- On-device speech to text, dictation, and audio transcripts -->
     <string name="audio_transcribe">Transcribe</string>
-    <string name="dictation_start">Dictate (on device)</string>
+    <string name="dictation_start">Dictate</string>
     <string name="dictation_stop">Stop dictation</string>
     <string name="dictation_cancel">Cancel dictation</string>
     <string name="dictation_busy">A dictation is already in progress.</string>
@@ -3217,7 +3217,12 @@
     <string name="dictation_transcribing">Transcribing on device…</string>
     <string name="dictation_no_speech">No speech was recognized.</string>
     <string name="pref_speech_title">Speech to text (dictation and transcripts)</string>
-    <string name="pref_speech_help">Optional Whisper Tiny is downloaded once (~42 MB) and runs entirely on-device with ONNX Runtime. Dictation and recording audio never leaves this device; temporary dictation audio is deleted immediately after conversion.</string>
+    <string name="pref_speech_system_title">Use system speech service for live dictation</string>
+    <string name="pref_speech_system_help">Fast real-time dictation through Android\'s speech recognizer without downloading a local model. Offline availability depends on the device\'s speech service. Turn off to use Whisper on-device instead.</string>
+    <string name="pref_speech_language_title">Speech language</string>
+    <string name="pref_speech_language_auto">Auto-detect</string>
+    <string name="pref_speech_language_help">Used for live dictation and local audio transcription. Pick the language you are speaking when auto-detection struggles.</string>
+    <string name="pref_speech_help">Optional Whisper Tiny (~42 MB) transcribes recordings offline and acts as fallback when the system speech service is unavailable or disabled. It runs entirely on-device with ONNX Runtime; recordings never leave this device.</string>
     <string name="speech_model_ready">Model downloaded and ready for offline use.</string>
     <string name="pref_speech_download">Download (%1$d MB)</string>
     <string name="pref_speech_progress">%1$d of %2$d MB</string>
@@ -3225,9 +3230,9 @@
     <string name="pref_speech_retry">Retry</string>
     <string name="speech_model_meta">%1$s %2$s · %3$d MB · Apache-2.0 conversion of OpenAI Whisper Tiny</string>
     <string name="pref_speech_delete_title">Delete the speech model?</string>
-    <string name="pref_speech_delete_body">Dictation and audio transcription stay unavailable until you download the model again (%1$d MB). Your recordings and notes are not affected.</string>
+    <string name="pref_speech_delete_body">Audio transcription and offline Whisper dictation stay unavailable until you download the model again (%1$d MB). Live system dictation still works. Your recordings and notes are not affected.</string>
     <string name="speech_model_dialog_title">Download local speech model</string>
-    <string name="speech_model_dialog_intro">Dictation and transcription use Whisper Tiny entirely on-device. Download the model once (~42 MB) to continue; no audio is sent to third parties.</string>
+    <string name="speech_model_dialog_intro">Audio transcription uses Whisper Tiny entirely on-device. Download the model once (~42 MB) to continue; no audio is sent to third parties.</string>
     <string name="transcript_close">Close transcript</string>
     <string name="transcript_title">Transcript</string>
     <string name="transcript_resize">Resize transcript</string>

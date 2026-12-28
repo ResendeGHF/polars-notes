@@ -5,6 +5,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import com.xnotes.core.speech.SpeechLanguages
 import com.xnotes.core.speech.WhisperMel
 import com.xnotes.core.speech.WhisperSpec
 import com.xnotes.core.speech.WhisperText
@@ -103,7 +104,7 @@ object LocalWhisper {
         val env = OrtEnvironment.getEnvironment()
         runCatching { env.setTelemetry(false) }
         val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 6))
             // Keep the same CPU-kernel safety guard as the math models.
             addConfigEntry("mlas.disable_kleidiai", "1")
         }
@@ -159,10 +160,11 @@ object LocalWhisper {
         context: Context,
         file: File,
         cancelled: () -> Boolean = { false },
+        languageTag: String? = null,
     ): String = synchronized(lock) {
         val l = load(context)
         try {
-            val collector = Collector(l, cancelled)
+            val collector = Collector(l, cancelled, languageTag)
             SpeechAudio.readPcm16Mono(file, cancelled) { samples, n -> collector.feed(samples, n) }
             collector.finish()
         } finally {
@@ -179,6 +181,7 @@ object LocalWhisper {
         file: File,
         maxSeconds: Int = 6,
         cancelled: () -> Boolean = { false },
+        languageTag: String? = null,
     ): String = synchronized(lock) {
         val l = load(context)
         try {
@@ -201,7 +204,7 @@ object LocalWhisper {
                     samples[i] = ((hi shl 8) or lo).toShort() / 32768f
                 }
                 if (cancelled()) "" else {
-                    val c = Collector(l, cancelled)
+                    val c = Collector(l, cancelled, languageTag)
                     c.feed(samples, samples.size)
                     c.finish()
                 }
@@ -218,11 +221,12 @@ object LocalWhisper {
     fun transcribeAudioFile(
         context: Context,
         file: File,
+        languageTag: String? = null,
         cancelled: () -> Boolean = { false },
     ): String = synchronized(lock) {
         val l = load(context)
         try {
-            val collector = Collector(l, cancelled)
+            val collector = Collector(l, cancelled, languageTag)
             SpeechAudio.decodeTo16kMono(file, cancelled) { samples, n -> collector.feed(samples, n) }
             collector.finish()
         } finally {
@@ -240,11 +244,17 @@ object LocalWhisper {
         }
     }
 
-    private class Collector(private val l: Loaded, private val cancelled: () -> Boolean) {
+    private class Collector(
+        private val l: Loaded,
+        private val cancelled: () -> Boolean,
+        languageTag: String? = null,
+    ) {
         private val buffer = FloatArray(WhisperSpec.CHUNK_SAMPLES + 32_768)
         private var count = 0
         private val texts = ArrayList<String>()
-        private var language: Int? = null
+        private var language: Int? = SpeechLanguages.whisperToken(languageTag)
+        private val languageVotes = FloatArray(WhisperSpec.LANG_END - WhisperSpec.LANG_START + 1)
+        private var voicedChunks = 0
 
         fun feed(samples: FloatArray, n: Int) {
             if (n <= 0 || cancelled()) return
@@ -309,16 +319,44 @@ object LocalWhisper {
             val text = transcribeChunk(l, chunk, language, cancelled)
             if (text.isNotBlank() && !WhisperText.isAnnotation(text)) {
                 texts.add(text)
-                // Lock the detected language only after enough voiced audio; a short noise burst
-                // must not force the wrong language onto the rest of the recording.
-                if (language == null && chunk.size >= 8 * WhisperSpec.SAMPLE_RATE) {
-                    detectedLanguage?.let { language = it }
+                if (language == null) {
+                    val guess = detectedLanguage
+                    val margin = detectedMargin
+                    if (guess != null && guess in WhisperSpec.LANG_START..WhisperSpec.LANG_END) {
+                        val seconds = chunk.size.toFloat() / WhisperSpec.SAMPLE_RATE
+                        languageVotes[guess - WhisperSpec.LANG_START] +=
+                            seconds * (0.25f + margin.coerceIn(0f, 4f))
+                        voicedChunks++
+                        // Prefer a weighted vote across voiced chunks over trusting one noisy chunk;
+                        // only lock after two chunks or one full-length highly confident verdict.
+                        val confidentSingle = voicedChunks == 1 &&
+                            chunk.size >= 20 * WhisperSpec.SAMPLE_RATE && margin >= 3.5f
+                        if (voicedChunks >= 2 || confidentSingle) {
+                            var best = -1
+                            var bestScore = -1f
+                            var second = -1f
+                            for (i in languageVotes.indices) {
+                                val v = languageVotes[i]
+                                if (v > bestScore) {
+                                    second = bestScore
+                                    bestScore = v
+                                    best = i
+                                } else if (v > second) {
+                                    second = v
+                                }
+                            }
+                            if (best >= 0 && bestScore > second.coerceAtLeast(0f) * 1.05f + 0.001f) {
+                                language = WhisperSpec.LANG_START + best
+                            }
+                        }
+                    }
                 }
             }
         }
 
         // Updated by transcribeChunk on the same thread.
         private var detectedLanguage: Int? = null
+        private var detectedMargin = 0f
 
         private fun transcribeChunk(
             l: Loaded,
@@ -326,6 +364,8 @@ object LocalWhisper {
             fixedLanguage: Int?,
             cancelled: () -> Boolean,
         ): String {
+            detectedLanguage = null
+            detectedMargin = 0f
             val env = l.env
             val features = l.mel.logMel(samples)
             val featureTensor = OnnxTensor.createTensor(
@@ -338,9 +378,10 @@ object LocalWhisper {
                     if (cancelled()) return ""
                     val hidden = encResult.get("last_hidden_state")
                         .orElseThrow { IllegalStateException("missing encoder output") } as OnnxTensor
-                    val lang = fixedLanguage ?: detectLanguage(l, hidden, cancelled).also {
-                        detectedLanguage = it
-                    }
+                    val lang = fixedLanguage ?: detectLanguage(l, hidden, cancelled).also { (guess, margin) ->
+                        detectedLanguage = guess
+                        detectedMargin = margin
+                    }.first
                     if (cancelled()) return ""
                     val prompt = longArrayOf(
                         WhisperSpec.SOT.toLong(),
@@ -355,7 +396,8 @@ object LocalWhisper {
 
         private val logitsRow = FloatArray(WhisperSpec.VOCAB_SIZE)
 
-        private fun detectLanguage(l: Loaded, hidden: OnnxTensor, cancelled: () -> Boolean): Int {
+        /** Returns (language token, confidence margin over the runner-up). */
+        private fun detectLanguage(l: Loaded, hidden: OnnxTensor, cancelled: () -> Boolean): Pair<Int, Float> {
             val ids = longArrayOf(WhisperSpec.SOT.toLong())
             val token = OnnxTensor.createTensor(
                 l.env,
@@ -373,14 +415,19 @@ object LocalWhisper {
                     val row = readLastLogits(logits)
                     var best = WhisperSpec.LANG_START
                     var bestScore = Float.NEGATIVE_INFINITY
+                    var secondScore = Float.NEGATIVE_INFINITY
                     for (t in WhisperSpec.LANG_START..WhisperSpec.LANG_END) {
                         val v = row[t]
                         if (v > bestScore) {
+                            secondScore = bestScore
                             bestScore = v
                             best = t
+                        } else if (v > secondScore) {
+                            secondScore = v
                         }
                     }
-                    return best
+                    val margin = if (secondScore.isFinite()) (bestScore - secondScore).coerceAtLeast(0f) else 0f
+                    return best to margin
                 }
             }
         }

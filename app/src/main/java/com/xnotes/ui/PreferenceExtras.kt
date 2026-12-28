@@ -748,6 +748,7 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
                 PrefItem(stringResource(R.string.pref_speech_title)) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_speech_title))
+                        SpeechDictationControls(p, s::update)
                         SpeechModelControls()
                     }
                 },

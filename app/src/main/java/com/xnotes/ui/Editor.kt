@@ -3777,7 +3777,9 @@ class Editor(
             val self = coroutineContext[kotlinx.coroutines.Job]
             try {
                 val text = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.xnotes.platform.LocalWhisper.transcribeAudioFile(appContext, file) { self?.isActive != true }
+                    com.xnotes.platform.LocalWhisper.transcribeAudioFile(
+                        appContext, file, languageTag = preferences.speechLanguage,
+                    ) { self?.isActive != true }
                 }
                 if (transcriptItem === item) {
                     transcriptText = text

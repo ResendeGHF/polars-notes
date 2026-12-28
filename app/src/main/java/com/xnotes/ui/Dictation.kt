@@ -2,6 +2,8 @@ package com.xnotes.ui
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -9,6 +11,9 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,7 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.xnotes.R
+import com.xnotes.core.speech.SpeechLanguages
 import com.xnotes.core.speech.WhisperSpec
+import com.xnotes.settings.LiveSettings
+import com.xnotes.settings.Preferences
+import com.xnotes.settings.SettingsRepository
 import com.xnotes.platform.LocalWhisper
 import com.xnotes.platform.SpeechModel
 import com.xnotes.ui.icons.XnotesIcons
@@ -88,16 +97,19 @@ internal object Dictation {
         private set
     var level by mutableFloatStateOf(0f)
         private set
-    /** Live partial transcript of the latest audio while recording; empty when unavailable. */
+    /** Live partial transcript while recording; empty when unavailable. */
     var partial by mutableStateOf("")
         private set
 
     val isActive: Boolean get() = phase != Phase.IDLE
 
     private const val MAX_DURATION_MS = 5 * 60 * 1000L
+    private const val SYSTEM_STOP_TIMEOUT_MS = 2_500L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
+
+    // --- local Whisper fallback / offline dictation ---
     private var job: Job? = null
     private var app: Context? = null
     private var tempFile: File? = null
@@ -107,6 +119,21 @@ internal object Dictation {
     private var deliver: ((String) -> Unit)? = null
     private var failed: ((String) -> Unit)? = null
     private var runToken = 0
+
+    // --- system SpeechRecognizer live path (no app model required) ---
+    private var recognizer: SpeechRecognizer? = null
+    private var sysToken = 0
+    private var sysLanguageTag = ""
+    private var sysAccumulated = ""
+    private var sysSegment = ""
+    private var sysStopRequested = false
+    private var sysStartedAt = 0L
+    private var sysTimer: Runnable? = null
+    private var sysStopTimeout: Runnable? = null
+    private var sysRestart: Runnable? = null
+    private var sysDeliver: ((String) -> Unit)? = null
+    private var sysFailed: ((String) -> Unit)? = null
+    private var sysHadError = false
 
     fun dir(context: Context): File = File(context.cacheDir, "dictation").apply { mkdirs() }
 
@@ -120,20 +147,277 @@ internal object Dictation {
         runCatching { dir(context).listFiles()?.forEach { it.delete() } }
     }
 
+    private fun preferences(context: Context): Preferences =
+        runCatching { LiveSettings.get(SettingsRepository(context)).prefs }.getOrDefault(Preferences())
+
+    private fun systemAvailable(context: Context): Boolean =
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
     fun start(
         context: Context,
         onText: (String) -> Unit,
         onError: (String) -> Unit = {},
     ): StartResult {
-        if (phase != Phase.IDLE || job?.isActive == true) return StartResult.Error(context.getString(R.string.dictation_busy))
-        if (AudioRecording.session != null) return StartResult.Error(context.getString(R.string.dictation_recording_busy))
-        if (!SpeechModel.installed(context)) return StartResult.MissingModel
+        if (phase != Phase.IDLE || job?.isActive == true || recognizer != null) {
+            return StartResult.Error(context.getString(R.string.dictation_busy))
+        }
+        if (AudioRecording.session != null) {
+            return StartResult.Error(context.getString(R.string.dictation_recording_busy))
+        }
         val ctx = context.applicationContext
         app = ctx
+        val prefs = preferences(ctx)
         AudioPlayback.close()
+        if (prefs.speechUseSystem && systemAvailable(ctx)) {
+            val token = ++runToken
+            cancelled = false
+            stopRequested = false
+            if (startSystem(ctx, prefs.speechLanguage, onText, onError, token)) {
+                return StartResult.Started
+            }
+            resetIdle()
+        }
+        if (!SpeechModel.installed(ctx)) return StartResult.MissingModel
+        return startLocal(ctx, onText, onError, prefs.speechLanguage)
+    }
+
+    private fun resetIdle() {
+        cleanupSystem()
+        phase = Phase.IDLE
+        seconds = 0
+        level = 0f
+        partial = ""
+        sysStopRequested = false
+        sysHadError = false
+        stopRequested = false
+        cancelled = false
+    }
+
+    // --- system SpeechRecognizer: fast streaming dictation, no local model ---
+
+    private fun startSystem(
+        ctx: Context,
+        languageTag: String,
+        onText: (String) -> Unit,
+        onError: (String) -> Unit,
+        token: Int,
+    ): Boolean {
+        val rec = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx) }.getOrNull() ?: return false
+        recognizer = rec
+        sysToken = token
+        sysLanguageTag = languageTag
+        sysAccumulated = ""
+        sysSegment = ""
+        sysStopRequested = false
+        sysHadError = false
+        sysStartedAt = SystemClock.elapsedRealtime()
+        sysDeliver = onText
+        sysFailed = onError
+        phase = Phase.RECORDING
+        seconds = 0
+        level = 0f
+        partial = ""
+        runCatching { rec.setRecognitionListener(systemListener) }
+        val started = runCatching {
+            rec.startListening(systemIntent(ctx, languageTag))
+        }.isSuccess
+        if (!started) {
+            cleanupSystem()
+            resetIdle()
+            return false
+        }
+        startSystemTimer(token)
+        return true
+    }
+
+    private fun systemIntent(ctx: Context, languageTag: String): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
+            SpeechLanguages.systemTag(languageTag)?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+        }
+
+    private fun startSystemTimer(token: Int) {
+        sysTimer?.let { main.removeCallbacks(it) }
+        val runnable = object : Runnable {
+            override fun run() {
+                if (token != sysToken || phase != Phase.RECORDING || recognizer == null) return
+                val elapsed = SystemClock.elapsedRealtime() - sysStartedAt
+                seconds = (elapsed / 1000).toInt()
+                if (elapsed >= MAX_DURATION_MS) stop()
+                else main.postDelayed(this, 250L)
+            }
+        }
+        sysTimer = runnable
+        main.postDelayed(runnable, 250L)
+    }
+
+    private fun cleanupSystem() {
+        sysTimer?.let { main.removeCallbacks(it) }
+        sysTimer = null
+        sysStopTimeout?.let { main.removeCallbacks(it) }
+        sysStopTimeout = null
+        sysRestart?.let { main.removeCallbacks(it) }
+        sysRestart = null
+        val rec = recognizer
+        recognizer = null
+        if (rec != null) {
+            runCatching { rec.cancel() }
+            runCatching { rec.destroy() }
+        }
+        sysDeliver = null
+        sysFailed = null
+        sysSegment = ""
+        sysAccumulated = ""
+    }
+
+    private fun systemActive(): Boolean =
+        phase == Phase.RECORDING && recognizer != null && sysToken == runToken
+
+    private fun joinSpeech(prefix: String, piece: String): String {
+        val a = prefix.trim()
+        val b = piece.trim()
+        if (a.isEmpty()) return b
+        if (b.isEmpty()) return a
+        return a + com.xnotes.core.speech.WhisperText.dictatedText(a, "", b)
+    }
+
+    private fun appendSystemText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        sysAccumulated = joinSpeech(sysAccumulated, trimmed)
+        sysSegment = ""
+        partial = sysAccumulated
+    }
+
+    private fun startSystemListening() {
+        if (phase != Phase.RECORDING || sysStopRequested) return
+        val rec = recognizer ?: return
+        val ctx = app ?: return
+        val ok = runCatching { rec.startListening(systemIntent(ctx, sysLanguageTag)) }.isSuccess
+        if (!ok) handleSystemError(SpeechRecognizer.ERROR_CLIENT)
+    }
+
+    private fun scheduleSystemRestart() {
+        sysRestart?.let { main.removeCallbacks(it) }
+        val token = sysToken
+        val runnable = Runnable {
+            sysRestart = null
+            if (token == sysToken && phase == Phase.RECORDING && !sysStopRequested) startSystemListening()
+        }
+        sysRestart = runnable
+        main.postDelayed(runnable, 150L)
+    }
+
+    private val systemListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {
+            if (!systemActive()) return
+            level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+        }
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onError(error: Int) {
+            if (!systemActive()) return
+            handleSystemError(error)
+        }
+        override fun onResults(results: Bundle?) {
+            if (!systemActive()) return
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()?.trim().orEmpty()
+            if (text.isNotEmpty()) appendSystemText(text)
+            if (sysStopRequested) finishSystem()
+            else scheduleSystemRestart()
+        }
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!systemActive()) return
+            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()?.trim().orEmpty()
+            sysSegment = text
+            partial = joinSpeech(sysAccumulated, text)
+        }
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun handleSystemError(error: Int) {
+        if (!systemActive()) return
+        when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                if (sysStopRequested) finishSystem()
+                else scheduleSystemRestart()
+            }
+            else -> {
+                if (sysStopRequested) {
+                    sysHadError = true
+                    finishSystem()
+                } else if (sysAccumulated.isNotBlank()) {
+                    // Deliver what was already recognized instead of discarding the user's words.
+                    finishSystem()
+                } else {
+                    sysHadError = true
+                    fallbackToLocal()
+                }
+            }
+        }
+    }
+
+    private fun finishSystem() {
+        val ctx = app
+        val text = sysAccumulated.trim()
+        val deliverText = sysDeliver
+        val onFail = sysFailed
+        val hadError = sysHadError
+        cleanupSystem()
+        phase = Phase.IDLE
+        seconds = 0
+        level = 0f
+        partial = ""
+        sysStopRequested = false
+        sysHadError = false
+        stopRequested = false
+        cancelled = false
+        if (text.isNotEmpty()) {
+            deliverText?.invoke(text)
+        } else {
+            onFail?.invoke(ctx?.getString(if (hadError) R.string.dictation_failed else R.string.dictation_no_speech) ?: "")
+        }
+    }
+
+    private fun fallbackToLocal() {
+        val ctx = app
+        val onText = sysDeliver
+        val onError = sysFailed
+        cleanupSystem()
+        phase = Phase.IDLE
+        seconds = 0
+        level = 0f
+        partial = ""
+        sysStopRequested = false
+        sysHadError = false
+        stopRequested = false
+        cancelled = false
+        if (ctx == null || onText == null || onError == null) return
+        if (SpeechModel.installed(ctx)) {
+            startLocal(ctx, onText, onError, preferences(ctx).speechLanguage)
+        } else {
+            onError(ctx.getString(R.string.dictation_failed))
+        }
+    }
+
+    // --- local Whisper: offline fallback and when system dictation is turned off ---
+
+    private fun startLocal(
+        ctx: Context,
+        onText: (String) -> Unit,
+        onError: (String) -> Unit,
+        languageTag: String,
+    ): StartResult {
         cleanup(ctx)
         val file = runCatching { File.createTempFile("dict-", ".pcm", dir(ctx)) }.getOrNull()
-            ?: return StartResult.Error(context.getString(R.string.dictation_failed))
+            ?: return StartResult.Error(ctx.getString(R.string.dictation_failed))
         tempFile = file
         deliver = onText
         failed = onError
@@ -150,28 +434,8 @@ internal object Dictation {
             var text: String? = null
             var error: Throwable? = null
             var noSpeech = false
-            var partialJob: Job? = null
             try {
-                // While recording, transcribe the recent tail periodically so the status pill shows
-                // words as they are spoken instead of staying silent until the final pass.
-                partialJob = scope.launch {
-                    val selfPartial = coroutineContext[Job]
-                    val partialCancelled = { cancelled || stopRequested || selfPartial?.isActive != true || token != runToken }
-                    while (selfPartial?.isActive == true && !stopRequested && !cancelled) {
-                        delay(900L)
-                        if (stopRequested || cancelled) break
-                        val len = file.length()
-                        if (len < WhisperSpec.SAMPLE_RATE / 2) continue
-                        val res = runCatching {
-                            LocalWhisper.transcribePcmTail(ctx, file, maxSeconds = 6, cancelled = partialCancelled)
-                        }.getOrNull()
-                        if (!res.isNullOrBlank() && !partialCancelled()) {
-                            main.post { if (!partialCancelled()) partial = res }
-                        }
-                    }
-                }
                 val recorded = record(ctx, file)
-                partialJob.cancel()
                 if (!isCancelled()) {
                     if (!recorded || file.length() < 2) {
                         error = IllegalStateException("recording failed")
@@ -183,7 +447,7 @@ internal object Dictation {
                                 level = 0f
                             }
                         }
-                        val result = LocalWhisper.transcribePcmFile(ctx, file, isCancelled)
+                        val result = LocalWhisper.transcribePcmFile(ctx, file, isCancelled, languageTag)
                         if (result.isBlank()) noSpeech = true else text = result
                     }
                 }
@@ -192,7 +456,6 @@ internal object Dictation {
             } catch (e: Throwable) {
                 error = e
             } finally {
-                partialJob?.cancel()
                 runCatching { file.delete() }
                 if (tempFile === file) tempFile = null
                 val outcome = text
@@ -224,13 +487,43 @@ internal object Dictation {
         return StartResult.Started
     }
 
-    /** Ask the active microphone loop to finish and hand the temporary file to local transcription. */
+    /** Ask the active microphone loop / speech session to finish and deliver the transcript. */
     fun stop() {
-        if (phase == Phase.RECORDING) stopRequested = true
+        if (phase == Phase.RECORDING) {
+            stopRequested = true
+            if (recognizer != null) {
+                if (!sysStopRequested) {
+                    sysStopRequested = true
+                    sysRestart?.let { main.removeCallbacks(it) }
+                    sysRestart = null
+                    runCatching { recognizer?.stopListening() }
+                    val token = sysToken
+                    val timeout = Runnable {
+                        if (token == sysToken && phase == Phase.RECORDING && sysStopRequested) finishSystem()
+                    }
+                    sysStopTimeout?.let { main.removeCallbacks(it) }
+                    sysStopTimeout = timeout
+                    main.postDelayed(timeout, SYSTEM_STOP_TIMEOUT_MS)
+                }
+            }
+        }
     }
 
     /** Abort recording/transcription and delete the temporary audio immediately. */
     fun cancel() {
+        if (recognizer != null) {
+            runToken++
+            cleanupSystem()
+            phase = Phase.IDLE
+            seconds = 0
+            level = 0f
+            partial = ""
+            sysStopRequested = false
+            sysHadError = false
+            stopRequested = false
+            cancelled = false
+            return
+        }
         cancelled = true
         stopRequested = true
         val token = runToken
