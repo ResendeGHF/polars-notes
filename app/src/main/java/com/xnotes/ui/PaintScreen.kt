@@ -8,6 +8,8 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.Canvas as ComposeCanvas
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.xnotes.R
 import com.xnotes.canvas.ResizeMath
+import com.xnotes.canvas.StylusButtonLatch
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
@@ -122,6 +125,83 @@ internal sealed class PaintTarget {
 
 /** An open paint-editor request, carrying the pane that owns the target document. */
 internal class PaintRequest(val target: PaintTarget, val host: Editor)
+
+/**
+ * Stylus side-button state for the paint editor: every reporting route (touch buttonState, hover /
+ * generic motion, and key events caught by the activity) is folded into one latched button so a
+ * press toggles the eraser exactly once even on pens that report the same press through two streams.
+ */
+internal object PaintPenButton {
+    @Volatile var onToggle: (() -> Unit)? = null
+
+    private var motionButtons = 0
+    private val heldKeys = HashSet<Int>()
+    private val momentaryDown = HashSet<Int>()
+    private var held = false
+
+    private val heldKeyCodes = setOf(
+        KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY,
+        KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY,
+        KeyEvent.KEYCODE_STYLUS_BUTTON_TERTIARY,
+        KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL,
+        KeyEvent.KEYCODE_F21,
+        com.xnotes.canvas.InteractionController.FOCUS_PEN_PRO_PINCH_KEYCODE,
+    )
+    private val momentaryKeyCodes = setOf(333, 600, 601, 602, 603, 604, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN)
+
+    fun reset() {
+        motionButtons = 0
+        heldKeys.clear()
+        momentaryDown.clear()
+        held = false
+    }
+
+    /** Feed a stylus touch/hover/generic-motion event's button state. */
+    fun onMotion(e: MotionEvent) {
+        if (onToggle == null || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return
+        var buttons = StylusButtonLatch.buttonsIn(e.buttonState)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS -> buttons = buttons or StylusButtonLatch.buttonsIn(e.actionButton)
+            MotionEvent.ACTION_BUTTON_RELEASE -> buttons = buttons and StylusButtonLatch.buttonsIn(e.actionButton).inv()
+        }
+        if (buttons != motionButtons) {
+            motionButtons = buttons
+            updateHeld()
+        }
+    }
+
+    /** Feed a key event from MainActivity.dispatchKeyEvent; true when it was a pen button. */
+    fun handleKey(e: KeyEvent): Boolean {
+        if (onToggle == null) return false
+        val key = e.keyCode
+        if (key in heldKeyCodes) {
+            when (e.action) {
+                KeyEvent.ACTION_DOWN -> if (heldKeys.add(key)) updateHeld()
+                KeyEvent.ACTION_UP -> if (heldKeys.remove(key)) updateHeld()
+            }
+            return true
+        }
+        if (key in momentaryKeyCodes) {
+            when (e.action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (e.repeatCount == 0 && momentaryDown.add(key)) onToggle?.invoke()
+                }
+                KeyEvent.ACTION_UP -> {
+                    // Some vendor pens send only a lone up for a click.
+                    if (!momentaryDown.remove(key)) onToggle?.invoke()
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun updateHeld() {
+        val now = motionButtons != 0 || heldKeys.isNotEmpty()
+        if (now && !held) onToggle?.invoke()
+        held = now
+    }
+}
 
 internal fun screenPaintSize(context: Context): Pair<Int, Int> {
     val m = context.resources.displayMetrics
@@ -185,6 +265,7 @@ internal fun PaintScreen(
     var failed by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(PaintTool.BRUSH) }
+    var previousPaintTool by remember { mutableStateOf(PaintTool.BRUSH) }
     var menu by remember { mutableStateOf<PaintMenu?>(null) }
     var color by remember { mutableStateOf(Rgba(0, 0, 0, 255)) }
     var brush by remember { mutableStateOf(prefs.getString("brush", null) ?: "Round Pen") }
@@ -202,6 +283,25 @@ internal fun PaintScreen(
     var insertBusy by remember { mutableStateOf(false) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
+
+    fun toggleEraserFromPen() {
+        if (tool == PaintTool.ERASER) {
+            tool = previousPaintTool
+        } else {
+            previousPaintTool = tool
+            tool = PaintTool.ERASER
+        }
+        menu = null
+        viewRef?.onToolChanged()
+    }
+    DisposableEffect(Unit) {
+        PaintPenButton.reset()
+        PaintPenButton.onToggle = { toggleEraserFromPen() }
+        onDispose {
+            PaintPenButton.onToggle = null
+            PaintPenButton.reset()
+        }
+    }
 
     suspend fun saveNow(h: PaintFileHolder): Boolean = saveLock.withLock {
         val engine = h.engine
@@ -510,9 +610,12 @@ internal fun PaintScreen(
                             if (armed && popup != null) {
                                 menu = if (menu == popupMenu) null else popupMenu
                             } else {
-                                tool = t
-                                menu = null
-                                viewRef?.onToolChanged()
+                                if (t != PaintTool.ERASER) previousPaintTool = t
+                                if (t == PaintTool.ERASER) toggleEraserFromPen() else {
+                                    tool = t
+                                    menu = null
+                                    viewRef?.onToolChanged()
+                                }
                             }
                         }
                         if (armed && menu == popupMenu && popup != null) popup()
@@ -1297,6 +1400,7 @@ private class PaintCanvasView(
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        PaintPenButton.onMotion(e)
         if (ui.moving) return moveSelection(e)
         if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
             if (stroking) endStroke()
@@ -1343,6 +1447,22 @@ private class PaintCanvasView(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> panning = false
             MotionEvent.ACTION_POINTER_DOWN -> panning = false
         }
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+            PaintPenButton.onMotion(e)
+            return true
+        }
+        return super.onHoverEvent(e)
+    }
+
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+            PaintPenButton.onMotion(e)
+            return true
+        }
+        return super.onGenericMotionEvent(e)
     }
 
     private fun pressureK(e: MotionEvent, pen: Boolean): Float =

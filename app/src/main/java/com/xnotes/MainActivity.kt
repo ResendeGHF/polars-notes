@@ -311,6 +311,8 @@ class MainActivity : ComponentActivity() {
     // before Compose focus routing, so the controller sees both press and release regardless of
     // which view holds focus. Other keys fall through to the normal dispatch.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // While the pixel-paint editor is open its stylus button toggles its own eraser.
+        if (com.xnotes.ui.PaintPenButton.handleKey(event)) return true
         // The pen writes in whichever pane has the focus, so its button belongs to that pane too.
         if (editor?.active?.onStylusButtonKey(event) == true) return true
         if (editor?.active?.onVolumeKey(event) == true) return true

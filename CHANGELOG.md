@@ -19,6 +19,7 @@ Version code: `109`
 
 ### Pixel painting
 
+- Stylus side-button presses now **toggle the eraser** in the pixel-paint editor (and pressing it again returns to the previous paint tool), across touch button state, hover/generic-motion and Bluetooth/USI stylus key reports, deduplicated so pens that report a press twice toggle only once.
 - Reworked brush rendering so pressure and media texture actually read on strokes: dry media (Pencil, Charcoal, Chalk, Dry Brush) now paints through a world-anchored paper-grain shader with butt-joined segments so overlaps reinforce the same grain instead of filling it solid; soft brushes stamp with spaced accumulation and pressure-aware flow/alpha; single taps still produce one detailed textured dot.
 - Added a **Pan** tool to the paint toolbar: with it armed, one-finger drags pan the canvas and two-finger gestures zoom without laying down unintended points.
 - Redesigned the brush popup into a compact, comfortable picker with small category chips, a single horizontal row of brush swatches with live tapered previews, and tight inline sliders for size, opacity, stabilization, pressure responsiveness and symmetry.
