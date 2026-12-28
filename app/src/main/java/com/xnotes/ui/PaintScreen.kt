@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +61,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,8 +102,9 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
-private enum class PaintTool { BRUSH, SMUDGE, ERASER, FILL, PICK, SHAPE, SELECT }
+private enum class PaintTool { BRUSH, SMUDGE, ERASER, FILL, PICK, SHAPE, SELECT, PAN }
 private enum class PaintMenu { TOOL, COLOR, LAYERS, SHAPE, SELECT }
 private enum class InsertMode { CURRENT, NEW_NOTE, NEW_CANVAS }
 
@@ -532,6 +537,7 @@ internal fun PaintScreen(
                 ToolButton(PaintTool.ERASER, XnotesIcons.eraser, eraserLabel, PaintMenu.TOOL) { brushMenu(eraserLabel) }
                 ToolButton(PaintTool.FILL, XnotesIcons.bucket, stringResource(R.string.paint_fill), null)
                 ToolButton(PaintTool.PICK, XnotesIcons.eyedropper, stringResource(R.string.paint_pick), null)
+                ToolButton(PaintTool.PAN, XnotesIcons.pan, stringResource(R.string.tool_pan), null)
                 ToolButton(PaintTool.SHAPE, XnotesIcons.shape, stringResource(R.string.tool_shape), PaintMenu.SHAPE) {
                     ShapeConfigPopup(editor) { menu = null }
                 }
@@ -653,91 +659,154 @@ private fun BrushMenu(
 ) {
     val palette = LocalPalette.current
     var set by remember { mutableStateOf(PaintBrushes.SETS.firstOrNull { brush in it.second }?.first ?: "Basic") }
-    ToolMenu("$title · $brush", onDismiss = onDismiss, width = 320.dp) {
-        var current by remember { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(engine, brush, color) {
-            current = runCatching { engine?.brushPreview(brush, color, 600, 112) }.getOrNull()?.asImageBitmap()
+    ToolMenu("$title · $brush", onDismiss = onDismiss, width = 288.dp) {
+        // Compact category chips and a single horizontally scrolling row of brush swatches keep the
+        // picker short and easy to scan instead of a tall grid with a large hero preview.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((name, _) in PaintBrushes.SETS) PaintChip(name, name == set) { set = name }
         }
-        BrushPreviewBox(current, Modifier.fillMaxWidth().height(54.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val ink = palette.text
+            val names = PaintBrushes.SETS.firstOrNull { it.first == set }?.second.orEmpty()
+            for (name in names) {
+                LaunchedEffect(engine, name) {
+                    if (name !in previews) {
+                        runCatching { engine?.brushPreview(name, ink, 280, 84) }.getOrNull()?.let { previews[name] = it.asImageBitmap() }
+                    }
+                }
+                val on = name == brush
+                val shape = RoundedCornerShape(9.dp)
+                Column(
+                    Modifier.width(78.dp).clip(shape)
+                        .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
+                        .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
+                        .clickable { onBrush(name) }
+                        .padding(horizontal = 5.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    BrushPreviewBox(previews[name], Modifier.fillMaxWidth().height(22.dp), framed = false)
+                    Text(
+                        name,
+                        color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+                        fontSize = 10.sp,
+                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        MenuCard(listOf<MenuGroup>({
+            PaintSlider(stringResource(R.string.paint_size), "${size.roundToInt()}", size, 1f..400f, onSize)
+            PaintSlider(stringResource(R.string.paint_opacity), "${(opacity * 100f).roundToInt()}%", opacity * 100f, 1f..100f) { onOpacity(it / 100f) }
+            PaintSlider(stringResource(R.string.caption_stabilization), "${(stabilization * 100f).roundToInt()}%", stabilization * 100f, 0f..100f) { onStabilization(it / 100f) }
+        }))
         MenuCard(listOf<MenuGroup>({
             Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, top = 10.dp, end = 10.dp),
+                Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                for ((name, _) in PaintBrushes.SETS) ModeChip(name, name == set) { set = name }
+                Text(
+                    stringResource(R.string.paint_pressure),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                    modifier = Modifier.width(88.dp),
+                )
+                PressureCurvePreview(
+                    pressureSize, pressureOpacity, pressureSensitivity,
+                    Modifier.weight(1f).height(22.dp),
+                )
             }
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                Modifier.padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                maxItemsInEachRow = 3,
-            ) {
-                val ink = palette.text
-                val names = PaintBrushes.SETS.firstOrNull { it.first == set }?.second.orEmpty()
-                for (name in names) {
-                    LaunchedEffect(engine, name) {
-                        if (name !in previews) {
-                            runCatching { engine?.brushPreview(name, ink, 280, 84) }.getOrNull()?.let { previews[name] = it.asImageBitmap() }
-                        }
-                    }
-                    val on = name == brush
-                    Column(
-                        Modifier.weight(1f).clip(MaterialTheme.shapes.small)
-                            .background(if (on) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
-                            .then(if (on) Modifier.border(1.5.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small) else Modifier)
-                            .clickable { onBrush(name) }
-                            .padding(4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        BrushPreviewBox(previews[name], Modifier.fillMaxWidth().height(28.dp), framed = false)
-                        Text(
-                            name,
-                            color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+            PaintSlider(stringResource(R.string.paint_pressure_size), "${(pressureSize * 100f).roundToInt()}%", pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) }
+            PaintSlider(stringResource(R.string.paint_pressure_opacity), "${(pressureOpacity * 100f).roundToInt()}%", pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) }
+            PaintSlider(stringResource(R.string.paint_pressure_sensitivity), "${(pressureSensitivity * 100f).roundToInt()}%", pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) }
         }))
-        MenuCard(listOf<MenuGroup>(
-            { MenuSlider(stringResource(R.string.paint_size), size, 1f..400f) { onSize(it) } },
-            { MenuSlider(stringResource(R.string.paint_opacity), opacity * 100f, 1f..100f) { onOpacity(it / 100f) } },
-            { MenuSlider(stringResource(R.string.caption_stabilization), stabilization * 100f, 0f..100f) { onStabilization(it / 100f) } },
-        ))
-        MenuCard(listOf<MenuGroup>(
-            {
-                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(R.string.paint_pressure),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 11.sp,
-                    )
-                    PressureCurvePreview(
-                        pressureSize, pressureOpacity, pressureSensitivity,
-                        Modifier.fillMaxWidth().height(38.dp),
-                    )
-                }
-            },
-            { MenuSlider(stringResource(R.string.paint_pressure_size), pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) } },
-            { MenuSlider(stringResource(R.string.paint_pressure_opacity), pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) } },
-            { MenuSlider(stringResource(R.string.paint_pressure_sensitivity), pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) } },
-        ))
         MenuCard(listOf<MenuGroup>({
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
                     stringResource(R.string.paint_symmetry),
                     color = palette.textDim.toComposeColor(),
                     fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModeChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
-                    ModeChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
-                }
+                PaintChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
+                PaintChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
             }
         }))
+    }
+}
+
+@Composable
+private fun PaintChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.clip(shape)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
+            .border(1.dp, if (selected) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            label,
+            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun PaintSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            label,
+            color = palette.textDim.toComposeColor(),
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(88.dp),
+        )
+        StepSlider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(),
+            modifier = Modifier.weight(1f).height(24.dp),
+        )
+        Text(
+            valueText,
+            color = palette.text.toComposeColor(),
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(35.dp),
+        )
     }
 }
 
@@ -1014,6 +1083,9 @@ private class PaintCanvasView(
     private val slop = 4 * resources.displayMetrics.density
     private var strokeMoveX = 0f
     private var strokeMoveY = 0f
+    private var panning = false
+    private var panLastX = 0f
+    private var panLastY = 0f
 
     private val dwell: Runnable = object : Runnable {
         override fun run() {
@@ -1108,6 +1180,7 @@ private class PaintCanvasView(
     fun onToolChanged() {
         if (stroking) endStroke()
         removeCallbacks(dwell)
+        panning = false
         ui.shape = null
         ui.outline = null
         ui.selectionActive = false
@@ -1119,6 +1192,7 @@ private class PaintCanvasView(
 
     fun abortPending() {
         removeCallbacks(dwell)
+        panning = false
         if (stroking) {
             engine.cancelStroke()
             stroking = false
@@ -1226,6 +1300,7 @@ private class PaintCanvasView(
         if (ui.moving) return moveSelection(e)
         if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
             if (stroking) endStroke()
+            panning = false
             ui.shape = null
             draft.clear()
             gesture(e)
@@ -1233,9 +1308,10 @@ private class PaintCanvasView(
             return true
         }
         pinch = null
-        val pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        val pen = e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER
         when (toolOf()) {
             PaintTool.BRUSH, PaintTool.SMUDGE, PaintTool.ERASER -> paint(e, pen)
+            PaintTool.PAN -> panTouch(e)
             PaintTool.SHAPE -> shapeTouch(e)
             PaintTool.SELECT -> selectTouch(e)
             PaintTool.FILL -> if (e.actionMasked == MotionEvent.ACTION_UP) {
@@ -1246,6 +1322,27 @@ private class PaintCanvasView(
             }
         }
         return true
+    }
+
+    /** Dedicated pan tool: one-finger drag moves the canvas and never lays down ink. */
+    private fun panTouch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                panning = true
+                panLastX = e.x
+                panLastY = e.y
+            }
+            MotionEvent.ACTION_MOVE -> if (panning) {
+                ui.view[0] += e.x - panLastX
+                ui.view[1] += e.y - panLastY
+                panLastX = e.x
+                panLastY = e.y
+                ui.viewTick++
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> panning = false
+            MotionEvent.ACTION_POINTER_DOWN -> panning = false
+        }
     }
 
     private fun pressureK(e: MotionEvent, pen: Boolean): Float =

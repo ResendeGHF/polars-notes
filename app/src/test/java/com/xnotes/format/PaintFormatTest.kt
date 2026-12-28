@@ -155,4 +155,13 @@ class PaintFormatTest {
         assertEquals(all.size, all.map { it.name }.toSet().size)
         assertTrue(all.all { it.name.isNotBlank() && it.spacing > 0f })
     }
+
+    @Test fun dryMediaBrushesUseWorldAnchoredGrainStrokes() {
+        for (name in listOf("Pencil", "Charcoal", "Chalk", "Dry Brush")) {
+            val brush = com.xnotes.paint.PaintBrushes.of(name)
+            assertTrue("$name should preserve paper grain", brush.grainStroke)
+            assertTrue("$name should carry texture", brush.texture > 0f)
+            assertTrue("$name should be pressure opacity sensitive", brush.pressureOpacity > 0.5f)
+        }
+    }
 }

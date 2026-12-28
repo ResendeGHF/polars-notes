@@ -30,6 +30,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** A brush preset: name, group shown in the picker, and how it stamps along a path. */
 data class PaintBrush(
@@ -42,6 +43,8 @@ data class PaintBrush(
     val pressureOpacity: Float = 0.15f,
     val texture: Float = 0f,
     val flow: Float = 1f,
+    /** Dry media rendered as a world-aligned grain stroke: overlaps reinforce the same paper grain. */
+    val grainStroke: Boolean = false,
 )
 
 object PaintBrushes {
@@ -51,17 +54,17 @@ object PaintBrushes {
         "Paint" to listOf("Flat Brush", "Dry Brush", "Splatter"),
     )
     val ALL: List<PaintBrush> = listOf(
-        PaintBrush("Round Pen", "Basic", round = true, pressureSize = 0.55f, pressureOpacity = 0.15f, flow = 1f),
-        PaintBrush("Ink Pen", "Basic", round = true, pressureSize = 0.78f, pressureOpacity = 0.05f, flow = 1f),
-        PaintBrush("Soft Round", "Basic", soft = true, spacing = 0.12f, pressureSize = 0.55f, pressureOpacity = 0.45f, flow = 0.9f),
-        PaintBrush("Marker", "Basic", soft = false, spacing = 0.1f, pressureSize = 0.25f, pressureOpacity = 0.2f, flow = 0.72f),
-        PaintBrush("Airbrush", "Basic", soft = true, spacing = 0.08f, pressureSize = 0.25f, pressureOpacity = 0.7f, flow = 0.35f),
-        PaintBrush("Pencil", "Sketch", spacing = 0.08f, pressureSize = 0.35f, pressureOpacity = 0.65f, texture = 0.75f, flow = 0.72f),
-        PaintBrush("Charcoal", "Sketch", spacing = 0.11f, pressureSize = 0.4f, pressureOpacity = 0.72f, texture = 1f, flow = 0.82f),
-        PaintBrush("Chalk", "Sketch", spacing = 0.13f, pressureSize = 0.35f, pressureOpacity = 0.6f, texture = 0.9f, flow = 0.86f),
-        PaintBrush("Flat Brush", "Paint", spacing = 0.1f, pressureSize = 0.5f, pressureOpacity = 0.25f, texture = 0.25f, flow = 0.95f),
-        PaintBrush("Dry Brush", "Paint", spacing = 0.12f, pressureSize = 0.45f, pressureOpacity = 0.62f, texture = 0.7f, flow = 0.75f),
-        PaintBrush("Splatter", "Paint", spacing = 0.18f, pressureSize = 0.3f, pressureOpacity = 0.55f, texture = 0.55f, flow = 0.8f),
+        PaintBrush("Round Pen", "Basic", round = true, spacing = 0.14f, pressureSize = 0.55f, pressureOpacity = 0.18f, flow = 1f),
+        PaintBrush("Ink Pen", "Basic", round = true, spacing = 0.12f, pressureSize = 0.78f, pressureOpacity = 0.05f, flow = 1f),
+        PaintBrush("Soft Round", "Basic", soft = true, spacing = 0.22f, pressureSize = 0.55f, pressureOpacity = 0.5f, flow = 0.5f),
+        PaintBrush("Marker", "Basic", spacing = 0.22f, pressureSize = 0.25f, pressureOpacity = 0.3f, flow = 0.58f),
+        PaintBrush("Airbrush", "Basic", soft = true, spacing = 0.22f, pressureSize = 0.25f, pressureOpacity = 0.78f, flow = 0.26f),
+        PaintBrush("Pencil", "Sketch", spacing = 0.18f, pressureSize = 0.4f, pressureOpacity = 0.7f, texture = 0.8f, flow = 0.8f, grainStroke = true),
+        PaintBrush("Charcoal", "Sketch", spacing = 0.18f, pressureSize = 0.45f, pressureOpacity = 0.8f, texture = 1f, flow = 0.85f, grainStroke = true),
+        PaintBrush("Chalk", "Sketch", spacing = 0.18f, pressureSize = 0.4f, pressureOpacity = 0.7f, texture = 0.9f, flow = 0.82f, grainStroke = true),
+        PaintBrush("Flat Brush", "Paint", spacing = 0.18f, pressureSize = 0.5f, pressureOpacity = 0.3f, texture = 0.25f, flow = 0.9f),
+        PaintBrush("Dry Brush", "Paint", spacing = 0.18f, pressureSize = 0.45f, pressureOpacity = 0.7f, texture = 0.78f, flow = 0.78f, grainStroke = true),
+        PaintBrush("Splatter", "Paint", spacing = 0.30f, pressureSize = 0.3f, pressureOpacity = 0.6f, texture = 0.65f, flow = 0.75f),
     )
     val byName: Map<String, PaintBrush> = ALL.associateBy { it.name }
     fun of(name: String): PaintBrush = byName[name] ?: ALL.first()
@@ -112,6 +115,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     companion object {
         const val TILE = 512
         private const val MAX_HISTORY_BYTES = 96L * 1024 * 1024
+        private const val STAMP_VARIANTS = 4
 
         fun open(item: PaintItem, imageDir: File): PaintEngine? {
             if (item.width !in 1..PaintItem.MAX_SIDE || item.height !in 1..PaintItem.MAX_SIDE) return null
@@ -750,14 +754,24 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private var strokePressure = 1f
     private var strokeSmoothX = 0f
     private var strokeSmoothY = 0f
-    private var stamp: Bitmap? = null
+    /** Textured stamps are cached in a few noise variants so overlapping strokes keep a varying grain. */
+    private val stampBitmaps = arrayOfNulls<Bitmap>(STAMP_VARIANTS)
+    private var stampVariantSeq = 0
     private var stampKey = ""
     private var stampKeyErase = false
     private var stampKeyBrush = ""
     private var stampKeySize = Float.NaN
     private var stampKeyColor = 0
     private var stampKeyOpacity = Float.NaN
+    /** Distance walked since the last stamp for each mirror copy (0 = main, 1 = X, 2 = Y, 3 = XY). */
+    private val stampCarry = FloatArray(4)
     private var smudgePrev = 0
+    // World-aligned dry-media grain shader (charcoal, pencil, chalk, dry brush).
+    private var grainTile: Bitmap? = null
+    private var grainKey = ""
+    private var grainShader: android.graphics.BitmapShader? = null
+    private val grainStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val grainDotPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     @Synchronized
     fun beginStroke(
@@ -790,6 +804,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         strokeMirrorY = mirrorY
         strokeLayerId = layer.id
         strokeActive = true
+        stampCarry.fill(0f)
+        stampVariantSeq = 0
         return true
     }
 
@@ -816,7 +832,25 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
         val cx = x.coerceIn(0f, width.toFloat() - 0.001f)
         val cy = y.coerceIn(0f, height.toFloat() - 0.001f)
-        drawSymmetric(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
+        val layer = active() ?: return
+        val hardLine = strokeBrush.round && strokeBrush.texture == 0f
+        if (strokeKind == PaintStrokeKind.SMUDGE || hardLine) {
+            // A tiny line gives a round-cap dot for hard pens; smudge seeds its own first sample.
+            drawSymmetric(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
+        } else if (strokeBrush.grainStroke) {
+            // A single grain dot on touch-down; strokes keep the same paper-grain pattern aligned to
+            // canvas coordinates, so overlaps never wash the texture out into a solid line.
+            drawGrainDot(layer, cx, cy, strokePressure)
+            if (strokeMirrorX) drawGrainDot(layer, width - cx, cy, strokePressure)
+            if (strokeMirrorY) drawGrainDot(layer, cx, height - cy, strokePressure)
+            if (strokeMirrorX && strokeMirrorY) drawGrainDot(layer, width - cx, height - cy, strokePressure)
+        } else {
+            // One stamp on touch-down: a textured brush keeps its full detail as a single dot.
+            stampAt(layer, cx, cy, strokePressure)
+            if (strokeMirrorX) stampAt(layer, width - cx, cy, strokePressure)
+            if (strokeMirrorY) stampAt(layer, cx, height - cy, strokePressure)
+            if (strokeMirrorX && strokeMirrorY) stampAt(layer, width - cx, height - cy, strokePressure)
+        }
         flushDirty()
     }
 
@@ -845,9 +879,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (!strokeActive) return
         val layerId = strokeLayerId
         strokeActive = false
-        stamp = null
-        stampKey = ""
-        stampKeySize = Float.NaN
+        clearStampCache()
         val layer = layerById(layerId)
         if (layer != null) {
             val cmd = commitCapture()
@@ -866,9 +898,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun cancelStroke() {
         if (!strokeActive) return
         strokeActive = false
-        stamp = null
-        stampKey = ""
-        stampKeySize = Float.NaN
+        clearStampCache()
         revertCapture()
         onDirty?.invoke(0, 0, width, height, true)
     }
@@ -901,13 +931,13 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     /** Draw one segment plus any enabled mirror copies across the canvas centre lines. */
     private fun drawSymmetric(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float) {
-        drawSegment(x0, y0, p0, x1, y1, p1)
-        if (strokeMirrorX) drawSegment(width - x0, y0, p0, width - x1, y1, p1)
-        if (strokeMirrorY) drawSegment(x0, height - y0, p0, x1, height - y1, p1)
-        if (strokeMirrorX && strokeMirrorY) drawSegment(width - x0, height - y0, p0, width - x1, height - y1, p1)
+        drawSegment(x0, y0, p0, x1, y1, p1, 0)
+        if (strokeMirrorX) drawSegment(width - x0, y0, p0, width - x1, y1, p1, 1)
+        if (strokeMirrorY) drawSegment(x0, height - y0, p0, x1, height - y1, p1, 2)
+        if (strokeMirrorX && strokeMirrorY) drawSegment(width - x0, height - y0, p0, width - x1, height - y1, p1, 3)
     }
 
-    private fun drawSegment(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float) {
+    private fun drawSegment(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float, mirrorIndex: Int) {
         val layer = active() ?: return
         if (strokeKind == PaintStrokeKind.SMUDGE) {
             smudgeSegment(layer, x0, y0, x1, y1, strokeOpacity, strokeSize)
@@ -915,6 +945,18 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
         val dist = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
         val hardLine = strokeBrush.round && strokeBrush.texture == 0f
+        if (strokeBrush.grainStroke) {
+            if (dist < 0.01f) return
+            val p = (p0 + p1) * 0.5f
+            val widthPx = max(0.8f, strokeSize * pressureScale(p))
+            val paint = grainPaint(layer, p, stroke = true)
+            val half = widthPx / 2f + 2f
+            forTiles(min(x0, x1) - half, min(y0, y1) - half, max(x0, x1) + half, max(y0, y1) + half) { _, _, _, canvas ->
+                // Butt caps keep dense pen samples from overlapping and double-saturating the grain.
+                canvas.drawLine(x0, y0, x1, y1, paint)
+            }
+            return
+        }
         if (hardLine) {
             val half = strokeSize * 0.5f * max(pressureScale(p0), pressureScale(p1)) + 2f
             forTiles(min(x0, x1) - half, min(y0, y1) - half, max(x0, x1) + half, max(y0, y1) + half) { _, _, _, canvas ->
@@ -922,80 +964,239 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             }
             return
         }
-        val size = strokeSize
-        val spacing = max(1f, size * strokeBrush.spacing * 0.55f)
-        val steps = max(1, ceil(dist / spacing).toInt())
-        for (i in 0..steps) {
-            val t = if (steps == 0) 0f else i.toFloat() / steps
+        if (dist < 0.001f) return
+        val spacing = max(1f, strokeSize * strokeBrush.spacing)
+        var travelled = 0f
+        // Carry the distance since the previous stamp so tiny motion events do not pile stamps up
+        // at the same spot (which made every soft or textured stroke saturate into solid ink).
+        var guard = 0
+        while (guard++ < 4096) {
+            val need = spacing - stampCarry[mirrorIndex]
+            if (travelled + need > dist + 0.0001f) {
+                stampCarry[mirrorIndex] += dist - travelled
+                break
+            }
+            travelled += need
+            val t = (travelled / dist).coerceIn(0f, 1f)
             val x = x0 + (x1 - x0) * t
             val y = y0 + (y1 - y0) * t
             val p = p0 + (p1 - p0) * t
             stampAt(layer, x, y, p)
+            stampCarry[mirrorIndex] = 0f
+            if (travelled >= dist - 0.0001f) break
         }
     }
 
-    private fun stampFor(): Bitmap {
+    private fun clearStampCache() {
+        for (i in stampBitmaps.indices) {
+            stampBitmaps[i]?.let { runCatching { it.recycle() } }
+            stampBitmaps[i] = null
+        }
+        stampKey = ""
+        stampKeySize = Float.NaN
+    }
+
+    private fun grainPaint(layer: PLayer, pressure: Float, stroke: Boolean): Paint {
+        val erase = strokeKind == PaintStrokeKind.ERASER
+        val p = if (stroke) grainStrokePaint else grainDotPaint
+        p.style = if (stroke) Paint.Style.STROKE else Paint.Style.FILL
+        p.strokeCap = Paint.Cap.BUTT
+        p.strokeJoin = Paint.Join.MITER
+        if (stroke) p.strokeWidth = max(0.8f, strokeSize * pressureScale(pressure))
+        p.shader = grainShader()
+        p.xfermode = when {
+            erase -> xferDstOut
+            layer.alphaLock -> xferSrcAtop
+            else -> null
+        }
+        val pressureOp = (strokeBrush.pressureOpacity * strokePressureOpacityScale).coerceIn(0f, 0.98f)
+        val colorAlpha = if (erase) 1f else Color.alpha(strokeColor) / 255f
+        val alphaVal = (strokeOpacity * strokeBrush.flow * colorAlpha *
+            (1f - pressureOp * (1f - effectivePressure(pressure)))).coerceIn(0.005f, 1f)
+        p.alpha = (alphaVal * 255f).toInt().coerceIn(1, 255)
+        return p
+    }
+
+    private fun drawGrainDot(layer: PLayer, x: Float, y: Float, pressure: Float) {
+        val r = max(0.5f, strokeSize * pressureScale(pressure) * 0.5f)
+        val paint = grainPaint(layer, pressure, stroke = false)
+        forTiles(x - r - 1f, y - r - 1f, x + r + 1f, y + r + 1f) { _, _, _, canvas ->
+            canvas.drawCircle(x, y, r, paint)
+        }
+    }
+
+    /** Tileable world-anchored paper-grain shader for the active dry brush and ink colour. */
+    private fun grainShader(): android.graphics.BitmapShader {
+        val erase = strokeKind == PaintStrokeKind.ERASER
+        val inkColor = if (erase) Color.BLACK else strokeColor
+        val key = "${strokeBrush.name}|${strokeBrush.texture}|$inkColor"
+        grainShader?.takeIf { grainKey == key && grainTile?.isRecycled == false }?.let { return it }
+        grainTile?.let { runCatching { it.recycle() } }
+        val dim = 192
+        val grid = 24
+        val pixels = IntArray(dim * dim)
+        var seed = (strokeBrush.name.hashCode().toLong() * 31L + 0x517CC1B7L) and 0xFFFFFFFFL
+        fun nextUnit(): Float {
+            seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            return ((seed ushr 8) and 0xFFFF) / 65535f
+        }
+        val coarse = FloatArray(grid * grid)
+        for (i in coarse.indices) coarse[i] = nextUnit()
+        val t = strokeBrush.texture.coerceIn(0f, 1f)
+        val threshold = 0.16f + 0.22f * (1f - t)
+        val invThreshold = 1f / (1f - threshold).coerceAtLeast(0.01f)
+        val cr = Color.red(inkColor)
+        val cg = Color.green(inkColor)
+        val cb = Color.blue(inkColor)
+        val g1 = grid - 1
+        for (y in 0 until dim) {
+            val fy = y.toFloat() / dim * g1
+            val iy = fy.toInt().coerceIn(0, grid - 1)
+            val iy1 = (iy + 1) % grid
+            val ty = fy - iy
+            for (x in 0 until dim) {
+                val fx = x.toFloat() / dim * g1
+                val ix = fx.toInt().coerceIn(0, grid - 1)
+                val ix1 = (ix + 1) % grid
+                val tx = fx - ix
+                val c00 = coarse[iy * grid + ix]
+                val c10 = coarse[iy * grid + ix1]
+                val c01 = coarse[iy1 * grid + ix]
+                val c11 = coarse[iy1 * grid + ix1]
+                val coarseV = (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty
+                val fine = nextUnit()
+                val grain = coarseV * 0.65f + fine * 0.35f
+                if (grain <= threshold) continue
+                val cover = ((grain - threshold) * invThreshold).coerceIn(0f, 1f)
+                // Sharper contrast between grain and paper tooth keeps dry media looking dusty.
+                val a = (cover * cover.sqrt() * 255f).toInt().coerceIn(1, 255)
+                pixels[y * dim + x] = Color.argb(a, cr, cg, cb)
+            }
+        }
+        val tile = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+        tile.setPixels(pixels, 0, dim, 0, 0, dim, dim)
+        val shader = android.graphics.BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        grainTile = tile
+        grainKey = key
+        grainShader = shader
+        return shader
+    }
+
+    private fun Float.sqrt(): Float = kotlin.math.sqrt(this)
+
+    private fun stampFor(variant: Int): Bitmap {
         val erase = strokeKind == PaintStrokeKind.ERASER
         val colorKey = if (erase) 0 else strokeColor
-        val cached = stamp
-        if (cached != null && !cached.isRecycled && stampKeyErase == erase && stampKeyBrush == strokeBrush.name &&
+        val same = stampKeyErase == erase && stampKeyBrush == strokeBrush.name &&
             stampKeySize == strokeSize && stampKeyColor == colorKey && stampKeyOpacity == strokeOpacity
-        ) return cached
-        stamp?.recycle()
-        val diameter = ceil(strokeSize + 4f).toInt().coerceAtLeast(3)
-        val bmp = Bitmap.createBitmap(diameter, diameter, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val r = diameter / 2f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        if (strokeBrush.soft) {
-            val base = if (erase) Color.BLACK else strokeColor
-            val inner = if (erase) 255 else Color.alpha(base)
-            p.shader = RadialGradient(
-                r, r, r,
-                intArrayOf(Color.argb(inner, Color.red(base), Color.green(base), Color.blue(base)), Color.argb(0, Color.red(base), Color.green(base), Color.blue(base))),
-                floatArrayOf(0.15f, 1f), Shader.TileMode.CLAMP,
-            )
-            c.drawCircle(r, r, r - 0.5f, p)
-        } else if (strokeBrush.texture > 0f) {
-            val pixels = IntArray(diameter * diameter)
-            val base = if (erase) Color.BLACK else strokeColor
-            val rr = r - 1f
-            var seed = strokeBrush.name.hashCode() * 31 + diameter
-            for (y in 0 until diameter) for (x in 0 until diameter) {
-                val dx = x + 0.5f - r
-                val dy = y + 0.5f - r
-                val d = hypot(dx, dy)
-                if (d > rr) continue
-                seed = seed * 1664525 + 1013904223
-                val noise = ((seed ushr 16) and 0xFF) / 255f
-                val edge = (1f - (d / rr).coerceIn(0f, 1f)).coerceAtLeast(0f)
-                val a = (((1f - strokeBrush.texture) + strokeBrush.texture * noise) * (0.35f + 0.65f * edge) *
-                    (if (erase) 1f else Color.alpha(base) / 255f) * 255f).toInt().coerceIn(0, 255)
-                if (a > 0) pixels[y * diameter + x] = Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
-            }
-            bmp.setPixels(pixels, 0, diameter, 0, 0, diameter, diameter)
-        } else {
-            val base = if (erase) Color.BLACK else strokeColor
-            p.color = Color.argb(if (erase) 255 else Color.alpha(base), Color.red(base), Color.green(base), Color.blue(base))
-            c.drawCircle(r, r, r - 1f, p)
+        if (!same) {
+            clearStampCache()
+            stampKeyErase = erase
+            stampKeyBrush = strokeBrush.name
+            stampKeySize = strokeSize
+            stampKeyColor = colorKey
+            stampKeyOpacity = strokeOpacity
         }
-        stamp = bmp
-        stampKeyErase = erase
-        stampKeyBrush = strokeBrush.name
-        stampKeySize = strokeSize
-        stampKeyColor = colorKey
-        stampKeyOpacity = strokeOpacity
+        stampBitmaps[variant]?.takeIf { !it.isRecycled }?.let { return it }
+        val base = if (erase) Color.BLACK else strokeColor
+        val bmp = if (strokeBrush.texture > 0f) {
+            texturedStamp(base, strokeBrush.texture, variant)
+        } else {
+            val diameter = ceil(strokeSize + 4f).toInt().coerceAtLeast(3)
+            val bmp = Bitmap.createBitmap(diameter, diameter, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val r = diameter / 2f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            if (strokeBrush.soft) {
+                val rgb = Color.rgb(Color.red(base), Color.green(base), Color.blue(base))
+                p.shader = RadialGradient(
+                    r, r, r,
+                    intArrayOf(Color.argb(255, Color.red(rgb), Color.green(rgb), Color.blue(rgb)), Color.argb(0, Color.red(rgb), Color.green(rgb), Color.blue(rgb))),
+                    floatArrayOf(0.12f, 1f), Shader.TileMode.CLAMP,
+                )
+                c.drawCircle(r, r, r - 0.5f, p)
+            } else {
+                p.color = Color.argb(255, Color.red(base), Color.green(base), Color.blue(base))
+                c.drawCircle(r, r, r - 1f, p)
+            }
+            bmp
+        }
+        stampBitmaps[variant] = bmp
+        return bmp
+    }
+
+    /**
+     * Dry-media stamp: paper-grain holes and soft irregular edges, generated at a comfortable
+     * resolution and cached in four noise phases so consecutive stamps never repeat the same
+     * speckle pattern and long strokes keep visible charcoal/pencil/chalk grain.
+     */
+    private fun texturedStamp(base: Int, texture: Float, variant: Int): Bitmap {
+        val dim = max(64, ceil(strokeSize + 4f).toInt()).coerceAtMost(192)
+        val radius = dim / 2f - 1f
+        val rr = radius - 0.5f
+        val pixels = IntArray(dim * dim)
+        val grid = 13
+        val coarse = FloatArray(grid * grid)
+        var seed = (strokeBrush.name.hashCode().toLong() * 31L + variant * 7919L + 0x9E3779B9L) and 0xFFFFFFFFL
+        fun nextUnit(): Float {
+            seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            return ((seed ushr 8) and 0xFFFF) / 65535f
+        }
+        for (i in coarse.indices) coarse[i] = nextUnit()
+        val t = texture.coerceIn(0f, 1f)
+        // Thinner media keep more holes: charcoal at texture=1 drops roughly a quarter of pixels.
+        val threshold = 0.12f + 0.18f * (1f - t)
+        val invThreshold = 1f / (1f - threshold).coerceAtLeast(0.01f)
+        val cr = Color.red(base)
+        val cg = Color.green(base)
+        val cb = Color.blue(base)
+        val g1 = grid - 1
+        for (y in 0 until dim) {
+            val dy = y + 0.5f - dim / 2f
+            for (x in 0 until dim) {
+                val dx = x + 0.5f - dim / 2f
+                val d = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                if (d > rr) {
+                    nextUnit() // keep each pixel's fine noise independent of where the circle clips
+                    continue
+                }
+                val fx = x.toFloat() / dim * g1
+                val fy = y.toFloat() / dim * g1
+                val ix = fx.toInt().coerceIn(0, grid - 2)
+                val iy = fy.toInt().coerceIn(0, grid - 2)
+                val tx = fx - ix
+                val ty = fy - iy
+                val c00 = coarse[iy * grid + ix]
+                val c10 = coarse[iy * grid + ix + 1]
+                val c01 = coarse[(iy + 1) * grid + ix]
+                val c11 = coarse[(iy + 1) * grid + ix + 1]
+                val coarseV = (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty
+                val fine = nextUnit()
+                val grain = coarseV * 0.68f + fine * 0.32f
+                if (grain <= threshold) continue
+                // Normalised coverage above the paper-grain threshold, tapered at the soft edge.
+                val cover = ((grain - threshold) * invThreshold).coerceIn(0f, 1f)
+                val edge = (1f - (d / rr).coerceIn(0f, 1f)).coerceAtLeast(0f)
+                val edgeSoft = (edge / 0.35f).coerceIn(0f, 1f)
+                val a = (cover * (0.35f + 0.65f * edgeSoft) * 255f).toInt().coerceIn(1, 255)
+                pixels[y * dim + x] = Color.argb(a, cr, cg, cb)
+            }
+        }
+        val bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(pixels, 0, dim, 0, 0, dim, dim)
         return bmp
     }
 
     private fun stampAt(layer: PLayer, x: Float, y: Float, pressure: Float) {
         val erase = strokeKind == PaintStrokeKind.ERASER
-        val bmp = stampFor()
+        val bmp = stampFor((stampVariantSeq++) and (STAMP_VARIANTS - 1))
         val scale = pressureScale(pressure)
-        val drawSize = strokeSize * scale
+        val drawSize = max(1f, strokeSize * scale)
         val half = drawSize / 2f
         val pressureOp = (strokeBrush.pressureOpacity * strokePressureOpacityScale).coerceIn(0f, 0.98f)
-        val alphaVal = (strokeOpacity * (1f - pressureOp * (1f - effectivePressure(pressure)))).coerceIn(0.01f, 1f)
+        val colorAlpha = if (erase) 1f else Color.alpha(strokeColor) / 255f
+        val alphaVal = (strokeOpacity * strokeBrush.flow * colorAlpha *
+            (1f - pressureOp * (1f - effectivePressure(pressure)))).coerceIn(0.005f, 1f)
         val p = stampPaintScratch.apply {
             alpha = (alphaVal * 255f).toInt().coerceIn(1, 255)
             xfermode = null
@@ -1464,44 +1665,69 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     private fun layerMemory(layer: PLayer): Long = layer.tiles.size * (TILE.toLong() * TILE * 4L)
 
-    /** Draw a simple brush sample for the picker; returns a small Bitmap. */
+    /** Draw a compact live sample for the picker; returns a small Bitmap. */
     fun brushPreview(brush: String, color: Rgba, w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w.coerceAtLeast(8), h.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val preset = PaintBrushes.of(brush)
         val ink = Color.argb(color.a, color.r, color.g, color.b)
-        val p = if (preset.round) {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val path = Path()
+        path.moveTo(w * 0.07f, h * 0.58f)
+        path.cubicTo(w * 0.28f, h * 0.12f, w * 0.46f, h * 0.9f, w * 0.62f, h * 0.46f)
+        path.cubicTo(w * 0.74f, h * 0.14f, w * 0.84f, h * 0.66f, w * 0.93f, h * 0.4f)
+        val size = max(2f, h * 0.30f)
+        if (preset.round && preset.texture == 0f) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
                 this.color = ink
+                strokeWidth = size
             }
-        } else {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = ink }
-        }
-        val path = Path()
-        val pad = h * 0.28f
-        path.moveTo(w * 0.08f, h * 0.58f)
-        path.cubicTo(w * 0.3f, h * 0.1f, w * 0.45f, h * 0.9f, w * 0.62f, h * 0.46f)
-        path.cubicTo(w * 0.74f, h * 0.12f, w * 0.84f, h * 0.66f, w * 0.92f, h * 0.4f)
-        val size = max(2f, h * 0.3f)
-        if (preset.round) {
-            p.strokeWidth = size
             c.drawPath(path, p)
-        } else {
-            val spacing = max(1f, size * preset.spacing)
-            val measure = android.graphics.PathMeasure(path, false)
-            val length = measure.length
-            var d = 0f
-            while (d <= length) {
-                val pos = floatArrayOf(0f, 0f)
-                measure.getPosTan(d, pos, null)
-                val a = (Color.alpha(ink) * (0.65f + 0.35f * if (preset.soft) 0.6f else 1f)).toInt().coerceIn(0, 255)
-                p.color = Color.argb(if (preset.soft) (a * 0.4f).toInt() else a, Color.red(ink), Color.green(ink), Color.blue(ink))
-                c.drawCircle(pos[0], pos[1], size * 0.5f, p)
-                d += spacing
+            return bmp
+        }
+        val spacing = max(1f, size * preset.spacing)
+        val measure = android.graphics.PathMeasure(path, false)
+        val length = measure.length
+        var d = 0f
+        val pos = floatArrayOf(0f, 0f)
+        var seed = preset.name.hashCode().toLong() and 0xFFFFFFFFL
+        fun unit(): Float {
+            seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            return ((seed ushr 8) and 0xFFFF) / 65535f
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        while (d <= length) {
+            measure.getPosTan(d, pos, null)
+            val t = if (length > 0f) d / length else 0f
+            // Show pressure taper across the sample so the slider effect is visible in the menu.
+            val pressure = (0.35f + 0.65f * sin(t * Math.PI).toFloat()).coerceIn(0.25f, 1f)
+            val radius = size * 0.5f * (1f - preset.pressureSize * 0.55f * (1f - pressure))
+            val alpha = (1f - preset.pressureOpacity * 0.95f * (1f - pressure)).coerceIn(0.15f, 1f) * preset.flow
+            val rgb = Color.rgb(Color.red(ink), Color.green(ink), Color.blue(ink))
+            if (preset.texture > 0f) {
+                // A little cluster of grain flecks per step, thinning at the edges and on light pressure.
+                val flecks = 3
+                for (k in 0..flecks) {
+                    val a = (unit() * 6.2831853).toFloat()
+                    val r = radius * sqrt(unit()) * 0.85f
+                    val grain = (0.35f + 0.65f * unit()) * alpha * (1f - preset.texture * 0.25f)
+                    paint.color = Color.argb((Color.alpha(ink) * grain).toInt().coerceIn(1, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+                    c.drawCircle(pos[0] + cos(a) * r, pos[1] + sin(a) * r, max(0.7f, radius * (0.28f + 0.25f * unit())), paint)
+                }
+            } else if (preset.soft) {
+                val steps = 3
+                for (k in 1..steps) {
+                    val frac = k.toFloat() / steps
+                    paint.color = Color.argb((Color.alpha(ink) * alpha / steps).toInt().coerceIn(1, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+                    c.drawCircle(pos[0], pos[1], max(0.6f, radius * frac), paint)
+                }
+            } else {
+                paint.color = Color.argb((Color.alpha(ink) * alpha).toInt().coerceIn(1, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+                c.drawCircle(pos[0], pos[1], max(0.7f, radius), paint)
             }
+            d += spacing
         }
         return bmp
     }

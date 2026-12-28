@@ -19,6 +19,9 @@ Version code: `109`
 
 ### Pixel painting
 
+- Reworked brush rendering so pressure and media texture actually read on strokes: dry media (Pencil, Charcoal, Chalk, Dry Brush) now paints through a world-anchored paper-grain shader with butt-joined segments so overlaps reinforce the same grain instead of filling it solid; soft brushes stamp with spaced accumulation and pressure-aware flow/alpha; single taps still produce one detailed textured dot.
+- Added a **Pan** tool to the paint toolbar: with it armed, one-finger drags pan the canvas and two-finger gestures zoom without laying down unintended points.
+- Redesigned the brush popup into a compact, comfortable picker with small category chips, a single horizontal row of brush swatches with live tapered previews, and tight inline sliders for size, opacity, stabilization, pressure responsiveness and symmetry.
 - Clipped the paint canvas (both the Compose interop bounds and the native `onDraw`) to its own viewport so zoomed/panned strokes and selection outlines can no longer draw over the paint toolbar or other overlays.
 - Added a pixel-by-pixel painting editor accessible from the explorer's **New Painting** action (screen, 2048×2048 or 4096×4096). Paintings are stored as normal `.pcanva` bundles holding one `paint` item with a white background layer and transparent ink layer; no new `.spkp` container or third-party engine is introduced, and existing `.pnote`/`.pcanva` readers remain compatible.
 - Added brushes (Round Pen, Ink Pen, Soft Round, Marker, Airbrush, Pencil, Charcoal, Chalk, Flat Brush, Dry Brush, Splatter) with size, opacity, stabilization, pressure and live previews, smudge, soft/hard eraser, bucket fill, colour picker, shapes from the existing shape picker, hold-to-snap shape recognition, and rectangle/lasso selection with move, scale and rotate. Shape previews and selection marching-ants overlay draw over the canvas while editing.
