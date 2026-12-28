@@ -243,6 +243,19 @@ private fun ColumnScope.HomePage(
         SavedZooms(editor, editor.zoomPercent, editor.zoomLocked, onPick = editor::setZoom)
     }
     PanelGap()
+    PanelCard {
+        QuickTile(
+            XnotesIcons.checkboxItem,
+            stringResource(R.string.task_note_todo_action),
+            stringResource(if (editor.tray.taskContextOpen) R.string.on else R.string.task_note_todo_action_desc),
+            editor.tray.taskContextOpen,
+            Modifier.fillMaxWidth(),
+        ) {
+            editor.tray.taskContextOpen = true
+            close()
+        }
+    }
+    PanelGap()
     // Four tiles share the row, so they take compact insides to keep their names whole.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QuickTile(XnotesIcons.fullscreen, stringResource(R.string.toolbar_fullscreen), fullscreenState(fullscreen), fullscreen, Modifier.weight(1f), compact = true) { onToggleFullscreen() }

@@ -3345,6 +3345,10 @@
     <string name="task_hide_completed">Hide completed</string>
     <string name="task_new_task">New task</string>
     <string name="task_new_todo_list">New to-do list</string>
+    <string name="task_note_todo_hint">Add a TODO for this note…</string>
+    <string name="task_add_todo">Add TODO</string>
+    <string name="task_note_todo_action">TODO for this note</string>
+    <string name="task_note_todo_action_desc">Create a task attached to the open note without leaving it</string>
     <string name="task_todo_list_default_title">To-do list</string>
     <string name="task_todo_list_hint">Add checklist items below; each becomes a checkbox in this to-do list.</string>
     <string name="task_view_calendar">Calendar</string>

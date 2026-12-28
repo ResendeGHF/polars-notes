@@ -3193,6 +3193,10 @@
     <string name="task_hide_completed">Ocultar concluídas</string>
     <string name="task_new_task">Nova tarefa</string>
     <string name="task_new_todo_list">Nova lista de tarefas</string>
+    <string name="task_note_todo_hint">Adicionar um TODO para esta nota…</string>
+    <string name="task_add_todo">Adicionar TODO</string>
+    <string name="task_note_todo_action">TODO desta nota</string>
+    <string name="task_note_todo_action_desc">Criar uma tarefa vinculada à nota aberta sem sair dela</string>
     <string name="task_todo_list_default_title">Lista de tarefas</string>
     <string name="task_todo_list_hint">Adicione itens de checklist abaixo; cada um vira uma caixa de seleção nesta lista.</string>
     <string name="task_view_calendar">Calendário</string>

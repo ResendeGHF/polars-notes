@@ -368,10 +368,10 @@ internal fun CurrentContextTodosPanel(
                         onValueChange = { noteQuick = it },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text(stringResource(R.string.task_quick_add_hint), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.task_note_todo_hint), fontSize = 12.sp) },
                     )
                     DictationMicButton(onText = { t -> noteQuick = (noteQuick + " " + t).trim() })
-                    AccentButton(stringResource(R.string.task_add), enabled = noteQuick.isNotBlank()) {
+                    AccentButton(stringResource(R.string.task_add_todo), enabled = noteQuick.isNotBlank()) {
                         val clean = noteQuick.trim()
                         val m = System.currentTimeMillis()
                         val task = TaskRecord(
