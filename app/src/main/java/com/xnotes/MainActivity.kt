@@ -2921,7 +2921,10 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
             }
         }
         SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
-            if (!active.canvasOpen) com.xnotes.ui.TextFormatBar(active)
+            if (!active.canvasOpen) {
+                com.xnotes.ui.TextFormatBar(active)
+                com.xnotes.ui.MathKeyboardPanel(active)
+            }
         }
     }
     SharedToolbarGlass(active, activeGlassBackdrop, sharedGlassMenus, baseGlassLook) {
@@ -3536,8 +3539,10 @@ private fun EditorPane(
             // Last children of the resized column: ride directly above the soft keyboard.
             // In shared mode the workspace already shows the active TextFormatBar; keep per-pane
             // bars only for per-pane mode to avoid duplication.
-            if (sharedOcclusion == null) com.xnotes.ui.TextFormatBar(editor)
-            com.xnotes.ui.MathKeyboardPanel(editor)
+            if (sharedOcclusion == null) {
+                com.xnotes.ui.TextFormatBar(editor)
+                com.xnotes.ui.MathKeyboardPanel(editor)
+            }
         }
     }
     }

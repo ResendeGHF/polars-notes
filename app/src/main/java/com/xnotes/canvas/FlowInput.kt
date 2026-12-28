@@ -149,7 +149,7 @@ class FlowInput(
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.post {
-            if (!session.active) return@post
+            if (imeSuppressed || !session.active) return@post
             view.requestFocus()
             if (restart) imm()?.restartInput(view)
             imm()?.showSoftInput(view, 0)

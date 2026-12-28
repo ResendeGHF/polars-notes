@@ -147,7 +147,7 @@ fun TextFormatBar(editor: Editor) {
                 editor.flowToggleList(ListKind.BULLET)
             }
             if (!box) CodeBlockButton(editor, para?.codeLang, enabled = !inCell)
-            BarIcon(Icons.Filled.Functions, stringResource(R.string.equation), active = style.math, enabled = editor.flowEditingActive) {
+            BarIcon(Icons.Filled.Functions, stringResource(R.string.equation), active = style.math) {
                 editor.flowToggleMath()
             }
             if (style.math) {

@@ -17447,16 +17447,27 @@ class Editor(
      * stepped out of.
      */
     fun flowToggleMath() {
-        if (!flowText.active) return
-        val sel = flowText.selection.normalized()
         if (mathKeyboardShown) {
             setMathKeyboard(false)
+            flowSelTick++
             return
         }
+        if (!flowText.active) {
+            // A selected rich text box opens for typing first; with only the Text tool armed,
+            // start a caret at the end of the flow so the maths keyboard has somewhere to type.
+            if (styledBox() != null) {
+                controller.editSelectedText()
+            } else if (tool == Tool.TEXT && !controller.isEditingText) {
+                startFlowMathSession()
+            }
+        }
+        if (!flowText.active) return
+        val sel = flowText.selection.normalized()
         // With nothing selected the button starts a formula at the caret, typed on the maths keyboard.
         if (sel.collapsed) {
             flowText.pendingStyle = flowCaretStyle().copy(math = true)
             setMathKeyboard(true)
+            flowSelTick++
             return
         }
         val on = !flowCaretStyle().math
@@ -17483,6 +17494,22 @@ class Editor(
             null,
         )
         flowSelTick++
+    }
+
+    /** Ensure the inline flow has a paragraph and a live caret to receive maths-keyboard input. */
+    private fun startFlowMathSession() {
+        if (flowText.active) return
+        if (flowText.box != null) flowText.retarget(null)
+        val flow = liveFlow
+        if (flow.paragraphs.isEmpty()) {
+            val cmd = FlowEditor(flow).insertParagraphs(0, listOf(Paragraph()))
+            history.push(cmd)
+            state.document.dirty = true
+            republishFlow(invalidate = true)
+            refreshContent()
+        }
+        flowText.startSession(FlowRange.caret(flow.endPos()))
+        flowText.ensureCaretVisible()
     }
 
     /** Switches the formula under the caret, or the selected ones, between inline and display (a line of its own). */
