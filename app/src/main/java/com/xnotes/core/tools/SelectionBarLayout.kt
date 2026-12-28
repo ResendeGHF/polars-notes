@@ -21,6 +21,7 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     CHANGE_STYLE("change_style", false),
     EDIT_FUNCTION("edit_function", false),
     EDIT_TEXT("edit_text", true),
+    PAINT_EDIT("paint_edit", true),
     CONVERT_TEXT("convert_text", false),
     CONVERT_MATH("convert_math", false),
     LINK("link", false),

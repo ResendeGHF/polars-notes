@@ -1380,6 +1380,18 @@ class Editor(
     override val selectionIsText: Boolean get() = controller.singleSelectedText() != null
     override fun editSelectionText() = controller.editSelectedText()
 
+    private fun selectedPaintItem(): com.xnotes.core.model.PaintItem? =
+        if (canvasOpen) {
+            infiniteOrNull?.selection?.items?.singleOrNull() as? com.xnotes.core.model.PaintItem
+        } else {
+            controller.selectedItems().singleOrNull() as? com.xnotes.core.model.PaintItem
+        }
+
+    override val selectionIsPaint: Boolean get() = selectedPaintItem() != null
+    override fun editSelectedPainting() {
+        selectedPaintItem()?.let { onPaintEdit?.invoke(it) }
+    }
+
     override fun selectedTextBox(): TextItem? =
         if (hasSelection) controller.selectedItems().singleOrNull() as? TextItem else null
 
@@ -1936,6 +1948,7 @@ class Editor(
                 requestStickyColor(item, anchor, onCanvas = true)
             }
             it.onMathInstanceOpen = { item -> openMathInstance(item) }
+            it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
             it.view.onTwoFingerTap = { dispatchTapGesture(preferences.twoFingerTap) }
             it.view.onThreeFingerTap = { dispatchTapGesture(preferences.threeFingerTap) }
@@ -2771,6 +2784,9 @@ class Editor(
         private set
 
     var onMathInstanceOpen: ((item: com.xnotes.core.model.MathStudioInstanceItem) -> Unit)? = null
+
+    /** Opens the pixel paint editor on an embedded painting selected in the note or canvas. */
+    var onPaintEdit: ((item: com.xnotes.core.model.PaintItem) -> Unit)? = null
 
     /** A sticky color pick in flight: the note, where its dot sits (viewport px), and which canvas. */
     class StickyColorTarget(
@@ -8778,6 +8794,123 @@ class Editor(
         runCatching {
             openDocumentStream(uri)?.use { canvasCodec.looksLikePaint(it) } == true
         }.getOrDefault(false)
+
+    /** The containing folder's SAF doc id for [uri], for creating sibling documents. */
+    internal fun parentFolderIdFor(uri: String): String? = parentDocIdOf(uri)
+
+    /** Deep-copy a painting's layers into fresh temp files so it can be embedded without sharing files. IO. */
+    internal fun copyPaintingForInsert(source: com.xnotes.core.model.PaintItem): com.xnotes.core.model.PaintItem? {
+        val out = ArrayList<com.xnotes.core.model.PaintLayer>(source.layers.size)
+        val made = ArrayList<java.io.File>()
+        try {
+            for (l in source.layers.take(com.xnotes.core.model.PaintItem.MAX_LAYERS)) {
+                val dst = java.io.File.createTempFile("paintinsert", ".png", imageDir)
+                made.add(dst)
+                l.image.file.copyTo(dst, overwrite = true)
+                out.add(
+                    com.xnotes.core.model.PaintLayer(
+                        l.id, l.name, l.visible, l.opacity, l.blend,
+                        com.xnotes.core.model.ImageData(dst, l.image.width, l.image.height),
+                        l.alphaLock, l.clipped,
+                    ),
+                )
+            }
+            if (out.isEmpty()) return null
+        } catch (_: Throwable) {
+            for (f in made) runCatching { discardWorkFile(f) }
+            return null
+        }
+        return com.xnotes.core.model.PaintItem(
+            com.xnotes.core.geometry.Rect(source.rect.left, source.rect.top, source.rect.w, source.rect.h),
+            source.width, source.height, out, source.angle,
+        ).also { it.uid = java.util.UUID.randomUUID().toString() }
+    }
+
+    /** True when the active pane holds a document the paint editor can insert into. */
+    internal fun canInsertPaintingIntoOpen(): Boolean = noteOpen && (canvasOpen || !controller.readOnly)
+
+    /** Insert an already copied [item] into the open note or canvas. Main thread. */
+    internal fun insertPaintingIntoOpen(item: com.xnotes.core.model.PaintItem): Boolean {
+        if (!noteOpen) return false
+        if (canvasOpen) return infiniteOrNull?.insertPainting(item) == true
+        if (controller.readOnly) return false
+        val pages = state.document.pages
+        val index = state.currentPageIndex().coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        val page = pages.getOrNull(index) ?: return false
+        val scale = minOf(1.0, page.width * 0.6 / item.width, page.height * 0.6 / item.height)
+        val w = item.width * scale
+        val h = item.height * scale
+        item.rect = com.xnotes.core.geometry.Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
+        item.angle = 0.0
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        return true
+    }
+
+    /** Create a fresh `.pnote`/`.pcanva` holding [item] as an editable painting. IO. */
+    internal fun createPaintingDocument(
+        treeUri: String,
+        parentDocId: String,
+        rawName: String,
+        item: com.xnotes.core.model.PaintItem,
+        asCanvas: Boolean,
+    ): String? {
+        val kind = if (asCanvas) com.xnotes.core.util.DocumentKind.CANVAS else com.xnotes.core.util.DocumentKind.NOTE
+        val name = uniqueDocumentName(treeUri, parentDocId, rawName, kind)
+        return createNoteFile(treeUri, parentDocId, name) { out ->
+            if (asCanvas) {
+                val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+                doc.background = doc.background.copy(
+                    pattern = com.xnotes.core.model.PagePattern.NONE,
+                    paperColor = com.xnotes.core.model.Rgba(255, 255, 255, 255),
+                )
+                val scale = minOf(1.0, 1200.0 / maxOf(item.width, item.height))
+                val w = item.width * scale
+                val h = item.height * scale
+                item.rect = com.xnotes.core.geometry.Rect(-w / 2.0, -h / 2.0, w, h)
+                item.angle = 0.0
+                doc.add(item)
+                canvasCodec.write(doc, out)
+            } else {
+                val doc = blankDocument().also {
+                    stampNewNoteDefaults(it)
+                    if (settings.prefs.invertColorsByDefault) it.style = it.style.copy(invertColors = true)
+                }
+                val page = doc.pages.firstOrNull() ?: com.xnotes.core.model.Page(1000.0, 1400.0).also { doc.pages.add(it) }
+                val scale = minOf(1.0, page.width * 0.6 / item.width, page.height * 0.6 / item.height)
+                val w = item.width * scale
+                val h = item.height * scale
+                item.rect = com.xnotes.core.geometry.Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
+                item.angle = 0.0
+                item.layer = doc.layers.landing()
+                page.items.add(item)
+                doc.dirty = true
+                codec.write(doc, out)
+            }
+        }
+    }
+
+    /** Redraw the open note/canvas after the embedded painting's layers were replaced. Main thread. */
+    internal fun paintingChanged(item: com.xnotes.core.model.PaintItem) {
+        val canvas = infiniteOrNull
+        if (canvas != null && canvas.document.holds(item)) {
+            canvas.paintingChanged(item)
+            return
+        }
+        var touched: Page? = null
+        for (page in state.document.pages) {
+            if (page.items.any { it === item }) { touched = page; break }
+        }
+        if (touched == null) return
+        state.invalidatePage(touched)
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+    }
 
     /** Read a painting's `.pcanva` document with its layer PNGs materialized. IO. */
     internal fun readPaintDocument(uri: String): com.xnotes.core.infinite.InfiniteDocument? =

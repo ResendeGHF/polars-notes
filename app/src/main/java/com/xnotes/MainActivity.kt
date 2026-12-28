@@ -636,7 +636,7 @@ private fun EditorScreen(
         val readerStack = readerStacks.getOrPut(editor) { androidx.compose.runtime.mutableStateListOf() }
         // A standalone pixel painting (a `.pcanva` holding one paint item) opens in the paint editor
         // over the explorer, never as a normal canvas tab that could autosave over it.
-        var painting by remember { mutableStateOf<com.xnotes.ui.ReaderFile?>(null) }
+        var painting by remember { mutableStateOf<com.xnotes.ui.PaintRequest?>(null) }
         // The full-screen maths workspace, opened from either bar. Kept per document so a tab
         // change does not leave it over another note.
         var mathStudioOpen by remember(editor) { mutableStateOf(false) }
@@ -774,6 +774,12 @@ private fun EditorScreen(
         }
         editor.onMathInstanceStale = { checkStaleInstance() }
         editor.secondary?.onMathInstanceStale = { checkStaleInstance() }
+        editor.onPaintEdit = { item ->
+            painting = com.xnotes.ui.PaintRequest(com.xnotes.ui.PaintTarget.Embedded(item), editor)
+        }
+        editor.secondary?.onPaintEdit = { item ->
+            painting = com.xnotes.ui.PaintRequest(com.xnotes.ui.PaintTarget.Embedded(item), editor.secondary ?: editor)
+        }
 
         // Which pane a "Save as" writes: the focused one at the moment the picker opened.
         var savePane by remember { mutableStateOf(editor) }
@@ -1331,7 +1337,10 @@ private fun EditorScreen(
             if (com.xnotes.core.util.DocumentKind.ofName(fileName) == com.xnotes.core.util.DocumentKind.CANVAS &&
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { editor.looksLikePaintDocument(uriStr) }
             ) {
-                painting = com.xnotes.ui.ReaderFile(uriStr, fileName)
+                painting = com.xnotes.ui.PaintRequest(
+                    com.xnotes.ui.PaintTarget.File(com.xnotes.ui.ReaderFile(uriStr, fileName)),
+                    target,
+                )
                 return null
             }
             val opened = openInto(context, target, uriStr) { u, n -> readerStack.add(com.xnotes.ui.ReaderFile(u, n)) }
@@ -1997,7 +2006,12 @@ private fun EditorScreen(
                         onImportPdf = { importPdfLauncher.launch(importPickerTypes) },
                         onTraceScan = { traceScanLauncher.launch(arrayOf("image/*", "application/pdf")) },
                         onTraceCamera = { launchTraceCamera() },
-                        onOpenPainting = { uri, name -> painting = com.xnotes.ui.ReaderFile(uri, name) },
+                        onOpenPainting = { uri, name ->
+                            painting = com.xnotes.ui.PaintRequest(
+                                com.xnotes.ui.PaintTarget.File(com.xnotes.ui.ReaderFile(uri, name)),
+                                editor.active,
+                            )
+                        },
                         onOpenFile = { uri ->
                             val parsed = Uri.parse(uri)
                             // Guest-cache files are plain file:// URIs with no
@@ -2317,13 +2331,17 @@ private fun EditorScreen(
                         }
                     }
 
-                    painting?.let { file ->
-                        androidx.compose.runtime.key(file.uri) {
+                    painting?.let { request ->
+                        androidx.compose.runtime.key(request.target.key) {
                             BackHandler { painting = null }
                             com.xnotes.ui.PaintScreen(
-                                editor = editor,
-                                file = file,
+                                editor = request.host,
+                                target = request.target,
                                 onClose = { painting = null },
+                                onOpenDocument = { uri ->
+                                    painting = null
+                                    scope.launch { openTab(editor.active, uri); Unit }
+                                },
                             )
                         }
                     }

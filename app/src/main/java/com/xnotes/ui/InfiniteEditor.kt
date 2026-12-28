@@ -722,6 +722,124 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Where inserted images are written; supplied by the host so both editors share one dir. */
     var imageDir: java.io.File? = null
 
+    /** Host hook: reopen the paint editor on an embedded painting selected on this canvas. */
+    var onPaintEdit: ((com.xnotes.core.model.PaintItem) -> Unit)? = null
+
+    private data class PaintRasterState(
+        var revision: Long,
+        var bitmap: android.graphics.Bitmap?,
+        var generation: Long,
+        var loadingRevision: Long,
+    )
+
+    private val paintRasters = java.util.IdentityHashMap<com.xnotes.core.model.PaintItem, PaintRasterState>()
+    private var paintGen = 0L
+    private val paintExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "xnotes-paint-raster").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
+
+    private fun retireBitmap(bitmap: android.graphics.Bitmap) {
+        if (bitmap.isRecycled) return
+        mainHandler.postDelayed({ runCatching { if (!bitmap.isRecycled) bitmap.recycle() } }, 900L)
+    }
+
+    /** Flatten the layer stack into one preview bitmap for the GL canvas, off the main thread. */
+    private fun flattenPainting(width: Int, height: Int, layers: List<com.xnotes.core.model.PaintLayer>): android.graphics.Bitmap? {
+        val maxSide = 2048
+        val long = maxOf(width, height).coerceAtLeast(1)
+        val scale = if (long > maxSide) maxSide.toDouble() / long else 1.0
+        val w = (width * scale).toInt().coerceAtLeast(1)
+        val h = (height * scale).toInt().coerceAtLeast(1)
+        val bmp = try { android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { return null }
+        return try {
+            val canvas = android.graphics.Canvas(bmp)
+            val renderer = com.xnotes.platform.AndroidRenderer(canvas)
+            val preview = com.xnotes.core.model.PaintItem(
+                com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()),
+                width, height, layers.toMutableList(),
+            )
+            preview.paint(renderer)
+            bmp
+        } catch (_: Throwable) {
+            bmp.recycle()
+            null
+        }
+    }
+
+    private fun pushPaint(item: com.xnotes.core.model.PaintItem) {
+        val bounds = item.paintBounds()
+        val state = paintRasters[item]
+        if (state != null && state.revision == item.contentRevision && state.bitmap != null && !state.bitmap!!.isRecycled) {
+            scene.upsertPaint(item, state.bitmap!!, bounds)
+            return
+        }
+        if (state != null && state.loadingRevision == item.contentRevision) {
+            state.bitmap?.takeIf { !it.isRecycled }?.let { scene.upsertPaint(item, it, bounds) }
+            return
+        }
+        val generation = ++paintGen
+        val rev = item.contentRevision
+        val current = state ?: PaintRasterState(rev, null, generation, rev).also { paintRasters[item] = it }
+        current.generation = generation
+        current.loadingRevision = rev
+        current.bitmap?.takeIf { !it.isRecycled }?.let { scene.upsertPaint(item, it, bounds) }
+        val width = item.width
+        val height = item.height
+        val layers = item.layers.take(com.xnotes.core.model.PaintItem.MAX_LAYERS).map { it.copyForPaint() }
+        paintExecutor.execute {
+            val bmp = flattenPainting(width, height, layers)
+            mainHandler.post {
+                val live = paintRasters[item]
+                if (live == null || live.generation != generation) {
+                    bmp?.recycle()
+                    return@post
+                }
+                if (bmp == null) {
+                    live.loadingRevision = -1
+                    return@post
+                }
+                val old = live.bitmap
+                live.bitmap = bmp
+                live.revision = rev
+                live.loadingRevision = -1
+                if (old != null && old !== bmp) retireBitmap(old)
+                if (document.holds(item) && document.layers.shows(item)) {
+                    scene.upsertPaint(item, bmp, item.paintBounds())
+                    view.publish()
+                }
+            }
+        }
+    }
+
+    /** Insert an already copied [item] at the middle of the view. */
+    fun insertPainting(item: com.xnotes.core.model.PaintItem): Boolean {
+        if (layerBlocked()) return false
+        val visible = viewport.visibleContentRect()
+        val maxW = visible.w * 0.6
+        val maxH = visible.h * 0.6
+        val scale = minOf(1.0, maxW / item.width, maxH / item.height)
+        val w = item.width * scale
+        val h = item.height * scale
+        val centre = viewport.centerContent
+        item.rect = Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h)
+        item.angle = 0.0
+        return commitItem(item)
+    }
+
+    /** Redraw after the paint editor replaced the item's layers. */
+    fun paintingChanged(item: com.xnotes.core.model.PaintItem) {
+        if (!document.holds(item)) return
+        item.contentRevision++
+        pushItem(item)
+        selection.refreshBox()
+        markDirty()
+        refresh()
+        publishOverlay()
+    }
+
     /**
      * Keeps the renderer in step with the model. Every mutation goes through [InfiniteDocument],
      * including the ones history performs, so undo and redo repaint through exactly this path with
@@ -753,6 +871,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                     nativeTextResize.visibility = android.view.View.GONE
                 }
             }
+            if (item is com.xnotes.core.model.PaintItem) {
+                paintRasters.remove(item)?.let { st ->
+                    st.generation = -1
+                    st.bitmap?.let(::retireBitmap)
+                }
+            }
             scene.remove(item)
             if (item === AudioPlayback.session?.item) AudioPlayback.closeIfGone(this@InfiniteEditor)
         }
@@ -772,6 +896,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         override fun onReset() {
             itemsRevision++
             textResizeState = null
+            paintGen++
+            for (st in paintRasters.values) {
+                st.generation = -1
+                st.bitmap?.let(::retireBitmap)
+            }
+            paintRasters.clear()
             rebuildScene()
             view.publish()
             AudioPlayback.closeIfGone(this@InfiniteEditor)
@@ -849,6 +979,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         // Held back while the front buffer is still the only thing showing this stroke. The
         // document and the history already have it; only its triangles wait.
         for (h in heldItems) if (h === item) return
+        if (item is com.xnotes.core.model.PaintItem) {
+            pushPaint(item)
+            return
+        }
         if (item is ImageItem) {
             if (!pushVectorImage(item)) scene.upsertImage(item, item.paintBounds())
             return
@@ -1657,6 +1791,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     override val selectionIsText: Boolean get() = selectedTextBox()?.math == false
+
+    override val selectionIsPaint: Boolean
+        get() = selection.items.singleOrNull() is com.xnotes.core.model.PaintItem
+
+    override fun editSelectedPainting() {
+        val item = selection.items.singleOrNull() as? com.xnotes.core.model.PaintItem ?: return
+        onPaintEdit?.invoke(item)
+    }
 
     private var boxStyleWas: Pair<TextItem, BoxStyle>? = null
 

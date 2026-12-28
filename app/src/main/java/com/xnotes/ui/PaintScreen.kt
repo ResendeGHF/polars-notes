@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -98,6 +100,22 @@ import kotlin.math.min
 
 private enum class PaintTool { BRUSH, SMUDGE, ERASER, FILL, PICK, SHAPE, SELECT }
 private enum class PaintMenu { TOOL, COLOR, LAYERS, SHAPE, SELECT }
+private enum class InsertMode { CURRENT, NEW_NOTE, NEW_CANVAS }
+
+/** What the paint editor is editing: a standalone `.pcanva` file or a frame embedded in a note/canvas. */
+internal sealed class PaintTarget {
+    data class File(val file: ReaderFile) : PaintTarget()
+    data class Embedded(val item: PaintItem) : PaintTarget()
+
+    val key: String
+        get() = when (this) {
+            is File -> "file:" + file.uri
+            is Embedded -> "item:" + System.identityHashCode(item)
+        }
+}
+
+/** An open paint-editor request, carrying the pane that owns the target document. */
+internal class PaintRequest(val target: PaintTarget, val host: Editor)
 
 internal fun screenPaintSize(context: Context): Pair<Int, Int> {
     val m = context.resources.displayMetrics
@@ -121,9 +139,10 @@ internal fun PaintSizeChips(size: Pair<Int, Int>, onPick: (Pair<Int, Int>) -> Un
 private fun ByteArray.paintImage(): ImageBitmap? = runCatching { BitmapFactory.decodeByteArray(this, 0, size)?.asImageBitmap() }.getOrNull()
 
 private class PaintFileHolder(
-    var doc: InfiniteDocument,
+    var doc: InfiniteDocument?,
     var item: PaintItem,
     val engine: PaintEngine,
+    val target: PaintTarget,
 )
 
 private class PaintUi {
@@ -143,7 +162,12 @@ private class PaintUi {
 
 /** A `.pcanva` containing one [PaintItem], edited with the tiled paint engine and saved back to the same bundle. */
 @Composable
-internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) {
+internal fun PaintScreen(
+    editor: Editor,
+    target: PaintTarget,
+    onClose: () -> Unit,
+    onOpenDocument: (String) -> Unit = {},
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -161,8 +185,15 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
     var brushSize by remember { mutableFloatStateOf(prefs.getFloat("size", 12f).coerceIn(1f, 400f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 1f).coerceIn(0.01f, 1f)) }
     var stabilization by remember { mutableFloatStateOf(prefs.getFloat("stabilization", 0f).coerceIn(0f, 1f)) }
+    var pressureSize by remember { mutableFloatStateOf(prefs.getFloat("pressure_size", 1f).coerceIn(0f, 1f)) }
+    var pressureOpacity by remember { mutableFloatStateOf(prefs.getFloat("pressure_opacity", 1f).coerceIn(0f, 1f)) }
+    var pressureSensitivity by remember { mutableFloatStateOf(prefs.getFloat("pressure_sensitivity", 0.35f).coerceIn(0f, 1f)) }
+    var mirrorX by remember { mutableStateOf(prefs.getBoolean("mirror_x", false)) }
+    var mirrorY by remember { mutableStateOf(prefs.getBoolean("mirror_y", false)) }
     var lasso by remember { mutableStateOf(prefs.getBoolean("lasso", false)) }
     var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
+    var insertMenu by remember { mutableStateOf(false) }
+    var insertBusy by remember { mutableStateOf(false) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
 
@@ -172,6 +203,31 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
         val snap = withContext(Dispatchers.IO) { engine.snapshot() }
         val previousLayers = h.item.layers.toList()
         val layers = withContext(Dispatchers.IO) { engine.encodeSnapshot(snap, editor.paintWorkDir, previousLayers) } ?: return@withLock false
+        val doc = h.doc
+        if (doc == null) {
+            // Embedded painting: swap the item's layers in place, mark the host document dirty.
+            val old = withContext(Dispatchers.Main) {
+                if (engine.revision != snap.revision) {
+                    null
+                } else {
+                    val previous = h.item.layers.toList()
+                    h.item.layers.clear()
+                    h.item.layers.addAll(layers)
+                    h.item.contentRevision++
+                    editor.paintingChanged(h.item)
+                    previous
+                }
+            }
+            if (old == null) {
+                layers.forEach { runCatching { it.image.file.delete() } }
+                return@withLock false
+            }
+            withContext(Dispatchers.Main) {
+                engine.markSaved(snap)
+                tick++
+            }
+            return@withLock true
+        }
         val old: List<com.xnotes.core.model.PaintLayer>? = withContext(Dispatchers.Main) {
             if (engine.revision != snap.revision) {
                 null
@@ -186,7 +242,10 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
             layers.forEach { runCatching { it.image.file.delete() } }
             return@withLock false
         }
-        val written = withContext(Dispatchers.IO) { editor.savePaintDocument(file.uri, h.doc) }
+        val targetFile = (h.target as? PaintTarget.File)?.file
+        val written = if (targetFile != null) {
+            withContext(Dispatchers.IO) { editor.savePaintDocument(targetFile.uri, doc) }
+        } else true
         withContext(Dispatchers.Main) {
             if (written) {
                 engine.markSaved(snap)
@@ -214,13 +273,22 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
         written
     }
 
-    LaunchedEffect(file.uri) {
+    LaunchedEffect(target.key) {
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val doc = editor.readPaintDocument(file.uri) ?: return@runCatching null
-                val item = doc.items.singleOrNull() as? PaintItem ?: return@runCatching null
-                val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
-                PaintFileHolder(doc, item, engine)
+                when (target) {
+                    is PaintTarget.File -> {
+                        val doc = editor.readPaintDocument(target.file.uri) ?: return@runCatching null
+                        val item = doc.items.singleOrNull() as? PaintItem ?: return@runCatching null
+                        val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
+                        PaintFileHolder(doc, item, engine, target)
+                    }
+                    is PaintTarget.Embedded -> {
+                        val item = target.item
+                        val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
+                        PaintFileHolder(null, item, engine, target)
+                    }
+                }
             }.getOrNull()
         }
         if (loaded == null) {
@@ -263,12 +331,17 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
         }
     }
 
-    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, lasso) {
+    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso) {
         prefs.edit()
             .putString("brush", brush)
             .putFloat("size", brushSize)
             .putFloat("opacity", opacity)
             .putFloat("stabilization", stabilization)
+            .putFloat("pressure_size", pressureSize)
+            .putFloat("pressure_opacity", pressureOpacity)
+            .putFloat("pressure_sensitivity", pressureSensitivity)
+            .putBoolean("mirror_x", mirrorX)
+            .putBoolean("mirror_y", mirrorY)
             .putBoolean("lasso", lasso)
             .apply()
     }
@@ -289,6 +362,61 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
         tick++
     }
 
+    fun doInsert(h: PaintFileHolder, mode: InsertMode) {
+        if (insertBusy) return
+        insertBusy = true
+        insertMenu = false
+        scope.launch {
+            try {
+                if (h.engine.isDirty()) {
+                    saveNow(h)
+                    if (h.engine.isDirty()) {
+                        editor.say(context.getString(R.string.paint_insert_failed))
+                        return@launch
+                    }
+                }
+                val copy = withContext(Dispatchers.IO) { editor.copyPaintingForInsert(h.item) }
+                if (copy == null) {
+                    editor.say(context.getString(R.string.paint_insert_failed))
+                    return@launch
+                }
+                if (mode == InsertMode.CURRENT) {
+                    if (editor.canInsertPaintingIntoOpen() && editor.insertPaintingIntoOpen(copy)) {
+                        editor.say(context.getString(R.string.paint_inserted))
+                        onClose()
+                    } else {
+                        editor.say(context.getString(R.string.paint_no_target))
+                    }
+                    return@launch
+                }
+                val tree = editor.browseRoot
+                val parent = when (val t = target) {
+                    is PaintTarget.File -> editor.parentFolderIdFor(t.file.uri)
+                    is PaintTarget.Embedded -> editor.openDocumentUri?.let { editor.parentFolderIdFor(it) }
+                }
+                if (tree == null || parent == null) {
+                    editor.say(context.getString(R.string.paint_insert_failed))
+                    return@launch
+                }
+                val rawName = when (val t = target) {
+                    is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
+                    is PaintTarget.Embedded -> context.getString(R.string.paint_title)
+                }
+                val asCanvas = mode == InsertMode.NEW_CANVAS
+                val uri = withContext(Dispatchers.IO) {
+                    editor.createPaintingDocument(tree, parent, rawName, copy, asCanvas)
+                }
+                if (uri == null) {
+                    editor.say(context.getString(R.string.paint_insert_failed))
+                } else {
+                    onOpenDocument(uri)
+                }
+            } finally {
+                insertBusy = false
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
         val h = holder
         CompositionLocalProvider(
@@ -302,6 +430,32 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
                 layout = remember { com.xnotes.core.tools.ToolbarLayout(listOf(com.xnotes.core.tools.ToolbarSection(emptyList()))) },
                 trailing = {
                     val engine = h?.engine
+                    if (h != null) {
+                        ToolbarIcon(XnotesIcons.fit, stringResource(R.string.paint_fit_canvas), enabled = !ui.moving) {
+                            viewRef?.fitCanvas()
+                        }
+                        Box {
+                            ToolbarIcon(
+                                XnotesIcons.paperclip,
+                                stringResource(R.string.paint_insert),
+                                active = insertMenu,
+                                enabled = !ui.moving && !insertBusy,
+                            ) { insertMenu = !insertMenu }
+                            DropdownMenu(expanded = insertMenu, onDismissRequest = { insertMenu = false }) {
+                                MenuItem(
+                                    stringResource(if (editor.canvasOpen) R.string.paint_insert_current_canvas else R.string.paint_insert_current_note),
+                                    XnotesIcons.check,
+                                    enabled = editor.canInsertPaintingIntoOpen() && !insertBusy,
+                                ) { doInsert(h, InsertMode.CURRENT) }
+                                MenuItem(stringResource(R.string.paint_insert_new_note), XnotesIcons.file, enabled = !insertBusy) {
+                                    doInsert(h, InsertMode.NEW_NOTE)
+                                }
+                                MenuItem(stringResource(R.string.paint_insert_new_canvas), XnotesIcons.canvas, enabled = !insertBusy) {
+                                    doInsert(h, InsertMode.NEW_CANVAS)
+                                }
+                            }
+                        }
+                    }
                     ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = engine?.canUndo == true && !ui.moving) {
                         engine?.undo(); tick++
                     }
@@ -323,9 +477,23 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
             ) {
                 ToolbarIcon(XnotesIcons.close, stringResource(R.string.close), onClick = {
                     viewRef?.abortPending()
-                    onClose()
+                    val h = holder
+                    if (h == null) {
+                        onClose()
+                    } else {
+                        scope.launch {
+                            withContext(NonCancellable) { runCatching { saveNow(h) } }
+                            onClose()
+                        }
+                    }
                 })
-                Label(com.xnotes.core.util.DocumentKind.stripSuffix(file.name), Modifier.widthIn(max = 150.dp))
+                Label(
+                    when (val t = target) {
+                        is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
+                        is PaintTarget.Embedded -> stringResource(R.string.paint_title)
+                    },
+                    Modifier.widthIn(max = 150.dp),
+                )
                 Separator()
 
                 @Composable
@@ -348,24 +516,19 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
                 val brushLabel = stringResource(R.string.paint_brush)
                 val smudgeLabel = stringResource(R.string.paint_smudge)
                 val eraserLabel = stringResource(R.string.paint_eraser)
-                ToolButton(PaintTool.BRUSH, XnotesIcons.brush, brushLabel, PaintMenu.TOOL) {
-                    BrushMenu(brushLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
-                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
-                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
-                    )
-                }
-                ToolButton(PaintTool.SMUDGE, XnotesIcons.smudge, smudgeLabel, PaintMenu.TOOL) {
-                    BrushMenu(smudgeLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
-                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
-                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
-                    )
-                }
-                ToolButton(PaintTool.ERASER, XnotesIcons.eraser, eraserLabel, PaintMenu.TOOL) {
-                    BrushMenu(eraserLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
-                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
-                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
-                    )
-                }
+                @Composable
+                fun brushMenu(title: String) = BrushMenu(
+                    title, h?.engine, brush, color, brushSize, opacity, stabilization,
+                    pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, previews,
+                    onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
+                    onStabilization = { stabilization = it }, onPressureSize = { pressureSize = it },
+                    onPressureOpacity = { pressureOpacity = it }, onPressureSensitivity = { pressureSensitivity = it },
+                    onMirrorX = { mirrorX = it }, onMirrorY = { mirrorY = it },
+                    onDismiss = { menu = null },
+                )
+                ToolButton(PaintTool.BRUSH, XnotesIcons.brush, brushLabel, PaintMenu.TOOL) { brushMenu(brushLabel) }
+                ToolButton(PaintTool.SMUDGE, XnotesIcons.smudge, smudgeLabel, PaintMenu.TOOL) { brushMenu(smudgeLabel) }
+                ToolButton(PaintTool.ERASER, XnotesIcons.eraser, eraserLabel, PaintMenu.TOOL) { brushMenu(eraserLabel) }
                 ToolButton(PaintTool.FILL, XnotesIcons.bucket, stringResource(R.string.paint_fill), null)
                 ToolButton(PaintTool.PICK, XnotesIcons.eyedropper, stringResource(R.string.paint_pick), null)
                 ToolButton(PaintTool.SHAPE, XnotesIcons.shape, stringResource(R.string.tool_shape), PaintMenu.SHAPE) {
@@ -415,6 +578,11 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
                                 sizeOf = { brushSize },
                                 opacityOf = { opacity },
                                 stabilizationOf = { stabilization },
+                                pressureSizeOf = { pressureSize },
+                                pressureOpacityOf = { pressureOpacity },
+                                pressureSensitivityOf = { pressureSensitivity },
+                                mirrorXOf = { mirrorX },
+                                mirrorYOf = { mirrorY },
                                 lassoOf = { lasso },
                                 shapeOf = { editor.hostShapeConfig },
                                 snapOf = { editor.snapHeldToShapes },
@@ -465,11 +633,21 @@ private fun BrushMenu(
     size: Float,
     opacity: Float,
     stabilization: Float,
+    pressureSize: Float,
+    pressureOpacity: Float,
+    pressureSensitivity: Float,
+    mirrorX: Boolean,
+    mirrorY: Boolean,
     previews: MutableMap<String, ImageBitmap>,
     onBrush: (String) -> Unit,
     onSize: (Float) -> Unit,
     onOpacity: (Float) -> Unit,
     onStabilization: (Float) -> Unit,
+    onPressureSize: (Float) -> Unit,
+    onPressureOpacity: (Float) -> Unit,
+    onPressureSensitivity: (Float) -> Unit,
+    onMirrorX: (Boolean) -> Unit,
+    onMirrorY: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -528,6 +706,82 @@ private fun BrushMenu(
             { MenuSlider(stringResource(R.string.paint_opacity), opacity * 100f, 1f..100f) { onOpacity(it / 100f) } },
             { MenuSlider(stringResource(R.string.caption_stabilization), stabilization * 100f, 0f..100f) { onStabilization(it / 100f) } },
         ))
+        MenuCard(listOf<MenuGroup>(
+            {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.paint_pressure),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                    )
+                    PressureCurvePreview(
+                        pressureSize, pressureOpacity, pressureSensitivity,
+                        Modifier.fillMaxWidth().height(38.dp),
+                    )
+                }
+            },
+            { MenuSlider(stringResource(R.string.paint_pressure_size), pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) } },
+            { MenuSlider(stringResource(R.string.paint_pressure_opacity), pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) } },
+            { MenuSlider(stringResource(R.string.paint_pressure_sensitivity), pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) } },
+        ))
+        MenuCard(listOf<MenuGroup>({
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.paint_symmetry),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ModeChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
+                    ModeChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
+                }
+            }
+        }))
+    }
+}
+
+/** Live diagram of how raw pen pressure turns into stroke width and opacity. */
+@Composable
+private fun PressureCurvePreview(sizeInfluence: Float, opacityInfluence: Float, sensitivity: Float, modifier: Modifier) {
+    val palette = LocalPalette.current
+    val accent = palette.accent.toComposeColor()
+    val dim = palette.textDim.toComposeColor()
+    Box(
+        modifier
+            .clip(MaterialTheme.shapes.small)
+            .background(palette.panel.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.small)
+            .padding(5.dp),
+    ) {
+        ComposeCanvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@ComposeCanvas
+            drawLine(dim.copy(alpha = 0.35f), Offset(0f, h), Offset(w, h), strokeWidth = 1f)
+            drawLine(dim.copy(alpha = 0.35f), Offset(0f, 0f), Offset(0f, h), strokeWidth = 1f)
+            val gamma = (2.0f - 1.5f * sensitivity.coerceIn(0f, 1f)).coerceIn(0.5f, 2.0f)
+            val steps = 40
+            var prevX = 0f
+            var prevY = h
+            for (i in 0..steps) {
+                val raw = i.toFloat() / steps
+                val shaped = if (raw >= 1f) 1f else Math.pow(raw.toDouble(), gamma.toDouble()).toFloat()
+                val widthScale = 1f - sizeInfluence.coerceIn(0f, 1f) * (1f - shaped)
+                val opacityScale = 1f - opacityInfluence.coerceIn(0f, 1f) * (1f - shaped)
+                val x = raw * w
+                val y = h * (1f - widthScale)
+                if (i > 0) {
+                    drawLine(
+                        accent.copy(alpha = (0.3f + 0.7f * opacityScale).coerceIn(0f, 1f)),
+                        Offset(prevX, prevY),
+                        Offset(x, y),
+                        strokeWidth = (1.2f + 4.5f * widthScale).coerceAtLeast(1f),
+                    )
+                }
+                prevX = x
+                prevY = y
+            }
+        }
     }
 }
 
@@ -738,6 +992,11 @@ private class PaintCanvasView(
     private val sizeOf: () -> Float,
     private val opacityOf: () -> Float,
     private val stabilizationOf: () -> Float,
+    private val pressureSizeOf: () -> Float,
+    private val pressureOpacityOf: () -> Float,
+    private val pressureSensitivityOf: () -> Float,
+    private val mirrorXOf: () -> Boolean,
+    private val mirrorYOf: () -> Boolean,
     private val lassoOf: () -> Boolean,
     private val shapeOf: () -> ShapeConfig,
     private val snapOf: () -> Boolean,
@@ -818,13 +1077,21 @@ private class PaintCanvasView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!fitted && w > 0 && h > 0) {
-            val zoom = 0.92f * min(w / engine.width.toFloat(), h / engine.height.toFloat())
-            ui.view[0] = (w - engine.width * zoom) / 2f
-            ui.view[1] = (h - engine.height * zoom) / 2f
-            ui.view[2] = zoom.coerceIn(0.01f, 64f)
             fitted = true
-            ui.viewTick++
+            fitCanvas()
         }
+    }
+
+    fun fitCanvas() {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        val zoom = 0.92f * min(w / engine.width.toFloat(), h / engine.height.toFloat())
+        ui.view[0] = (w - engine.width * zoom) / 2f
+        ui.view[1] = (h - engine.height * zoom) / 2f
+        ui.view[2] = zoom.coerceIn(0.01f, 64f)
+        ui.viewTick++
+        invalidate()
     }
 
     private fun cancelLiftIfMoving() {
@@ -978,8 +1245,11 @@ private class PaintCanvasView(
         return true
     }
 
-    private fun pressureK(e: MotionEvent, index: Int, pen: Boolean): Float =
-        if (pen) e.getPressure(index).coerceIn(0.05f, 1f) else 1f
+    private fun pressureK(e: MotionEvent, pen: Boolean): Float =
+        if (pen) e.getPressure(0).coerceIn(0.05f, 1f) else 1f
+
+    private fun historicalPressure(e: MotionEvent, index: Int, pen: Boolean): Float =
+        if (pen) e.getHistoricalPressure(0, index).coerceIn(0.05f, 1f) else 1f
 
     private fun paint(e: MotionEvent, pen: Boolean) {
         when (e.actionMasked) {
@@ -989,12 +1259,17 @@ private class PaintCanvasView(
                     PaintTool.SMUDGE -> PaintStrokeKind.SMUDGE
                     else -> PaintStrokeKind.BRUSH
                 }
-                if (engine.beginStroke(kind, brushOf(), colorOf(), sizeOf(), opacityOf(), stabilizationOf())) {
+                if (engine.beginStroke(
+                        kind, brushOf(), colorOf(), sizeOf(), opacityOf(), stabilizationOf(),
+                        pressureSizeOf(), pressureOpacityOf(), pressureSensitivityOf(),
+                        mirrorXOf(), mirrorYOf(),
+                    )
+                ) {
                     stroking = true
                     strokePoints.clear()
                     strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
                     strokeMoveX = e.x; strokeMoveY = e.y
-                    engine.strokeBegin(cx(e.x), cy(e.y), pressureK(e, 0, pen))
+                    engine.strokeBegin(cx(e.x), cy(e.y), pressureK(e, pen))
                     removeCallbacks(dwell)
                     if (kind == PaintStrokeKind.BRUSH && snapOf()) postDelayed(dwell, SNAP_DWELL_MS)
                 }
@@ -1003,13 +1278,11 @@ private class PaintCanvasView(
                 val n = e.historySize
                 for (i in 0 until n) {
                     val x = e.getHistoricalX(0, i); val y = e.getHistoricalY(0, i)
-                    val p = pressureK(e, 0, pen)
                     val cxp = cx(x); val cyp = cy(y)
-                    engine.strokeMove(cxp, cyp, if (pen) e.getHistoricalPressure(0, i).coerceIn(0.05f, 1f) else 1f)
+                    engine.strokeMove(cxp, cyp, historicalPressure(e, i, pen))
                     strokePoints.add(Pt(cxp.toDouble(), cyp.toDouble()))
                 }
-                val p = pressureK(e, 0, pen)
-                engine.strokeMove(cx(e.x), cy(e.y), p)
+                engine.strokeMove(cx(e.x), cy(e.y), pressureK(e, pen))
                 strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
                 if (hypot(e.x - strokeMoveX, e.y - strokeMoveY) > slop) {
                     strokeMoveX = e.x; strokeMoveY = e.y

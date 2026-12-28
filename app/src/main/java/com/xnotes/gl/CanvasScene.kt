@@ -15,6 +15,7 @@ import com.xnotes.core.infinite.Minimap
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.PaintItem
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.StickyNoteItem
 import java.util.IdentityHashMap
@@ -68,6 +69,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val textBitmap: Bitmap? = null,
         var textCorners: DoubleArray? = null,
         var textTexture: Int = 0,
+        /** Editable pixel painting, drawn as one textured quad from a flattened preview bitmap. */
+        val paintBitmap: Bitmap? = null,
+        var paintTexture: Int = 0,
     )
 
     /** An edit handed over from the main thread. */
@@ -86,6 +90,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             val clearsWet: Boolean = false,
             val textBitmap: Bitmap? = null,
             val textCorners: DoubleArray? = null,
+            val paintBitmap: Bitmap? = null,
         ) : Edit()
 
         /**
@@ -347,6 +352,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         post(Edit.Upsert(item, emptyList(), bounds, textBitmap = bitmap, textCorners = corners))
     }
 
+    /** An editable painting flattened off-thread into [bitmap]; the host owns and recycles it. */
+    fun upsertPaint(item: CanvasItem, bitmap: Bitmap, bounds: Rect) {
+        post(Edit.Upsert(item, emptyList(), bounds, paintBitmap = bitmap))
+    }
+
     /** Rigid translation keeps the existing glyph layout, bitmap, and GPU texture intact. */
     fun relocateText(item: CanvasItem, corners: DoubleArray, bounds: Rect) {
         post(Edit.RelocateText(item, corners, bounds))
@@ -473,7 +483,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         }
         textures.onContextCreated(contextGen)
         // GL names do not survive context loss; retained text bitmaps are uploaded on demand.
-        for (record in records.values) record.textTexture = 0
+        for (record in records.values) {
+            record.textTexture = 0
+            record.paintTexture = 0
+        }
         // The mirrors survived, so the whole document re-uploads without re-tessellating anything.
         store.onContextCreated(contextGen)
         wetStore.onContextCreated(contextGen)
@@ -646,6 +659,16 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 drawText(record, frame, alpha = if (faded) com.xnotes.core.audio.InkFade.ALPHA else 1.0)
+                rebind(program, frame, camChunkX, camChunkY)
+                store.bindForDraw(contextGen)
+                store.bindAttributes(program)
+                continue
+            }
+            if (record.paintBitmap != null) {
+                flushRun(runStart, runCount)
+                runStart = -1
+                runCount = 0
+                drawPaint(record, frame, alpha = if (faded) com.xnotes.core.audio.InkFade.ALPHA else 1.0)
                 rebind(program, frame, camChunkX, camChunkY)
                 store.bindForDraw(contextGen)
                 store.bindAttributes(program)
@@ -826,6 +849,14 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             if (record.textBitmap != null) {
                 flushRun()
                 drawText(record, frame, liftAt)
+                applyView(program, frame, camChunkX, camChunkY, liftAt)
+                store.bindForDraw(contextGen)
+                store.bindAttributes(program)
+                continue
+            }
+            if (record.paintBitmap != null) {
+                flushRun()
+                drawPaint(record, frame, liftAt)
                 applyView(program, frame, camChunkX, camChunkY, liftAt)
                 store.bindForDraw(contextGen)
                 store.bindAttributes(program)
@@ -1027,10 +1058,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         flush()
     }
 
-    /** Upload one ready-to-draw text bitmap and reuse its GL texture until the text changes. */
-    private fun textTexture(record: Record): Int {
-        if (record.textTexture != 0) return record.textTexture
-        val bitmap = record.textBitmap ?: return 0
+    private fun uploadTexture(bitmap: Bitmap): Int {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         if (ids[0] == 0) return 0
@@ -1040,8 +1068,23 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        record.textTexture = ids[0]
         return ids[0]
+    }
+
+    /** Upload one ready-to-draw text bitmap and reuse its GL texture until the text changes. */
+    private fun textTexture(record: Record): Int {
+        if (record.textTexture != 0) return record.textTexture
+        val bitmap = record.textBitmap ?: return 0
+        record.textTexture = uploadTexture(bitmap)
+        return record.textTexture
+    }
+
+    private fun paintTexture(record: Record): Int {
+        if (record.paintTexture != 0) return record.paintTexture
+        val bitmap = record.paintBitmap ?: return 0
+        if (bitmap.isRecycled) return 0
+        record.paintTexture = uploadTexture(bitmap)
+        return record.paintTexture
     }
 
     /** A native-laid-out editable label is just four vertices on the GL thread, even while resizing. */
@@ -1118,6 +1161,47 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         // rasterized text labels are content ink and follow the main inversion flag.
         shader.draw(corners, texture, image.orientation / 90, alpha, image.part,
             invert = frame.background.invertColors && frame.background.invertImages)
+        lastDrawCalls++
+    }
+
+    /** A pixel painting flattened to one bitmap, placed with its stored rect and turn. */
+    private fun drawPaint(
+        record: Record,
+        frame: FrameState,
+        lift: LiftTransform = LiftTransform.NONE,
+        alpha: Double = 1.0,
+    ) {
+        val shader = imageShader ?: return
+        val paint = record.item as? PaintItem ?: return
+        val texture = paintTexture(record)
+        if (texture == 0) return
+        val rect = paint.rect.translate(lift.dx, lift.dy)
+        val corners = imageCornersScratch
+        val xs = imageXYScratchX
+        val ys = imageXYScratchY
+        xs[0] = rect.left; xs[1] = rect.right; xs[2] = rect.left; xs[3] = rect.right
+        ys[0] = rect.top; ys[1] = rect.top; ys[2] = rect.bottom; ys[3] = rect.bottom
+        val turn = paint.angle
+        val co = kotlin.math.cos(turn)
+        val sn = kotlin.math.sin(turn)
+        for (i in 0 until 4) {
+            var wx = xs[i]
+            var wy = ys[i]
+            if (turn != 0.0) {
+                val ox = wx - rect.centerX
+                val oy = wy - rect.centerY
+                wx = rect.centerX + ox * co - oy * sn
+                wy = rect.centerY + ox * sn + oy * co
+            }
+            val dx = (wx - frame.scrollX) * frame.zoom
+            val dy = (wy - frame.scrollY) * frame.zoom
+            corners[2 * i] = (dx / frame.widthPx * 2.0 - 1.0).toFloat()
+            corners[2 * i + 1] = (1.0 - dy / frame.heightPx * 2.0).toFloat()
+        }
+        shader.draw(
+            corners, texture, 0, alpha,
+            invert = frame.background.invertColors && frame.background.invertImages,
+        )
         lastDrawCalls++
     }
 
@@ -1539,7 +1623,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         if (edit.clearsWet) clearWetBuffer()
         // An item edited in place keeps its depth: only a structural change reorders, and that
         // arrives as its own message.
-        val previousZ = records[edit.item]?.z
+        val old = records[edit.item]
+        val previousZ = old?.z
+        val reusePaint = edit.paintBitmap != null && old != null && old.paintBitmap === edit.paintBitmap
+        val reusedPaintTexture = if (reusePaint) old!!.paintTexture.also { old.paintTexture = 0 } else 0
         applyRemove(edit.item)
         val parts = ArrayList<Part>(edit.parts.size)
         for (part in edit.parts) {
@@ -1549,9 +1636,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             val slice = store.put(part.mesh, baked) ?: continue
             parts.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow, part.covers))
         }
-        if (parts.isEmpty() && edit.image == null && edit.textBitmap == null) return
+        if (parts.isEmpty() && edit.image == null && edit.textBitmap == null && edit.paintBitmap == null) return
         val record = Record(edit.item, parts, edit.bounds, previousZ ?: nextZ++, edit.image,
-            edit.textBitmap, edit.textCorners)
+            edit.textBitmap, edit.textCorners, 0, edit.paintBitmap, reusedPaintTexture)
         records[edit.item] = record
         fileRecord(record)
     }
@@ -1687,12 +1774,20 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         record.textBitmap?.recycle()
     }
 
+    private fun freePaint(record: Record) {
+        if (record.paintTexture != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(record.paintTexture), 0)
+            record.paintTexture = 0
+        }
+    }
+
     private fun applyRemove(item: CanvasItem) {
         revision++
         val record = records.remove(item) ?: return
         unfileRecord(record)
         for (part in record.parts) store.free(part.slice)
         freeText(record)
+        freePaint(record)
     }
 
     private fun applyOrder(items: List<CanvasItem>) {
@@ -1707,7 +1802,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         liftedSet.clear()
         proxySlices.clear()
         proxyZoom = Double.NaN
-        for (record in records.values) freeText(record)
+        for (record in records.values) {
+            freeText(record)
+            freePaint(record)
+        }
         records.clear()
         buckets.clear()
         oversized.clear()

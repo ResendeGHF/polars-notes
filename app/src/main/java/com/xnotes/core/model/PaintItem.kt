@@ -62,6 +62,9 @@ class PaintItem(
     override var omittedBy: Int = 0
     override var sync: SyncMark? = null
 
+    /** Bumped whenever the layer stack's pixels change, so cached previews know to redraw. */
+    var contentRevision: Long = 0L
+
     private fun rectangles(): List<Rect> = listOf(rect)
 
     override fun paint(r: Renderer) {

@@ -154,6 +154,12 @@ interface SelectionMenuHost : SwatchHost {
     /** Reopen the text editor on the selected text box. */
     fun editSelectionText()
 
+    /** True when the selection is a single editable pixel painting (shows Edit painting). */
+    val selectionIsPaint: Boolean get() = false
+
+    /** Reopen the paint editor on the selected painting. */
+    fun editSelectedPainting() {}
+
     /** The single selected text box, or null when the selection is not one. */
     fun selectedTextBox(): com.xnotes.core.model.TextItem? = null
 
@@ -396,6 +402,7 @@ fun SelectionMenu(
         SelectionAction.CHANGE_STYLE -> host.selectionStyles().isNotEmpty() || host.selectionFills().isNotEmpty() || host.selectedTextBox() != null
         SelectionAction.EDIT_FUNCTION -> host.selectionFunction != null
         SelectionAction.EDIT_TEXT -> host.selectionIsText
+        SelectionAction.PAINT_EDIT -> host.selectionIsPaint
         SelectionAction.CONVERT_TEXT -> host.selectionHasInk
         SelectionAction.CONVERT_MATH -> host.selectionHasInk && host.canConvertToMath
         SelectionAction.LINK -> host.selectionCanLink
@@ -448,6 +455,7 @@ fun SelectionMenu(
             SelectionAction.EDIT_FUNCTION -> functionDialogOpen = true
             // A formula is edited as its LaTeX source, not in the text box editor.
             SelectionAction.EDIT_TEXT -> if (host.selectionMath != null) mathDialogOpen = true else host.editSelectionText()
+            SelectionAction.PAINT_EDIT -> host.editSelectedPainting()
             SelectionAction.CONVERT_TEXT -> host.convertSelectionToText()
             SelectionAction.CONVERT_MATH -> host.convertSelectionToMath()
             SelectionAction.LINK -> linkDialogOpen = true
@@ -629,6 +637,7 @@ val SelectionAction.icon: ImageVector
         SelectionAction.CHANGE_STYLE -> XnotesIcons.palette
         SelectionAction.EDIT_FUNCTION -> XnotesIcons.function
         SelectionAction.EDIT_TEXT -> XnotesIcons.edit
+        SelectionAction.PAINT_EDIT -> XnotesIcons.brush
         SelectionAction.CONVERT_TEXT -> XnotesIcons.convertText
         SelectionAction.CONVERT_MATH -> XnotesIcons.sigma
         SelectionAction.LINK -> XnotesIcons.link

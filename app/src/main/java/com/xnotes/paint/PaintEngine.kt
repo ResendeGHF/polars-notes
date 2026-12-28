@@ -51,17 +51,17 @@ object PaintBrushes {
         "Paint" to listOf("Flat Brush", "Dry Brush", "Splatter"),
     )
     val ALL: List<PaintBrush> = listOf(
-        PaintBrush("Round Pen", "Basic", round = true, flow = 1f),
-        PaintBrush("Ink Pen", "Basic", round = true, pressureSize = 0.65f, flow = 1f),
-        PaintBrush("Soft Round", "Basic", soft = true, spacing = 0.12f, flow = 0.9f),
-        PaintBrush("Marker", "Basic", soft = false, spacing = 0.1f, flow = 0.72f),
-        PaintBrush("Airbrush", "Basic", soft = true, spacing = 0.08f, pressureOpacity = 0.55f, flow = 0.35f),
-        PaintBrush("Pencil", "Sketch", spacing = 0.08f, texture = 0.75f, flow = 0.75f),
-        PaintBrush("Charcoal", "Sketch", spacing = 0.11f, texture = 1f, flow = 0.85f),
-        PaintBrush("Chalk", "Sketch", spacing = 0.13f, texture = 0.9f, flow = 0.9f),
-        PaintBrush("Flat Brush", "Paint", spacing = 0.1f, texture = 0.25f, flow = 0.95f),
-        PaintBrush("Dry Brush", "Paint", spacing = 0.12f, texture = 0.7f, flow = 0.75f),
-        PaintBrush("Splatter", "Paint", spacing = 0.18f, texture = 0.55f, flow = 0.8f),
+        PaintBrush("Round Pen", "Basic", round = true, pressureSize = 0.55f, pressureOpacity = 0.15f, flow = 1f),
+        PaintBrush("Ink Pen", "Basic", round = true, pressureSize = 0.78f, pressureOpacity = 0.05f, flow = 1f),
+        PaintBrush("Soft Round", "Basic", soft = true, spacing = 0.12f, pressureSize = 0.55f, pressureOpacity = 0.45f, flow = 0.9f),
+        PaintBrush("Marker", "Basic", soft = false, spacing = 0.1f, pressureSize = 0.25f, pressureOpacity = 0.2f, flow = 0.72f),
+        PaintBrush("Airbrush", "Basic", soft = true, spacing = 0.08f, pressureSize = 0.25f, pressureOpacity = 0.7f, flow = 0.35f),
+        PaintBrush("Pencil", "Sketch", spacing = 0.08f, pressureSize = 0.35f, pressureOpacity = 0.65f, texture = 0.75f, flow = 0.72f),
+        PaintBrush("Charcoal", "Sketch", spacing = 0.11f, pressureSize = 0.4f, pressureOpacity = 0.72f, texture = 1f, flow = 0.82f),
+        PaintBrush("Chalk", "Sketch", spacing = 0.13f, pressureSize = 0.35f, pressureOpacity = 0.6f, texture = 0.9f, flow = 0.86f),
+        PaintBrush("Flat Brush", "Paint", spacing = 0.1f, pressureSize = 0.5f, pressureOpacity = 0.25f, texture = 0.25f, flow = 0.95f),
+        PaintBrush("Dry Brush", "Paint", spacing = 0.12f, pressureSize = 0.45f, pressureOpacity = 0.62f, texture = 0.7f, flow = 0.75f),
+        PaintBrush("Splatter", "Paint", spacing = 0.18f, pressureSize = 0.3f, pressureOpacity = 0.55f, texture = 0.55f, flow = 0.8f),
     )
     val byName: Map<String, PaintBrush> = ALL.associateBy { it.name }
     fun of(name: String): PaintBrush = byName[name] ?: ALL.first()
@@ -738,6 +738,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private var strokeSize = 12f
     private var strokeOpacity = 1f
     private var strokeStabilization = 0f
+    private var strokePressureSizeScale = 1f
+    private var strokePressureOpacityScale = 1f
+    private var strokePressureSensitivity = 0.35f
+    private var strokeMirrorX = false
+    private var strokeMirrorY = false
     private var strokeLayerId = -1
     private var strokeActive = false
     private var strokeX = 0f
@@ -755,7 +760,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private var smudgePrev = 0
 
     @Synchronized
-    fun beginStroke(kind: PaintStrokeKind, brush: String, color: Rgba, size: Float, opacity: Float, stabilization: Float): Boolean {
+    fun beginStroke(
+        kind: PaintStrokeKind,
+        brush: String,
+        color: Rgba,
+        size: Float,
+        opacity: Float,
+        stabilization: Float,
+        pressureSizeScale: Float = 1f,
+        pressureOpacityScale: Float = 1f,
+        pressureSensitivity: Float = 0.35f,
+        mirrorX: Boolean = false,
+        mirrorY: Boolean = false,
+    ): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
         if (kind == PaintStrokeKind.ERASER && layer.alphaLock) return false
@@ -766,9 +783,26 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         strokeSize = size.coerceIn(1f, 400f)
         strokeOpacity = opacity.coerceIn(0.01f, 1f)
         strokeStabilization = stabilization.coerceIn(0f, 1f)
+        strokePressureSizeScale = pressureSizeScale.coerceIn(0f, 1.5f)
+        strokePressureOpacityScale = pressureOpacityScale.coerceIn(0f, 1.5f)
+        strokePressureSensitivity = pressureSensitivity.coerceIn(0f, 1f)
+        strokeMirrorX = mirrorX
+        strokeMirrorY = mirrorY
         strokeLayerId = layer.id
         strokeActive = true
         return true
+    }
+
+    /**
+     * Turns raw pen pressure into a shaped response. Lower sensitivity needs a firmer press
+     * before the stroke reaches full width/opacity, which keeps light pencil/charcoal detail alive
+     * instead of saturating into a solid black line.
+     */
+    private fun effectivePressure(pressure: Float): Float {
+        val raw = pressure.coerceIn(0f, 1f)
+        if (raw >= 1f) return 1f
+        val gamma = (2.0f - 1.5f * strokePressureSensitivity).coerceIn(0.5f, 2.0f)
+        return if (gamma == 1f) raw else java.lang.Math.pow(raw.toDouble(), gamma.toDouble()).toFloat()
     }
 
     @Synchronized
@@ -782,7 +816,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
         val cx = x.coerceIn(0f, width.toFloat() - 0.001f)
         val cy = y.coerceIn(0f, height.toFloat() - 0.001f)
-        drawSegment(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
+        drawSymmetric(cx, cy, strokePressure, cx + 0.01f, cy + 0.01f, strokePressure)
         flushDirty()
     }
 
@@ -800,7 +834,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         } else {
             strokeSmoothX = targetX; strokeSmoothY = targetY
         }
-        drawSegment(strokeX, strokeY, strokePressure, strokeSmoothX, strokeSmoothY, p)
+        drawSymmetric(strokeX, strokeY, strokePressure, strokeSmoothX, strokeSmoothY, p)
         flushDirty()
         strokeX = strokeSmoothX; strokeY = strokeSmoothY
         strokePressure = p
@@ -839,11 +873,15 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         onDirty?.invoke(0, 0, width, height, true)
     }
 
-    private fun pressureScale(p: Float): Float = 1f - strokeBrush.pressureSize * (1f - p)
+    private fun pressureScale(p: Float): Float {
+        val amount = (strokeBrush.pressureSize * strokePressureSizeScale).coerceIn(0f, 0.96f)
+        return 1f - amount * (1f - effectivePressure(p))
+    }
 
     private fun segmentPaint(layer: PLayer, pressure: Float): Paint {
         val erase = strokeKind == PaintStrokeKind.ERASER
-        val alpha = (strokeOpacity * (1f - strokeBrush.pressureOpacity * (1f - pressure)) * strokeBrush.flow).coerceIn(0.01f, 1f)
+        val pressureOp = (strokeBrush.pressureOpacity * strokePressureOpacityScale).coerceIn(0f, 0.98f)
+        val alpha = (strokeOpacity * (1f - pressureOp * (1f - effectivePressure(pressure))) * strokeBrush.flow).coerceIn(0.01f, 1f)
         return linePaintScratch.apply {
             style = Paint.Style.STROKE
             strokeCap = if (strokeBrush.name == "Flat Brush") Paint.Cap.SQUARE else Paint.Cap.ROUND
@@ -859,6 +897,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 if (layer.alphaLock) xfermode = xferSrcAtop
             }
         }
+    }
+
+    /** Draw one segment plus any enabled mirror copies across the canvas centre lines. */
+    private fun drawSymmetric(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float) {
+        drawSegment(x0, y0, p0, x1, y1, p1)
+        if (strokeMirrorX) drawSegment(width - x0, y0, p0, width - x1, y1, p1)
+        if (strokeMirrorY) drawSegment(x0, height - y0, p0, x1, height - y1, p1)
+        if (strokeMirrorX && strokeMirrorY) drawSegment(width - x0, height - y0, p0, width - x1, height - y1, p1)
     }
 
     private fun drawSegment(x0: Float, y0: Float, p0: Float, x1: Float, y1: Float, p1: Float) {
@@ -948,7 +994,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val scale = pressureScale(pressure)
         val drawSize = strokeSize * scale
         val half = drawSize / 2f
-        val alphaVal = (strokeOpacity * (1f - strokeBrush.pressureOpacity * (1f - pressure))).coerceIn(0.01f, 1f)
+        val pressureOp = (strokeBrush.pressureOpacity * strokePressureOpacityScale).coerceIn(0f, 0.98f)
+        val alphaVal = (strokeOpacity * (1f - pressureOp * (1f - effectivePressure(pressure)))).coerceIn(0.01f, 1f)
         val p = stampPaintScratch.apply {
             alpha = (alphaVal * 255f).toInt().coerceIn(1, 255)
             xfermode = null
