@@ -7,6 +7,8 @@ import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -15,7 +17,14 @@ import kotlin.concurrent.thread
  * A small HTTP server sending the cast to browsers as MJPEG: `/` is the [viewer] page, `/stream` the
  * frames and `/ping` how the page tells a lost cast from a still one. Nothing can be sent back.
  */
-class CastServer(private val viewer: String, private val onViewers: (Int) -> Unit) {
+class CastServer(
+    private val viewer: String,
+    /** Random per-session token; every endpoint requires it as the `k` query parameter. */
+    val token: String,
+    private val onViewers: (Int) -> Unit,
+) {
+    constructor(viewer: String, onViewers: (Int) -> Unit) : this(viewer, newToken(), onViewers)
+
     private val lock = Object()
     private var frame: ByteArray? = null
     private var frameNo = 0
@@ -64,13 +73,34 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         lock.notifyAll()
     }
 
+    /** Drop the last frame so a stopped/closed cast never keeps serving the previous note. */
+    fun clear() = synchronized(lock) {
+        frame = null
+        frameNo++
+        lock.notifyAll()
+    }
+
     private fun serve(client: Socket) {
         client.soTimeout = REQUEST_TIMEOUT_MS
         client.tcpNoDelay = true
         val head = ByteArray(MAX_REQUEST)
-        val n = client.getInputStream().read(head).coerceAtLeast(0)
-        val path = String(head, 0, n, Charsets.ISO_8859_1).substringBefore("\r\n").split(' ').getOrNull(1)?.substringBefore('?')
+        val input = client.getInputStream()
+        val n = input.read(head).coerceAtLeast(0)
+        val line = String(head, 0, n, Charsets.ISO_8859_1).substringBefore("\r\n")
+        val parts = line.split(' ')
         val out = client.getOutputStream()
+        if (parts.getOrNull(0) != "GET") {
+            reply(out, "405 Method Not Allowed", ByteArray(0))
+            return
+        }
+        val target = parts.getOrNull(1).orEmpty()
+        val path = target.substringBefore('?')
+        val supplied = target.substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("k=") }?.removePrefix("k=").orEmpty()
+        if (!constantTimeEquals(supplied, token)) {
+            reply(out, "401 Unauthorized", ByteArray(0))
+            return
+        }
         when (path) {
             "/" -> reply(out, "200 OK", viewer.toByteArray())
             "/ping" -> reply(out, "200 OK", ByteArray(0))
@@ -79,8 +109,13 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         }
     }
 
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+        a.isNotEmpty() && b.isNotEmpty() &&
+            MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+
     private fun reply(out: OutputStream, status: String, body: ByteArray) {
-        out.write("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+        val contentType = if (status == "200 OK" && body.isNotEmpty()) "text/html; charset=utf-8" else "text/plain; charset=utf-8"
+        out.write("HTTP/1.1 $status\r\nContent-Type: $contentType\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
         out.write(body)
         out.flush()
     }
@@ -91,7 +126,8 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         onViewers(viewers.incrementAndGet())
         try {
             var sent = 0
-            while (socket != null) {
+            val startedAt = System.currentTimeMillis()
+            while (socket != null && System.currentTimeMillis() - startedAt < MAX_STREAM_MS) {
                 val jpeg = synchronized(lock) {
                     // A still note repeats its frame now and then, which is how a viewer that left is noticed.
                     if (frameNo == sent) lock.wait(REPEAT_MS)
@@ -117,9 +153,16 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
         private const val STREAM_BUFFER_BYTES = 256 * 1024
         private const val REQUEST_TIMEOUT_MS = 5000
         private const val REPEAT_MS = 5000L
+        private const val MAX_STREAM_MS = 30 * 60_000L
+
+        fun newToken(): String {
+            val raw = ByteArray(16)
+            SecureRandom().nextBytes(raw)
+            return raw.joinToString("") { "%02x".format(it) }
+        }
 
         /** The page a browser opens: the stream fitted to the window, joined again by itself after a break. */
-        fun viewerPage(ended: String, hint: String): String = """
+        fun viewerPage(ended: String, hint: String, token: String): String = """
             <!doctype html><html><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>Polars</title>
@@ -129,15 +172,15 @@ class CastServer(private val viewer: String, private val onViewers: (Int) -> Uni
               #ended{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#000;font-size:1.2rem}
               #hint{position:fixed;left:0;right:0;bottom:0;padding:8px;text-align:center;font-size:.8rem;transition:opacity .4s;pointer-events:none}
             </style></head><body>
-            <img id="v" src="/stream" alt="">
+            <img id="v" src="/stream?k=$token" alt="">
             <div id="ended">$ended</div>
             <div id="hint">$hint</div>
             <script>
               var v=document.getElementById('v'),ended=document.getElementById('ended'),lost=false;
               setInterval(function(){
-                fetch('/ping',{cache:'no-store'}).then(function(){
+                fetch('/ping?k=$token',{cache:'no-store'}).then(function(){
                   if(!lost)return;
-                  lost=false;v.src='/stream?'+Date.now();ended.style.display='none';
+                  lost=false;v.src='/stream?k=$token&t='+Date.now();ended.style.display='none';
                 },function(){lost=true;ended.style.display='flex';});
               },2000);
               v.onerror=function(){lost=true;};

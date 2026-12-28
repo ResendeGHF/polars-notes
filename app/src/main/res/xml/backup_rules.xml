@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Polars backup allowlist.
+  Polars backup allowlist. Note/folder metadata under config/ is deliberately excluded.
 
   Notes live in the user-selected SAF folder, not in app-private storage. Android Auto Backup
-  is limited to portable app settings (config/), imported visual assets, and harmless panel
+  is limited to imported visual assets and harmless panel
   placement preferences. Everything else is deliberately omitted, including unlocked working
   files, plaintext sessions, temporary PDFs/images/recordings, plaintext retrieval and link
   indexes, thumbnails, PGP keys, companion TLS/pairing data, update APKs, downloaded models,
@@ -11,7 +11,6 @@
   privacy/security review.
 -->
 <full-backup-content>
-    <include domain="file" path="config" />
     <include domain="file" path="fonts" />
     <include domain="file" path="templates" />
     <include domain="file" path="stamps" />

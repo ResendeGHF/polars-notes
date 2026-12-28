@@ -22,7 +22,23 @@ class DeviceGrants internal constructor(private val store: GrantLookup) : GrantS
 
     @Volatile private var snap: Set<String> = emptySet()
 
+    private val lock = Any()
+    @Volatile private var generation: Long = 0
+
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Drop the active device and its cached grant snapshot immediately. Called
+     * before dialing any new/unknown peer and on disconnect so stale grants can
+     * never leak into a fresh connection.
+     */
+    fun clear() {
+        synchronized(lock) {
+            generation++
+            activeFp = null
+            snap = emptySet()
+        }
+    }
 
     /** Synchronous gate for the hot paths (op/live/fetch guards). */
     override fun isShared(uri: String): Boolean = uri in snap
@@ -35,7 +51,15 @@ class DeviceGrants internal constructor(private val store: GrantLookup) : GrantS
 
     /** Blocking reload for threads that already hold IO. */
     suspend fun refreshBlocking(fp: String? = activeFp) {
-        snap = if (fp == null) emptySet() else store.grantIds(fp).toSet()
+        val startGen = generation
+        val ids = if (fp == null) emptySet() else store.grantIds(fp).toSet()
+        synchronized(lock) {
+            // Ignore a reload that raced with clear() or an active-device switch.
+            if (generation != startGen) return
+            val active = activeFp
+            if (active != null && fp != null && fp != active) return
+            snap = ids
+        }
     }
 
     /** Reload in the background (service start, active switch, external edits). */
@@ -50,8 +74,10 @@ class DeviceGrants internal constructor(private val store: GrantLookup) : GrantS
 
     /** Grant or revoke for one companion; snapshot updates at once when it is the active one. */
     fun setGranted(fp: String?, uri: String, granted: Boolean) {
-        if (fp != null && fp == activeFp) {
-            snap = if (granted) snap + uri else snap - uri
+        synchronized(lock) {
+            if (fp != null && fp == activeFp) {
+                snap = if (granted) snap + uri else snap - uri
+            }
         }
         io.launch {
             if (fp == null) return@launch

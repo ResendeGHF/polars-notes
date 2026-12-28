@@ -348,6 +348,11 @@ internal fun TaskDashboardPane(
         if (clean.isEmpty()) return
         val nowMs = System.currentTimeMillis()
         val current = editor.currentUri
+        val currentVault = current != null && runCatching {
+            com.xnotes.tasks.TaskStore.isVaultNote(current) ||
+                com.xnotes.tasks.TaskStore.mirror?.isLocked(current) == true
+        }.getOrDefault(true)
+        val allowCalendar = syncCalendar && !currentVault
         val task = TaskRecord(
             id = newTaskId(),
             title = clean.take(TaskRecord.MAX_TITLE),
@@ -360,8 +365,8 @@ internal fun TaskDashboardPane(
             durationMin = 60,
             priority = TaskPriority.MEDIUM,
             colorArgb = TaskColors.DEFAULT,
-            calendarSynced = syncCalendar,
-            localDirty = syncCalendar,
+            calendarSynced = allowCalendar,
+            localDirty = allowCalendar,
             createdAt = nowMs,
             updatedAt = nowMs,
         ).normalized()

@@ -61,10 +61,15 @@ object MathLlm {
         return reply(text)
     }
 
+    private const val MAX_RESPONSE_BYTES = 8L shl 20
+
     private fun post(context: Context, url: String, body: JSONObject): Pair<Int, String> {
-        val conn = URL(endpoint(url)).openConnection() as HttpURLConnection
+        val target = endpoint(url)
+        if (insecure(target)) throw java.io.IOException("HTTPS is required for this math endpoint.")
+        val conn = URL(target).openConnection() as HttpURLConnection
         try {
-            conn.instanceFollowRedirects = true
+            // Authorization header must not follow redirects to another origin.
+            conn.instanceFollowRedirects = false
             conn.requestMethod = "POST"
             conn.connectTimeout = 20_000
             conn.readTimeout = 90_000
@@ -73,8 +78,10 @@ object MathLlm {
             key(context).trim().takeIf { it.isNotEmpty() }?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            if (code in 300..399) return code to "request redirected; redirects are not followed"
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                ?.use { com.xnotes.format.BoundedInput.readAtMost(it, MAX_RESPONSE_BYTES) }
+                ?.let { String(it, Charsets.UTF_8) }.orEmpty()
             return code to text
         } finally {
             conn.disconnect()

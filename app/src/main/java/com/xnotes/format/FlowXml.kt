@@ -19,7 +19,6 @@ import com.xnotes.core.text.TextFlow
 import com.xnotes.core.text.normalizeTables
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
-import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 
@@ -317,11 +316,7 @@ object FlowXml {
     /** Populate [flow] from [bytes]; malformed XML leaves it untouched (loads empty). */
     fun readInto(flow: TextFlow, bytes: ByteArray) {
         val root = try {
-            DocumentBuilderFactory.newInstance()
-                .apply { isNamespaceAware = true }
-                .newDocumentBuilder()
-                .parse(ByteArrayInputStream(bytes))
-                .documentElement
+            HardenedXml.parse(bytes)
         } catch (_: Exception) {
             return
         }

@@ -55,6 +55,8 @@ object VaultCrypto {
     private val DIR_NAME_AAD = "xnotes-vault-v2-dir-name:".toByteArray(Charsets.US_ASCII)
     private const val NAME_MAC_BITS = 128
     private const val SALT_LEN = 16
+    /** Upper bound for a single decrypted vault note. */
+    private const val MAX_CIPHERTEXT_BYTES = 256L shl 20
     private const val NONCE_LEN = 12
     private const val KEY_LEN = 32
     private const val TAG_BITS = 128
@@ -326,7 +328,11 @@ object VaultCrypto {
             push.close()
             throw Rejected("truncated note")
         }
-        val body = push.readBytes()
+        val body = com.xnotes.format.BoundedInput.readAtMost(push, MAX_CIPHERTEXT_BYTES)
+            ?: run {
+                runCatching { push.close() }
+                throw Rejected("note is too large")
+            }
         push.close()
         val plain = try {
             val cipher = gcm(dataKey, nonce, Cipher.DECRYPT_MODE)

@@ -86,7 +86,11 @@ class Cast internal constructor(private val context: Context?, private val pane:
         stop()
         val ctx = context ?: run { failed = true; return }
         val host = localAddress()
-        val server = CastServer(CastServer.viewerPage(ctx.getString(R.string.cast_ended), ctx.getString(R.string.cast_viewer_hint))) { n ->
+        val token = CastServer.newToken()
+        val server = CastServer(
+            CastServer.viewerPage(ctx.getString(R.string.cast_ended), ctx.getString(R.string.cast_viewer_hint), token),
+            token,
+        ) { n ->
             main.post {
                 viewers = n
                 wake.trySend(Unit)
@@ -100,7 +104,7 @@ class Cast internal constructor(private val context: Context?, private val pane:
         }
         if (failed || host == null) return
         this.server = server
-        url = "http://${host.hostAddress}:${server.port}"
+        url = "http://${host.hostAddress}:${server.port}/?k=$token"
         job = CoroutineScope(Dispatchers.Main).launch { run(server) }
     }
 
@@ -314,6 +318,8 @@ class Cast internal constructor(private val context: Context?, private val pane:
                 lastScreenStamp = null
                 serverHasScreen = false
                 lastPage = null
+                // Leaving the note/covering it must not keep serving the last frame.
+                server.clear()
             }
             // Drop the other mode's capture surfaces when switching, so casting does not hold both
             // page bitmaps and screen pairs in memory at once.

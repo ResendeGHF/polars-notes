@@ -98,6 +98,13 @@ class RecordingService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentIntent(open)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(context, CHANNEL)
+                        .setSmallIcon(R.drawable.ic_notification_mic)
+                        .setContentTitle(context.getString(if (state.paused) R.string.recording_paused else R.string.recording))
+                        .build(),
+                )
             if (state.paused) {
                 b.setShowWhen(false)
                 b.setSubText(com.xnotes.core.audio.AudioTime.format(state.elapsedMs.toInt()))

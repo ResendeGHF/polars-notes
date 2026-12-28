@@ -64,9 +64,21 @@ _real_realpath = os.path.realpath
 _real_normpath = os.path.normpath
 _real_join = os.path.join
 _real_commonpath = os.path.commonpath
+_real_import = builtins.__import__
+_real_thread_start = threading.Thread.start
+_real_start_new_thread = getattr(__import__("_thread"), "start_new_thread", None)
+_real_ctypes_cdll = None
+_real_ctypes_pydll = None
+_real_fileio = io.FileIO
 
 _guard = threading.local()
 _PATCHED = False
+_REAL_THREAD_WRAPPED = False
+_BLOCKED_MODULES = frozenset({
+    "subprocess", "_posixsubprocess", "ctypes", "_ctypes", "cffi", "_cffi_backend",
+    "java", "java.android", "java.chaquopy", "chaquopy", "xnotes_kernel",
+    "multiprocessing", "pty",
+})
 _ALLOWED_READ_PREFIXES = []
 _TRUSTED_WRITE_PREFIXES = []
 # Read-only system paths scientific libraries may inspect (fonts, CPU info, timezone data).
@@ -200,57 +212,69 @@ def _allowed_internal_read(path: str) -> bool:
     return False
 
 
-def _caller_is_library() -> bool:
-    """True when the guarded call originates inside a scientific package (font caches etc.)."""
+def _is_kernel_frame(frame) -> bool:
     try:
-        frame = sys._getframe(2)
-        depth = 0
-        library_roots = (
-            "matplotlib", "mpl_toolkits", "PIL", "fontTools", "numpy", "scipy", "sympy", "polars",
-            "dateutil", "kiwisolver", "contourpy", "cycler", "packaging", "pyparsing", "mpmath",
-            "pkg_resources", "setuptools", "zipfile", "shutil", "tempfile",
-            "importlib", "zipimport", "pkgutil", "genericpath", "linecache", "tokenize", "inspect",
-        )
-        while frame is not None and depth < 64:
-            name = frame.f_globals.get("__name__", "") or ""
-            root = name.split(".", 1)[0]
-            if (
-                root in library_roots
-                or "importlib" in name
-                or name.startswith("java.android")
-                or name.startswith("java.chaquopy")
-                or name.startswith("chaquopy")
-            ):
-                return True
-            if _PACKAGES_DIR and name not in ("", "__main__", "xnotes_kernel"):
-                file = frame.f_globals.get("__file__", "")
-                if isinstance(file, str) and file:
-                    try:
-                        if _real_realpath(file).startswith(_PACKAGES_DIR + os.sep):
-                            return True
-                    except Exception:
-                        pass
-            frame = frame.f_back
-            depth += 1
+        filename = frame.f_code.co_filename
+        return filename == __file__ or filename == "<cell>" and False
     except Exception:
-        pass
+        return False
+
+
+def _trusted_code_file(filename: str) -> bool:
+    """Trust is anchored to the on-disk code location, never spoofable module names."""
+    if not filename or filename.startswith("<"):
+        return False
+    try:
+        real = _real_realpath(filename)
+    except Exception:
+        return False
+    if _PACKAGES_DIR and (real == _PACKAGES_DIR or real.startswith(_PACKAGES_DIR + os.sep)):
+        return True
+    for prefix in _ALLOWED_READ_PREFIXES:
+        if prefix and (real == prefix or real.startswith(prefix + os.sep)):
+            return True
     return False
+
+
+def _first_external_frame(start_depth: int = 2):
+    try:
+        frame = sys._getframe(start_depth)
+    except Exception:
+        return None
+    depth = 0
+    while frame is not None and depth < 64:
+        try:
+            filename = frame.f_code.co_filename
+        except Exception:
+            filename = ""
+        if filename != __file__:
+            return frame
+        frame = frame.f_back
+        depth += 1
+    return None
+
+
+def _caller_is_library() -> bool:
+    """True when the immediate caller is trusted installed code (anchored by file path)."""
+    frame = _first_external_frame(2)
+    if frame is None:
+        return False
+    try:
+        return _trusted_code_file(frame.f_code.co_filename)
+    except Exception:
+        return False
 
 
 def _caller_is_importer() -> bool:
-    """True while Chaquopy's asset importer is extracting or loading an asset."""
+    """True while Chaquopy's asset importer (trusted AssetFinder code) is extracting/loading."""
+    frame = _first_external_frame(2)
+    if frame is None:
+        return False
     try:
-        frame = sys._getframe(2)
-        depth = 0
-        while frame is not None and depth < 64:
-            name = frame.f_globals.get("__name__", "") or ""
-            if name.startswith("java.android") or name.startswith("java.chaquopy") or name.startswith("chaquopy"):
-                return True
-            frame = frame.f_back
-            depth += 1
+        filename = _real_realpath(frame.f_code.co_filename)
+        return "/chaquopy/AssetFinder/" in filename
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _allowed_trusted_write(path: str) -> bool:
@@ -280,10 +304,8 @@ def _safe_path(path, write: bool = False):
         raise PermissionError("Access denied: drive-qualified paths are not allowed in the notebook sandbox")
     root = getattr(_guard, "root", None)
     if not root:
-        return path
-    session = _current_session()
-    if write and not root:
-        raise PermissionError("Access denied: no active sandbox")
+        # Fail closed: a thread/context without a session sandbox may not touch files.
+        raise PermissionError("Access denied: no active notebook sandbox")
 
     root_real = getattr(_guard, "root_real", _real_realpath(root))
     if os.path.isabs(raw):
@@ -371,7 +393,7 @@ def _guarded_makedirs(name, mode=0o777, exist_ok=False):
     safe = _safe_path(name, write=True)
     root_real = getattr(_guard, "root_real", None)
     if not root_real:
-        return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
+        raise PermissionError("Access denied: no active notebook sandbox")
     if isinstance(safe, int):
         return _real_makedirs(safe, mode=mode, exist_ok=exist_ok)
     if isinstance(safe, str) and os.path.isabs(safe):
@@ -425,7 +447,7 @@ def _guarded_chdir(path):
 def _guarded_getcwd():
     root = getattr(_guard, "root_real", None)
     if not root:
-        return _real_getcwd()
+        raise PermissionError("Access denied: no active notebook sandbox")
     current = _real_realpath(_real_getcwd())
     if current == root or current.startswith(root + os.sep):
         # Return the real sandbox path, not a fictional "/sandbox" alias: libraries such
@@ -435,13 +457,122 @@ def _guarded_getcwd():
     return root
 
 
+def _guarded_fileio(file, mode="r", *args, **kwargs):
+    safe = _safe_path(file, write=_mode_writes(mode))
+    return _real_fileio(safe, mode, *args, **kwargs)
+
+
+def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+    root = (name or "").split(".", 1)[0]
+    if root in _BLOCKED_MODULES and not _caller_is_library():
+        raise ImportError(f"Import of '{name}' is blocked in the notebook sandbox")
+    return _real_import(name, globals, locals, fromlist, level)
+
+
+def _deny_process(*args, **kwargs):
+    raise PermissionError("Starting processes is blocked in the notebook sandbox")
+
+
+def _guard_ctypes_call(real):
+    def wrapped(*args, **kwargs):
+        frame = _first_external_frame(2)
+        allowed = False
+        if frame is not None:
+            filename = ""
+            try:
+                filename = frame.f_code.co_filename
+            except Exception:
+                pass
+            if filename == __file__:
+                allowed = True
+            else:
+                try:
+                    allowed = _trusted_code_file(filename)
+                except Exception:
+                    allowed = False
+        if not allowed:
+            raise PermissionError("ctypes is blocked in the notebook sandbox")
+        return real(*args, **kwargs)
+    return wrapped
+
+
+def _guard_threads() -> None:
+    global _REAL_THREAD_WRAPPED
+    if _REAL_THREAD_WRAPPED:
+        return
+    _REAL_THREAD_WRAPPED = True
+
+    def copy_context():
+        return (
+            getattr(_guard, "session", None),
+            getattr(_guard, "root", None),
+            getattr(_guard, "root_real", None),
+        )
+
+    def apply_context(ctx):
+        old = (
+            getattr(_guard, "session", None),
+            getattr(_guard, "root", None),
+            getattr(_guard, "root_real", None),
+        )
+        _guard.session, _guard.root, _guard.root_real = ctx
+        return old
+
+    def restore_context(old):
+        _guard.session, _guard.root, _guard.root_real = old
+
+    def wrapped_thread_start(self):
+        ctx = copy_context()
+        original_run = self.run
+
+        def run_with_sandbox(*args, **kwargs):
+            old = apply_context(ctx)
+            try:
+                return original_run(*args, **kwargs)
+            finally:
+                restore_context(old)
+
+        self.run = run_with_sandbox
+        return _real_thread_start(self)
+
+    threading.Thread.start = wrapped_thread_start
+
+    if _real_start_new_thread is not None:
+        def wrapped_start_new_thread(function, args, kwargs=None):
+            ctx = copy_context()
+
+            def run_with_sandbox(*a, **kw):
+                old = apply_context(ctx)
+                try:
+                    return function(*a, **kw)
+                finally:
+                    restore_context(old)
+
+            if kwargs is None:
+                return _real_start_new_thread(run_with_sandbox, args)
+            return _real_start_new_thread(run_with_sandbox, args, kwargs)
+
+        try:
+            import _thread
+            _thread.start_new_thread = wrapped_start_new_thread
+        except Exception:
+            pass
+
+
 def _install_guard() -> None:
     global _PATCHED
     if _PATCHED:
         return
     _collect_allowed_read_prefixes()
     builtins.open = _guarded_open
+    builtins.__import__ = _guarded_import
     io.open = _guarded_io_open
+    try:
+        import _io
+        _io.FileIO = _guarded_fileio
+    except Exception:
+        pass
+    io.FileIO = _guarded_fileio
     os.open = _guard_os_open
     os.listdir = _guard_os_unary(_real_listdir, write=False)
     os.scandir = _guard_os_unary(_real_scandir, write=False)
@@ -460,6 +591,45 @@ def _install_guard() -> None:
     os.link = _guard_rename(_real_link)
     os.chdir = _guarded_chdir
     os.getcwd = _guarded_getcwd
+    for _name in (
+        "system", "popen", "fork", "forkpty", "execl", "execle", "execlp", "execlpe",
+        "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
+        "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "posix_spawnp",
+    ):
+        if hasattr(os, _name):
+            try:
+                setattr(os, _name, _deny_process)
+            except Exception:
+                pass
+    try:
+        import _ctypes
+        if hasattr(_ctypes, "dlopen"):
+            _ctypes.dlopen = _deny_process
+    except Exception:
+        pass
+    try:
+        import ctypes
+        global _real_ctypes_cdll, _real_ctypes_pydll
+        _real_ctypes_cdll = ctypes.CDLL
+        _real_ctypes_pydll = ctypes.PyDLL
+        ctypes.CDLL = _guard_ctypes_call(_real_ctypes_cdll)
+        ctypes.PyDLL = _guard_ctypes_call(_real_ctypes_pydll)
+        if hasattr(ctypes, "cdll"):
+            ctypes.cdll._dlltype = ctypes.CDLL
+        if hasattr(ctypes, "pydll"):
+            ctypes.pydll._dlltype = ctypes.PyDLL
+    except Exception:
+        pass
+    try:
+        import subprocess
+        subprocess.Popen = _deny_process
+        subprocess.run = _deny_process
+        subprocess.call = _deny_process
+        subprocess.check_call = _deny_process
+        subprocess.check_output = _deny_process
+    except Exception:
+        pass
+    _guard_threads()
     _PATCHED = True
 
 

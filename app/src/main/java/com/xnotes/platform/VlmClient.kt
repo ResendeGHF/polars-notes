@@ -21,35 +21,51 @@ object LatexAiKeys {
     private const val LEGACY_KEY = "api_key"
     private const val PREFIX = "model_key_"
     private const val DEFAULT_MODEL_ID = "default"
+    private const val SECURE_PREFS = "latex_ai_secure"
+    private const val SECURE_ALIAS = "polars_latex_ai_keys_key"
+
+    private fun blob(context: Context, modelId: String): com.xnotes.sync.SecureBlob =
+        com.xnotes.sync.SecureBlob(context, SECURE_PREFS, SECURE_ALIAS, PREFIX + modelId)
 
     fun get(context: Context, modelId: String): String {
         if (modelId.isBlank()) return ""
+        val secure = runCatching { blob(context, modelId).load() }.getOrNull()
+        if (!secure.isNullOrEmpty()) return secure
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        migrateLegacy(prefs)
-        return prefs.getString(PREFIX + modelId, "").orEmpty()
+        migrateLegacy(context, prefs)
+        val legacy = prefs.getString(PREFIX + modelId, "").orEmpty()
+        if (legacy.isNotEmpty()) {
+            // Migrate once to AndroidKeyStore-backed encrypted storage and wipe plaintext.
+            runCatching { blob(context, modelId).save(legacy) }
+            prefs.edit().remove(PREFIX + modelId).apply()
+            return legacy
+        }
+        return ""
     }
 
     fun put(context: Context, modelId: String, value: String) {
         if (modelId.isBlank()) return
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        migrateLegacy(prefs)
-        prefs.edit().putString(PREFIX + modelId, value.trim()).apply()
+        migrateLegacy(context, prefs)
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) blob(context, modelId).clear() else blob(context, modelId).save(trimmed)
+        prefs.edit().remove(PREFIX + modelId).apply()
     }
 
     fun remove(context: Context, modelId: String) {
         if (modelId.isBlank()) return
-        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        migrateLegacy(prefs)
-        prefs.edit().remove(PREFIX + modelId).apply()
+        runCatching { blob(context, modelId).clear() }
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().remove(PREFIX + modelId).apply()
     }
 
-    private fun migrateLegacy(prefs: android.content.SharedPreferences) {
+    private fun migrateLegacy(context: Context, prefs: android.content.SharedPreferences) {
         if (!prefs.contains(LEGACY_KEY)) return
         val old = prefs.getString(LEGACY_KEY, "").orEmpty()
-        val edit = prefs.edit()
         val target = PREFIX + DEFAULT_MODEL_ID
-        if (!prefs.contains(target)) edit.putString(target, old)
-        edit.remove(LEGACY_KEY).apply()
+        if (old.isNotEmpty() && !prefs.contains(target)) {
+            runCatching { blob(context, DEFAULT_MODEL_ID).save(old) }
+        }
+        prefs.edit().remove(LEGACY_KEY).apply()
     }
 }
 
@@ -292,20 +308,35 @@ object VlmClient {
         return if (household) JSONObject().put("effort", "low") else null
     }
 
+    private const val MAX_RESPONSE_BYTES = 16L shl 20
+
     private fun post(url: String, headers: Map<String, String>, body: JSONObject, readTimeoutMs: Int = 180_000): JSONObject {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        val parsed = URL(url)
+        val host = parsed.host.lowercase()
+        val loopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        if (parsed.protocol != "https" && !loopback) {
+            throw IllegalStateException("HTTPS is required for model endpoints outside localhost.")
+        }
+        val conn = (parsed.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20_000
             readTimeout = readTimeoutMs
             doOutput = true
+            // Credentials travel in headers: never auto-follow redirects to another origin.
+            instanceFollowRedirects = false
             setRequestProperty("Content-Type", "application/json")
             for ((k, v) in headers) setRequestProperty(k, v)
         }
         try {
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            if (code in 300..399) throw IllegalStateException("Model endpoint redirected (HTTP $code); redirects are not followed.")
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.use { it.readBytes() }?.toString(Charsets.UTF_8).orEmpty()
+            val bytes = stream?.use {
+                com.xnotes.format.BoundedInput.readAtMost(it, MAX_RESPONSE_BYTES)
+            } ?: ByteArray(0)
+            if (bytes.size.toLong() >= MAX_RESPONSE_BYTES) throw IllegalStateException("Model response is too large.")
+            val text = String(bytes, Charsets.UTF_8)
             if (code !in 200..299) throw IllegalStateException(errorMessage(text, code))
             return JSONObject(text)
         } finally {

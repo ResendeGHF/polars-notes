@@ -8,17 +8,22 @@ import java.net.Socket
 
 class CastServerTest {
     @Test fun servesTheViewerPagePingAndNotFoundOnLoopback() {
-        val server = CastServer(CastServer.viewerPage("ENDED", "HINT")) {}
+        val token = CastServer.newToken()
+        val server = CastServer(CastServer.viewerPage("ENDED", "HINT", token), token) {}
         server.start(InetAddress.getByName("127.0.0.1"))
         try {
             val port = server.port
             assertTrue(port > 0)
-            val page = request(port, "/")
+            // Unauthenticated requests are rejected.
+            assertTrue(request(port, "/").startsWith("HTTP/1.1 401 Unauthorized"))
+            assertTrue(request(port, "/stream").startsWith("HTTP/1.1 401 Unauthorized"))
+            assertTrue(request(port, "/ping?k=wrong").startsWith("HTTP/1.1 401 Unauthorized"))
+            val page = request(port, "/?k=$token")
             assertTrue(page.startsWith("HTTP/1.1 200 OK"))
             assertTrue(page.contains("ENDED"))
             assertTrue(page.contains("HINT"))
-            assertTrue(request(port, "/ping").startsWith("HTTP/1.1 200 OK"))
-            assertTrue(request(port, "/nope").startsWith("HTTP/1.1 404 Not Found"))
+            assertTrue(request(port, "/ping?k=$token").startsWith("HTTP/1.1 200 OK"))
+            assertTrue(request(port, "/nope?k=$token").startsWith("HTTP/1.1 404 Not Found"))
         } finally {
             server.stop()
         }

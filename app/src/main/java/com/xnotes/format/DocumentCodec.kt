@@ -1073,8 +1073,9 @@ class DocumentCodec(
         val imageFiles = HashMap<String, File>()
         val audioFiles = HashMap<String, File>()
         var pdfFile: File? = null
+        val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         ZipInputStream(input).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
+            var entry: ZipEntry? = bounded.nextEntry(zis)
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val name = entry.name
@@ -1083,7 +1084,7 @@ class DocumentCodec(
                         // materialized as bytes, a String, or an org.json DOM (which held a boxed
                         // wrapper per number and made big notes cost minutes and ~3x their heap).
                         if (manifest == null) {
-                            val probe = InflateProbe(zis)
+                            val probe = InflateProbe(bounded.stream(zis))
                             val started = System.nanoTime()
                             manifest = try {
                                 parseManifest(JsonPull(InputStreamReader(probe, Charsets.UTF_8)))
@@ -1098,7 +1099,7 @@ class DocumentCodec(
                         if (pdfDir != null) {
                             val started = System.nanoTime()
                             val f = File.createTempFile("src", ".pdf", pdfDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             pdfFile = f
                             timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
                         }
@@ -1108,7 +1109,7 @@ class DocumentCodec(
                         if (imageDir != null) {
                             val started = System.nanoTime()
                             val f = File.createTempFile("img", null, imageDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
                             timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
                         }
@@ -1117,7 +1118,7 @@ class DocumentCodec(
                         if (imageDir != null) {
                             val started = System.nanoTime()
                             val f = File.createTempFile("aud", null, imageDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             audioFiles[name] = f
                             timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
                         }
@@ -1126,22 +1127,23 @@ class DocumentCodec(
                         val key = name.substring(TEMPLATE_ASSET.length, name.length - TEMPLATE_EXT.length)
                         if (imageDir != null && TEMPLATE_KEY.matches(key)) {
                             val f = File.createTempFile("tpl", TEMPLATE_EXT, imageDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             packages[key] = f
                         }
                     } else if (name == FlowXml.ENTRY_NAME) {
-                        flowBytes = zis.readBytes()
+                        flowBytes = bounded.readBytes(zis, 32L shl 20)
                     } else if (name == MarkupsXfdf.ENTRY_NAME) {
-                        markupBytes = readAtMost(zis, MarkupsXfdf.MAX_BYTES)
+                        markupBytes = bounded.readBytes(zis, MarkupsXfdf.MAX_BYTES.toLong())
                     } else if (name.startsWith(TEMPLATE_DIR) && name.endsWith(TEMPLATE_EXT)) {
                         val key = name.substring(TEMPLATE_DIR.length, name.length - TEMPLATE_EXT.length)
-                        val bytes = readAtMost(zis, TemplateReader.MAX_BYTES)
-                        if (TEMPLATE_KEY.matches(key) && bytes != null) templates[key] = String(bytes, Charsets.UTF_8)
+                        val bytes = bounded.readBytes(zis, TemplateReader.MAX_BYTES.toLong())
+                        if (TEMPLATE_KEY.matches(key)) templates[key] = String(bytes, Charsets.UTF_8)
                     }
                     // Anything else is an asset from a newer version: skipped, never buffered.
                 }
+                bounded.drain(zis)
                 zis.closeEntry()
-                entry = zis.nextEntry
+                entry = bounded.nextEntry(zis)
             }
         }
 
@@ -1324,11 +1326,13 @@ class DocumentCodec(
 
     /** [peek] for a note that only comes as a stream: reads through to the manifest, skipping what comes before it. */
     fun peek(input: InputStream): NotePeek? = runCatching {
+        val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         ZipInputStream(input).use { zis ->
-            var entry = zis.nextEntry
+            var entry = bounded.nextEntry(zis)
             while (entry != null) {
-                if (entry.name == "manifest.json") return@runCatching peekManifest(zis)
-                entry = zis.nextEntry
+                if (entry.name == "manifest.json") return@runCatching peekManifest(bounded.stream(zis))
+                bounded.drain(zis)
+                entry = bounded.nextEntry(zis)
             }
             null
         }

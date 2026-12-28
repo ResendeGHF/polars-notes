@@ -30,8 +30,20 @@ class PairingClient(
     private val sender: Sender,
     var onPaired: (name: String) -> Unit = {},
 ) {
-    /** This connection's peer fingerprint, for the device registry. */
+    /** This connection's TLS-observed peer fingerprint, for the device registry. */
     val peerFingerprint: String? get() = synchronized(lock) { peerFp }
+
+    /**
+     * True only when this pairing session is DONE for the currently connected
+     * TLS peer and that peer is still present in the pin store. The host
+     * engine gate uses this so no engine traffic is processed before pairing.
+     */
+    fun isVerifiedFor(observedFp: String?): Boolean = synchronized(lock) {
+        if (state != State.DONE || observedFp == null) return false
+        val expected = peerFp ?: return false
+        if (!expected.equals(observedFp, ignoreCase = true)) return false
+        pins.nameFor(expected.lowercase()) != null
+    }
 
     /** True while a handshake step is in flight (hello sent, code shown, waiting). */
     val isInFlight: Boolean
@@ -69,9 +81,23 @@ class PairingClient(
     /** CompanionClient.onConnected entry: send `hello`, arm the step timer. */
     fun onConnected(peerFp: String) {
         var ack: JSONObject? = null
+        val normalized = peerFp.lowercase()
         synchronized(lock) {
+            val previous = this.peerFp?.lowercase()
+            val peerChanged = previous != null && previous != normalized
+            if (peerChanged) {
+                // A new TLS peer on this session (possible for TOFU dials):
+                // never carry DONE or a pending ack from the previous peer.
+                pendingAck = null
+                if (state == State.DONE || state == State.CODE_REQUIRED) {
+                    state = State.IDLE
+                    everPaired = false
+                }
+                if (state != State.IDLE && state != State.FAILED) state = State.IDLE
+            }
+            this.peerFp = normalized
             if (state == State.DONE) {
-                // Reconnect while paired: re-hello quietly; PairingUi stays done.
+                // Reconnect to the same pinned peer: re-hello quietly.
                 sender.send(hello())
                 armLocked()
                 state = State.HELLO_SENT
@@ -81,7 +107,6 @@ class PairingClient(
                 // Redialed while the user is typing: re-hello so the host
                 // re-acks and the entry stays live instead of timing out.
                 state = State.HELLO_SENT
-                this.peerFp = peerFp
                 sender.send(hello())
                 armLocked()
                 ack = pendingAck
@@ -90,7 +115,6 @@ class PairingClient(
             }
             if (state != State.IDLE && state != State.FAILED) return
             state = State.HELLO_SENT
-            this.peerFp = peerFp
             sender.send(hello())
             armLocked()
             ack = pendingAck
@@ -151,10 +175,20 @@ class PairingClient(
                 return
             }
             if (state != State.HELLO_SENT) return
-            if (isPinned(ack)) {
+            val observed = peerFp
+            if (observed == null) {
+                failLocked("Companion identity was not verified.")
+                return
+            }
+            val claimed = ack.optString("companion_cert_fp", "")
+            if (claimed.isNotEmpty() && !claimed.equals(observed, ignoreCase = true)) {
+                failLocked("Companion fingerprint does not match the TLS peer certificate.")
+                return
+            }
+            if (isPinned()) {
                 cancelLocked()
                 state = State.DONE
-                val name = pinnedName(ack) ?: "companion"
+                val name = pinnedName() ?: "companion"
                 if (!everPaired) {
                     everPaired = true
                     ui.pairingDone(name)
@@ -180,12 +214,21 @@ class PairingClient(
         synchronized(lock) {
             if (state != State.WAIT_RESULT) return
             if (res.optBoolean("ok", false)) {
+                val observed = peerFp
+                if (observed == null) {
+                    failLocked("Companion identity was not verified.")
+                    return
+                }
+                val claimed = res.optString("companion_cert_fp", "")
+                if (claimed.isNotEmpty() && !claimed.equals(observed, ignoreCase = true)) {
+                    failLocked("Companion fingerprint does not match the TLS peer certificate.")
+                    return
+                }
                 cancelLocked()
                 state = State.DONE
                 everPaired = true
-                val fp = peerFp ?: res.optString("companion_cert_fp", "")
                 val name = res.optString("companion_name", "").ifEmpty { "companion" }
-                if (fp.isNotEmpty()) pins.pin(name, fp)
+                pins.pin(name, observed)
                 ui.pairingDone(name)
                 onPaired(name)
             } else {
@@ -194,13 +237,14 @@ class PairingClient(
         }
     }
 
-    private fun isPinned(ack: JSONObject): Boolean {
-        val fp = ack.optString("companion_cert_fp", "").ifEmpty { peerFp } ?: return false
+    /** Pin lookup is bound to the TLS-observed peer fingerprint only. */
+    private fun isPinned(): Boolean {
+        val fp = peerFp ?: return false
         return pins.nameFor(fp.lowercase()) != null
     }
 
-    private fun pinnedName(ack: JSONObject): String? {
-        val fp = ack.optString("companion_cert_fp", "").ifEmpty { peerFp } ?: return null
+    private fun pinnedName(): String? {
+        val fp = peerFp ?: return null
         return pins.nameFor(fp.lowercase())
     }
 

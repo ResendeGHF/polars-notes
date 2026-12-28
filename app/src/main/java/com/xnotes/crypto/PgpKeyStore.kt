@@ -123,6 +123,7 @@ class PgpKeyStore(private val dir: File) {
     }
 
     fun importPublic(armored: ByteArray): Identity {
+        if (armored.size > MAX_KEY_BYTES) throw Failure("key file is too large")
         val ring = readPublic(armored)
         val fp = fingerprint(ring.publicKey)
         writeArmored(publicFile(fp)) { ring.encode(it) }
@@ -130,6 +131,7 @@ class PgpKeyStore(private val dir: File) {
     }
 
     fun importSecret(armored: ByteArray, passphrase: CharArray): Identity {
+        if (armored.size > MAX_KEY_BYTES) throw Failure("key file is too large")
         val ring = readSecret(armored)
         unlock(ring.secretKey, passphrase)
         val fp = fingerprint(ring.publicKey)
@@ -222,8 +224,10 @@ class PgpKeyStore(private val dir: File) {
         try {
             factory = PGPObjectFactory(decryptable.stream, BcKeyFingerprintCalculator())
             var obj = nextMeaningful(factory)
-            // A message may be wrapped in one or more compression layers.
+            // A message may be wrapped in a bounded number of compression layers.
+            var depth = 0
             while (obj is PGPCompressedData) {
+                if (++depth > MAX_COMPRESSION_LAYERS) throw Failure("message has too many compression layers")
                 factory = PGPObjectFactory(obj.dataStream, BcKeyFingerprintCalculator())
                 obj = nextMeaningful(factory)
             }
@@ -232,7 +236,8 @@ class PgpKeyStore(private val dir: File) {
                 obj = nextMeaningful(factory)
             }
             literal = obj as? PGPLiteralData ?: throw Failure("message has no note")
-            plain = literal.inputStream.readBytes()
+            plain = com.xnotes.format.BoundedInput.readAtMost(literal.inputStream, MAX_PLAINTEXT_BYTES)
+                ?: throw Failure("message is too large")
         } catch (t: Throwable) {
             if (t is Failure) throw t
             // Tampered ciphertext and damaged compression layers fail at different stages of
@@ -510,6 +515,11 @@ class PgpKeyStore(private val dir: File) {
 
     private companion object {
         /** ~720k SHA-256 S2K iterations: strong for a passphrase, still quick on a phone. */
-        const val S2K_COUNT = 0x96
+        /** Caps for hostile key files and encrypted messages. */
+    private const val MAX_KEY_BYTES = 1L shl 20
+    private const val MAX_PLAINTEXT_BYTES = 64L shl 20
+    private const val MAX_COMPRESSION_LAYERS = 4
+
+    const val S2K_COUNT = 0x96
     }
 }

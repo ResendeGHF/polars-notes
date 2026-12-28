@@ -367,7 +367,15 @@ internal suspend fun readerFileToPdf(context: Context, editor: Editor, file: Rea
     val content = withContext(Dispatchers.IO) { runCatching { readerHtmlBody(context, file, readerLabels(context)) }.getOrNull() } ?: return null
     val html = ReaderHtml.printPage(content.body, readerColors(editor.readerPalette(dark = false), "#ffffff"), content.wide)
     val out = withContext(Dispatchers.IO) {
-        File(context.cacheDir, "convert").apply { deleteRecursively(); mkdirs() }.resolve("${file.name.substringBeforeLast('.')}.pdf")
+        val dir = File(context.cacheDir, "convert").canonicalFile.apply { deleteRecursively(); mkdirs() }
+        val raw = file.name.substringAfterLast('/').substringAfterLast('\\')
+        val safeStem = raw.substringBeforeLast('.', raw)
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .trim('.', ' ')
+            .take(80)
+            .ifBlank { "document" }
+        val candidate = File(dir, "$safeStem.pdf").canonicalFile
+        candidate.takeIf { it.parentFile?.canonicalPath == dir.canonicalPath } ?: File(dir, "document.pdf")
     }
     return out.takeIf { ReaderPrint.toPdf(context, html, landscape = content.wide, out) }
 }
@@ -598,13 +606,27 @@ private const val READER_MATH_PX = 17.0
 private fun newParser(): XmlPullParser =
     android.util.Xml.newPullParser().apply { setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false) }
 
+private const val READER_MAX_BYTES = 64L shl 20
+private const val READER_ZIP_TOTAL_MAX = 256L shl 20
+
 private fun <T> withZip(context: Context, uri: Uri, block: (ReaderHtml.ZipRead) -> T): T {
     val temp = File.createTempFile("reader", ".zip", context.cacheDir)
     try {
-        context.contentResolver.openInputStream(uri)?.use { input -> temp.outputStream().use { input.copyTo(it) } }
-            ?: throw IllegalStateException("cannot read file")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            temp.outputStream().use { out ->
+                if (com.xnotes.format.BoundedInput.copyAtMost(input, out, READER_ZIP_TOTAL_MAX) == null) {
+                    throw IllegalStateException("file too large")
+                }
+            }
+        } ?: throw IllegalStateException("cannot read file")
+        val bounded = com.xnotes.format.BoundedZip.Reader(com.xnotes.format.BoundedZip.DOCUMENT)
         return ZipFile(temp).use { zip ->
-            block(ReaderHtml.ZipRead { path -> zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes() } } })
+            block(ReaderHtml.ZipRead { path ->
+                zip.getEntry(path)?.let { e ->
+                    bounded.begin(e)
+                    zip.getInputStream(e).use { input -> bounded.readBytes(input, READER_MAX_BYTES) }
+                }
+            })
         }
     } finally {
         temp.delete()
@@ -613,7 +635,9 @@ private fun <T> withZip(context: Context, uri: Uri, block: (ReaderHtml.ZipRead) 
 
 /** UTF-8, falling back to the local legacy code page for files that are not (Excel's CSV export). */
 private fun readText(context: Context, uri: Uri): String {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("cannot read file")
+    val bytes = context.contentResolver.openInputStream(uri)?.use {
+        com.xnotes.format.BoundedInput.readAtMost(it, READER_MAX_BYTES)
+    } ?: throw IllegalStateException("cannot read file")
     return try {
         Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) {

@@ -185,6 +185,7 @@ object TaskScheduler {
             putExtra(TaskIntents.EXTRA_TASK_ID, task.id)
             task.noteId?.let { putExtra(TaskIntents.EXTRA_NOTE_ID, it) }
         }
+        TaskIntents.authorize(ctx, open)
         val openPi = PendingIntent.getActivity(
             ctx, task.id.hashCode(), open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -221,6 +222,14 @@ object TaskScheduler {
             }))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(ctx, channelId)
+                    .setSmallIcon(R.drawable.ic_notification_mic)
+                    .setContentTitle(ctx.getString(R.string.task_due_title))
+                    .setContentText(ctx.getString(R.string.task_untitled))
+                    .build(),
+            )
             .setAutoCancel(true)
             .setContentIntent(openPi)
             .addAction(0, ctx.getString(R.string.task_action_done), done)
@@ -292,6 +301,15 @@ class TaskAlarmReceiver : BroadcastReceiver() {
 /** Re-arms alarms after reboot, app update or clock/timezone change, only while enabled. */
 class TaskBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        // Only system lifecycle broadcasts the manifest declares are accepted.
+        if (action !in setOf(
+                Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+            )
+        ) return
         val ctx = context.applicationContext
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

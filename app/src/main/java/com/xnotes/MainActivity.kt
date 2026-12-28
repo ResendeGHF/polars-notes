@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
         com.xnotes.share.companion.CompanionService.cancelNotifications(this)
         com.xnotes.share.ShareService.cancelNotifications(this)
         com.xnotes.share.ShareService.stop(this)
-        com.xnotes.tasks.TaskIntents.handle(intent)
+        com.xnotes.tasks.TaskIntents.handle(this, intent)
         if (!orphanTabStoragePurged) {
             orphanTabStoragePurged = true
             purgeOrphanedTabStorage()
@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        com.xnotes.tasks.TaskIntents.handle(intent)
+        com.xnotes.tasks.TaskIntents.handle(this, intent)
         pdfImportUri(intent)?.let { pendingPdfImport = it }
     }
 
@@ -358,7 +358,7 @@ class MainActivity : ComponentActivity() {
             else {
                 val name = runCatching { displayNameOf(contentResolver, uri) }.getOrNull().orEmpty()
                 (name.isNotEmpty() && com.xnotes.ui.ImportKind.isKnownImport(name, type ?: "")).also { ok ->
-                    if (!ok) android.util.Log.d("Import", "dropped VIEW data=${intent.data} type=$type")
+                    if (!ok && com.xnotes.BuildConfig.DEBUG) android.util.Log.d("Import", "dropped VIEW")
                 }
             }
         }
@@ -368,7 +368,7 @@ class MainActivity : ComponentActivity() {
             else {
                 val name = runCatching { displayNameOf(contentResolver, uri) }.getOrNull().orEmpty()
                 (name.isNotEmpty() && com.xnotes.ui.ImportKind.isKnownImport(name, type ?: "")).also { ok ->
-                    if (!ok) android.util.Log.d("Import", "dropped SEND stream=$uri type=$type")
+                    if (!ok && com.xnotes.BuildConfig.DEBUG) android.util.Log.d("Import", "dropped SEND")
                 }
             }
         }
@@ -412,6 +412,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        // LAN cast must not outlive the visible note.
+        editor?.tray?.cast?.stop()
         com.xnotes.ui.AudioPlayback.pause()
         // Dictation audio is transient: leaving the app aborts it and deletes its temp file.
         com.xnotes.ui.Dictation.cancel()

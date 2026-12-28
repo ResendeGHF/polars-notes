@@ -17,7 +17,6 @@ import com.xnotes.core.vector.VectorPath
 import com.xnotes.core.vector.VectorScene
 import com.xnotes.core.vector.VectorSeg
 import java.io.ByteArrayInputStream
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -45,15 +44,7 @@ object SvgReader {
      */
     fun parse(bytes: ByteArray, glyphs: GlyphOutliner? = null): VectorScene {
         val root = runCatching {
-            DocumentBuilderFactory.newInstance()
-                .apply {
-                    isNamespaceAware = true
-                    runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
-                    runCatching { isExpandEntityReferences = false }
-                }
-                .newDocumentBuilder()
-                .parse(ByteArrayInputStream(bytes))
-                .documentElement
+            HardenedXml.parse(bytes)
         }.getOrNull() ?: return VectorScene.EMPTY
         if (localName(root) != "svg") return VectorScene.EMPTY
         return Reader(root, glyphs).read()

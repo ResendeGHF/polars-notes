@@ -1,6 +1,8 @@
 package com.xnotes.platform
 
 import android.text.Html
+import com.xnotes.format.BoundedInput
+import com.xnotes.format.BoundedZip
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -14,6 +16,8 @@ object DocImport {
     /** Caps so a pathological file can't build an unbounded note. */
     private const val MAX_PARAGRAPHS = 20000
     private const val MAX_CHARS = 2_000_000
+    private const val MAX_FILE_BYTES = 32L shl 20
+    private const val MAX_XML_BYTES = 32L shl 20
 
     /** Extract paragraphs from [file], choosing a parser by [name]'s extension (then [mime]). */
     fun extract(file: File, name: String, mime: String): List<String> {
@@ -22,8 +26,8 @@ object DocImport {
             when {
                 ext == "txt" || mime == "text/plain" -> plain(file)
                 ext == "csv" || mime == "text/csv" -> plain(file)
-                ext == "rtf" || mime == "application/rtf" || mime == "text/rtf" -> fromRtf(file.readText())
-                ext == "html" || ext == "htm" || mime == "text/html" -> listOf(htmlToText(file.readText()))
+                ext == "rtf" || mime == "application/rtf" || mime == "text/rtf" -> fromRtf(BoundedInput.readFileText(file, MAX_FILE_BYTES).orEmpty())
+                ext == "html" || ext == "htm" || mime == "text/html" -> listOf(htmlToText(BoundedInput.readFileText(file, MAX_FILE_BYTES).orEmpty()))
                 ext == "docx" -> fromDocx(file)
                 ext == "xlsx" -> fromXlsx(file)
                 ext == "epub" -> fromEpub(file)
@@ -47,7 +51,7 @@ object DocImport {
         return out
     }
 
-    private fun plain(file: File): List<String> = file.readText().split("\n")
+    private fun plain(file: File): List<String> = BoundedInput.readFileText(file, MAX_FILE_BYTES).orEmpty().split("\n")
 
     private fun htmlToText(html: String): String =
         Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString().trim()
@@ -93,9 +97,14 @@ object DocImport {
 
     /** DOCX: word/document.xml, each <w:p> a paragraph, text from its <w:t> runs. */
     private fun fromDocx(file: File): List<String> {
+        val bounded = BoundedZip.Reader(BoundedZip.DOCUMENT)
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("word/document.xml") ?: return emptyList()
-            val xml = zip.getInputStream(entry).reader(Charsets.UTF_8).readText()
+            bounded.begin(entry)
+            val xml = zip.getInputStream(entry).use { input ->
+                val bytes = bounded.readBytes(input, MAX_XML_BYTES)
+                String(bytes, Charsets.UTF_8)
+            }
             val paras = ArrayList<String>()
             val parser = android.util.Xml.newPullParser()
             parser.setInput(java.io.StringReader(xml))
@@ -124,11 +133,18 @@ object DocImport {
 
     /** XLSX: shared strings + sheet1, each row a paragraph of tab-joined cells. */
     private fun fromXlsx(file: File): List<String> {
+        val bounded = BoundedZip.Reader(BoundedZip.DOCUMENT)
         ZipFile(file).use { zip ->
-            val shared = zip.getEntry("xl/sharedStrings.xml")?.let { readSharedStrings(zip.getInputStream(it).reader(Charsets.UTF_8).readText()) }
-                ?: emptyList()
+            val shared = zip.getEntry("xl/sharedStrings.xml")?.let { e ->
+                bounded.begin(e)
+                val bytes = zip.getInputStream(e).use { bounded.readBytes(it, MAX_XML_BYTES) }
+                readSharedStrings(String(bytes, Charsets.UTF_8))
+            } ?: emptyList()
             val sheet = zip.getEntry("xl/worksheets/sheet1.xml") ?: return emptyList()
-            val xml = zip.getInputStream(sheet).reader(Charsets.UTF_8).readText()
+            bounded.begin(sheet)
+            val xml = zip.getInputStream(sheet).use { input ->
+                String(bounded.readBytes(input, MAX_XML_BYTES), Charsets.UTF_8)
+            }
             val rows = ArrayList<String>()
             val parser = android.util.Xml.newPullParser()
             parser.setInput(java.io.StringReader(xml))
@@ -188,15 +204,22 @@ object DocImport {
 
     /** EPUB: the (x)html documents, in filename order, each run through the HTML parser. */
     private fun fromEpub(file: File): List<String> {
+        val bounded = BoundedZip.Reader(BoundedZip.DOCUMENT)
         ZipFile(file).use { zip ->
             val docs = zip.entries().toList()
                 .filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in setOf("xhtml", "html", "htm") }
                 .sortedBy { it.name }
             val paras = ArrayList<String>()
             for (entry in docs) {
-                val html = zip.getInputStream(entry).reader(Charsets.UTF_8).readText()
-                val text = htmlToText(html)
-                if (text.isNotBlank()) { paras.addAll(text.split("\n")); paras.add("") }
+                if (paras.size >= MAX_PARAGRAPHS) break
+                try {
+                    bounded.begin(entry)
+                    val bytes = zip.getInputStream(entry).use { bounded.readBytes(it, MAX_XML_BYTES) }
+                    val text = htmlToText(String(bytes, Charsets.UTF_8))
+                    if (text.isNotBlank()) { paras.addAll(text.split("\n")); paras.add("") }
+                } catch (_: Exception) {
+                    continue
+                }
             }
             return paras
         }

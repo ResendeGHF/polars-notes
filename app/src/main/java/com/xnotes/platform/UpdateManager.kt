@@ -23,6 +23,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A newer Polars release advertised by the repository's GitHub Releases feed. */
@@ -35,6 +36,7 @@ data class AvailableUpdate(
     val pageUrl: String,
     val size: Long,
     val versionCode: Long? = null,
+    val sha256: String? = null,
 ) {
     /** User-facing version label, including the build code when the release advertises one. */
     val displayVersion: String
@@ -59,6 +61,10 @@ object UpdateManager {
     private const val RELEASES_API = "https://api.github.com/repos/ResendeGHF/polars-notes/releases/latest"
     private const val UPDATES_DIR = "updates"
     private const val MAX_DOWNLOAD_BYTES = 300L * 1024L * 1024L
+    private val TRUSTED_UPDATE_HOSTS = setOf(
+        "api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+    )
+    private val SHA256_LINE = Regex("""(?i)sha[-_ ]?256[^0-9a-f]{0,12}([0-9a-f]{64})""")
 
     /** Explicit build marker written by the release workflow into the release body. */
     private val VERSION_CODE_LINE = Regex("""(?im)^[ \t]*Version[ \t]+code[ \t]*:[ \t]*(\d+)[ \t]*\r?$""")
@@ -108,6 +114,12 @@ object UpdateManager {
                 if (!reusable) {
                     target.delete()
                     downloadApk(app, apkUrl, release, target)
+                }
+                release.sha256?.let { expected ->
+                    if (!verifySha256(target, expected)) {
+                        target.delete()
+                        throw IOException("The update failed its SHA-256 verification.")
+                    }
                 }
                 validateApk(app, target, release.versionCode)
                 _state.value = UpdateState.Ready(release, target)
@@ -179,6 +191,7 @@ object UpdateManager {
     private fun fetchLatestRelease(context: Context): AvailableUpdate? {
         val conn = URL(RELEASES_API).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
+        conn.instanceFollowRedirects = false
         conn.connectTimeout = 15_000
         conn.readTimeout = 25_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
@@ -209,6 +222,7 @@ object UpdateManager {
         try {
             var current = URL(url)
             for (attempt in 0 until 6) {
+                requireTrustedUpdateUrl(current)
                 val opened = current.openConnection() as HttpURLConnection
                 opened.instanceFollowRedirects = false
                 opened.connectTimeout = 15_000
@@ -266,10 +280,54 @@ object UpdateManager {
         }
     }
 
+    private fun requireTrustedUpdateUrl(url: URL) {
+        if (!url.protocol.equals("https", ignoreCase = true) ||
+            url.host.lowercase() !in TRUSTED_UPDATE_HOSTS
+        ) {
+            throw IOException("Refusing update download from an untrusted host.")
+        }
+    }
+
+    private fun verifySha256(file: File, expectedHex: String): Boolean = runCatching {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        val got = digest.digest().joinToString("") { "%02x".format(it) }
+        got.equals(expectedHex.trim(), ignoreCase = true)
+    }.getOrDefault(false)
+
+    private fun signerDigests(info: android.content.pm.PackageInfo, apiFlags: Int): Set<String> {
+        val out = HashSet<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sigs = info.signingInfo?.apkContentsSigners ?: info.signingInfo?.signingCertificateHistory
+            sigs?.forEach { sig ->
+                out += MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.forEach { sig ->
+                out += MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }
+        }
+        return out
+    }
+
     private fun validateApk(context: Context, apk: File, expectedVersionCode: Long? = null) {
         val message = context.getString(R.string.update_invalid_apk)
-        val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-        if (info == null) {
+        val pm = context.packageManager
+        val signerFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val info = pm.getPackageArchiveInfo(apk.absolutePath, signerFlags) ?: run {
             apk.delete()
             throw IOException(message)
         }
@@ -278,6 +336,17 @@ object UpdateManager {
             throw IOException(message)
         }
         if (expectedVersionCode != null && PackageInfoCompat.getLongVersionCode(info) != expectedVersionCode) {
+            apk.delete()
+            throw IOException(message)
+        }
+        // Require signer continuity with the installed app (rejects package/signature swaps).
+        val current = runCatching {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, signerFlags)
+        }.getOrNull()
+        val currentSigners = current?.let { signerDigests(it, signerFlags) }.orEmpty()
+        val apkSigners = signerDigests(info, signerFlags)
+        if (currentSigners.isEmpty() || apkSigners.isEmpty() || currentSigners.intersect(apkSigners).isEmpty() || !currentSigners.containsAll(apkSigners)) {
             apk.delete()
             throw IOException(message)
         }
@@ -312,6 +381,7 @@ object UpdateManager {
                 if (apkUrl != null) break
             }
         }
+        val sha256 = SHA256_LINE.find(rawBody)?.groupValues?.get(1)?.lowercase()
         return AvailableUpdate(
             version = version,
             versionCode = versionCode,
@@ -321,6 +391,7 @@ object UpdateManager {
             apkUrl = apkUrl,
             pageUrl = json.optString("html_url", ""),
             size = size,
+            sha256 = sha256,
         )
     }
 

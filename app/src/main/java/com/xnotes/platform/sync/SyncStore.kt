@@ -17,7 +17,16 @@ import java.io.File
  * notes that device never had as synced, and the first pass there would delete them from Drive.
  * Records of version 1, feat1's, are dropped on load: the device then joins again by content.
  */
-class SyncStore(private val dir: File) : RecordStore {
+class SyncStore(
+    private val dir: File,
+    /** Production supplies AndroidKeyStore-backed encryption for the Drive refresh token. */
+    private val secrets: SecretCipher? = null,
+) : RecordStore {
+
+    interface SecretCipher {
+        fun hide(plain: String): String
+        fun reveal(blob: String): String
+    }
 
     class Account(val refresh: String, val email: String, val name: String)
 
@@ -60,7 +69,20 @@ class SyncStore(private val dir: File) : RecordStore {
         records.clear()
         account = runCatching {
             val o = JSONObject(File(dir, ACCOUNT).readText())
-            Account(o.getString("refresh"), o.optString("email"), o.optString("name"))
+            val hidden = o.optString("refresh_prot", "")
+            val plain = o.optString("refresh", "")
+            val refresh = when {
+                hidden.isNotEmpty() && secrets != null -> secrets.reveal(hidden)
+                else -> plain
+            }
+            if (plain.isNotEmpty() && secrets != null) {
+                // Legacy plaintext token: rewrite encrypted and drop the plaintext field.
+                val migrated = Account(refresh, o.optString("email"), o.optString("name"))
+                writeAccount(migrated)
+                migrated
+            } else {
+                Account(refresh, o.optString("email"), o.optString("name"))
+            }
         }.getOrNull()
         val o = runCatching { JSONObject(File(dir, STATE).readText()) }.getOrNull() ?: return@synchronized
         root = o.optString("root").ifEmpty { null }
@@ -89,8 +111,18 @@ class SyncStore(private val dir: File) : RecordStore {
         if (a == null) {
             f.delete()
         } else {
-            write(f, JSONObject().put("refresh", a.refresh).put("email", a.email).put("name", a.name))
+            writeAccount(a)
         }
+    }
+
+    private fun writeAccount(a: Account) {
+        val o = JSONObject().put("email", a.email).put("name", a.name)
+        if (secrets != null && a.refresh.isNotEmpty()) {
+            o.put("refresh_prot", secrets.hide(a.refresh))
+        } else {
+            o.put("refresh", a.refresh)
+        }
+        write(File(dir, ACCOUNT), o)
     }
 
     // --- records ---

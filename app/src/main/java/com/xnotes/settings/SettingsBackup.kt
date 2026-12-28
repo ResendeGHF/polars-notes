@@ -27,6 +27,10 @@ object SettingsBackup {
 
     private const val SETTINGS_ENTRY = "settings.json"
     const val TASKS_ENTRY = "tasks.json"
+    private const val MAX_SETTINGS_BYTES = 32L shl 20
+    private const val MAX_THEME_BYTES = 4L shl 20
+    private const val MAX_TASKS_BYTES = 64L shl 20
+    private const val MAX_ASSET_BYTES = 64L shl 20
 
     /** Folders under the app's files dir that travel with the settings. */
     private val ASSET_DIRS = listOf("fonts", "templates", "stamps", "theme")
@@ -115,18 +119,25 @@ object SettingsBackup {
         var settings: JSONObject? = null
         var rootTheme: ByteArray? = null
         var themeName: String? = null
+        val bounded = com.xnotes.format.BoundedZip.Reader(com.xnotes.format.BoundedZip.BACKUP)
         ZipInputStream(input).use { zip ->
             while (true) {
-                val entry = zip.nextEntry ?: break
+                val entry = bounded.nextEntry(zip) ?: break
                 val name = entry.name
-                if (entry.isDirectory) continue
-                val bytes = zip.readBytes()
-                when {
-                    name == SETTINGS_ENTRY -> settings = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
-                    name == "code-theme.toml" -> rootTheme = bytes
-                    name == TASKS_ENTRY -> staged[TASKS_ENTRY] = bytes
-                    safeAssetPath(name) -> staged[name] = bytes
+                if (!entry.isDirectory) {
+                    when {
+                        name == SETTINGS_ENTRY -> {
+                            val bytes = bounded.readBytes(zip, MAX_SETTINGS_BYTES)
+                            settings = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
+                        }
+                        name == "code-theme.toml" -> rootTheme = bounded.readBytes(zip, MAX_THEME_BYTES)
+                        name == TASKS_ENTRY -> staged[TASKS_ENTRY] = bounded.readBytes(zip, MAX_TASKS_BYTES)
+                        safeAssetPath(name) -> staged[name] = bounded.readBytes(zip, MAX_ASSET_BYTES)
+                        // Unknown entries are drained under the same caps, never buffered.
+                    }
                 }
+                bounded.drain(zip)
+                zip.closeEntry()
             }
         }
         val raw = settings ?: return null

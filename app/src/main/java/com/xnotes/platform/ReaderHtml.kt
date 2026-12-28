@@ -128,10 +128,72 @@ object ReaderHtml {
         val text = source.removePrefix("\uFEFF").replace("\r\n", "\n")
         if (text.isBlank()) return "<p class=\"missing\">${esc(labels.empty)}</p>"
         val (front, body) = splitFrontmatter(text)
-        var html = mdRenderer.render(mdParser.parse(obsidianSyntax(body, math)))
+        var html = mdRenderer.render(mdParser.parse(obsidianSyntax(sanitizeRawHtml(body), math)))
         html = callouts(html)
         html = stripExternalImages(html, labels)
         return frontmatterHtml(front) + html
+    }
+
+    private val safeInlineTag = Regex(
+        """^</?(?:u|b|i|em|strong|sub|sup|br|del|s|mark|kbd|hr)\s*/?>$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val autolinkTag = Regex("""^<(?:(?:https?|mailto):[^<>\s]+|[^<>\s@]+@[^<>\s]+)>$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Raw HTML from imported Markdown is untrusted: allow only harmless inline formatting tags
+     * and autolinks, escaping every other tag/attribute (no script/style/iframe/img/svg/event
+     * handlers). Fenced and inline code are left untouched.
+     */
+    internal fun sanitizeRawHtml(markdown: String): String {
+        val out = StringBuilder(markdown.length)
+        var fence: String? = null
+        for (line in markdown.lineSequence()) {
+            val trimmed = line.trimStart()
+            if (fence != null) {
+                out.append(line).append('\n')
+                if (trimmed.startsWith(fence)) fence = null
+                continue
+            }
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                fence = if (trimmed.startsWith("```")) "```" else "~~~"
+                out.append(line).append('\n')
+                continue
+            }
+            // Skip inline code spans when sanitizing tags.
+            var i = 0
+            val seg = StringBuilder()
+            fun flushSeg() {
+                seg.toString().let { text ->
+                    out.append(Regex("<[^>]*>").replace(text) { m ->
+                        val tag = m.value
+                        if (safeInlineTag.matches(tag) || autolinkTag.matches(tag)) tag else "&lt;" + tag.substring(1)
+                    })
+                }
+                seg.setLength(0)
+            }
+            while (i < line.length) {
+                if (line[i] == '`') {
+                    var run = 0
+                    while (i + run < line.length && line[i + run] == '`') run++
+                    val ticks = "`".repeat(run)
+                    val close = line.indexOf(ticks, i + run)
+                    if (close >= 0) {
+                        flushSeg()
+                        out.append(line, i, close + run)
+                        i = close + run
+                        continue
+                    }
+                }
+                seg.append(line[i])
+                i++
+            }
+            flushSeg()
+            out.append('\n')
+        }
+        // Trim the extra newline added for the final line.
+        if (out.isNotEmpty() && out.last() == '\n') out.setLength(out.length - 1)
+        return out.toString()
     }
 
     /** Splits a leading YAML block (between --- lines) from the Markdown body. */

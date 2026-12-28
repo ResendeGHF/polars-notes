@@ -89,6 +89,6 @@ class PdfExportStore(private val store: JsonStore) {
 
     companion object {
         fun of(context: Context): PdfExportStore =
-            PdfExportStore(JsonStore(File(File(context.filesDir, "config"), "pdf_exports.json")))
+            PdfExportStore(JsonStore(File(File(context.noBackupFilesDir, "config"), "pdf_exports.json")))
     }
 }

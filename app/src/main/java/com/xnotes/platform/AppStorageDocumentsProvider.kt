@@ -43,8 +43,11 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
         return cursor
     }
 
-    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        documentId == parentDocumentId || documentId.startsWith("$parentDocumentId/")
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        if (parentDocumentId != ROOT_DOC_ID && !validDocumentId(parentDocumentId)) return false
+        if (!validDocumentId(documentId)) return false
+        return documentId == parentDocumentId || documentId.startsWith("$parentDocumentId/")
+    }
 
     // Ids are paths, so the chain from [parentDocumentId] down to the child is just its successive prefixes.
     override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
@@ -60,9 +63,10 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
         ParcelFileDescriptor.open(fileFor(documentId), ParcelFileDescriptor.parseMode(mode))
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
+        val safeName = validDisplayName(displayName)
         val parent = fileFor(parentDocumentId)
         if (!parent.exists()) parent.mkdirs()
-        val target = freeChild(parent, displayName)
+        val target = freeChild(parent, safeName)
         val ok = if (mimeType == Document.MIME_TYPE_DIR) target.mkdir()
         else runCatching { target.createNewFile() }.getOrDefault(false)
         if (!ok) throw FileNotFoundException("Couldn't create $displayName under $parentDocumentId")
@@ -70,12 +74,15 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     }
 
     override fun deleteDocument(documentId: String) {
+        if (documentId == ROOT_DOC_ID) throw FileNotFoundException("Cannot delete root")
         if (!fileFor(documentId).deleteRecursively()) throw FileNotFoundException("Couldn't delete $documentId")
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
+        if (documentId == ROOT_DOC_ID) throw FileNotFoundException("Cannot rename root")
+        val safeName = validDisplayName(displayName)
         val file = fileFor(documentId)
-        val target = File(file.parentFile, displayName)
+        val target = confinedChild(file.parentFile, safeName)
         if (target.exists()) throw FileNotFoundException("$displayName already exists")
         if (!file.renameTo(target)) throw FileNotFoundException("Couldn't rename $documentId")
         return docIdFor(target)
@@ -84,27 +91,73 @@ class AppStorageDocumentsProvider : DocumentsProvider() {
     // Native copy keeps the source's name and recurses into subfolders; it throws on a name clash so
     // the caller (Editor.copyDocumentInto) can fall through to making a renamed duplicate instead.
     override fun copyDocument(sourceDocumentId: String, targetParentDocumentId: String): String {
+        if (sourceDocumentId == ROOT_DOC_ID) throw FileNotFoundException("Cannot copy root")
         val source = fileFor(sourceDocumentId)
-        val dest = File(fileFor(targetParentDocumentId), source.name)
+        val dest = confinedChild(fileFor(targetParentDocumentId), source.name)
         if (dest.exists()) throw FileNotFoundException("${source.name} already exists")
         copyTree(source, dest)
         return docIdFor(dest)
     }
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
+        if (sourceDocumentId == ROOT_DOC_ID) throw FileNotFoundException("Cannot move root")
         val source = fileFor(sourceDocumentId)
-        val dest = File(fileFor(targetParentDocumentId), source.name)
+        val dest = confinedChild(fileFor(targetParentDocumentId), source.name)
         if (dest.exists()) throw FileNotFoundException("${source.name} already exists")
         if (!source.renameTo(dest)) throw FileNotFoundException("Couldn't move $sourceDocumentId")
         return docIdFor(dest)
     }
 
-    private fun fileFor(documentId: String): File =
-        if (documentId == ROOT_DOC_ID) baseDir else File(baseDir, documentId.removePrefix("$ROOT_DOC_ID/"))
+    private fun validDocumentId(documentId: String): Boolean {
+        if (documentId == ROOT_DOC_ID) return true
+        if (!documentId.startsWith("$ROOT_DOC_ID/")) return false
+        if (documentId.indexOf('\u0000') >= 0) return false
+        val rel = documentId.removePrefix("$ROOT_DOC_ID/")
+        if (rel.isEmpty()) return false
+        return rel.split('/').none { it.isEmpty() || it == "." || it == ".." || it.contains('\\') }
+    }
+
+    private fun validDisplayName(name: String): String {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean == "." || clean == ".." || clean.length > 255 ||
+            clean.any { it == '/' || it == '\\' || it == '\u0000' }
+        ) {
+            throw FileNotFoundException("Invalid file name")
+        }
+        return clean
+    }
+
+    private fun confinedChild(parent: File, name: String): File {
+        val safeName = validDisplayName(name)
+        val parentCanonical = parent.canonicalFile
+        val baseCanonical = baseDir.canonicalFile
+        if (parentCanonical != baseCanonical && !parentCanonical.path.startsWith(baseCanonical.path + File.separator)) {
+            throw FileNotFoundException("Invalid parent")
+        }
+        val target = File(parentCanonical, safeName).canonicalFile
+        if (target.parentFile?.canonicalPath != parentCanonical.path) throw FileNotFoundException("Invalid path")
+        return target
+    }
+
+    private fun fileFor(documentId: String): File {
+        if (!validDocumentId(documentId)) throw FileNotFoundException("Invalid document id")
+        if (documentId == ROOT_DOC_ID) return baseDir.canonicalFile
+        val baseCanonical = baseDir.canonicalFile
+        val rel = documentId.removePrefix("$ROOT_DOC_ID/")
+        val candidate = File(baseCanonical, rel).canonicalFile
+        if (candidate != baseCanonical && !candidate.path.startsWith(baseCanonical.path + File.separator)) {
+            throw FileNotFoundException("Document id escapes storage")
+        }
+        return candidate
+    }
 
     private fun docIdFor(file: File): String {
-        if (file == baseDir) return ROOT_DOC_ID
-        return "$ROOT_DOC_ID/" + file.absolutePath.removePrefix(baseDir.absolutePath + File.separator)
+        val root = baseDir.canonicalFile
+        val canonical = file.canonicalFile
+        if (canonical == root) return ROOT_DOC_ID
+        val rel = canonical.path.removePrefix(root.path + File.separator)
+        if (rel == canonical.path || rel.isEmpty()) throw FileNotFoundException("File escapes storage")
+        return "$ROOT_DOC_ID/" + rel.replace(File.separatorChar, '/')
     }
 
     private fun includeFile(cursor: MatrixCursor, documentId: String, file: File) {

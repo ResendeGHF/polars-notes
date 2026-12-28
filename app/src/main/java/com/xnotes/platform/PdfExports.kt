@@ -311,7 +311,7 @@ object PdfExports {
                 exporter.export(note, entry.name, out, temp, { show(entry.key, it); onProgress(it) }, stopped)
             }.getOrDefault(false)
             if (!whole || stopped()) {
-                android.util.Log.i("xnotes.save", "pdf export of ${entry.name} ${if (whole) "dropped" else "stopped or failed"} after ${SystemClock.elapsedRealtime() - began}ms")
+                if (com.xnotes.BuildConfig.DEBUG) android.util.Log.i("xnotes.save", "pdf export ${if (whole) "dropped" else "stopped or failed"} after ${SystemClock.elapsedRealtime() - began}ms")
                 return
             }
             locked(entry.uri) {
@@ -321,7 +321,7 @@ object PdfExports {
                     replace(entry.uri, entry.name, out) -> "in place".also { store.done(entry.key) }
                     else -> "not copied"
                 }
-                android.util.Log.i("xnotes.save", "pdf export of ${entry.name} $outcome after ${SystemClock.elapsedRealtime() - began}ms")
+                if (com.xnotes.BuildConfig.DEBUG) android.util.Log.i("xnotes.save", "pdf export $outcome after ${SystemClock.elapsedRealtime() - began}ms")
             }
         } finally {
             current = null
@@ -506,6 +506,13 @@ object PdfExports {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(open)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification_pdf)
+                    .setContentTitle(context.getString(R.string.pdf_export_saving))
+                    .build(),
+            )
         if (job != null) b.setContentText(DocumentKind.stripSuffix(job.name))
         if (fraction != null) b.setProgress(1000, (fraction * 1000).toInt(), false) else b.setProgress(0, 0, true)
         return b.build()

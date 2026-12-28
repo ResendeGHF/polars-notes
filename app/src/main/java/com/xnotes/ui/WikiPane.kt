@@ -219,7 +219,8 @@ private fun WikiWebView(html: String, background: Color, modifier: Modifier, onL
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val url = request.url.toString()
                         val uri = request.url
-                        if (url.startsWith("data:") || url.startsWith("about:")) return false
+                        if (url == "about:blank") return false
+                        if (uri.scheme?.lowercase() != "https") return true
                         if (uri.host.equals(WIKI_HOST, ignoreCase = true) &&
                             (uri.path.isNullOrEmpty() || uri.path == "/" || uri.path == "/wiki/")) return false
                         linkNow.value(url)

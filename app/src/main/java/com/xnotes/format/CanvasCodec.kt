@@ -725,8 +725,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var manifest: ParsedManifest? = null
         val imageFiles = HashMap<String, File>()
         val audioFiles = HashMap<String, File>()
+        val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
         ZipInputStream(input).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
+            var entry: ZipEntry? = bounded.nextEntry(zis)
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val name = entry.name
@@ -735,7 +736,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         // materialized as bytes, a String, or a DOM.
                         if (manifest == null) {
                             manifest = try {
-                                parseManifest(JsonPull(InputStreamReader(zis, Charsets.UTF_8)))
+                                parseManifest(JsonPull(InputStreamReader(bounded.stream(zis), Charsets.UTF_8)))
                             } catch (_: JsonPullException) {
                                 throw XCanvasFormatException(NOT_XCANVAS)
                             }
@@ -743,21 +744,22 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                     } else if (name.startsWith("assets/image-")) {
                         if (imageDir != null) {
                             val f = File.createTempFile("img", null, imageDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
                         }
                     } else if (name.startsWith(AUDIO_ASSET)) {
                         // A recording streams to disk beside the images; it is played from the file.
                         if (imageDir != null) {
                             val f = File.createTempFile("aud", null, imageDir)
-                            FileOutputStream(f).use { zis.copyTo(it) }
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             audioFiles[name] = f
                         }
                     }
                     // Anything else is an asset from a newer version: skipped, never buffered.
                 }
+                bounded.drain(zis)
                 zis.closeEntry()
-                entry = zis.nextEntry
+                entry = bounded.nextEntry(zis)
             }
         }
 
@@ -807,11 +809,12 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
      * is forgiving of malformed JSON, so explorer open can route the file to the paint editor.
      */
     fun looksLikePaint(input: InputStream): Boolean = runCatching {
+        val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
         ZipInputStream(input).use { zis ->
-            var entry = zis.nextEntry
+            var entry = bounded.nextEntry(zis)
             while (entry != null) {
                 if (entry.name == "manifest.json") {
-                    val p = JsonPull(InputStreamReader(zis, Charsets.UTF_8))
+                    val p = JsonPull(InputStreamReader(bounded.stream(zis), Charsets.UTF_8))
                     var formatOk = false
                     var items = 0
                     var firstKind = ""
@@ -842,8 +845,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                     p.endObject()
                     return@use formatOk && items == 1 && firstKind == PaintItem.KIND
                 }
+                bounded.drain(zis)
                 zis.closeEntry()
-                entry = zis.nextEntry
+                entry = bounded.nextEntry(zis)
             }
             false
         }
@@ -859,11 +863,13 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
 
     /** [peek] for a canvas that only comes as a stream. */
     fun peek(input: InputStream): CanvasPeek? = runCatching {
+        val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
         ZipInputStream(input).use { zis ->
-            var entry = zis.nextEntry
+            var entry = bounded.nextEntry(zis)
             while (entry != null) {
-                if (entry.name == "manifest.json") return@runCatching peekManifest(zis)
-                entry = zis.nextEntry
+                if (entry.name == "manifest.json") return@runCatching peekManifest(bounded.stream(zis))
+                bounded.drain(zis)
+                entry = bounded.nextEntry(zis)
             }
             null
         }

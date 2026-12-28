@@ -14,14 +14,19 @@ import javax.crypto.spec.GCMParameterSpec
  * encrypted folders. Their plaintext titles/bodies never sit in the unencrypted task database.
  */
 object TaskCrypto {
-    private const val PREFIX = "enc:"
+    /** Versioned envelope for newly written values. */
+    private const val PREFIX = "tx1:"
+    /** Legacy envelope prefix; existing rows still decrypt. */
+    private const val LEGACY_PREFIX = "enc:"
     private const val KEY_ALIAS = "polars_tasks_field_key"
 
-    fun isEncrypted(value: String?): Boolean = value?.startsWith(PREFIX) == true
+    fun isEncrypted(value: String?): Boolean =
+        value?.startsWith(PREFIX) == true || value?.startsWith(LEGACY_PREFIX) == true
 
     @Synchronized
     fun encrypt(plain: String): String {
-        if (plain.startsWith(PREFIX)) return plain
+        // Always encrypt when the caller marked the row encrypted, even if the
+        // plaintext happens to start with an envelope-looking prefix.
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
@@ -30,8 +35,12 @@ object TaskCrypto {
 
     @Synchronized
     fun decrypt(stored: String): String {
-        if (!stored.startsWith(PREFIX)) return stored
-        val raw = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
+        val body = when {
+            stored.startsWith(PREFIX) -> stored.removePrefix(PREFIX)
+            stored.startsWith(LEGACY_PREFIX) -> stored.removePrefix(LEGACY_PREFIX)
+            else -> return stored
+        }
+        val raw = Base64.decode(body, Base64.NO_WRAP)
         if (raw.size < 13) return ""
         val iv = raw.copyOfRange(0, 12)
         val ct = raw.copyOfRange(12, raw.size)

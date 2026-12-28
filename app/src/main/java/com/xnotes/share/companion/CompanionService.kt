@@ -167,6 +167,11 @@ class CompanionService : Service() {
                     backend, BackendFiles(backend), grants, shareDir, host, deviceName,
                     imageDir = File(cacheDir, "sync-images").apply { mkdirs() },
                     store = versions,
+                    authorized = {
+                        val p = pairing
+                        val c = client
+                        p != null && c != null && c.connected && p.isVerifiedFor(c.peerFingerprint())
+                    },
                 )
                 val ui = object : PairingUi {
                     override fun showCodeEntry() {
@@ -409,6 +414,9 @@ class CompanionService : Service() {
         runCatching { client?.disconnect() }
         pairing = null
         client = null
+        // Never carry a previous companion's cached grants into a new dial,
+        // especially an unknown/unpaired address.
+        grants.clear()
         if (dev != null) {
             targetHost = host
             targetPort = port
@@ -419,7 +427,9 @@ class CompanionService : Service() {
         val pairing = PairingClient(deviceName, identity.fingerprintHex, pins, ui ?: return, sender)
         pairing.onPaired = { name ->
             val peerFp = pairing.peerFingerprint
-            if (peerFp != null) {
+            // Immediately pin the live socket's TLS fingerprint after pairing.
+            if (peerFp != null) client?.pinnedFp = peerFp
+            if (peerFp != null && pairing.isVerifiedFor(peerFp)) {
                 Thread({
                     runCatching {
                         kotlinx.coroutines.runBlocking {
@@ -430,8 +440,11 @@ class CompanionService : Service() {
                                 store.setActive(peerFp)
                             }
                         }
-                        grants.activeFp = peerFp
-                        kotlinx.coroutines.runBlocking { grants.refreshBlocking(peerFp) }
+                        // Activate grants only for the verified peer currently paired.
+                        if (this.pairing === pairing && client?.peerFingerprint()?.equals(peerFp, ignoreCase = true) == true) {
+                            grants.activeFp = peerFp
+                            kotlinx.coroutines.runBlocking { grants.refreshBlocking(peerFp) }
+                        }
                         val dev = kotlinx.coroutines.runBlocking { store.device(peerFp) }
                         main.post {
                             _companionStatus.value = Status("Connected to ${dev?.displayName ?: name}.", dev?.displayName ?: name, connected = true)
@@ -468,9 +481,9 @@ class CompanionService : Service() {
                     val known = kotlinx.coroutines.runBlocking { store.device(peerFp) }
                     if (known != null) {
                         kotlinx.coroutines.runBlocking { store.touch(peerFp, host, port, known.name) }
-                        grants.activeFp = peerFp
-                        kotlinx.coroutines.runBlocking { grants.refreshBlocking(peerFp) }
                     }
+                    // Grants are activated only after the pairing handshake is
+                    // verified (see pairing.onPaired); never before authentication.
                     val label = known?.displayName ?: pins.nameFor(peerFp)
                     main.post {
                         _companionStatus.value = Status("Connected. Pairing…", label, connected = true)
@@ -483,6 +496,7 @@ class CompanionService : Service() {
         client.onMessage = { msg -> main.post { route(msg) } }
         client.onDisconnected = { willRetry ->
             main.post {
+                grants.clear()
                 if (!willRetry) {
                     _companionStatus.value = Status("Disconnected.", _companionStatus.value.paired, connected = false)
                     mirrorStatus()
@@ -516,7 +530,19 @@ class CompanionService : Service() {
         runCatching {
             when (msg.optString("t")) {
                 "hello_ack", "pair_result" -> pairing?.onMessage(msg)
-                else -> engine?.onMessage(msg)
+                else -> {
+                    // Gate the entire host engine behind a completed pairing
+                    // bound to the live TLS peer fingerprint. Anything arriving
+                    // before pairing (or from an unpinned peer) is dropped.
+                    val p = pairing
+                    val c = client
+                    val observed = c?.peerFingerprint()
+                    if (p != null && c != null && c.connected &&
+                        observed != null && p.isVerifiedFor(observed)
+                    ) {
+                        engine?.onMessage(msg)
+                    }
+                }
             }
         }
     }
@@ -540,6 +566,7 @@ class CompanionService : Service() {
         runCatching { client?.disconnect() }
         pairing = null
         client = null
+        grants?.clear()
         postCompanionStatus("Companion off.")
         updateForeground()
     }
@@ -551,6 +578,7 @@ class CompanionService : Service() {
         runCatching { client?.disconnect() }
         pairing = null
         client = null
+        grants?.clear()
         engine = null
         backend = null
         CompanionEditors.onTracked = null
@@ -908,6 +936,13 @@ class CompanionService : Service() {
             .setOngoing(false)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification_share)
+                    .setContentTitle(getString(R.string.share_notif_title))
+                    .build(),
+            )
             .addAction(0, getString(R.string.companion_allow), allow)
             .addAction(0, getString(R.string.companion_deny), deny)
             .setTimeoutAfter(120_000L)
@@ -1173,10 +1208,7 @@ class CompanionService : Service() {
                     runCatching {
                         kotlinx.coroutines.runBlocking { svc.store?.setActive(fp) }
                         val dev = kotlinx.coroutines.runBlocking { svc.store?.device(fp) }
-                        if (dev != null) {
-                            svc.grants?.activeFp = fp
-                            kotlinx.coroutines.runBlocking { svc.grants?.refreshBlocking(fp) }
-                        }
+                        svc.grants?.clear()
                         svc.main.post { svc.dialStored(fp) }
                     }
                 }, "companion-switch").apply { isDaemon = true; start() }
@@ -1208,7 +1240,7 @@ class CompanionService : Service() {
                         svc.targetHost = ""
                         svc.targetPort = 42317
                         if (svc.grants?.activeFp == fp) {
-                            svc.grants?.activeFp = null
+                            svc.grants?.clear()
                         }
                         runCatching { svc.pairing?.close() }
                         svc.pairing = null

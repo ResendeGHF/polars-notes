@@ -1615,6 +1615,9 @@ object SdocxImport {
      * do not parse or carry no content are absent, so their host pages stay
      * dropped and no blank page appears for them.
      */
+    private const val MAX_STICKER_ARCHIVES = 64
+    private const val MAX_STICKER_BYTES = 64L shl 20
+
     private fun parseStickerContents(
         sdocx: SdocxDocument,
         measurer: TextMeasurer,
@@ -1625,10 +1628,16 @@ object SdocxImport {
                 .distinctBy { it.fileName.lowercase() }
                 .filter { it.fileName.lowercase().endsWith(".sdocx") && it.bytes != null && it.bytes!!.isNotEmpty() }
             if (entries.isEmpty()) return out
+            var totalBytes = 0L
+            var processed = 0
             for (entry in entries) {
+                if (processed >= MAX_STICKER_ARCHIVES) break
+                processed++
                 try {
                     val bytes = entry.bytes ?: continue
                     if (bytes.isEmpty()) continue
+                    totalBytes += bytes.size
+                    if (totalBytes > MAX_STICKER_BYTES) break
                     val innerEntries = try {
                         unzipEntries(bytes)
                     } catch (_: Exception) {
@@ -1780,23 +1789,31 @@ object SdocxImport {
 
     private fun unzipEntries(bytes: ByteArray): Map<String, ByteArray> {
         val out = HashMap<String, ByteArray>()
+        val bounded = com.xnotes.format.BoundedZip.Reader(
+            com.xnotes.format.BoundedZip.Limits(
+                maxEntries = 512,
+                maxEntryBytes = 32L shl 20,
+                maxTotalBytes = 64L shl 20,
+            ),
+        )
         try {
             java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zis ->
-                var e = zis.nextEntry
+                var e = bounded.nextEntry(zis)
                 while (e != null) {
                     if (!e.isDirectory) {
                         try {
-                            out[e.name] = zis.readBytes()
+                            out[e.name] = bounded.readBytes(zis, 32L shl 20)
                         } catch (_: Exception) {
                             // Skip a corrupt entry without aborting later ones.
                         }
                     }
+                    bounded.drain(zis)
                     try {
                         zis.closeEntry()
                     } catch (_: Exception) {
                     }
                     e = try {
-                        zis.nextEntry
+                        bounded.nextEntry(zis)
                     } catch (_: Exception) {
                         break
                     }

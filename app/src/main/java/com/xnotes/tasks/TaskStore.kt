@@ -100,7 +100,7 @@ object TaskStore {
             title = encryptIf(r.title, encrypted),
             bodyMarkdown = encryptIf(r.bodyMarkdown, encrypted),
             scope = r.scope.key,
-            noteId = r.noteId,
+            noteId = r.noteId?.let { encryptIf(it, encrypted) },
             noteTitle = r.noteTitle?.let { encryptIf(it, encrypted) },
             encrypted = encrypted,
             dueAt = r.dueAt,
@@ -134,7 +134,7 @@ object TaskStore {
             title = title,
             bodyMarkdown = decryptIf(e.bodyMarkdown, enc),
             scope = TaskScope.fromKey(e.scope),
-            noteId = e.noteId,
+            noteId = e.noteId?.let { decryptIf(it, enc) },
             noteTitle = e.noteTitle?.let { decryptIf(it, enc) },
             dueAt = e.dueAt,
             durationMin = e.durationMin,
@@ -158,6 +158,8 @@ object TaskStore {
     private fun isVault(noteId: String?): Boolean =
         noteId != null && runCatching { mirror?.isVault(noteId) == true }.getOrDefault(false)
 
+    fun isVaultNote(noteId: String?): Boolean = isVault(noteId)
+
     private fun bump(record: TaskRecord, existing: TaskEntity?, touch: Boolean): TaskRecord {
         val r = record.normalized()
         val stamp = if (touch) maxOf(System.currentTimeMillis(), (existing?.updatedAt ?: r.updatedAt) + 1L) else r.updatedAt
@@ -173,7 +175,8 @@ object TaskStore {
 
     suspend fun byId(id: String): TaskRecord? = db().tasks().byId(id)?.let { decode(it) }
 
-    suspend fun forNoteOnce(noteId: String): List<TaskRecord> = db().tasks().forNote(noteId).map { decode(it) }
+    suspend fun forNoteOnce(noteId: String): List<TaskRecord> =
+        db().tasks().all().map { decode(it) }.filter { it.noteId == noteId }
 
     suspend fun byGoogleEventId(eventId: String): TaskRecord? = db().tasks().byGoogleEvent(eventId)?.let { decode(it) }
 
@@ -183,7 +186,9 @@ object TaskStore {
         return list.filter { t -> t.noteId == null || !runCatching { m.isLocked(t.noteId) }.getOrDefault(true) }
     }
 
-    suspend fun calendarTasksOnce(): List<TaskRecord> = db().tasks().calendarTasks().map { decode(it) }
+    suspend fun calendarTasksOnce(): List<TaskRecord> =
+        db().tasks().calendarTasks().map { decode(it) }
+            .filter { !it.encrypted && (it.noteId == null || !isVault(it.noteId)) }
 
     suspend fun meta(key: String): String? = db().tasks().meta(key)
     suspend fun putMeta(key: String, value: String) = db().tasks().putMeta(TaskMetaEntity(key, value))
@@ -205,17 +210,29 @@ object TaskStore {
         val now = System.currentTimeMillis()
         val vault = isVault(record.noteId)
         var next = bump(record, existing, touch)
-        val turningSyncOff = !fromSync && existing?.googleEventId != null && !next.calendarSynced
+        val turningSyncOff = !fromSync && existing?.googleEventId != null &&
+            (!next.calendarSynced || vault)
         if (fromSync) {
             next = next.copy(encrypted = vault)
         } else {
             next = next.copy(
                 encrypted = vault || next.encrypted,
-                localDirty = next.calendarSynced,
+                localDirty = next.calendarSynced && !vault,
             )
-            if (turningSyncOff) {
-                next = next.copy(googleEventId = null, googleEtag = null, lastSyncedAt = 0L, remoteUpdatedAt = 0L, localDirty = false)
-            }
+        }
+        if (vault) {
+            // Vault-linked tasks are never eligible for Google Calendar upload.
+            next = next.copy(
+                encrypted = true,
+                calendarSynced = false,
+                localDirty = false,
+                googleEventId = null,
+                googleEtag = null,
+                lastSyncedAt = 0L,
+                remoteUpdatedAt = 0L,
+            )
+        } else if (turningSyncOff) {
+            next = next.copy(googleEventId = null, googleEtag = null, lastSyncedAt = 0L, remoteUpdatedAt = 0L, localDirty = false)
         }
         val entity = encode(next, next.encrypted || vault)
         db().tasks().upsert(entity)
@@ -253,7 +270,8 @@ object TaskStore {
     }
 
     suspend fun deleteForNote(noteId: String) {
-        db().tasks().deleteForNote(noteId)
+        val ids = db().tasks().all().filter { decode(it).noteId == noteId }.map { it.id }
+        for (id in ids) db().tasks().delete(id)
         notifyChanged()
     }
 
@@ -264,7 +282,7 @@ object TaskStore {
             if (m.isLocked(noteId)) return@withContext null
             m.read(noteId)
         } ?: return
-        val existing = db().tasks().forNote(noteId).map { decode(it) }
+        val existing = forNoteOnce(noteId)
         val byId = existing.associateBy { it.id }.toMutableMap()
         var changed = false
         val remoteIds = HashSet<String>()
@@ -304,17 +322,26 @@ object TaskStore {
             m != null && !m.isLocked(noteId) && runCatching { m.write(noteId, tasks) }.getOrDefault(false)
         }
         if (written) {
-            db().tasks().deleteQueueForNote(noteId)
+            deleteQueueForNote(noteId)
         } else {
             enqueue(noteId, op, taskId)
+        }
+    }
+
+    private suspend fun deleteQueueForNote(noteId: String) {
+        val rows = db().tasks().queue()
+        for (row in rows) {
+            val id = runCatching { TaskCrypto.decrypt(row.noteId) }.getOrDefault(row.noteId)
+            if (id == noteId) db().tasks().deleteQueue(row.id)
         }
     }
 
     private suspend fun enqueue(noteId: String, op: String, taskId: String?) {
         val payload = JSONObject().put("op", op).put("task_id", taskId ?: JSONObject.NULL).put("at", System.currentTimeMillis()).toString()
         val encrypted = isVault(noteId) || runCatching { mirror?.isLocked(noteId) == true }.getOrDefault(false)
-        val stored = if (encrypted) runCatching { TaskCrypto.encrypt(payload) }.getOrDefault(payload) else payload
-        db().tasks().enqueue(TaskQueueEntity(noteId = noteId, payload = stored, createdAt = System.currentTimeMillis()))
+        val storedPayload = if (encrypted) runCatching { TaskCrypto.encrypt(payload) }.getOrNull() ?: return else payload
+        val storedNote = if (encrypted) runCatching { TaskCrypto.encrypt(noteId) }.getOrNull() ?: return else noteId
+        db().tasks().enqueue(TaskQueueEntity(noteId = storedNote, payload = storedPayload, createdAt = System.currentTimeMillis()))
     }
 
     /**
@@ -326,12 +353,12 @@ object TaskStore {
         val rows = db().tasks().queue()
         if (rows.isEmpty()) return 0
         var done = 0
-        for ((noteId, events) in rows.groupBy { it.noteId }) {
+        for ((noteId, events) in rows.groupBy { runCatching { TaskCrypto.decrypt(it.noteId) }.getOrDefault(it.noteId) }) {
             if (withContext(Dispatchers.IO) { m.isLocked(noteId) }) continue
             val tasks = forNoteOnce(noteId)
             val ok = withContext(Dispatchers.IO) { runCatching { m.write(noteId, tasks) }.getOrDefault(false) }
             if (ok) {
-                db().tasks().deleteQueueForNote(noteId)
+                for (event in events) db().tasks().deleteQueue(event.id)
                 done += events.size
             }
         }
@@ -361,7 +388,12 @@ object TaskStore {
 
     suspend fun applyRemote(record: TaskRecord): TaskRecord {
         val existing = db().tasks().byId(record.id)
-        val next = record.normalized().copy(encrypted = isVault(record.noteId) || record.encrypted)
+        val vault = isVault(record.noteId)
+        var next = record.normalized().copy(encrypted = vault || record.encrypted)
+        if (vault) next = next.copy(
+            calendarSynced = false, localDirty = false, googleEventId = null, googleEtag = null,
+            lastSyncedAt = 0L, remoteUpdatedAt = 0L,
+        )
         val entity = encode(bump(next, existing, touch = false), next.encrypted)
         db().tasks().upsert(entity)
         val saved = decode(entity)
@@ -392,7 +424,9 @@ object TaskStore {
     // --- backup/restore ---
 
     /** Locked encrypted-folder tasks are omitted so their decrypted fields never enter a plaintext export. */
-    suspend fun exportJson(): String = TaskBackup.export(visibleTasks(allOnce()))
+    suspend fun exportJson(): String = TaskBackup.export(
+        visibleTasks(allOnce()).filter { !it.encrypted && (it.noteId == null || !isVault(it.noteId)) },
+    )
 
     suspend fun importJson(raw: String): TaskBackup.MergeResult? {
         val parsed = TaskBackup.parse(raw) ?: return null
@@ -403,7 +437,12 @@ object TaskStore {
         for (task in merged.tasks) {
             val old = current[task.id]
             if (old == null || task.updatedAt > old.updatedAt) {
-                val entity = encode(bump(task.copy(localDirty = task.calendarSynced), db().tasks().byId(task.id), touch = false), isVault(task.noteId) || task.encrypted)
+                val vault = isVault(task.noteId)
+                val clean = if (vault) task.copy(
+                    calendarSynced = false, localDirty = false, googleEventId = null, googleEtag = null,
+                    lastSyncedAt = 0L, remoteUpdatedAt = 0L,
+                ) else task.copy(localDirty = task.calendarSynced)
+                val entity = encode(bump(clean, db().tasks().byId(task.id), touch = false), vault || task.encrypted)
                 db().tasks().upsert(entity)
                 task.noteId?.let { affectedNotes += it }
             }

@@ -295,13 +295,28 @@ object SyncEngine {
     @Volatile private var access: GoogleAuth.Tokens? = null
     private val tokenLock = Any()
 
+    private class SecureSyncToken(private val blob: com.xnotes.sync.SecureBlob) : SyncStore.SecretCipher {
+        override fun hide(plain: String): String {
+            blob.save(plain)
+            return "secure"
+        }
+
+        override fun reveal(blobValue: String): String = blob.load().orEmpty()
+    }
+
+    private fun newStore(dir: File): SyncStore {
+        val ctx = app ?: error("SyncEngine not initialised")
+        val blob = com.xnotes.sync.SecureBlob(ctx, "sync_secure", "polars_sync_refresh_key", "token_${dir.name}")
+        return SyncStore(dir, SecureSyncToken(blob)).also { it.load() }
+    }
+
     fun init(context: Context) {
         if (ready) return
         synchronized(this) {
             if (ready) return
             app = context.applicationContext
             // Drive keeps its historical noBackupFilesDir/sync directory so existing devices upgrade in place.
-            store = SyncStore(File(app.noBackupFilesDir, "sync")).also { it.load() }
+            store = newStore(File(app.noBackupFilesDir, "sync"))
             val stand = standIn()
             standing = stand != null
             if (stand != null) {
@@ -417,7 +432,7 @@ object SyncEngine {
         syncedFolders = emptySet()
         quotaRead = 0L
         provider = next
-        store = SyncStore(if (next.isDrive) File(app.noBackupFilesDir, "sync") else File(app.noBackupFilesDir, "sync-${next.id}")).also { it.load() }
+        store = newStore(if (next.isDrive) File(app.noBackupFilesDir, "sync") else File(app.noBackupFilesDir, "sync-${next.id}"))
         cloud = if (next.isDrive) DriveCloud(api, store) else next.buildCloud(app, store)
         log.restore(store.loadLog())
         logDirty = false
@@ -1493,6 +1508,13 @@ object SyncEngine {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(open)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification_sync)
+                    .setContentTitle(context.getString(R.string.sync_notification))
+                    .build(),
+            )
         if (t != null) {
             val s = state.value
             val name = DocumentKind.stripSuffix(SyncPaths.name(t.path))

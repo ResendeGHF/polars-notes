@@ -36,32 +36,32 @@ class JsonStore(private val file: File) {
         fun settings(context: Context): JsonStore =
             JsonStore(File(File(context.filesDir, "config"), "settings.json"))
 
-        /** Per-note view state (zoom/scroll) for folder notes, under the private config directory. */
-        fun viewStates(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "view_states.json"))
+        /**
+         * Note/folder metadata lives under noBackupFilesDir so Android cloud backup and
+         * device-to-device transfer can never copy document ids, names, paths or URIs.
+         */
+        private fun metadata(context: Context, name: String): JsonStore =
+            JsonStore(File(File(context.noBackupFilesDir, "config"), name))
 
-        /** App-tracked creation times for explorer items, under the private config directory. */
-        fun createdTimes(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "created_times.json"))
+        /** Per-note view state (zoom/scroll) for folder notes. */
+        fun viewStates(context: Context): JsonStore = metadata(context, "view_states.json")
+
+        /** App-tracked creation times for explorer items. */
+        fun createdTimes(context: Context): JsonStore = metadata(context, "created_times.json")
 
         /** Which documents carry which colour, learned while browsing; powers the instant colour filter. */
-        fun colorIndex(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "color_index.json"))
+        fun colorIndex(context: Context): JsonStore = metadata(context, "color_index.json")
 
-        /** Where playback stood in each recording, under the private config directory. */
-        fun audioPositions(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "audio_positions.json"))
+        /** Where playback stood in each recording. */
+        fun audioPositions(context: Context): JsonStore = metadata(context, "audio_positions.json")
 
-        /** Page counts and PDF flags the explorer read from notes, under the private config directory. */
-        fun docMeta(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "doc_meta.json"))
+        /** Page counts and PDF flags the explorer read from notes. */
+        fun docMeta(context: Context): JsonStore = metadata(context, "doc_meta.json")
 
-        /** Folder item counts, by folder identity and mtime, under the private config directory. */
-        fun folderCounts(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "folder_counts.json"))
+        /** Folder item counts, by folder identity and mtime. */
+        fun folderCounts(context: Context): JsonStore = metadata(context, "folder_counts.json")
 
-        /** Last-seen folder listings (names + free metadata), under the private config directory. */
-        fun folderListings(context: Context): JsonStore =
-            JsonStore(File(File(context.filesDir, "config"), "folder_listings.json"))
+        /** Last-seen folder listings (names + free metadata). */
+        fun folderListings(context: Context): JsonStore = metadata(context, "folder_listings.json")
     }
 }

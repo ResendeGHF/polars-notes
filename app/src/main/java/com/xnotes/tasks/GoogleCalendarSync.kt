@@ -521,6 +521,8 @@ object GoogleCalendarSync {
         val tasks = TaskStore.calendarTasksOnce()
         for (task in tasks) {
             if (!task.calendarSynced) continue
+            // Never upload vault-linked/encrypted task content to Google Calendar.
+            if (task.encrypted || TaskStore.isVaultNote(task.noteId)) continue
             val needsCreate = task.googleEventId.isNullOrBlank()
             if (!needsCreate && !task.localDirty) continue
             val body = eventBody(task)

@@ -56,11 +56,18 @@ object TemplatePackage {
     /** Copy picture [src] out of [file] into [dest]; false when it is missing or not allowed. */
     fun extract(file: File, src: String, dest: File): Boolean {
         if (!validSrc(src)) return false
+        if (file.length() > MAX_BYTES) return false
         return runCatching {
+            val bounded = BoundedZip.Reader(BoundedZip.Limits(maxEntries = 256, maxEntryBytes = MAX_BYTES, maxTotalBytes = MAX_BYTES))
             ZipFile(file).use { zip ->
                 val e = zip.getEntry(src)?.takeIf { !it.isDirectory } ?: return false
-                zip.getInputStream(e).use { input -> FileOutputStream(dest).use { input.copyTo(it) } }
-                true
+                bounded.begin(e)
+                zip.getInputStream(e).use { input ->
+                    FileOutputStream(dest).use { out ->
+                        val n = bounded.copyTo(input, out, MAX_BYTES)
+                        n <= MAX_BYTES
+                    }
+                }
             }
         }.getOrDefault(false)
     }

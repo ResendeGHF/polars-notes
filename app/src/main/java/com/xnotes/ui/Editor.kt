@@ -350,6 +350,7 @@ private const val COLOR_NAMES_FILE = "color-names.json"
 /** The most a settings backup's entry may hold: fonts are the largest thing in one. */
 private const val SETTINGS_ENTRY_MAX = 32L * 1024 * 1024
 private const val TASKS_ENTRY_MAX = 64L * 1024 * 1024
+private const val FONTS_TOTAL_MAX = 64L * 1024 * 1024
 
 /** The top folder's sidecar file naming the notes pinned to the top of it. */
 private const val PINS_FILE = "pins.json"
@@ -3069,7 +3070,7 @@ class Editor(
         val menu = markupMenu ?: return
         markupMenu = null
         val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText(appContext.getString(R.string.copy), menu.markup.text))
+        com.xnotes.platform.SystemClipboard.putText(cm, appContext.getString(R.string.copy), menu.markup.text)
     }
 
     fun openMarkupLink() {
@@ -3226,7 +3227,7 @@ class Editor(
         withPdfSelectionText { text ->
             val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                 as? android.content.ClipboardManager ?: return@withPdfSelectionText
-            runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes text", text)) }
+            runCatching { com.xnotes.platform.SystemClipboard.putText(cm, "xnotes text", text) }
         }
         pdfText.clear()
     }
@@ -9232,15 +9233,17 @@ class Editor(
             // back to a per-entry tolerant ZipInputStream for odd archives.
             var filled = false
             try {
+                val bounded = com.xnotes.format.BoundedZip.Reader(com.xnotes.format.BoundedZip.DOCUMENT)
                 java.util.zip.ZipFile(staged).use { zf ->
                     val e = zf.entries()
                     while (e.hasMoreElements()) {
                         val entry = e.nextElement()
                         if (!entry.isDirectory) {
                             try {
-                                entries[entry.name] = zf.getInputStream(entry).readBytes()
+                                bounded.begin(entry)
+                                entries[entry.name] = bounded.readBytes(zf.getInputStream(entry), entry.size.coerceAtLeast(0L).let { if (it > 0) it else Long.MAX_VALUE })
                             } catch (_: Exception) {
-                                // Skip a corrupt entry (e.g. bad CRC audio) but
+                                // Skip a corrupt/oversized entry (e.g. bad CRC audio) but
                                 // keep later entries such as page images.
                                 continue
                             }
@@ -9252,27 +9255,33 @@ class Editor(
                 filled = false
             }
             if (!filled) {
-                java.util.zip.ZipInputStream(java.io.FileInputStream(staged)).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
+                entries.clear()
+                val bounded = com.xnotes.format.BoundedZip.Reader(com.xnotes.format.BoundedZip.DOCUMENT)
+                try {
+                    java.util.zip.ZipInputStream(java.io.FileInputStream(staged)).use { zis ->
+                        var entry = bounded.nextEntry(zis)
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                try {
+                                    entries[entry.name] = bounded.readBytes(zis)
+                                } catch (_: Exception) {
+                                    // Skip corrupt entries without aborting: images
+                                    // after a bad audio entry must still import.
+                                }
+                            }
+                            bounded.drain(zis)
                             try {
-                                entries[entry.name] = zis.readBytes()
+                                zis.closeEntry()
                             } catch (_: Exception) {
-                                // Skip corrupt entries without aborting: images
-                                // after a bad audio entry must still import.
+                            }
+                            entry = try {
+                                bounded.nextEntry(zis)
+                            } catch (_: Exception) {
+                                break
                             }
                         }
-                        try {
-                            zis.closeEntry()
-                        } catch (_: Exception) {
-                        }
-                        entry = try {
-                            zis.nextEntry
-                        } catch (_: Exception) {
-                            break
-                        }
                     }
+                } catch (_: Exception) {
                 }
             }
             if (entries.isEmpty()) return null
@@ -11885,7 +11894,7 @@ class Editor(
         val tree = android.net.Uri.parse(treeUri)
         val fileId = rawFindChildDocId(tree, folderId, com.xnotes.crypto.VaultCrypto.MARKER_NAME, dir = false) ?: return null
         val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
-        return runCatching { appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()?.also { header ->
+        return runCatching { appContext.contentResolver.openInputStream(uri)?.use { readAtMost(it, 16L * 1024L) } }.getOrNull()?.also { header ->
             vaultFormatCache[folderId] = runCatching { com.xnotes.crypto.VaultCrypto.isObfuscatedHeader(header) }.getOrDefault(false)
         }
     }
@@ -17725,13 +17734,34 @@ class Editor(
         com.xnotes.settings.SettingsBackup.export(settings.toJson(), appContext.filesDir, out, extra)
     }
 
+    /** Clear stored LLM keys whose profile/provider/math endpoint changed in an imported backup. */
+    private fun clearKeysForChangedEndpoints(old: com.xnotes.settings.Preferences, next: com.xnotes.settings.Preferences) {
+        val oldById = old.llmModels.associateBy { it.id }
+        for (m in next.llmModels) {
+            val prev = oldById[m.id] ?: continue
+            if (prev.provider != m.provider || prev.baseUrl.trim() != m.baseUrl.trim()) {
+                if (com.xnotes.platform.LatexAiKeys.get(appContext, m.id).isNotBlank()) {
+                    com.xnotes.platform.LatexAiKeys.remove(appContext, m.id)
+                }
+            }
+        }
+        if (old.mathLlmUrl.trim() != next.mathLlmUrl.trim() &&
+            com.xnotes.platform.MathLlm.key(appContext).isNotBlank()
+        ) {
+            com.xnotes.platform.MathLlm.setKey(appContext, "")
+        }
+    }
+
     /** Adopt settings from a zip written by [exportSettings], applying them live in both panes. */
     suspend fun importSettings(input: java.io.InputStream): Boolean {
         val current = settings.toJson()
         val adopted = withContext(Dispatchers.IO) {
             runCatching { com.xnotes.settings.SettingsBackup.import(input, current, appContext.filesDir) }.getOrNull()
         } ?: return false
-        settings = com.xnotes.settings.Settings.fromJson(adopted)
+        val imported = com.xnotes.settings.Settings.fromJson(adopted)
+        // A tampered backup must not repoint an existing key at a new endpoint/provider.
+        clearKeysForChangedEndpoints(settings.prefs, imported.prefs)
+        settings = imported
         settingsRepo.save(settings)
         com.xnotes.platform.FontCatalog.init(appContext)
         com.xnotes.platform.TemplateLibrary.init(appContext)
@@ -17772,25 +17802,34 @@ class Editor(
     fun readSettingsBackup(input: InputStream): SettingsBackup? = runCatching {
         var root: org.json.JSONObject? = null
         val fonts = ArrayList<Pair<String, ByteArray>>()
+        var fontBytesTotal = 0L
         var theme: ByteArray? = null
         var tasksJson: String? = null
+        val bounded = com.xnotes.format.BoundedZip.Reader(com.xnotes.format.BoundedZip.BACKUP)
         java.util.zip.ZipInputStream(input).use { zis ->
             while (true) {
-                val entry = zis.nextEntry ?: break
+                val entry = bounded.nextEntry(zis) ?: break
                 val name = entry.name
                 val wanted = name == "settings.json" || name == "code-theme.toml" || name == "theme/code.toml" ||
                     name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY ||
                     (name.startsWith("fonts/") && name.count { it == '/' } == 1 && name.length > 6)
-                if (!wanted || entry.isDirectory) continue
-                val limit = if (name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY) TASKS_ENTRY_MAX else SETTINGS_ENTRY_MAX
-                val bytes = readAtMost(zis, limit) ?: return@runCatching null
-                when {
-                    name == "settings.json" -> root = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
-                    name == "code-theme.toml" -> theme = bytes
-                    name == "theme/code.toml" -> if (theme == null) theme = bytes
-                    name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY -> tasksJson = bytes.toString(Charsets.UTF_8)
-                    else -> fonts += name.removePrefix("fonts/") to bytes
+                if (wanted && !entry.isDirectory) {
+                    val limit = if (name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY) TASKS_ENTRY_MAX else SETTINGS_ENTRY_MAX
+                    val bytes = bounded.readBytes(zis, limit)
+                    when {
+                        name == "settings.json" -> root = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
+                        name == "code-theme.toml" -> theme = bytes
+                        name == "theme/code.toml" -> if (theme == null) theme = bytes
+                        name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY -> tasksJson = bytes.toString(Charsets.UTF_8)
+                        else -> {
+                            fontBytesTotal += bytes.size
+                            if (fontBytesTotal > FONTS_TOTAL_MAX) return@runCatching null
+                            fonts += name.removePrefix("fonts/") to bytes
+                        }
+                    }
                 }
+                bounded.drain(zis)
+                zis.closeEntry()
             }
         }
         val r = root ?: return@runCatching null
@@ -17803,6 +17842,21 @@ class Editor(
         }.ifEmpty { null }
         SettingsBackup(json, fonts, theme?.let { themeName to it }, theme == null && !r.optBoolean("code_theme", false), tasksJson)
     }.getOrNull()
+
+    /** Up to [max] bytes of [input], or null when it holds more. */
+    private fun readAtMost(input: InputStream, max: Long): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > max) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
 
     /** Up to [max] bytes of the zip entry [zis] stands at, or null when it holds more. */
     private fun readAtMost(zis: java.util.zip.ZipInputStream, max: Long): ByteArray? {
@@ -17829,6 +17883,8 @@ class Editor(
             message = appContext.getString(R.string.err_import_settings)
             return
         }
+        // Imported endpoint/provider changes invalidate any stored key that could leak to them.
+        clearKeysForChangedEndpoints(settings.prefs, next.prefs)
         settings = next
         settingsRepo.save(next)
         for (editor in listOfNotNull(this, sibling)) {
@@ -18440,7 +18496,7 @@ class Editor(
         val text = CellIndex(flow.paragraphs).textOf(flow.paragraphs, sel)
         val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
             as? android.content.ClipboardManager ?: return
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("xnotes text", text))
+        com.xnotes.platform.SystemClipboard.putText(cm, "xnotes text", text)
         if (cut) flowText.replaceExternal(sel, "")
     }
 

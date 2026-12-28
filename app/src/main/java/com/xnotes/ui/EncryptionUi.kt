@@ -619,7 +619,11 @@ internal fun PgpImportDialog(
 }
 
 private fun readUri(context: android.content.Context, uri: Uri): ByteArray? =
-    runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+    runCatching {
+        context.contentResolver.openInputStream(uri)?.use {
+            com.xnotes.format.BoundedInput.readAtMost(it, 1L shl 20)
+        }
+    }.getOrNull()
 
 /** Which imported key can receive or sign. Exposed for the export dialog's empty state. */
 internal fun PgpKeyStore.Identity.label(): String = userId

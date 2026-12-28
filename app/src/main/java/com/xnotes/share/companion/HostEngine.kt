@@ -56,6 +56,12 @@ class HostEngine(
     private val store: SyncVersions = SyncVersions(versionsFile),
     /** Lays out text boxes and decodes notes; production uses Android, tests pass a fake. */
     private val textMeasurer: com.xnotes.core.pal.TextMeasurer = com.xnotes.platform.AndroidTextMeasurer(),
+    /**
+     * Runtime authentication gate. The service wires this to the pairing
+     * session so no engine message is processed until the TLS peer is paired
+     * and pinned. Defaults to true for pure unit fixtures.
+     */
+    private val authorized: () -> Boolean = { true },
 ) {
     interface HostEngineHost {
         fun send(msg: JSONObject)
@@ -110,6 +116,7 @@ class HostEngine(
     }
 
     fun onMessage(msg: JSONObject) {
+        if (!authorized()) return
         when (msg.optString("t")) {
             "index_subscribe" -> {
                 sendIndex(full = true)

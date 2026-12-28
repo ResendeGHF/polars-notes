@@ -11,7 +11,7 @@ import javax.crypto.spec.SecretKeySpec
 /** Password-encrypted task backup archive (PBKDF2-HMAC-SHA256 + AES-256-GCM). */
 object TaskBackupCrypto {
     const val PREFIX = "POLARS-TASKS-ENC-v1:"
-    private const val ITERATIONS = 120_000
+    private const val ITERATIONS = 600_000
     private const val KEY_BITS = 256
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -61,6 +61,10 @@ object TaskBackupCrypto {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val bytes = factory.generateSecret(spec).encoded
         spec.clearPassword()
-        return SecretKeySpec(bytes, "AES")
+        return try {
+            SecretKeySpec(bytes, "AES")
+        } finally {
+            bytes.fill(0)
+        }
     }
 }

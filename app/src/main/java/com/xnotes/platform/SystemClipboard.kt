@@ -51,9 +51,27 @@ object SystemClipboard {
         java.io.FileOutputStream(file).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, label, uri))
+        val clip = android.content.ClipData.newUri(context.contentResolver, label, uri)
+        markSensitive(clip)
+        cm.setPrimaryClip(clip)
         true
     }.getOrDefault(false)
+
+    /** Mark clipboard content sensitive so Android 13+ hides it from clipboard previews. */
+    fun markSensitive(clip: android.content.ClipData): android.content.ClipData {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+            clip.description.extras = extras
+        }
+        return clip
+    }
+
+    /** Put sensitive copied note text on the clipboard with the Android 13+ sensitive flag. */
+    fun putText(cm: ClipboardManager, label: String, text: String) {
+        cm.setPrimaryClip(markSensitive(android.content.ClipData.newPlainText(label, text)))
+    }
 
     /** The declared image's bytes, or copied SVG source. Reads from the app that copied it, so never call it on the main thread. */
     fun imageBytes(context: Context): ByteArray? {
