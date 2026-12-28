@@ -8889,6 +8889,41 @@ class Editor(
     /** True when the active pane holds a document the paint editor can insert into. */
     internal fun canInsertPaintingIntoOpen(): Boolean = noteOpen && (canvasOpen || !controller.readOnly)
 
+    /**
+     * Read a standalone pixel-paint file (`.pcanva` holding one paint item), copy its layers into
+     * fresh temp files and insert it as an editable [com.xnotes.core.model.PaintItem] into the open
+     * note or canvas. IO happens off the main thread; the result is reported with a snackbar.
+     */
+    fun insertPaintingFromFile(uri: String) {
+        if (!canInsertPaintingIntoOpen()) {
+            say(appContext.getString(R.string.paint_no_target))
+            return
+        }
+        autosaveScope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                val doc = readPaintDocument(uri) ?: return@withContext null
+                val source = doc.items.filterIsInstance<com.xnotes.core.model.PaintItem>().singleOrNull()
+                val copy = source?.let { copyPaintingForInsert(it) }
+                // The read extracts temporary copies of the source layers; the inserted item owns
+                // its own fresh copies, so release the originals (including in a vault work dir).
+                for (item in doc.items.filterIsInstance<com.xnotes.core.model.PaintItem>()) {
+                    for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
+                }
+                copy
+            }
+            if (copied == null) {
+                say(appContext.getString(R.string.paint_insert_failed))
+                return@launch
+            }
+            if (!canInsertPaintingIntoOpen() || !insertPaintingIntoOpen(copied)) {
+                for (layer in copied.layers) runCatching { discardWorkFile(layer.image.file) }
+                say(appContext.getString(R.string.paint_insert_failed))
+                return@launch
+            }
+            say(appContext.getString(R.string.paint_inserted))
+        }
+    }
+
     /** Insert an already copied [item] into the open note or canvas. Main thread. */
     internal fun insertPaintingIntoOpen(item: com.xnotes.core.model.PaintItem): Boolean {
         if (!noteOpen) return false

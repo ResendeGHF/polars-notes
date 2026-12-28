@@ -3305,6 +3305,9 @@
     <string name="paint_pressure_opacity">Opacidade pela pressão</string>
     <string name="paint_pressure_sensitivity">Sensibilidade à pressão</string>
     <string name="paint_insert">Inserir em nota ou canvas</string>
+    <string name="paint_insert_file">Inserir pintura em pixels</string>
+    <string name="paint_pick_title">Escolher uma pintura</string>
+    <string name="paint_pick_empty">Nenhuma pintura em pixels aqui.</string>
     <string name="paint_insert_current_note">Nota atual</string>
     <string name="paint_insert_current_canvas">Canvas atual</string>
     <string name="paint_insert_new_note">Nova nota com pintura</string>

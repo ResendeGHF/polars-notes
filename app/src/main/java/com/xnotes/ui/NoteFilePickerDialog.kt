@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 fun NoteFilePickerDialog(
     editor: Editor,
     excludeUri: String? = null,
+    paintOnly: Boolean = false,
     onPick: (uri: String, name: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -63,17 +64,25 @@ fun NoteFilePickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.note_link_pick_title)) },
+        title = { Text(stringResource(if (paintOnly) R.string.paint_pick_title else R.string.note_link_pick_title)) },
         text = {
             if (root == null) {
-                Text(stringResource(R.string.graph_no_folder), color = palette.textDim.toComposeColor())
+                Text(
+                    stringResource(if (paintOnly) R.string.port_no_root else R.string.graph_no_folder),
+                    color = palette.textDim.toComposeColor(),
+                )
             } else {
                 val currentId = trail.lastOrNull()
-                val children by produceState<List<BrowseEntry>?>(null, root, currentId, refreshTick) {
+                val children by produceState<List<BrowseEntry>?>(null, root, currentId, refreshTick, paintOnly) {
                     value = withContext(Dispatchers.IO) {
                         runCatching {
                             val parent = currentId ?: editor.browseRootDocId(root)
-                            editor.browseChildren(root, parent)
+                            val all = editor.browseChildren(root, parent)
+                            if (!paintOnly) all
+                            else all.filter { e ->
+                                e.isDir || (!e.cloud && DocumentKind.ofName(e.name) == DocumentKind.CANVAS &&
+                                    editor.looksLikePaintDocument(e.documentUri))
+                            }
                         }.getOrNull()
                     }
                 }
@@ -125,13 +134,20 @@ fun NoteFilePickerDialog(
                             val folders = list.filter { it.isDir && (q.isEmpty() || it.name.lowercase().contains(q)) }
                                 .sortedBy { it.name.lowercase() }
                             val notes = list.filter {
-                                !it.isDir && DocumentKind.ofName(it.name) == DocumentKind.NOTE &&
-                                    it.documentUri != excludeUri &&
+                                val rightKind = if (paintOnly) {
+                                    DocumentKind.ofName(it.name) == DocumentKind.CANVAS
+                                } else {
+                                    DocumentKind.ofName(it.name) == DocumentKind.NOTE && it.documentUri != excludeUri
+                                }
+                                !it.isDir && rightKind &&
                                     (q.isEmpty() || DocumentKind.stripSuffix(it.name).lowercase().contains(q))
                             }.sortedBy { DocumentKind.stripSuffix(it.name).lowercase() }
                             if (folders.isEmpty() && notes.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                                    Text(stringResource(R.string.note_link_pick_empty), color = palette.textDim.toComposeColor())
+                                    Text(
+                                        stringResource(if (paintOnly) R.string.paint_pick_empty else R.string.note_link_pick_empty),
+                                        color = palette.textDim.toComposeColor(),
+                                    )
                                 }
                             } else {
                                 LazyColumn(Modifier.fillMaxWidth().height(280.dp)) {
@@ -156,7 +172,12 @@ fun NoteFilePickerDialog(
                                                 .padding(horizontal = 8.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Icon(XnotesIcons.note, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
+                                            Icon(
+                                                if (paintOnly) XnotesIcons.brush else XnotesIcons.note,
+                                                null,
+                                                tint = palette.accent.toComposeColor(),
+                                                modifier = Modifier.size(20.dp),
+                                            )
                                             Spacer(Modifier.width(10.dp))
                                             Text(stem, color = palette.text.toComposeColor(), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         }
@@ -177,3 +198,11 @@ fun NoteFilePickerDialog(
         },
     )
 }
+
+/** Pick a standalone pixel-paint file (`.pcanva` holding a paint item) from the app's own storage. */
+@Composable
+fun PaintFilePickerDialog(
+    editor: Editor,
+    onPick: (uri: String, name: String) -> Unit,
+    onDismiss: () -> Unit,
+) = NoteFilePickerDialog(editor, paintOnly = true, onPick = onPick, onDismiss = onDismiss)

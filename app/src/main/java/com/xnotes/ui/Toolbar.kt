@@ -927,6 +927,7 @@ private fun NoteInsertMenu(
     onInsertNoteLink: () -> Unit = {},
 ) {
     var handwriteOpen by remember { mutableStateOf(false) }
+    var paintPickerOpen by remember { mutableStateOf(false) }
     InsertButton(
         owner = editor,
         imageRows = listOf(
@@ -935,6 +936,7 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.traceScan, stringResource(R.string.scan_pages)) { onScanPages() },
             InsertRow(XnotesIcons.paste, stringResource(R.string.paste_image)) { editor.pasteImage() },
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
+            InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
             InsertRow(XnotesIcons.fontFace, stringResource(R.string.handwrite_menu)) { handwriteOpen = true },
@@ -945,6 +947,16 @@ private fun NoteInsertMenu(
         linkRows = listOf(InsertRow(XnotesIcons.link, stringResource(R.string.insert_note_link)) { onInsertNoteLink() }),
     ) {
         if (handwriteOpen) TextToStrokesDialog(editor.controller, onDismiss = { handwriteOpen = false }, onMessage = editor::showToast)
+        if (paintPickerOpen) {
+            PaintFilePickerDialog(
+                editor = editor,
+                onPick = { uri, _ ->
+                    paintPickerOpen = false
+                    editor.insertPaintingFromFile(uri)
+                },
+                onDismiss = { paintPickerOpen = false },
+            )
+        }
     }
 }
 

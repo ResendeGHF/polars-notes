@@ -101,6 +101,7 @@ fun InfiniteToolbar(
     var selectOpen by remember { mutableStateOf<Tool?>(null) }
     var tapeOpen by remember { mutableStateOf(false) }
     var insertOpen by remember { mutableStateOf(false) }
+    var paintPickerOpen by remember { mutableStateOf(false) }
     var panOpen by remember { mutableStateOf(false) }
     var textBoxOpen by remember { mutableStateOf(false) }
     // Which swatch has the colour picker open, as on the paged bar: tapping the armed swatch again
@@ -195,6 +196,7 @@ fun InfiniteToolbar(
                             InsertRow(XnotesIcons.image, stringResource(R.string.insert_image_ellipsis)) { onInsertImage() },
                             InsertRow(XnotesIcons.camera, stringResource(R.string.take_photo)) { onTakePhoto() },
                             InsertRow(XnotesIcons.traceScan, stringResource(R.string.scan_pages)) { onScanPages() },
+                            InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
                             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
                             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
                         ),
@@ -316,5 +318,15 @@ fun InfiniteToolbar(
             Label(stringResource(R.string.canvas_out_of_memory))
         }
         Spacer(Modifier.padding(horizontal = 2.dp))
+    }
+    if (paintPickerOpen) {
+        PaintFilePickerDialog(
+            editor = owner,
+            onPick = { uri, _ ->
+                paintPickerOpen = false
+                owner.insertPaintingFromFile(uri)
+            },
+            onDismiss = { paintPickerOpen = false },
+        )
     }
 }
