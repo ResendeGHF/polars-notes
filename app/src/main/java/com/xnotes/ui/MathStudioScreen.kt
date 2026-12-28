@@ -884,9 +884,6 @@ private fun CalculatorControlsCard(
                             onClick = onOpenReference,
                         )
                     }
-                    if (innerH >= 210.dp) {
-                        MathHint(stringResource(R.string.math_calculator_hint), Modifier.fillMaxWidth())
-                    }
                 }
             }
         }

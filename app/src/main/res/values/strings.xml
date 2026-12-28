@@ -2069,7 +2069,6 @@
     <string name="math_clear_history">Clear history</string>
     <string name="math_history">History</string>
     <string name="math_no_history">Nothing yet. Evaluations, assignments and answers appear here.</string>
-    <string name="math_calculator_hint">Assign with x = 3, reuse the last answer as ans, and switch DEG/RAD for trigonometric functions. Complex values use i, for example exp(i*pi).</string>
     <string name="math_angle_deg">DEG</string>
     <string name="math_angle_rad">RAD</string>
     <string name="math_send_to_units">Send to units</string>
