@@ -1377,22 +1377,23 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (strokeActive) cancelStroke()
     }
 
-    /** Small previews of each layer for the layer menu, bottom first. */
-    @Synchronized
+    /** Small previews of each layer for the layer menu, bottom first; safe off the main thread. */
     fun layerThumbnails(maxSide: Int): Map<Int, Bitmap> {
+        // Copy-on-write snapshot under the engine lock, then render the previews outside it.
+        val snap = snapshot()
         val scale = min(maxSide.toFloat() / width, maxSide.toFloat() / height)
         val tw = max(1, (width * scale).toInt())
         val th = max(1, (height * scale).toInt())
-        val out = HashMap<Int, Bitmap>(layers.size)
-        for (layer in layers) {
-            if (layer.tiles.isEmpty() && layer.baseColor == 0) continue
+        val out = HashMap<Int, Bitmap>(snap.layers.size)
+        for (layer in snap.layers) {
+            if (layer.tileMap.isEmpty() && layer.baseColor == 0) continue
             val bmp = runCatching { Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
             val c = Canvas(bmp)
             c.scale(tw.toFloat() / width, th.toFloat() / height)
             if (layer.baseColor != 0) c.drawColor(layer.baseColor)
-            for ((key, tile) in layer.tiles) {
+            for ((key, tile) in layer.tileMap) {
                 if (tile.isRecycled) continue
-                val tx = key % tilesX; val ty = key / tilesX
+                val tx = key % layer.tilesX; val ty = key / layer.tilesX
                 c.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), null)
             }
             out[layer.id] = bmp

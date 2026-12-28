@@ -110,7 +110,36 @@ class ConnectorItem(
     var labelAt: Double = 0.5
 
     /** The points the line runs through: its two ends and every bend between, repeats dropped. */
+    private data class ConnKey(
+        val routing: Routing,
+        val start: ConnectorEnd,
+        val end: ConnectorEnd,
+        val strokeWidth: Double,
+        val headStart: Head,
+        val headEnd: Head,
+        val waypointsHash: Int,
+        val waypointCount: Int,
+        val elbow: Elbow,
+        val label: ShapeLabel?,
+        val labelHidden: Boolean,
+        val labelAt: Double,
+    )
+
+    private fun connKey() = ConnKey(routing, start, end, strokeWidth, headStart, headEnd, waypoints.hashCode(), waypoints.size, elbow, label, labelHidden, labelAt)
+    private var cachedRouteKey: ConnKey? = null
+    private var cachedRouteList: List<Pt>? = null
+    private var cachedBodyKey: ConnKey? = null
+    private var cachedBodyContour: VectorContour? = null
+    private var cachedDrawnKey: ConnKey? = null
+    private var cachedDrawnPaths: List<ShapePath>? = null
+    private var cachedPathsKey: ConnKey? = null
+    private var cachedPathsList: List<ShapePath>? = null
+    private var cachedBoundsKey: ConnKey? = null
+    private var cachedBoundsRect: Rect? = null
+
     fun route(): List<Pt> {
+        val key = connKey()
+        cachedRouteList?.let { if (key == cachedRouteKey) return it }
         val out = if (routing.orthogonal) {
             Elbow.corners(elbow.points(start.at, end.at)).toMutableList()
         } else {
@@ -119,17 +148,24 @@ class ConnectorItem(
             }
         }
         if (out.size == 1) out += out[0]
+        cachedRouteKey = key
+        cachedRouteList = out
         return out
     }
 
     /** The line itself, before heads trim it or the label breaks it. */
     fun body(): VectorContour {
+        val key = connKey()
+        cachedBodyContour?.let { if (key == cachedBodyKey) return it }
         val pts = route()
-        return when (routing) {
+        val result = when (routing) {
             Routing.STRAIGHT, Routing.ELBOW -> ConnectorPaths.straight(pts)
             Routing.ROUNDED -> ConnectorPaths.rounded(pts, max(MIN_CORNER, strokeWidth * CORNER_PER_WIDTH))
             Routing.CURVED -> ConnectorPaths.curved(pts)
         }
+        cachedBodyKey = key
+        cachedBodyContour = result
+        return result
     }
 
     /** How far the line runs straight out of a box before it may turn: room for a head and then some. */
@@ -140,16 +176,27 @@ class ConnectorItem(
         Pen(color = strokeRgba, width = strokeWidth, cosmetic = false, dashed = dashed, dashOn = dashLength, dashGap = dashGap)
 
     /** The line and its heads, whole. */
-    private fun drawn(): List<ShapePath> =
-        Head.attach(listOf(ShapePath(listOf(body()), PathRole.STROKE_ONLY)), headStart, headEnd, strokeWidth)
+    private fun drawn(): List<ShapePath> {
+        val key = connKey()
+        cachedDrawnPaths?.let { if (key == cachedDrawnKey) return it }
+        val result = Head.attach(listOf(ShapePath(listOf(body()), PathRole.STROKE_ONLY)), headStart, headEnd, strokeWidth)
+        cachedDrawnKey = key
+        cachedDrawnPaths = result
+        return result
+    }
 
     /** What the note, the canvas and the PDF draw: the line with its heads, broken where the label sits. */
     fun paths(): List<ShapePath> {
+        val key = connKey()
+        cachedPathsList?.let { if (key == cachedPathsKey) return it }
         val drawn = drawn()
-        val gap = labelGap() ?: return drawn
-        return drawn.map { p ->
+        val gap = labelGap()
+        val result = if (gap == null) drawn else drawn.map { p ->
             if (p.role != PathRole.STROKE_ONLY) p else ShapePath(p.contours.flatMap { ConnectorPaths.clipOut(it, gap) }, p.role, p.fillRule)
         }
+        cachedPathsKey = key
+        cachedPathsList = result
+        return result
     }
 
     override fun paint(r: Renderer) {
@@ -225,9 +272,14 @@ class ConnectorItem(
     override fun labelContains(p: Pt): Boolean = labelRect()?.contains(p) == true
 
     override fun bounds(): Rect {
+        val key = connKey()
+        cachedBoundsRect?.let { if (key == cachedBoundsKey) return it }
         val pts = drawn().flatMap { p -> p.contours.flatMap { PathFlattener.flatten(it, BOUNDS_FLATTEN) } }
         val own = (if (pts.isEmpty()) Rect(start.at.x, start.at.y, 0.0, 0.0) else Rect.bounding(pts)).outset(strokeWidth / 2.0 + 1.0)
-        return labelRect()?.let { own.union(it) } ?: own
+        val result = labelRect()?.let { own.union(it) } ?: own
+        cachedBoundsKey = key
+        cachedBoundsRect = result
+        return result
     }
 
     override fun paintBounds(): Rect =

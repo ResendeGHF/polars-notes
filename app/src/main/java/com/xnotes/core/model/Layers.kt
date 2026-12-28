@@ -25,8 +25,8 @@ fun isLayerless(item: CanvasItem): Boolean = item.layerless
  * every reader of z-order keeps working unchanged. With the default single layer no item pays
  * anything beyond a constant integer comparison.
  */
-class LayerStack(layers: List<Layer> = listOf(Layer(DEFAULT_ID))) {
-    val layers: MutableList<Layer> = layers.ifEmpty { listOf(Layer(DEFAULT_ID)) }.toMutableList()
+class LayerStack(layers: List<Layer> = listOf(DEFAULT_LAYER)) {
+    val layers: MutableList<Layer> = layers.ifEmpty { listOf(DEFAULT_LAYER) }.toMutableList()
 
     var active: Int = this.layers.last().id
         set(value) {
@@ -34,12 +34,18 @@ class LayerStack(layers: List<Layer> = listOf(Layer(DEFAULT_ID))) {
         }
 
     /** True for a document that never had layers touched: nothing to write in the manifest. */
-    val isDefault: Boolean get() = layers.size == 1 && layers[0] == Layer(DEFAULT_ID)
+    val isDefault: Boolean get() = layers.size == 1 && layers[0] == DEFAULT_LAYER
 
-    fun byId(id: Int): Layer? = layers.firstOrNull { it.id == id }
+    fun byId(id: Int): Layer? {
+        for (i in layers.indices) if (layers[i].id == id) return layers[i]
+        return null
+    }
 
     /** Where [id] sits from the bottom; an id no layer has (hand-edited file) counts as the bottom. */
-    fun rank(id: Int): Int = layers.indexOfFirst { it.id == id }.let { if (it < 0) 0 else it }
+    fun rank(id: Int): Int {
+        for (i in layers.indices) if (layers[i].id == id) return i
+        return 0
+    }
 
     private fun rank(item: CanvasItem): Int =
         if (item is ImageItem && item.paper) -1
@@ -51,16 +57,33 @@ class LayerStack(layers: List<Layer> = listOf(Layer(DEFAULT_ID))) {
 
     fun nextId(): Int = (layers.maxOf { it.id }) + 1
 
-    fun visible(id: Int): Boolean = byId(id)?.visible ?: true
+    fun visible(id: Int): Boolean {
+        for (i in layers.indices) if (layers[i].id == id) return layers[i].visible
+        return true
+    }
 
     fun shows(item: CanvasItem): Boolean =
         item.layerless || (item is ImageItem && item.paper) || visible(item.layer)
 
     /** Whether [layer] takes new content: it exists, is shown and unlocked. */
-    fun open(layer: Int): Boolean = byId(layer)?.let { it.visible && !it.locked } == true
+    fun open(layer: Int): Boolean {
+        for (i in layers.indices) {
+            val l = layers[i]
+            if (l.id == layer) return l.visible && !l.locked
+        }
+        return false
+    }
 
     /** Whether [item]'s layer lets it be picked, erased or moved (its own lock is checked separately). */
-    fun open(item: CanvasItem): Boolean = item.layerless || (shows(item) && byId(item.layer)?.locked != true)
+    fun open(item: CanvasItem): Boolean {
+        if (item.layerless) return true
+        if (item is ImageItem && item.paper) return true
+        for (i in layers.indices) {
+            val l = layers[i]
+            if (l.id == item.layer) return l.visible && !l.locked
+        }
+        return true
+    }
 
     fun editable(item: CanvasItem): Boolean = !item.locked && open(item)
 
@@ -137,6 +160,7 @@ class LayerStack(layers: List<Layer> = listOf(Layer(DEFAULT_ID))) {
 
     companion object {
         const val DEFAULT_ID = 0
+        private val DEFAULT_LAYER = Layer(DEFAULT_ID)
     }
 }
 

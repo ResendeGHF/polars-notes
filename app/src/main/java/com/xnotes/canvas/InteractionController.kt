@@ -877,6 +877,10 @@ class InteractionController(
     private var txStartObb: Obb? = null
     private var txMargin = 0.0 // how far outside the box its handles sat, kept behind the pointer
     private var txHandle: HandleId? = null // non-null = scale via this box handle; null = rotate
+    /** Stroke selections preview through a render transform and bake only on pen-up. */
+    private var txPreview = false
+    private var txPreviewWorld: Affine? = null
+    private var txPreviewMixed = false
 
     // A point drag on a lone shape: what it grabbed, the shape before (for a tap that changes
     // nothing) and the free, maybe split shape the drag measures from.
@@ -4707,6 +4711,9 @@ class InteractionController(
     private fun beginTransform(handle: HandleId?, content: Pt) {
         txItems = selection.toList()
         txSnaps = txItems.map { it.item.snapshotGeometry() }
+        txPreview = txItems.any { it.item is Stroke }
+        txPreviewWorld = null
+        txPreviewMixed = false
         beginFollow(rigid = true, pin = true)
         txSyncBefore = snapshotStrokes(selectionStrokes())
         txStartObb = selObb
@@ -4724,9 +4731,6 @@ class InteractionController(
 
     private fun extendTransform(content: Pt) {
         val obb0 = txStartObb ?: return
-        // Restore every member to its gesture-start geometry, then bake the current transform so the
-        // result is a pure function of the pointer (no per-frame compounding, e.g. of a rotation).
-        txItems.forEachIndexed { i, sel -> sel.item.restoreGeometry(txSnaps[i]) }
         val world: Affine
         val handle = txHandle
         if (handle != null) {
@@ -4743,15 +4747,25 @@ class InteractionController(
             selObb = obb0.copy(angle = txStartAngle + theta)
             world = Affine.rotateAbout(txCenter, theta)
         }
-        // Items hold page-space geometry, so express the content-space transform per page
-        // (a translation shift, plus the display rotation when the view is rotated).
         val mixed = isMixedSelection(txItems.map { it.item })
-        for (sel in txItems) {
-            if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
-            sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), mixed)
+        if (txPreview) {
+            // Preview completely through a render transform: no sample arrays or ribbon geometry
+            // are rebuilt per pointer event. endTransform bakes this final transform once.
+            txPreviewWorld = world
+            txPreviewMixed = mixed
+        } else {
+            // Restore every member to its gesture-start geometry, then bake the current transform so the
+            // result is a pure function of the pointer (no per-frame compounding, e.g. of a rotation).
+            txItems.forEachIndexed { i, sel -> sel.item.restoreGeometry(txSnaps[i]) }
+            // Items hold page-space geometry, so express the content-space transform per page
+            // (a translation shift, plus the display rotation when the view is rotated).
+            for (sel in txItems) {
+                if (state.pageRects.getOrNull(sel.pageIndex) == null) continue
+                sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), mixed)
+            }
+            // A pill stops at its smallest by itself, and a text box is as tall as its text sets, so the box is read back.
+            if (txItems.isNotEmpty() && (txItems.all { it.item is AudioItem } || txItems.all { it.item is TextItem })) selObb = selectionBox()
         }
-        // A pill stops at its smallest by itself, and a text box is as tall as its text sets, so the box is read back.
-        if (txItems.isNotEmpty() && (txItems.all { it.item is AudioItem } || txItems.all { it.item is TextItem })) selObb = selectionBox()
         for ((pi, f) in follows) {
             if (state.pageRects.getOrNull(pi) == null) continue
             f.follow(state.affineToPageSpace(pi, world))
@@ -4759,8 +4773,51 @@ class InteractionController(
         requestRender()
     }
 
+    /**
+     * Apply a general affine through the axis-aligned renderer using an SVD decomposition
+     * R(theta) * diag(s1, s2) * R(-phi). Used only for the live transform preview.
+     */
+    private fun applyPreviewAffine(r: Renderer, t: Affine) {
+        val a = t.a; val b = t.b; val c = t.c; val d = t.d
+        val m11 = a * a + b * b
+        val m12 = a * c + b * d
+        val m22 = c * c + d * d
+        val phi = 0.5 * atan2(2.0 * m12, m11 - m22)
+        val cp = kotlin.math.cos(phi)
+        val sp = kotlin.math.sin(phi)
+        val vx = cp
+        val vy = sp
+        val w1x = a * vx + c * vy
+        val w1y = b * vx + d * vy
+        val s1 = kotlin.math.hypot(w1x, w1y)
+        if (s1 < 1e-12) {
+            r.translate(t.e, t.f)
+            return
+        }
+        val theta = atan2(w1y, w1x)
+        val det = a * d - b * c
+        val s2 = if (kotlin.math.abs(det) < 1e-18) 0.0 else det / s1
+        r.translate(t.e, t.f)
+        r.rotate(Math.toDegrees(theta))
+        r.scale(s1, s2)
+        r.rotate(-Math.toDegrees(phi))
+    }
+
     private fun endTransform() {
         val items = txItems.map { it.item }
+        if (txPreview) {
+            val world = txPreviewWorld
+            if (world != null && items.isNotEmpty()) {
+                txItems.forEachIndexed { i, sel ->
+                    if (state.pageRects.getOrNull(sel.pageIndex) == null) return@forEachIndexed
+                    sel.item.restoreGeometry(txSnaps[i])
+                    sel.item.applySelectionTransform(state.affineToPageSpace(sel.pageIndex, world), txPreviewMixed)
+                }
+            }
+        }
+        txPreview = false
+        txPreviewWorld = null
+        txPreviewMixed = false
         var changed = false
         if (items.isNotEmpty()) {
             val after = items.map { it.snapshotGeometry() }
@@ -8059,6 +8116,7 @@ class InteractionController(
         roomButton = null
         omitButton = null
         if (mode == PointerMode.MOVE) { moveOffset = Pt.ZERO; snapGuides = emptyList() }
+        if (mode == PointerMode.TRANSFORM) { txPreview = false; txPreviewWorld = null; txPreviewMixed = false }
         if (mode == PointerMode.MOVE || mode == PointerMode.TRANSFORM || mode == PointerMode.VERTEX || mode == PointerMode.JOINT) {
             for ((_, f) in follows) f.restore()
         }
@@ -8134,6 +8192,7 @@ class InteractionController(
             linkOverlay?.draw(r)
 
             // Lifted (selected) items, drawn live at the move offset; one that bends to stay joined is drawn below.
+            val previewWorld = if (mode == PointerMode.TRANSFORM && txPreview) txPreviewWorld else null
             for (sel in selection) {
                 if (sel.item in followed) continue
                 val pr = state.pageRects.getOrNull(sel.pageIndex) ?: continue
@@ -8141,7 +8200,14 @@ class InteractionController(
                 r.withSave {
                     r.translate(pr.left + moveOffset.x, pr.top + moveOffset.y)
                     state.applyPageTransform(r, state.document.pages[sel.pageIndex])
-                    paintPageInverted(r, sel.pageIndex) { rr -> state.paintItem(sel.item, rr) }
+                    if (previewWorld != null) {
+                        r.withSave {
+                            applyPreviewAffine(r, state.affineToPageSpace(sel.pageIndex, previewWorld))
+                            paintPageInverted(r, sel.pageIndex) { rr -> state.paintItem(sel.item, rr) }
+                        }
+                    } else {
+                        paintPageInverted(r, sel.pageIndex) { rr -> state.paintItem(sel.item, rr) }
+                    }
                 }
             }
 

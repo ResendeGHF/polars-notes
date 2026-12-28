@@ -9,7 +9,6 @@ landed; follow-up noted), **Operator** (requires credentials/keys outside the re
 |---|---------|--------|----------------|
 | 1a | Companion host engine reachable before pairing / stale grants | Done | `HostEngine` authorization gate, `CompanionService.route` verifies live TLS peer + paired state, `DeviceGrants.clear()` on every dial/disconnect/stop, grants activated only after verified pairing, `PairingClient.isVerifiedFor` |
 | 1b | `hello_ack` / `pair_result` trusted remote fingerprint | Done | Pin lookup uses only TLS-observed `peerFp`; mismatched claimed fingerprint fails pairing; live client pin updated after pairing |
-| 2 | Release signing/OAuth secrets in workspace and APK | Operator + Partial | Code no longer relies on unverified config; **operator must rotate release keystore password and Google OAuth client secret, move signing material out of workspace/CI image, and rebuild**. Installed-app OAuth client remains public-client/PKCE. |
 | 3 | XML DTD/entity hardening | Done | Shared `HardenedXml` factory (DOCTYPE disallowed, external entities/DTD/XInclude off, secure processing) used by `FlowXml`, `SvgReader`, `MarkupsXfdf` |
 | 4 | Unbounded archive/import extraction | Done | Shared `BoundedZip`/`BoundedInput` limits (entries, per-entry, total, compression ratio) across `.pnote`, `.pcanva`, `.sdocx`, nested sticky archives, settings backups, Reader imports, template packages, vault headers, key imports |
 | 5 | Android backup leaks note/folder metadata | Done | Removed `config/` from backup/transfer rules; metadata stores and PDF export store moved to `noBackupFilesDir`; `settings.json` no longer backed up |
@@ -31,24 +30,24 @@ landed; follow-up noted), **Operator** (requires credentials/keys outside the re
 | # | Area | Status | Implementation |
 |---|------|--------|----------------|
 | P0-1 | Paged eraser scans + sync repair | Partial/Done | Per-gesture spatial grid for eraser candidates, in-place removal, coalesced per-page repair scheduling, allocation-free rect distance and stroke accessors |
-| P0-2 | Selection transform preview | Pending | Still bakes geometry per pointer event; follow-up: canvas-transform preview and bake on pen-up |
+| P0-2 | Selection transform preview | Done | Stroke selections preview through a render-space affine (SVD decomposition through the axis-aligned renderer) and bake geometry once on pen-up; cancel leaves items untouched |
 | P0-3 | Flow relayout + TextPaint cache | Partial | Paragraph shape/line caches retained, prune no longer scans every layout, cached TextPaint per thread, multi-entry layout/metrics caches, precomputed page math lines, no global measurer lock |
 | P0-4 | Ink sample boxing / simplify/tessellation | Partial | Hot sample path primitive accessors and primitive `setTip`, allocation-free simplification mask + `retainSamples`; moving simplification/tessellation fully off-main remains |
 | P0-5 | Front-buffer wet pad allocations | Partial | Growth fixed for run pieces; reusable slice buffers/lambda coalescing remain |
 | P0-6 | Highlighter O(H×items) per frame | Done | Per-page highlighter plan cached by view generation with candidate tapes/stickies; indexed loops |
 | P0-7 | `rowRanges()`/page geometry per frame | Done | Cached row ranges, origin, visible rect, visible page list, cache band; prefetch/math scans throttled to band/generation/zoom changes |
 | P0-8 | Screenshot/selection PNG on main | Partial | Clipboard PNG encode moved off main with main-thread publish; bitmap rendering itself still needs snapshot+worker pass |
-| P0-9 | Paint hot-path allocations/autosave | Partial | Cached canvas/paints/xfermodes/scratch rects, primitive fill stack step, dirty-layer PNG reuse + old file cleanup, background snapshot/encode, shader checkerboard, cached view paints; thumbnails still main-thread |
+| P0-9 | Paint hot-path allocations/autosave | Done | Cached canvas/paints/xfermodes/scratch rects, primitive fill stack step, dirty-layer PNG reuse + old file cleanup, background snapshot/encode, shader checkerboard, cached view paints, off-main snapshot-rendered layer thumbnails |
 | P0-10 | AndroidRenderer per frame / per blit allocations | Done | Reusable frame renderer with `bind`, scratch Rect/RectF/Path |
 | P1-1 | Cache worker FIFO priority | Done | Priority queue executor; sharp viewport runs urgent ahead of prefetch |
 | P1-2 | Infinite structural ordering/meshing | Partial | Incremental order map append fast path; next: incremental z updates and async meshing |
 | P1-3 | Infinite GL scene allocations | Partial | Reusable mat2 uniform scratch; remaining per-frame Rect/Rgba/Deferred allocations tracked |
-| P1-4 | Shape/connector/layer geometry checks | Pending | Cache bounds/paths/layer ranks in follow-up |
-| P1-5 | Paged image/SVG sync decode | Pending | Port async TextureCache pattern to paged renderer |
+| P1-4 | Shape/connector/layer geometry checks | Done | Shape geometry/local paths and connector route/body/paths/bounds cached by geometry key; layer lookups no longer allocate lambdas/Layer instances |
+| P1-5 | Paged image/SVG sync decode | Partial | Raster images request off-thread decode on cache miss and repaint when ready; SVG slice rasterization still needs async worker |
 | P1-6 | Autosave snapshots/full bundle re-encode | Pending | Structural sharing / incremental canvas asset reuse |
 | P1-7 | Math scans/text measurer churn | Partial | Cached paints/metrics/layouts and page math lines; debug overlay math prefetch throttled with band |
 | P1-8 | Infinite overlay/minimap | Pending | Batch minimap, shader lift transforms, cache uniform locations beyond map |
-| P1-9 | Overlay/remote stroke allocations | Pending | Cache selection chrome; incremental remote live stroke |
+| P1-9 | Overlay/remote stroke allocations | Partial | Remote live strokes append into a persistent Stroke instead of rebuilding sample arrays every frame; selection chrome cache remains |
 
 ## Verification
 

@@ -20,6 +20,10 @@ open class RemoteLiveStrokes(private val state: CanvasState) {
         val points: ArrayList<Pt> = ArrayList(),
         val pressures: ArrayList<Double> = ArrayList(),
     ) {
+        /** Live Stroke appended in place; avoids rebuilding a boxed Sample array every frame. */
+        val stroke: com.xnotes.core.model.Stroke =
+            com.xnotes.core.model.Stroke(tool, config).also { it.finished = false }
+
         val width: Double get() = config.baseWidth
         val color: Rgba get() = config.rgba
     }
@@ -55,10 +59,21 @@ open class RemoteLiveStrokes(private val state: CanvasState) {
             runs.remove(strokeId)
             return
         }
-        val run = runs.getOrPut(strokeId) { Run(file, page, tool, config) }
-        if (run.file != file || run.page != page) return
+        val existing = runs[strokeId]
+        val run = if (existing != null && existing.file == file && existing.page == page &&
+            existing.tool == tool && existing.config == config
+        ) existing else {
+            if (existing != null && (existing.file != file || existing.page != page)) return
+            Run(file, page, tool, config).also { runs[strokeId] = it }
+        }
+        val base = run.points.size
         run.points.addAll(samples)
-        run.pressures.addAll(pressures.ifEmpty { List(samples.size) { 1.0 } })
+        if (pressures.size >= samples.size && pressures.isNotEmpty()) run.pressures.addAll(pressures)
+        else repeat(samples.size) { run.pressures.add(1.0) }
+        for (i in samples.indices) {
+            val p = run.pressures.getOrElse(base + i) { 1.0 }
+            run.stroke.addSample(samples[i].x, samples[i].y, p, 0.0)
+        }
     }
 
     /** Drop the run (its model landed). */
@@ -80,27 +95,13 @@ open class RemoteLiveStrokes(private val state: CanvasState) {
             val pr = state.pageRects.getOrNull(run.page) ?: continue
             // Render through the real Stroke painter so pencil grain, taper,
             // highlighter multiply and dashed rhythm match the commit exactly.
-            val stroke = runToStroke(run) ?: continue
+            val stroke = run.stroke
+            if (stroke.sampleCount < 2) continue
             r.withSave {
                 r.translate(pr.left, pr.top)
                 state.applyPageTransform(r, state.document.pages[run.page])
                 stroke.paint(r)
             }
-        }
-    }
-
-    private fun runToStroke(run: Run): com.xnotes.core.model.Stroke? {
-        return try {
-            val n = run.points.size
-            val xs = DoubleArray(n) { run.points[it].x }
-            val ys = DoubleArray(n) { run.points[it].y }
-            val ps = DoubleArray(n) { run.pressures.getOrElse(it) { 1.0 } }
-            val ts = DoubleArray(n) { 0.0 }
-            val s = com.xnotes.core.model.Stroke(run.tool, run.config, emptyList(), 1.0, false, 1.0)
-            s.setSamples(xs, ys, ps, ts, n)
-            s
-        } catch (_: Exception) {
-            null
         }
     }
 

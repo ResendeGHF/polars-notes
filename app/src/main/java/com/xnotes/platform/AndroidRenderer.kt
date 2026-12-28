@@ -71,6 +71,12 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
      * [drawRasterBlended] (highlighter compositing) stays untouched.
      */
     override var invertImageContent: Boolean = false
+    /**
+     * When true, a cache-miss placed image requests an off-thread decode and skips this frame
+     * instead of decoding synchronously on the UI thread. The host calls [onImageReady] to repaint.
+     */
+    var asyncImages: Boolean = false
+    var onImageReady: (() -> Unit)? = null
     private val invertBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         isDither = true
         // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
@@ -418,7 +424,12 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         val reqW = ((if (turned) devH else devW) / pw).toInt().coerceIn(1, DECODE_CAP_PX)
         val reqH = ((if (turned) devW else devH) / ph).toInt().coerceIn(1, DECODE_CAP_PX)
         // Cached, since a lifted picture lands here every frame of a drag.
-        val bmp = ImageDecoder.cachedSampledFile(image.file.path, reqW, reqH) ?: return
+        val bmp = ImageDecoder.cachedSampledFile(image.file.path, reqW, reqH) ?: run {
+            if (asyncImages) {
+                ImageDecoder.prefetchSampledFile(image.file.path, reqW, reqH) { onImageReady?.invoke() }
+            }
+            return
+        }
         val uw = (if (turned) dest.h else dest.w).toFloat()
         val uh = (if (turned) dest.w else dest.h).toFloat()
         canvas.save()

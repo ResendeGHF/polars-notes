@@ -154,14 +154,42 @@ class ShapeItem(
      * The kind's geometry in the shape's unturned frame (map it with [toPage]): its paths, vertex
      * dots, glue points and label area. A line or arrow is built from its two ends.
      */
+    private data class GeomKey(
+        val shape: ShapeKind,
+        val start: Pt,
+        val end: Pt,
+        val strokeWidth: Double,
+        val rotation: Double,
+        val flip: Flip,
+        val adjHash: Int,
+        val n: Int,
+        val headStart: Head,
+        val headEnd: Head,
+        val pathRef: List<VectorContour>?,
+        val label: ShapeLabel?,
+        val labelHidden: Boolean,
+        val labelAt: Double,
+    )
+
+    private fun geomKey() = GeomKey(shape, start, end, strokeWidth, rotation, flip, adj.contentHashCode(), n, headStart, headEnd, path, label, labelHidden, labelAt)
+    private var cachedGeomKey: GeomKey? = null
+    private var cachedLocalGeom: ShapeGeometry? = null
+    private var cachedPathsKey: GeomKey? = null
+    private var cachedLocalPaths: List<ShapePath>? = null
+
     fun localGeometry(): ShapeGeometry {
+        val key = geomKey()
+        cachedLocalGeom?.let { if (key == cachedGeomKey) return it }
         val g = if (shape.isEndpointShape) {
             ShapeGeometry(listOf(ShapePath.polyline(listOf(start, end))), textRect = Rect.fromPoints(start, end))
         } else {
             kindGeometry()
         }
-        if (shape.isClosed || !hasHeads()) return g
-        return ShapeGeometry(Head.attach(g.paths, headStart, headEnd, strokeWidth), g.corners, g.connections, g.textRect, g.rows)
+        val result = if (shape.isClosed || !hasHeads()) g
+        else ShapeGeometry(Head.attach(g.paths, headStart, headEnd, strokeWidth), g.corners, g.connections, g.textRect, g.rows)
+        cachedGeomKey = key
+        cachedLocalGeom = result
+        return result
     }
 
     /** What the kind builds in the box, mirrored by [flip]; the unturned frame, no heads. */
@@ -194,15 +222,25 @@ class ShapeItem(
 
     /** The kind's paths in the unturned frame, an open shape's line broken round its label. */
     private fun localPaths(): List<ShapePath> {
+        val key = geomKey()
+        cachedLocalPaths?.let { if (key == cachedPathsKey) return it }
         val paths = localGeometry().paths
-        if (shape.isClosed) return paths
-        val l = label ?: return paths
-        val r = (if (labelHidden) labelFrame() else labelRect()) ?: return paths
-        val gap = r.outset(l.lineHeight * LABEL_GAP_LINES)
-        return paths.map { p ->
-            if (p.role != PathRole.STROKE_ONLY) p
-            else ShapePath(p.contours.flatMap { if (it.closed) listOf(it) else ConnectorPaths.clipOut(it, gap) }, p.role, p.fillRule)
+        val result = if (shape.isClosed) paths else {
+            val l = label
+            if (l == null) paths else {
+                val r = (if (labelHidden) labelFrame() else labelRect())
+                if (r == null) paths else {
+                    val gap = r.outset(l.lineHeight * LABEL_GAP_LINES)
+                    paths.map { p ->
+                        if (p.role != PathRole.STROKE_ONLY) p
+                        else ShapePath(p.contours.flatMap { if (it.closed) listOf(it) else ConnectorPaths.clipOut(it, gap) }, p.role, p.fillRule)
+                    }
+                }
+            }
         }
+        cachedPathsKey = key
+        cachedLocalPaths = result
+        return result
     }
 
     /** The line an open shape's label rides: its first stroked run, in the unturned frame. */

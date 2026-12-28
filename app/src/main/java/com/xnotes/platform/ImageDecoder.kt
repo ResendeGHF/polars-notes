@@ -93,6 +93,36 @@ object ImageDecoder {
         return bmp
     }
 
+    // --- asynchronous page-image prefetch ---
+    private val prefetchExecutor by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "xnotes-image-decode").apply { isDaemon = true }
+        }
+    }
+    private val prefetchInFlight = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
+
+    /**
+     * Decode [path] at the requested box off the UI thread and invoke [onReady] when the bitmap is
+     * in the cache (or decoding failed). Duplicate requests for the same key are coalesced.
+     */
+    fun prefetchSampledFile(path: String, maxWidth: Int, maxHeight: Int, onReady: () -> Unit) {
+        val key = "$path@${maxWidth.coerceAtLeast(1)}x${maxHeight.coerceAtLeast(1)}"
+        if (!prefetchInFlight.add(key)) return
+        runCatching {
+            prefetchExecutor.execute {
+                try {
+                    cachedSampledFile(path, maxWidth, maxHeight)
+                } catch (_: Throwable) {
+                } finally {
+                    prefetchInFlight.remove(key)
+                    runCatching { onReady() }
+                }
+            }
+        }.onFailure { prefetchInFlight.remove(key) }
+    }
+
     // A whole 50 MP photo is past the hardware canvas's 100 MB draw limit, so the cap holds it to 64 MB.
     private fun fitRasterCap(bmp: Bitmap): Bitmap {
         if (bmp.width <= RASTER_CAP_PX && bmp.height <= RASTER_CAP_PX) return bmp

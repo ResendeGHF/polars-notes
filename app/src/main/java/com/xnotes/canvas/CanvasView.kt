@@ -184,7 +184,12 @@ class CanvasView @JvmOverloads constructor(
     private val borderPaint = Paint()
 
     /** Reused frame renderer so onDraw does not rebuild paints/scratch structures every frame. */
-    private val frameRenderer by lazy { AndroidRenderer(Canvas()) }
+    private val frameRenderer by lazy {
+        AndroidRenderer(Canvas()).apply {
+            asyncImages = true
+            onImageReady = { mainHandler.post { requestRender() } }
+        }
+    }
 
     private class HlPlanEntry(
         val index: Int,

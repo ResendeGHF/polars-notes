@@ -237,17 +237,17 @@ internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) 
     LaunchedEffect(holder, tick) {
         val h = holder ?: return@LaunchedEffect
         if (tick == 0 || !h.engine.isDirty()) {
-            if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+            if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
             return@LaunchedEffect
         }
         delay(1200)
         withContext(NonCancellable) { saveNow(h) }
-        if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+        if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
     }
 
     LaunchedEffect(menu, tick) {
         val h = holder ?: return@LaunchedEffect
-        if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+        if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
     }
 
     DisposableEffect(holder) {
