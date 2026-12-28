@@ -1083,12 +1083,17 @@ private fun deviceGroups(s: PrefsState): List<PrefGroup> {
             caption = stringResource(R.string.pref_drawing),
         ),
         PrefGroup(
-            listOf(
-                navItem(stringResource(R.string.pref_export_settings), stringResource(R.string.pref_export_settings_desc), XnotesIcons.exportDoc, anchor = TutorialAnchor.PREFS_DEVICE_BACKUP) { s.onBackup(true) },
-                navItem(stringResource(R.string.pref_import_settings), stringResource(R.string.pref_import_settings_desc), XnotesIcons.importDoc) { s.onBackup(false) },
-            ),
+            buildList {
+                add(navItem(stringResource(R.string.pref_export_settings), stringResource(R.string.pref_export_settings_desc), XnotesIcons.exportDoc, anchor = TutorialAnchor.PREFS_DEVICE_BACKUP) { s.onBackup(true) })
+                add(navItem(stringResource(R.string.pref_import_settings), stringResource(R.string.pref_import_settings_desc), XnotesIcons.importDoc) { s.onBackup(false) })
+                addAll(taskBackupItems(e))
+            },
             caption = stringResource(R.string.pref_backup),
             info = stringResource(R.string.pref_backup_help),
+        ),
+        PrefGroup(
+            taskSettingsItems(s),
+            caption = stringResource(R.string.pref_tasks),
         ),
         PrefGroup(
             listOf(

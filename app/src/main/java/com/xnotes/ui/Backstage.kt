@@ -200,7 +200,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
 
 /** Which pane the backstage shows on the right. */
-enum class BackstageView { HOME, GRAPH, COMPANION, PREFERENCES, TOOLBARS, ABOUT, TRASH, SYNC }
+enum class BackstageView { HOME, GRAPH, COMPANION, DASHBOARD, PREFERENCES, TOOLBARS, ABOUT, TRASH, SYNC }
 
 /** Whether the Home explorer is awaiting a new file/folder name. */
 private enum class CreateMode { NONE, FILE, CANVAS, TEMPLATE, FOLDER, ENCRYPTED_FOLDER }
@@ -694,6 +694,7 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
             Command(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
             Command(XnotesIcons.link, stringResource(R.string.companion_title), selected = nav.view == BackstageView.COMPANION) { nav.onSelectView(BackstageView.COMPANION) }
             Command(XnotesIcons.graph, stringResource(R.string.graph), selected = nav.view == BackstageView.GRAPH) { nav.onSelectView(BackstageView.GRAPH) }
+            Command(XnotesIcons.timeline, stringResource(R.string.task_dashboard), selected = nav.view == BackstageView.DASHBOARD) { nav.onSelectView(BackstageView.DASHBOARD) }
             if (nav.trashCount >= 0) {
                 Command(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH, count = nav.trashCount.takeIf { it > 0 }?.toString()) {
                     nav.onSelectView(BackstageView.TRASH)
@@ -768,6 +769,7 @@ private fun BackstageRail(modifier: Modifier, editor: Editor, nav: SidebarNav, o
             RailItem(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
             RailItem(XnotesIcons.link, stringResource(R.string.companion_title), selected = nav.view == BackstageView.COMPANION) { nav.onSelectView(BackstageView.COMPANION) }
             RailItem(XnotesIcons.graph, stringResource(R.string.graph), selected = nav.view == BackstageView.GRAPH) { nav.onSelectView(BackstageView.GRAPH) }
+            RailItem(XnotesIcons.timeline, stringResource(R.string.task_dashboard), selected = nav.view == BackstageView.DASHBOARD) { nav.onSelectView(BackstageView.DASHBOARD) }
             if (nav.trashCount >= 0) RailItem(XnotesIcons.trash, stringResource(R.string.trash), selected = nav.view == BackstageView.TRASH) { nav.onSelectView(BackstageView.TRASH) }
             if (nav.pins.isNotEmpty()) Spacer(Modifier.height(8.dp))
             nav.pins.forEachIndexed { i, pin ->
@@ -848,6 +850,7 @@ private fun BackstageMain(
             when (view) {
                 BackstageView.HOME -> HomePane(editor, calls, createMode, onCreateMode, sidebarOpen, onShowSidebar, explorer)
                 BackstageView.GRAPH -> GraphPane(editor, sidebarOpen, onShowSidebar, onBackToHome, calls.openFile)
+                BackstageView.DASHBOARD -> TaskDashboardPane(editor, sidebarOpen, onShowSidebar, onOpenNote = calls.openFile)
                 BackstageView.COMPANION -> CompanionPane(editor)
                 BackstageView.PREFERENCES, BackstageView.TOOLBARS -> PreferencesPane(editor, compact, sidebarOpen, onShowSidebar, onBackToHome, onImportCodeTheme, onImportFont, onBackup, onOpenSync = onOpenSync, openToolbarEditor = view == BackstageView.TOOLBARS)
                 BackstageView.TRASH -> TrashPane(editor, sidebarOpen, onShowSidebar, onOpenPreferences, onCloseTabsForDeletion)
@@ -3179,11 +3182,12 @@ private fun ExplorerSection(
     }
 
     inspecting?.let { e ->
-        NoteInfoDialog(body, e, onDismiss = { inspecting = null }, onEditMeta = { editingMeta = e })
+        NoteInfoDialog(body, e, onDismiss = { inspecting = null }, onEditMeta = { editingMeta = e }, noteId = e.documentUri)
     }
     editingMeta?.let { e ->
         NoteMetaDialog(
             initial = NoteMeta(e.abstractText, e.keywords),
+            noteId = e.documentUri,
             onDismiss = { editingMeta = null },
             onSave = { saveNoteMeta(e, it) },
         )

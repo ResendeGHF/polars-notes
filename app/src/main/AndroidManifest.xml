@@ -25,6 +25,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Downloading and installing a newer Polars release from GitHub Releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Task due reminders: optional background alarms re-armed after reboot; exact timing is requested
+         through the system Alarms & reminders permission on Android 12+. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- The apps that act on selected text ("Translate", "Search"), listed in a PDF text
          selection's menu; Android 11 and later hide them from apps that do not ask. -->
@@ -352,6 +356,20 @@
             android:name=".share.companion.CompanionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".tasks.TaskAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".tasks.TaskBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

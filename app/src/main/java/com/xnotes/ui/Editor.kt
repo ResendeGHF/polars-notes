@@ -347,6 +347,7 @@ private const val COLOR_NAMES_FILE = "color-names.json"
 
 /** The most a settings backup's entry may hold: fonts are the largest thing in one. */
 private const val SETTINGS_ENTRY_MAX = 32L * 1024 * 1024
+private const val TASKS_ENTRY_MAX = 64L * 1024 * 1024
 
 /** The top folder's sidecar file naming the notes pinned to the top of it. */
 private const val PINS_FILE = "pins.json"
@@ -595,6 +596,13 @@ class Editor(
         if (pane == Pane.PRIMARY) {
             PageClipboard.put(null)
             com.xnotes.canvas.ItemClipboard.clip = null
+        }
+        runCatching {
+            com.xnotes.tasks.TaskStore.init(appContext)
+            if (pane == Pane.PRIMARY) {
+                com.xnotes.tasks.TaskStore.mirror = taskMirror
+                com.xnotes.tasks.TaskScheduler.refresh(appContext)
+            }
         }
     }
 
@@ -5608,6 +5616,10 @@ class Editor(
         }
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
         settingsRepo.save(settings)
+        runCatching { com.xnotes.tasks.TaskScheduler.refresh(appContext, p) }
+        runCatching {
+            if (p.taskCalendarSync) com.xnotes.tasks.GoogleCalendarSync.appReturned()
+        }
         tabsOrNull?.let { tabs ->
             tabs.budgetChanged()
             tabs.turn(settings.prefs.openInTabs)
@@ -5619,6 +5631,7 @@ class Editor(
         settings = settings.copy(prefs = p)
         applyGeometryPrefs(p)
         com.xnotes.platform.sync.SyncEngine.configure(p.syncDownloads == "auto", p.syncInterval, p.syncWifiOnly, p.syncService)
+        runCatching { com.xnotes.tasks.TaskScheduler.refresh(appContext, p) }
         cornerStyle = p.cornerStyle
         com.xnotes.core.model.NoteLinkLook.current = palette.noteLinkLook(p.cornerStyle.scale)
         com.xnotes.core.model.TableVisualLook.current = palette.tableVisualLook()
@@ -8248,6 +8261,9 @@ class Editor(
             vaultFormatCache[id] = hidesNames
             com.xnotes.crypto.VaultSession.unlock(id, key, hidesNames)
             keywordIndex.invalidateWarm()
+            autosaveScope.launch(Dispatchers.IO) {
+                runCatching { com.xnotes.tasks.TaskStore.reconcileKnownNotes() }
+            }
             return true
         } catch (_: Exception) {
             return false
@@ -8263,6 +8279,9 @@ class Editor(
      * closed first, then the in-memory working files are overwritten.
      */
     fun lockVault(folderId: String) {
+        autosaveScope.launch(Dispatchers.IO) {
+            runCatching { com.xnotes.tasks.TaskScheduler.refresh(appContext) }
+        }
         // Both panes can show a note from the same folder; close all of them before dropping the key.
         val panes = listOfNotNull(this, secondary)
         val affected = panes.filter { it.noteOpen && it.openVaultId == folderId }
@@ -10080,7 +10099,8 @@ class Editor(
             val name = copyDocumentAs(treeUri, e.documentUri, targetParentDocId) ?: continue
             copied++
             e.color?.let { colors[name] = it }
-            val meta = NoteMeta(e.abstractText, e.keywords)
+            val todos = readTaskTodos(e.documentUri).orEmpty()
+            val meta = NoteMeta(e.abstractText, e.keywords, todos).normalized()
             if (!meta.isEmpty) metas[name] = meta
         }
         setItemColors(treeUri, targetParentDocId, colors)
@@ -10109,7 +10129,8 @@ class Editor(
                 carried[name] = it
                 cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
             }
-            val meta = NoteMeta(e.abstractText, e.keywords)
+            val todos = readTaskTodos(e.documentUri).orEmpty()
+            val meta = NoteMeta(e.abstractText, e.keywords, todos).normalized()
             if (!meta.isEmpty) {
                 carriedMeta[name] = meta
                 clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
@@ -12102,7 +12123,11 @@ class Editor(
                 val o = notes.optJSONObject(name) ?: continue
                 val arr = o.optJSONArray("keywords")
                 val keywords = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optString(it).ifBlank { null } }
-                val meta = NoteMeta(o.optString("abstract"), keywords).normalized()
+                val todoArr = o.optJSONArray("todos")
+                val todos = if (todoArr == null) emptyList() else (0 until todoArr.length()).mapNotNull {
+                    com.xnotes.core.tasks.TaskRecord.fromJson(todoArr.optJSONObject(it))
+                }
+                val meta = NoteMeta(o.optString("abstract"), keywords, todos).normalized()
                 if (!meta.isEmpty) out[name] = meta
             }
             out
@@ -12122,7 +12147,13 @@ class Editor(
             if (meta.isEmpty) continue
             val keywords = org.json.JSONArray()
             for (k in meta.keywords) keywords.put(k)
-            notes.put(name, org.json.JSONObject().put("abstract", meta.abstractText).put("keywords", keywords))
+            val noteObj = org.json.JSONObject().put("abstract", meta.abstractText).put("keywords", keywords)
+            if (meta.todos.isNotEmpty()) {
+                val todos = org.json.JSONArray()
+                for (t in meta.todos) todos.put(t.toJson())
+                noteObj.put("todos", todos)
+            }
+            notes.put(name, noteObj)
         }
         val obj = org.json.JSONObject().put("version", 1).put("notes", notes)
         val bytes = obj.toString().toByteArray(Charsets.UTF_8)
@@ -12150,7 +12181,19 @@ class Editor(
             val sidecarId = sidecarDir(tree, parentDocId, create = clean.values.any { it != null })
                 ?: return@runCatching clean.values.all { it == null }
             val map = readSidecarNoteMeta(tree, sidecarId).toMutableMap()
-            for ((name, meta) in clean) if (meta == null) map.remove(name) else map[name] = meta
+            for ((name, meta) in clean) {
+                val old = map[name]
+                if (meta == null) {
+                    // Clearing abstract/keywords must keep attached TODO metadata alive.
+                    if (old != null && old.todos.isNotEmpty()) {
+                        map[name] = NoteMeta("", emptyList(), old.todos).normalized()
+                    } else {
+                        map.remove(name)
+                    }
+                } else {
+                    map[name] = if (meta.todos.isEmpty() && old != null && old.todos.isNotEmpty()) meta.copy(todos = old.todos) else meta
+                }
+            }
             writeSidecarNoteMeta(tree, sidecarId, map)
         }.getOrDefault(false)
         if (ok) runCatching { browseChildren(treeUri, parentDocId) }
@@ -12160,6 +12203,50 @@ class Editor(
     /** Sets or clears (when [meta] is null or empty) one file's abstract and keywords. IO, call off-thread. */
     fun setNoteMetadata(treeUri: String, parentDocId: String, itemName: String, meta: NoteMeta?): Boolean =
         setNoteMetadataChanges(treeUri, parentDocId, mapOf(itemName to meta))
+
+    // --- task metadata mirror (file-level TODOs live in hidden metadata.json) ---
+
+    private fun taskSidecarTarget(noteId: String): Triple<android.net.Uri, String, String>? {
+        val root = browseRoot ?: return null
+        if (!isUnderTree(noteId, root)) return null
+        val tree = android.net.Uri.parse(root)
+        val parentId = parentDocIdOf(noteId) ?: return null
+        val name = queryDisplayName(android.net.Uri.parse(noteId)) ?: return null
+        return Triple(tree, parentId, name)
+    }
+
+    /** True when [noteId] belongs to a locked encrypted folder (metadata must not be read/written). */
+    fun taskNoteLocked(noteId: String): Boolean = runCatching { lockedVaultId(noteId) != null }.getOrDefault(true)
+
+    /** True when [noteId] belongs to any encrypted folder (fields must be encrypted in the task DB). */
+    fun taskNoteIsVault(noteId: String): Boolean = runCatching { isVaultUri(noteId) }.getOrDefault(true)
+
+    /** Reads file-level TODOs attached to [noteId]'s metadata sidecar; null when unavailable/locked. */
+    fun readTaskTodos(noteId: String): List<com.xnotes.core.tasks.TaskRecord>? {
+        if (taskNoteLocked(noteId)) return null
+        val (tree, parentId, name) = taskSidecarTarget(noteId) ?: return null
+        val sidecarId = sidecarDir(tree, parentId, create = false) ?: return emptyList()
+        return readSidecarNoteMeta(tree, sidecarId)[name]?.todos.orEmpty()
+    }
+
+    /** Writes [tasks] into [noteId]'s metadata sidecar, preserving abstract/keywords; false when locked/failed. */
+    fun writeTaskTodos(noteId: String, tasks: List<com.xnotes.core.tasks.TaskRecord>): Boolean {
+        if (taskNoteLocked(noteId)) return false
+        val (tree, parentId, name) = taskSidecarTarget(noteId) ?: return false
+        val sidecarId = sidecarDir(tree, parentId, create = true) ?: return false
+        val map = readSidecarNoteMeta(tree, sidecarId).toMutableMap()
+        val next = (map[name] ?: NoteMeta()).copy(todos = tasks).normalized()
+        if (next.isEmpty) map.remove(name) else map[name] = next
+        return writeSidecarNoteMeta(tree, sidecarId, map)
+    }
+
+    /** Editor-backed note metadata adapter for the task repository. */
+    val taskMirror: com.xnotes.tasks.TaskNoteMirror get() = object : com.xnotes.tasks.TaskNoteMirror {
+        override fun isLocked(noteId: String): Boolean = taskNoteLocked(noteId)
+        override fun isVault(noteId: String): Boolean = taskNoteIsVault(noteId)
+        override fun read(noteId: String): List<com.xnotes.core.tasks.TaskRecord>? = readTaskTodos(noteId)
+        override fun write(noteId: String, tasks: List<com.xnotes.core.tasks.TaskRecord>): Boolean = writeTaskTodos(noteId, tasks)
+    }
 
     /** Carries a file's metadata across a rename: moves key [oldName] -> [newName] in [parentDocId]'s sidecar. IO. */
     fun moveItemMetadata(treeUri: String, parentDocId: String, oldName: String, newName: String): Boolean {
@@ -13033,12 +13120,96 @@ class Editor(
      * different codec and flattened by a different exporter. The decision lives here rather than at
      * the call sites so neither of them can forget it and export a `.pcanva` as a paged note.
      */
+    /** File-level TODOs attached to [uri]'s sidecar metadata (incomplete first, then by due date/priority). */
+    fun attachedTodos(uri: String): List<com.xnotes.core.tasks.TaskRecord> {
+        val fromDb = runCatching { com.xnotes.tasks.TaskStore.forNoteBlocking(uri) }.getOrDefault(emptyList())
+        val list = fromDb.ifEmpty { readTaskTodos(uri).orEmpty() }
+        return list.sortedWith(
+            compareBy<com.xnotes.core.tasks.TaskRecord> { it.completed }
+                .thenBy { it.dueAt ?: Long.MAX_VALUE }
+                .thenBy { it.priority.rank },
+        )
+    }
+
+    fun hasAttachedTodos(uri: String): Boolean = attachedTodos(uri).isNotEmpty()
+
+    /** Markdown appendix for exports that include attached TODOs. */
+    fun todoAppendixMarkdown(todos: List<com.xnotes.core.tasks.TaskRecord>): String {
+        if (todos.isEmpty()) return ""
+        val zone = java.time.ZoneId.systemDefault()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        return buildString {
+            append("\n\n## TODOs\n\n")
+            for (t in todos) {
+                append("- [").append(if (t.completed) "x" else " ").append("] ")
+                append(t.title.ifBlank { "Untitled" })
+                append(" (priority: ").append(t.priority.key)
+                t.dueAt?.let { append(", due: ").append(fmt.format(java.time.Instant.ofEpochMilli(it).atZone(zone))) }
+                if (t.tags.isNotEmpty()) append(", tags: ").append(t.tags.joinToString(", "))
+                append(")")
+                append('\n')
+                if (t.bodyMarkdown.isNotBlank()) {
+                    t.bodyMarkdown.lines().forEach { line -> append("  ").append(line).append('\n') }
+                }
+            }
+        }
+    }
+
+    /** LaTeX appendix for exports that include attached TODOs. */
+    fun todoAppendixLatex(todos: List<com.xnotes.core.tasks.TaskRecord>): String {
+        if (todos.isEmpty()) return ""
+        fun esc(raw: String): String = raw
+            .replace("\\", "\\textbackslash{}")
+            .replace("&", "\\&").replace("%", "\\%").replace("$", "\\$")
+            .replace("#", "\\#").replace("_", "\\_").replace("{", "\\{").replace("}", "\\}")
+        return buildString {
+            append("\n\n\\section*{TODOs}\n\\begin{itemize}\n")
+            for (t in todos) {
+                append("\\item[").append(if (t.completed) "x" else " ").append("] ")
+                append(esc(t.title.ifBlank { "Untitled" }))
+                append(" \\textit{(").append(esc(t.priority.key)).append(")}")
+                if (t.bodyMarkdown.isNotBlank()) append(": ").append(esc(t.bodyMarkdown.replace("\n", " ")))
+                append('\n')
+            }
+            append("\\end{itemize}\n")
+        }
+    }
+
+    /** Adds a `todos.json` metadata entry to an exported zip/bundle when the user chose to include TODOs. */
+    private fun zipWithTodos(base: ByteArray, todos: List<com.xnotes.core.tasks.TaskRecord>): ByteArray {
+        if (todos.isEmpty()) return base
+        val json = org.json.JSONObject()
+            .put("format", com.xnotes.core.tasks.TaskBackup.FORMAT + "-metadata")
+            .put("version", 1)
+            .put("tasks", org.json.JSONArray().apply { todos.forEach { put(it.toJson()) } })
+            .toString(2)
+            .toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zos ->
+            zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+            java.util.zip.ZipInputStream(base.inputStream()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (entry.name == "todos.json") continue
+                    zos.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                    zis.copyTo(zos)
+                    zos.closeEntry()
+                }
+            }
+            zos.putNextEntry(java.util.zip.ZipEntry("todos.json"))
+            zos.write(json)
+            zos.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
     fun exportFileToPdf(
         srcUri: String,
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
+        includeTodos: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         val title = com.xnotes.core.util.Paths.stem(name)
@@ -13049,6 +13220,32 @@ class Editor(
         val loaded = readXnote(srcUri) ?: return
         val expanded = if (withLinks) expandWithLinks(loaded) else null
         val doc = expanded?.document ?: loaded
+        if (includeTodos) {
+            val todos = attachedTodos(srcUri)
+            if (todos.isNotEmpty()) {
+                // Render the attached TODO metadata as a flow appendix at the end of the exported PDF.
+                val md = todoAppendixMarkdown(todos).trimStart('\n')
+                runCatching {
+                    doc.flow.paragraphs.addAll(com.xnotes.core.text.MarkdownParser.parse(md, newTableDefaults.style, toolbarInk()))
+                    val layout = themedFlowLayout(doc.flow)
+                    fun frame() = layout.layout(
+                        doc.flow,
+                        doc.pages.map { com.xnotes.core.text.PageBox(it.sourceWidth, it.sourceHeight) },
+                        doc.dpi,
+                        firstPage = flowStart(doc),
+                    )
+                    var extra = frame().extraPagesNeeded
+                    var passes = 0
+                    while (extra > 0 && passes++ < 24) {
+                        repeat(extra) {
+                            val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                            doc.pages.add(Page(w, h))
+                        }
+                        extra = frame().extraPagesNeeded
+                    }
+                }
+            }
+        }
         val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
@@ -13497,6 +13694,29 @@ class Editor(
         val handler: (String, org.json.JSONObject) -> String = { name, args ->
             if (name == "read_note") {
                 readLlmNoteText(source, args.optString("note_id").ifBlank { args.optString("id") })
+            } else if (name in com.xnotes.tasks.TaskApi.names) {
+                val spec = MathStudioCatalog.find(name)
+                if (spec == null) {
+                    "Unknown tool: $name"
+                } else if (!VlmPolicyBroker.authorize(settings.prefs, spec, args)) {
+                    org.json.JSONObject()
+                        .put("ok", false)
+                        .put("denied", true)
+                        .put("tool", name)
+                        .put("error", "Denied by the user's secure VLM policy.")
+                        .toString()
+                } else {
+                    runCatching {
+                        val result = kotlinx.coroutines.runBlocking { com.xnotes.tasks.TaskApi.execute(name, args) }
+                        (result ?: org.json.JSONObject().put("ok", false).put("error", "Unknown task tool")).toString().take(14_000)
+                    }.getOrElse { failure ->
+                        org.json.JSONObject()
+                            .put("ok", false)
+                            .put("tool", name)
+                            .put("error", failure.message ?: failure.javaClass.simpleName)
+                            .toString()
+                    }
+                }
             } else {
                 val spec = MathStudioCatalog.find(name)
                 if (spec == null) {
@@ -13892,10 +14112,11 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        includeTodos: Boolean = false,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.LATEX,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled,
+        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled, includeTodos,
     )
 
     /**
@@ -13909,10 +14130,11 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        includeTodos: Boolean = false,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled,
+        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled, includeTodos,
     )
 
     /**
@@ -13929,6 +14151,7 @@ class Editor(
         assemble: (List<String>) -> String,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
+        includeTodos: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) error("a canvas has no pages")
@@ -13937,8 +14160,14 @@ class Editor(
         val loaded = readXnote(srcUri) ?: error("note could not be read")
         val config = vlmConfig()
         val bodies = renderStoredNotePages(loaded, name, config, format, onProgress, isCancelled)
-        val markup = assemble(bodies)
+        var markup = assemble(bodies)
         if (markup.isBlank()) error(emptyMessage)
+        if (includeTodos) {
+            val todos = attachedTodos(srcUri)
+            if (todos.isNotEmpty()) {
+                markup += if (format == com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN) todoAppendixMarkdown(todos) else todoAppendixLatex(todos)
+            }
+        }
         out.write(markup.toByteArray(Charsets.UTF_8))
     }
 
@@ -14129,6 +14358,7 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
+        includeTodos: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) return
@@ -14139,7 +14369,14 @@ class Editor(
             val total = final.pages.size.coerceAtLeast(1)
             if (isCancelled()) throw com.xnotes.format.DocumentCodec.WriteCancelled()
             onProgress(0, total)
-            com.xnotes.sdocx.SdocxExport.writeDocument(final, out)
+            val todos = if (includeTodos) attachedTodos(srcUri) else emptyList()
+            if (todos.isEmpty()) {
+                com.xnotes.sdocx.SdocxExport.writeDocument(final, out)
+            } else {
+                val bos = ByteArrayOutputStream()
+                com.xnotes.sdocx.SdocxExport.writeDocument(final, bos)
+                out.write(zipWithTodos(bos.toByteArray(), todos))
+            }
             onProgress(total, total)
         } finally {
             if (expanded != null) discardExpansion(expanded)
@@ -14158,11 +14395,19 @@ class Editor(
         out: OutputStream,
         withLinks: Boolean = false,
         isCancelled: () -> Boolean = { false },
+        includeTodos: Boolean = false,
     ) {
         val doc = readXnote(srcUri) ?: return
         val expanded = if (withLinks) expandWithLinks(doc) else null
         try {
-            codec.write(expanded?.document ?: doc, out, isCancelled = isCancelled)
+            val todos = if (includeTodos) attachedTodos(srcUri) else emptyList()
+            if (todos.isEmpty()) {
+                codec.write(expanded?.document ?: doc, out, isCancelled = isCancelled)
+            } else {
+                val bos = ByteArrayOutputStream()
+                codec.write(expanded?.document ?: doc, bos, isCancelled = isCancelled)
+                out.write(zipWithTodos(bos.toByteArray(), todos))
+            }
         } finally {
             if (expanded != null) discardExpansion(expanded)
             discardWorkFile(doc.pdfFile)
@@ -17095,7 +17340,12 @@ class Editor(
     /** Write every setting (pens, colours, toolbars, preferences, sync options) and the imported
      *  fonts, templates, stickers and code theme to [out] as one zip. IO. */
     fun exportSettings(out: java.io.OutputStream) {
-        com.xnotes.settings.SettingsBackup.export(settings.toJson(), appContext.filesDir, out)
+        // Tasks travel with the settings backup too; a missing/failed export never blocks settings.
+        val tasks = runCatching {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) { com.xnotes.tasks.TaskStore.exportJson() }
+        }.getOrNull()
+        val extra = if (tasks != null) mapOf(com.xnotes.settings.SettingsBackup.TASKS_ENTRY to tasks.toByteArray(Charsets.UTF_8)) else emptyMap()
+        com.xnotes.settings.SettingsBackup.export(settings.toJson(), appContext.filesDir, out, extra)
     }
 
     /** Adopt settings from a zip written by [exportSettings], applying them live in both panes. */
@@ -17117,6 +17367,15 @@ class Editor(
         }
         applyPreferences(settings.prefs)
         for (editor in listOfNotNull(this, sibling)) editor.retheme()
+        // Tasks carried in the settings backup are merged conflict-safely into the task index.
+        val pendingTasks = java.io.File(appContext.filesDir, "tasks/import-pending.json")
+        if (pendingTasks.isFile) {
+            val raw = runCatching { pendingTasks.readText(Charsets.UTF_8) }.getOrNull()
+            runCatching { pendingTasks.delete() }
+            if (!raw.isNullOrBlank()) {
+                runCatching { withContext(Dispatchers.IO) { com.xnotes.tasks.TaskStore.importJson(raw) } }
+            }
+        }
         return true
     }
 
@@ -17128,6 +17387,7 @@ class Editor(
         internal val fonts: List<Pair<String, ByteArray>>,
         internal val codeTheme: Pair<String?, ByteArray>?,
         internal val keepsBuiltInCodeTheme: Boolean,
+        internal val tasksJson: String? = null,
     )
 
 
@@ -17136,18 +17396,22 @@ class Editor(
         var root: org.json.JSONObject? = null
         val fonts = ArrayList<Pair<String, ByteArray>>()
         var theme: ByteArray? = null
+        var tasksJson: String? = null
         java.util.zip.ZipInputStream(input).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 val name = entry.name
                 val wanted = name == "settings.json" || name == "code-theme.toml" || name == "theme/code.toml" ||
+                    name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY ||
                     (name.startsWith("fonts/") && name.count { it == '/' } == 1 && name.length > 6)
                 if (!wanted || entry.isDirectory) continue
-                val bytes = readAtMost(zis, SETTINGS_ENTRY_MAX) ?: return@runCatching null
+                val limit = if (name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY) TASKS_ENTRY_MAX else SETTINGS_ENTRY_MAX
+                val bytes = readAtMost(zis, limit) ?: return@runCatching null
                 when {
                     name == "settings.json" -> root = org.json.JSONObject(bytes.toString(Charsets.UTF_8))
                     name == "code-theme.toml" -> theme = bytes
                     name == "theme/code.toml" -> if (theme == null) theme = bytes
+                    name == com.xnotes.settings.SettingsBackup.TASKS_ENTRY -> tasksJson = bytes.toString(Charsets.UTF_8)
                     else -> fonts += name.removePrefix("fonts/") to bytes
                 }
             }
@@ -17160,7 +17424,7 @@ class Editor(
         val themeName = r.optString("code_theme_name").ifEmpty {
             json.optJSONObject("prefs")?.optString("code_theme_name").orEmpty()
         }.ifEmpty { null }
-        SettingsBackup(json, fonts, theme?.let { themeName to it }, theme == null && !r.optBoolean("code_theme", false))
+        SettingsBackup(json, fonts, theme?.let { themeName to it }, theme == null && !r.optBoolean("code_theme", false), tasksJson)
     }.getOrNull()
 
     /** Up to [max] bytes of the zip entry [zis] stands at, or null when it holds more. */
@@ -17214,6 +17478,16 @@ class Editor(
         // Apply every restored preference live too (fullscreen, tabs, sync cadence, page setup, etc.).
         applyPreferences(settings.prefs)
         message = appContext.getString(R.string.settings_imported)
+        // Task metadata carried by the settings archive is merged conflict-safely.
+        backup.tasksJson?.takeIf { it.isNotBlank() }?.let { raw ->
+            autosaveScope.launch {
+                val imported = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { com.xnotes.tasks.TaskStore.importJson(raw) } }.getOrNull()
+                if (imported != null) {
+                    val msg = appContext.getString(R.string.task_tasks_imported, imported.added, imported.updated, imported.keptLocal)
+                    withContext(Dispatchers.Main) { message = msg }
+                }
+            }
+        }
     }
 
     /** Back to the built-in dark/light code colours. */
@@ -18200,6 +18474,14 @@ class Editor(
     private fun nowShowing() {
         holding = true
         onShowing?.invoke(this)
+        shownUri?.takeIf { it.isNotBlank() }?.let { uri ->
+            autosaveScope.launch(Dispatchers.IO) {
+                val m = com.xnotes.tasks.TaskStore.mirror
+                if (m != null && !m.isLocked(uri)) {
+                    runCatching { com.xnotes.tasks.TaskStore.syncNoteFromSidecar(uri) }
+                }
+            }
+        }
     }
 
     /** With tabs, the document on screen is set aside for its tab before another takes the pane. */

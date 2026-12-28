@@ -6,19 +6,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -27,7 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
 import com.xnotes.core.model.NoteMeta
+import com.xnotes.core.tasks.TaskRecord
+import com.xnotes.core.tasks.TaskScope
+import com.xnotes.tasks.TaskStore
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
+import kotlinx.coroutines.launch
+import java.util.UUID
 import com.xnotes.ui.theme.toComposeColor
 
 /** The abstract and keywords blocks shared by Preview and the Info card. */
@@ -99,7 +114,7 @@ internal fun NoteMetaContent(meta: NoteMeta, modifier: Modifier = Modifier) {
 
 /** The one modal for both fields, opened by every "Set Abstract" button. */
 @Composable
-internal fun NoteMetaDialog(initial: NoteMeta, onDismiss: () -> Unit, onSave: (NoteMeta) -> Unit) {
+internal fun NoteMetaDialog(initial: NoteMeta, noteId: String? = null, onDismiss: () -> Unit, onSave: (NoteMeta) -> Unit) {
     val palette = LocalPalette.current
     var abstractText by remember { mutableStateOf(initial.abstractText) }
     var keywords by remember { mutableStateOf(NoteMeta.keywordsToInput(initial.keywords)) }
@@ -137,6 +152,83 @@ internal fun NoteMetaDialog(initial: NoteMeta, onDismiss: () -> Unit, onSave: (N
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 10.dp),
             )
+            FileTodosSection(noteId)
+        }
+    }
+}
+
+/** File-level TODOs stored in the folder's metadata sidecar; checking/editing here updates the Dashboard too. */
+@Composable
+internal fun FileTodosSection(noteId: String?, modifier: Modifier = Modifier) {
+    if (noteId == null) return
+    val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    val all by TaskStore.tasks.collectAsState()
+    val tasks = remember(all, noteId) {
+        all.filter { it.noteId == noteId && (it.scope == TaskScope.FILE || it.scope == TaskScope.GLOBAL) }
+            .sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
+    }
+    var draft by remember(noteId) { mutableStateOf("") }
+    val noteTitle = remember(noteId) {
+        val seg = noteId.substringAfterLast('/').substringAfterLast('%', noteId.substringAfterLast('/'))
+        val decoded = runCatching { java.net.URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
+        decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Note" }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(color = palette.border.toComposeColor())
+        Text(
+            stringResource(R.string.task_current_note) + " · TODOs",
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.3.sp,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(stringResource(R.string.task_quick_add_hint), fontSize = 11.5.sp) },
+            )
+            DictationMicButton(onText = { t -> draft = (draft + " " + t).trim() })
+            PrefTextButton(stringResource(R.string.task_add)) {
+                val clean = draft.trim()
+                if (clean.isEmpty()) return@PrefTextButton
+                val now = System.currentTimeMillis()
+                val task = TaskRecord(
+                    id = "task_" + UUID.randomUUID().toString(),
+                    title = clean.take(TaskRecord.MAX_TITLE),
+                    scope = TaskScope.FILE,
+                    noteId = noteId,
+                    noteTitle = noteTitle,
+                    createdAt = now,
+                    updatedAt = now,
+                ).normalized()
+                draft = ""
+                scope.launch { TaskStore.upsert(task, mirrorNote = true, touch = true) }
+            }
+        }
+        if (tasks.isEmpty()) {
+            Text(stringResource(R.string.task_empty), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+        } else {
+            tasks.forEach { task ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = task.completed,
+                        onCheckedChange = { done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
+                    )
+                    Text(
+                        task.title.ifBlank { "Untitled" },
+                        color = palette.text.toComposeColor(),
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { scope.launch { TaskStore.delete(task.id) } }, modifier = Modifier.size(34.dp)) {
+                        Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
     }
 }
@@ -148,6 +240,7 @@ internal fun NoteInfoDialog(
     e: BrowseEntry,
     onDismiss: () -> Unit,
     onEditMeta: () -> Unit,
+    noteId: String? = null,
 ) {
     val palette = LocalPalette.current
     val kind = b.kind(e)
@@ -180,6 +273,7 @@ internal fun NoteInfoDialog(
             }
             HorizontalDivider(color = palette.border.toComposeColor())
             NoteMetaContent(NoteMeta(e.abstractText, e.keywords))
+            FileTodosSection(noteId)
         }
     }
 }

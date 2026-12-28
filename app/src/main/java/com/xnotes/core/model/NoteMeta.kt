@@ -9,8 +9,10 @@ data class NoteMeta(
     val abstractText: String = "",
     /** User keywords, matched by the explorer search; shown just below the abstract. */
     val keywords: List<String> = emptyList(),
+    /** File-level TODOs attached to this note's metadata (never mixed into the note body). */
+    val todos: List<com.xnotes.core.tasks.TaskRecord> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = abstractText.isBlank() && keywords.isEmpty()
+    val isEmpty: Boolean get() = abstractText.isBlank() && keywords.isEmpty() && todos.isEmpty()
 
     /** Canonical form for storage: trimmed, bounded, de-duplicated keywords, empty entries dropped. */
     fun normalized(): NoteMeta {
@@ -25,13 +27,15 @@ data class NoteMeta(
             if (seen.add(k.lowercase())) clean += k
         }
         val summary = abstractText.trim().let { if (it.length > MAX_ABSTRACT_CHARS) it.substring(0, MAX_ABSTRACT_CHARS).trimEnd() else it }
-        return NoteMeta(summary, clean)
+        val todoList = todos.map { it.normalized() }.distinctBy { it.id }.take(MAX_TODOS)
+        return NoteMeta(summary, clean, todoList)
     }
 
     companion object {
         const val MAX_ABSTRACT_CHARS = 4000
         const val MAX_KEYWORDS = 32
         const val MAX_KEYWORD_CHARS = 64
+        const val MAX_TODOS = 2_000
         val EMPTY = NoteMeta()
 
         /** Splits the keyword field's text on commas, semicolons or new lines. */

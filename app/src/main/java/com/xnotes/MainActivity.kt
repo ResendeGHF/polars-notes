@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
         com.xnotes.share.companion.CompanionService.cancelNotifications(this)
         com.xnotes.share.ShareService.cancelNotifications(this)
         com.xnotes.share.ShareService.stop(this)
+        com.xnotes.tasks.TaskIntents.handle(intent)
         if (!orphanTabStoragePurged) {
             orphanTabStoragePurged = true
             purgeOrphanedTabStorage()
@@ -342,6 +343,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.xnotes.tasks.TaskIntents.handle(intent)
         pdfImportUri(intent)?.let { pendingPdfImport = it }
     }
 
@@ -400,6 +402,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         editor?.returnedToApp()
+        com.xnotes.tasks.GoogleCalendarSync.appReturned()
     }
 
     override fun onResume() {
@@ -414,6 +417,7 @@ class MainActivity : ComponentActivity() {
         com.xnotes.ui.Dictation.cancel()
         // The last moment Android lets a foreground service start, which a PDF's export runs under.
         editor?.leftApp()
+        com.xnotes.tasks.GoogleCalendarSync.appLeft()
     }
 
     @Suppress("DEPRECATION") // RUNNING_* still arrive below Android 14
@@ -546,6 +550,13 @@ private fun EditorScreen(
             editor.tutorialBackstageRequest = null
         }
         var showShareChooser by remember { mutableStateOf(false) }
+        // Export/share of a note that carries attached TODO metadata asks Include / Strip first.
+        var todoExportPrompt by remember { mutableStateOf<Pair<String, (Boolean) -> Unit>?>(null) }
+        var pendingSaveCopyTodos by remember { mutableStateOf(false) }
+        fun askTodoExport(uriStr: String, proceed: (Boolean) -> Unit) {
+            val has = runCatching { editor.hasAttachedTodos(uriStr) }.getOrDefault(false)
+            if (has) todoExportPrompt = uriStr to { include -> todoExportPrompt = null; proceed(include) } else proceed(false)
+        }
         var guardAction by remember { mutableStateOf<GuardRequest?>(null) }
         var pendingAfterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
         // The pane an image was picked for, and where a long-press menu asked it to land. Held together
@@ -950,14 +961,15 @@ private fun EditorScreen(
         ) { uri ->
             val src = pendingSaveCopyUri; pendingSaveCopyUri = null
             val withLinks = pendingSaveCopyLinks; pendingSaveCopyLinks = false
+            val includeTodos = pendingSaveCopyTodos; pendingSaveCopyTodos = false
             if (uri != null && src != null) {
                 val isNote = com.xnotes.core.util.DocumentKind.ofName(
                     displayNameOf(resolver, android.net.Uri.parse(src)).orEmpty(),
                 ) == com.xnotes.core.util.DocumentKind.NOTE
-                if (withLinks && isNote) {
+                if ((withLinks || includeTodos) && isNote) {
                     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         val ok = runCatching {
-                            resolver.openOutputStream(uri)?.use { o -> editor.exportFileToXnote(src, o, withLinks = true) } != null
+                            resolver.openOutputStream(uri)?.use { o -> editor.exportFileToXnote(src, o, withLinks = withLinks, includeTodos = includeTodos) } != null
                         }.getOrDefault(false)
                         if (!ok) editor.message = context.getString(R.string.err_save_copy)
                     }
@@ -1318,6 +1330,19 @@ private fun EditorScreen(
             scope.launch { openTab(editor, uriStr); Unit }
         }
 
+        // Task reminder notifications can ask to open the dashboard or a linked note.
+        val taskNavRequest by com.xnotes.tasks.TaskIntents.request.collectAsState()
+        LaunchedEffect(taskNavRequest) {
+            val req = com.xnotes.tasks.TaskIntents.consume() ?: return@LaunchedEffect
+            if (req.noteId != null && editor.browseRoot != null) {
+                editor.goHomeAll()
+                guarded(editor) { openTreeFile(req.noteId!!) }
+            } else {
+                backstageView = com.xnotes.ui.BackstageView.DASHBOARD
+                editor.goHomeAll()
+            }
+        }
+
         /** Switch the pane that owns [uri] to it, or load it there when it is not open yet. */
         fun activateTab(uri: String, secondary: Boolean = false) {
             val target = if (secondary) editor.secondaryPane() else editor
@@ -1612,36 +1637,36 @@ private fun EditorScreen(
             }
         }
 
-        fun exportSdocxFile(uriStr: String) {
+        fun exportSdocxFile(uriStr: String, includeTodos: Boolean = false) {
             val stem = stemOf(uriStr)
             runSdocxExport(stem,
-                render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel) },
+                render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, includeTodos = includeTodos) },
                 onReady = { temp -> pendingSdocxTemp = temp; saveSdocxLauncher.launch("$stem.sdocx") })
         }
 
         // "Convert handwritten to LaTeX" on a note: scan every page, then save the .tex file.
-        fun exportLatexFile(uriStr: String) {
+        fun exportLatexFile(uriStr: String, includeTodos: Boolean = false) {
             editor.aiExportBlocker()?.let {
                 editor.say(it)
                 return
             }
             val stem = stemOf(uriStr)
             runSdocxExport(stem, ext = "tex", errorRes = R.string.err_export_latex, titleRes = R.string.exporting_latex,
-                render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel) },
+                render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel, includeTodos = includeTodos) },
                 onReady = { temp -> pendingTexTemp = temp; saveTexLauncher.launch("$stem.tex") },
                 errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_latex) })
         }
 
         // "Convert handwritten to Markdown" on a note: like LaTeX above, but the vision
         // model returns headings, lists, tables and inline maths instead of a .tex body.
-        fun exportMarkdownFile(uriStr: String) {
+        fun exportMarkdownFile(uriStr: String, includeTodos: Boolean = false) {
             editor.aiExportBlocker()?.let {
                 editor.say(it)
                 return
             }
             val stem = stemOf(uriStr)
             runSdocxExport(stem, ext = "md", errorRes = R.string.err_export_markdown, titleRes = R.string.exporting_markdown,
-                render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel) },
+                render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel, includeTodos = includeTodos) },
                 onReady = { temp -> pendingMdTemp = temp; saveMdLauncher.launch("$stem.md") },
                 errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_markdown) })
         }
@@ -1678,7 +1703,7 @@ private fun EditorScreen(
             }
         }
 
-        fun shareFile(uriStr: String, format: ShareFormat, withLinks: Boolean = false) {
+        fun shareFile(uriStr: String, format: ShareFormat, withLinks: Boolean = false, includeTodos: Boolean = false) {
             val stem = stemOf(uriStr)
             // A PDF goes out as the file it is, its pages drawn again first when they are behind its note.
             if (kindOf(uriStr) == com.xnotes.core.util.DocumentKind.PDF) {
@@ -1702,18 +1727,18 @@ private fun EditorScreen(
             if (fmt == ShareFormat.PDF) {
                 // Render with progress, then share the finished PDF (writes into cache/share for FileProvider).
                 runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
-                    render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks) },
+                    render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos) },
                     onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
             } else if (fmt == ShareFormat.SDOCX) {
                 // A Samsung Notes bundle, self-contained when links are inlined below their link.
                 // Renders into cache/share/ so FileProvider can hand it to the share sheet.
                 runSdocxExport(stem, shareDir = true, titleRes = R.string.exporting_sdocx,
-                    render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, withLinks) },
+                    render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos) },
                     onReady = { temp -> runCatching { launchShare(temp, stem, "application/octet-stream") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
             } else if (withLinks && note) {
                 // A self-contained bundle: linked pages inlined below their link, links rewired.
                 runSdocxExport(stem, ext = "pnote", shareDir = true, titleRes = R.string.exporting_note, errorRes = R.string.err_share_note,
-                    render = { o, _, cancel -> editor.exportFileToXnote(uriStr, o, withLinks = true) { cancel() } },
+                    render = { o, _, cancel -> editor.exportFileToXnote(uriStr, o, withLinks = true, isCancelled = { cancel() }, includeTodos = includeTodos) },
                     onReady = { temp -> runCatching { launchShare(temp, stem, "application/octet-stream") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
             } else {
                 // Sharing the bundle itself is just a fast byte copy — no render, no dialog needed. It
@@ -1722,14 +1747,16 @@ private fun EditorScreen(
                     val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
                     dir.listFiles()?.forEach { it.delete() } // keep only the file we're about to share
                     val file = java.io.File(dir, "$stem${kindOf(uriStr).suffix}")
-                    java.io.FileOutputStream(file).use { o -> editor.copyFileTo(uriStr, o) }
+                    java.io.FileOutputStream(file).use { o ->
+                        if (includeTodos && note) editor.exportFileToXnote(uriStr, o, includeTodos = true) else editor.copyFileTo(uriStr, o)
+                    }
                     launchShare(file, stem, "application/octet-stream")
                 }.onFailure { editor.message = context.getString(R.string.err_share_note) }
             }
         }
 
         // Share several stored files at once, each as the bundle it is (no PDF render for a batch).
-        fun shareFiles(uris: List<String>) {
+        fun shareFiles(uris: List<String>, includeTodos: Boolean = false) {
             if (uris.isEmpty()) return
             // The PDFs among them have their pages drawn again first, where they are behind.
             freshenThen(uris) {
@@ -1746,7 +1773,13 @@ private fun EditorScreen(
                         var n = 2
                         while (!taken.add(name.lowercase())) name = "$stem (${n++})$suffix"
                         val file = java.io.File(dir, name)
-                        java.io.FileOutputStream(file).use { o -> editor.copyFileTo(u, o) }
+                        java.io.FileOutputStream(file).use { o ->
+                            if (includeTodos && kindOf(u) == com.xnotes.core.util.DocumentKind.NOTE) {
+                                editor.exportFileToXnote(u, o, includeTodos = true)
+                            } else {
+                                editor.copyFileTo(u, o)
+                            }
+                        }
                         out.add(androidx.core.content.FileProvider.getUriForFile(context, auth, file))
                     }
                     Intent(Intent.ACTION_SEND_MULTIPLE).apply {
@@ -1979,17 +2012,30 @@ private fun EditorScreen(
                         },
                         onPickRoot = { pickRootLauncher.launch(null) },
                         onShareFile = { uri -> pendingShareUri = uri; showShareChooser = true },
-                        onSaveCopyFile = { uri -> pendingSaveCopyUri = uri; pendingSaveCopyLinks = exportWithLinks; saveCopyLauncher.launch("${stemOf(uri)}${kindOf(uri).suffix}") },
-                        onExportFilePdf = { uri ->
-                            runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
-                                render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks) },
-                                onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                        onSaveCopyFile = { uri ->
+                            askTodoExport(uri) { include ->
+                                pendingSaveCopyUri = uri
+                                pendingSaveCopyLinks = exportWithLinks
+                                pendingSaveCopyTodos = include
+                                saveCopyLauncher.launch("${stemOf(uri)}${kindOf(uri).suffix}")
+                            }
                         },
-                        onExportFileSdocx = { uri -> exportSdocxFile(uri) },
-                        onExportFileLatex = { uri -> exportLatexFile(uri) },
-                        onExportFileMarkdown = { uri -> exportMarkdownFile(uri) },
+                        onExportFilePdf = { uri ->
+                            askTodoExport(uri) { include ->
+                                runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                                    render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks, includeTodos = include) },
+                                    onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                            }
+                        },
+                        onExportFileSdocx = { uri -> askTodoExport(uri) { include -> exportSdocxFile(uri, include) } },
+                        onExportFileLatex = { uri -> askTodoExport(uri) { include -> exportLatexFile(uri, include) } },
+                        onExportFileMarkdown = { uri -> askTodoExport(uri) { include -> exportMarkdownFile(uri, include) } },
                         onOpenSplit = { first, second -> guardedAll { openSplit(first, second) } },
-                        onShareFiles = { uris -> shareFiles(uris) },
+                        onShareFiles = { uris ->
+                            val firstWithTodos = uris.firstOrNull { runCatching { editor.hasAttachedTodos(it) }.getOrDefault(false) }
+                            if (firstWithTodos != null) askTodoExport(firstWithTodos) { include -> shareFiles(uris, include) }
+                            else shareFiles(uris)
+                        },
                         onImportIntoNote = { note ->
                             pendingImportInto = note
                             importIntoLauncher.launch(importPickerTypes)
@@ -2386,7 +2432,14 @@ private fun EditorScreen(
                     }
                 },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { val withLinks = exportWithLinks; val format = shareFormat; showShareChooser = false; pendingShareUri = null; shareUri?.let { shareFile(it, format, withLinks) } }) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        val withLinks = exportWithLinks
+                        val format = shareFormat
+                        val target = shareUri
+                        showShareChooser = false
+                        pendingShareUri = null
+                        if (target != null) askTodoExport(target) { include -> shareFile(target, format, withLinks, include) }
+                    }) {
                         androidx.compose.material3.Text(stringResource(R.string.share))
                     }
                 },
@@ -2394,6 +2447,35 @@ private fun EditorScreen(
                     androidx.compose.material3.TextButton(onClick = { showShareChooser = false; pendingShareUri = null }) {
                         androidx.compose.material3.Text(stringResource(R.string.cancel))
                     }
+                },
+            )
+        }
+        todoExportPrompt?.let { (uri, proceed) ->
+            com.xnotes.ui.AlertDialog(
+                onDismissRequest = { todoExportPrompt = null },
+                title = { androidx.compose.material3.Text(stringResource(R.string.task_share_todos_title)) },
+                text = { androidx.compose.material3.Text(stringResource(R.string.task_share_todos_message)) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { proceed(true) }) {
+                        androidx.compose.material3.Text(stringResource(R.string.task_share_include_todos))
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { proceed(false) }) {
+                        androidx.compose.material3.Text(stringResource(R.string.task_share_strip_todos))
+                    }
+                },
+            )
+        }
+        if (editor.tray.taskContextOpen) {
+            com.xnotes.ui.CurrentContextTodosSheet(
+                editor = editor,
+                onDismiss = { editor.tray.taskContextOpen = false },
+                onOpenNote = { uri -> guarded(editor) { openTreeFile(uri) } },
+                onOpenDashboard = {
+                    editor.tray.taskContextOpen = false
+                    backstageView = com.xnotes.ui.BackstageView.DASHBOARD
+                    editor.goHomeAll()
                 },
             )
         }

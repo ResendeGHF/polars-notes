@@ -13,6 +13,7 @@ enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
     HIDE_TOOLBAR("hide_toolbar"),
     PREFERENCES("preferences"),
     SETTINGS("settings"),
+    TODOS("todos"),
     CAST("cast"),
     CLOCK("clock"),
     COMPUTE("compute");

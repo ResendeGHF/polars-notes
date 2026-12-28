@@ -454,13 +454,79 @@ internal object MathStudioCatalog {
             "Switch Math Studio to a tab: CALCULATOR, SOLVER, GRAPH_2D, GRAPH_3D, FIELDS, CALCULUS, DATA, MATRIX, PYTHON, SYMBOLIC, UNITS or CATALOG.",
             schema(mapOf("tab" to str("Tab enum name.")), listOf("tab")),
         ),
+
     )
 
-    private val byName = all.associateBy { it.name }
+    /** Task/agenda tools exposed through the same VLM policy system, listed under the Tasks pane. */
+    val taskTools: List<MathStudioToolSpec> = listOf(
+        // Tasks / agenda
+        spec(
+            "create_calendar_event", "Tasks", "Create calendar event",
+            "Create a calendar-compatible task/event in the local Dashboard and mark it eligible for opt-in Google Calendar sync.",
+            schema(
+                mapOf(
+                    "title" to str("Event title."),
+                    "date" to str("Date in YYYY-MM-DD (local timezone)."),
+                    "time" to str("Optional start time in HH:MM (24h, local timezone); defaults to 09:00."),
+                    "duration" to num("Duration in minutes (default 60)."),
+                    "priority" to str("Priority: urgent, high, medium or low."),
+                ),
+                listOf("title"),
+            ),
+            targetable = false,
+        ),
+        spec(
+            "create_rich_todo", "Tasks", "Create rich local TODO",
+            "Create a rich local-only task with Markdown checklists, internal [[Note]] links and tags. Never sent to Google Calendar.",
+            schema(
+                mapOf(
+                    "title" to str("Task title."),
+                    "markdown_body" to str("Markdown body: numbered lists, checkboxes, [[Note]] links, file refs and URLs."),
+                    "linked_note_id" to str("Optional document URI/note id of the file whose sidecar metadata stores this TODO."),
+                    "due_timestamp" to num("Optional due timestamp (epoch milliseconds; seconds are accepted too)."),
+                    "priority" to str("Priority: urgent, high, medium or low."),
+                    "tags" to arr("Optional tags."),
+                ),
+                listOf("title"),
+            ),
+            targetable = false,
+        ),
+        spec(
+            "query_todos", "Tasks", "Query tasks",
+            "Query tasks by scope (all, global, file), date range, note id and optional completed flag. Locked encrypted-folder tasks are never returned.",
+            schema(
+                mapOf(
+                    "scope" to str("Optional scope: all, global or file."),
+                    "date_range" to JSONObject()
+                        .put("type", "object")
+                        .put("description", "Optional range with from/to epoch milliseconds or ISO/YYYY-MM-DD dates.")
+                        .put("properties", JSONObject().put("from", str("Range start.")).put("to", str("Range end."))),
+                    "note_id" to str("Optional linked note id/URI."),
+                    "completed" to bool("Optional completion filter."),
+                ),
+            ),
+            targetable = false,
+        ),
+        spec(
+            "update_todo_status", "Tasks", "Update task status",
+            "Mark a task completed or incomplete by task_id. Linked note metadata (or its locked-vault queue) is updated, and calendar-synced tasks sync onward.",
+            schema(
+                mapOf(
+                    "task_id" to str("Task id returned by create/query tools."),
+                    "completed" to bool("True to mark done, false to reopen."),
+                ),
+                listOf("task_id", "completed"),
+            ),
+            targetable = false,
+        ),
+
+    )
+
+    private val byName = (all + taskTools).associateBy { it.name }
     fun find(name: String): MathStudioToolSpec? = byName[name]
-    fun vlmTools(): List<com.xnotes.platform.VlmTool> = all.map { it.toVlmTool() }
-    fun panes(): List<String> = all.map { it.pane }.distinct()
-    fun specsForPane(pane: String): List<MathStudioToolSpec> = all.filter { it.pane == pane }
+    fun vlmTools(): List<com.xnotes.platform.VlmTool> = (all + taskTools).map { it.toVlmTool() }
+    fun panes(): List<String> = (all + taskTools).map { it.pane }.distinct()
+    fun specsForPane(pane: String): List<MathStudioToolSpec> = (all + taskTools).filter { it.pane == pane }
     fun policy(prefs: Preferences, name: String): String =
         prefs.vlmToolPolicies[name]?.takeIf { it == VLM_POLICY_ALLOW || it == VLM_POLICY_DENY || it == VLM_POLICY_ASK }
             ?: VLM_POLICY_ASK

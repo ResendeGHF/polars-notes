@@ -45,6 +45,8 @@ android {
         versionName = "1.0.04"
         buildConfigField("String", "DRIVE_CLIENT_ID", buildConfigString(driveCredential("drive.client.id")))
         buildConfigField("String", "DRIVE_CLIENT_SECRET", buildConfigString(driveCredential("drive.client.secret")))
+        buildConfigField("String", "CALENDAR_CLIENT_ID", buildConfigString(driveCredential("calendar.client.id").ifBlank { driveCredential("drive.client.id") }))
+        buildConfigField("String", "CALENDAR_CLIENT_SECRET", buildConfigString(driveCredential("calendar.client.secret").ifBlank { driveCredential("drive.client.secret") }))
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -217,6 +219,7 @@ dependencies {
     implementation(libs.commonmark.frontmatter)
     implementation(libs.commonmark.alerts)
     implementation(libs.onnxruntime.android)
+    implementation(libs.androidx.work.runtime)
     // Onyx BOOX low-latency stylus (vendored AARs in app/libs: repo.boox.com needs a
     // weakened TLS setup most builders don't have, so the SDK ships with the source).
     // Transitive deps are skipped (the POMs reference unresolvable artifacts); RxJava 2

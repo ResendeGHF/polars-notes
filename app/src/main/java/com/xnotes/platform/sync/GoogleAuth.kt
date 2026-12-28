@@ -22,6 +22,7 @@ class GoogleAuth(
     private val authUrl: String = AUTH,
     private val tokenUrl: String = TOKEN,
     private val revokeUrl: String = REVOKE,
+    private val scope: String = SCOPE,
 ) {
 
     class Tokens(val access: String, val refresh: String?, val expiresAt: Long)
@@ -55,7 +56,7 @@ class GoogleAuth(
                 "client_id" to clientId,
                 "redirect_uri" to redirect,
                 "response_type" to "code",
-                "scope" to SCOPE,
+                "scope" to scope,
                 "code_challenge" to Pkce.challenge(verifier),
                 "code_challenge_method" to "S256",
                 "state" to state,
@@ -112,8 +113,10 @@ class GoogleAuth(
                 "code_verifier" to p.verifier,
             ),
         )
-        // Google lets the user untick what was asked for: without Drive there is nothing to sync with.
-        if (!tokens.optString("scope").split(' ').contains(SCOPE)) throw Refused(notGranted = true)
+        // Google lets the user untick what was asked for: without the requested scope there is nothing to sync with.
+        val granted = tokens.optString("scope").split(' ')
+        val ok = granted.contains(scope) || (scope == CALENDAR_SCOPE && granted.any { it.startsWith("https://www.googleapis.com/auth/calendar") })
+        if (!ok) throw Refused(notGranted = true)
         return tokensOf(tokens)
     }
 
@@ -166,6 +169,7 @@ class GoogleAuth(
 
     companion object {
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+        const val CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events"
         private const val AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
         private const val TOKEN = "https://oauth2.googleapis.com/token"
         private const val REVOKE = "https://oauth2.googleapis.com/revoke"

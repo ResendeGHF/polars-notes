@@ -4,6 +4,16 @@
 
 Version code: `109`
 
+### Task manager, dashboard, calendar and reminders
+
+- Added a local-first **Dashboard & Calendar** sidebar screen with day/week agenda views, priority badges/colours, tags, filters (All, Calendar-Synced, Local Rich Tasks, By Priority), date/time selection, voice-enabled quick-add and composer, and an interactive flow/dependency graph linking tasks to dates, notes, files and external links.
+- Added dual-scope tasks synced bidirectionally: global/agenda tasks and file-level TODOs stored in note metadata sidecars (never in the note body), injected when linked from the Dashboard and reflected back on edit/toggle/delete. Sharing/exporting a note with attached TODOs prompts Include (Markdown/LaTeX appendix or `todos.json` in `.pnote`/`.sdocx` bundles) or Strip. Encrypted-folder tasks stay encrypted and hidden while locked, with encrypted atomic `CREATE`/`UPDATE`/`DELETE`/`TOGGLE_COMPLETE` queue drained on unlock.
+- Added indexed Room storage (task_id, note_id, due timestamp) for O(log N) date-range/file lookups without scanning note files; task backups export/import in Preferences → Device beside settings backup (JSON or password-encrypted PBKDF2/AES-GCM archive with conflict-safe merge), tasks included in settings ZIP backups.
+- Added opt-in (disabled by default) two-way **Google Calendar** sync with OAuth 2.0 (own credentials or Drive fallback, `calendar.events` scope), dynamic composer toggle hiding incompatible rich fields, one Google event per actionable task/checkbox, `syncToken` incremental sync, stored `google_event_id`/etag/`last_synced_at`, and strict **Google wins** conflict resolution.
+- Added customizable **Current context TODOs** tab-bar action (bottom sheet listing current note TODOs then today's Dashboard TODOs) with dictation.
+- Added opt-in **Background Sync & Alarms** (off = zero drain): exact AlarmManager reminders with custom sound and Done/Snooze/Open linked note actions, boot reschedule, periodic WorkManager sync; task preferences for background/sound/Google Calendar.
+- Added policy-gated LLM task tools `create_calendar_event`, `create_rich_todo`, `query_todos`, `update_todo_status`; updated docs/privacy/security/licensing (WorkManager) and added unit tests for task models, backup merging and encrypted backups.
+
 ### On-device speech to text
 
 - Added fully local **speech-to-plain-text dictation** with microphone buttons in the paged text format bar (Markdown flow and rich text boxes), the text style bar (canvas/note text boxes and labels), and the LLM chat prompt. Optional **Whisper Tiny** (quantized ONNX encoder/merged decoder plus vocabulary, ~42 MB) downloads on demand from a pinned `Xenova/whisper-tiny` Hugging Face revision with exact-size + SHA-256 verification and runs entirely on-device with the bundled ONNX Runtime; temporary dictation PCM under `cache/dictation/` is deleted immediately after conversion, cancellation, failure, or app stop.

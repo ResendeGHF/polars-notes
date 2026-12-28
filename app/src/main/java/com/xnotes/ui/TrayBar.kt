@@ -157,6 +157,7 @@ internal fun TrayCells(
         TrayItem.PREFERENCES -> tray.preferencesOpen
         TrayItem.SETTINGS -> settingsOpen
         TrayItem.COMPUTE -> open == item
+        TrayItem.TODOS -> tray.taskContextOpen
         TrayItem.HOME, TrayItem.SIDEBAR -> false
     }
     val wide = LocalConfiguration.current.screenWidthDp >= 720
@@ -201,6 +202,12 @@ internal fun TrayCells(
                         activeCount = sessions.count { it.status == KernelStatus.RUNNING || it.status == KernelStatus.QUEUED },
                         onOpenChange = { want -> open = if (want) item else null },
                     )
+                    TrayItem.TODOS -> Cell(
+                        stringResource(R.string.tray_todos),
+                        lit = tray.taskContextOpen,
+                        held = tray.taskContextOpen,
+                        onClick = { tray.taskContextOpen = !tray.taskContextOpen },
+                    ) { CellIcon(XnotesIcons.checkboxItem, lit = tray.taskContextOpen) }
                     TrayItem.HOME, TrayItem.SIDEBAR -> Unit
                 }
             }
@@ -517,6 +524,7 @@ internal fun trayLabel(item: TrayItem): String = stringResource(
         TrayItem.SETTINGS -> R.string.settings
         TrayItem.CAST -> R.string.tray_cast
         TrayItem.COMPUTE -> R.string.compute_title
+        TrayItem.TODOS -> R.string.tray_todos
     },
 )
 
@@ -532,6 +540,7 @@ internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
     TrayItem.SETTINGS -> XnotesIcons.settings
     TrayItem.CAST -> XnotesIcons.cast
     TrayItem.COMPUTE -> XnotesIcons.compute
+    TrayItem.TODOS -> XnotesIcons.checkboxItem
 }
 
 // --- the popovers under the cells ---

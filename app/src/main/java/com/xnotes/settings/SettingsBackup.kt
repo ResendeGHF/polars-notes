@@ -26,6 +26,7 @@ object SettingsBackup {
     const val VERSION = 1
 
     private const val SETTINGS_ENTRY = "settings.json"
+    const val TASKS_ENTRY = "tasks.json"
 
     /** Folders under the app's files dir that travel with the settings. */
     private val ASSET_DIRS = listOf("fonts", "templates", "stamps", "theme")
@@ -63,7 +64,7 @@ object SettingsBackup {
     }
 
     /** Write [settings] and the asset folders under [filesDir] to [out] as a zip. */
-    fun export(settings: JSONObject, filesDir: File, out: OutputStream) {
+    fun export(settings: JSONObject, filesDir: File, out: OutputStream, extraEntries: Map<String, ByteArray> = emptyMap()) {
         val portableSettings = JSONObject(settings.toString())
         for (k in DEVICE_SETTINGS) portableSettings.remove(k)
         val theme = File(filesDir, CODE_THEME).takeIf { it.isFile }
@@ -96,6 +97,11 @@ object SettingsBackup {
                 theme.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
+            for ((name, bytes) in extraEntries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
         }
     }
 
@@ -118,6 +124,7 @@ object SettingsBackup {
                 when {
                     name == SETTINGS_ENTRY -> settings = runCatching { JSONObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
                     name == "code-theme.toml" -> rootTheme = bytes
+                    name == TASKS_ENTRY -> staged[TASKS_ENTRY] = bytes
                     safeAssetPath(name) -> staged[name] = bytes
                 }
             }
@@ -129,7 +136,7 @@ object SettingsBackup {
         // An upstream zip keeps the theme at the root; put it where this device's settings point.
         if (rootTheme != null && CODE_THEME !in staged) staged[CODE_THEME] = rootTheme
         for ((name, bytes) in staged) {
-            val file = File(filesDir, name)
+            val file = if (name == TASKS_ENTRY) File(filesDir, "tasks/import-pending.json") else File(filesDir, name)
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeBytes(bytes)

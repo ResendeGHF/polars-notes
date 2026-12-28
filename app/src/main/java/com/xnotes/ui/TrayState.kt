@@ -48,6 +48,9 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
     /** The Preferences sheet is open over the note. */
     var preferencesOpen by mutableStateOf(false)
 
+    /** The Current Context TODOs bottom sheet is open. */
+    var taskContextOpen by mutableStateOf(false)
+
     /** The wall clock as the tray last read it, so its cells move on as it does. */
     var now by mutableLongStateOf(System.currentTimeMillis())
         private set
@@ -70,6 +73,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             TrayItem.CAST -> cast.stop()
             TrayItem.HIDE_TOOLBAR -> toolbarHidden = false
             TrayItem.PREFERENCES -> preferencesOpen = false
+            TrayItem.TODOS -> taskContextOpen = false
             TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CLOCK, TrayItem.COMPUTE -> Unit
         }
     }

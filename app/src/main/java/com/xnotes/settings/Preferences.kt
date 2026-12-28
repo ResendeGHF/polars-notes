@@ -104,6 +104,12 @@ data class Preferences(
     val llmMaxOutputTokens: Int = 4096,
     /** Per-tool VLM/LLM action policy: "allow", "deny" or "ask" (missing defaults to ask). */
     val vlmToolPolicies: Map<String, String> = emptyMap(),
+    /** Tasks: opt-in background alarms/notifications and periodic sync; false means zero background work. */
+    val taskBackgroundSync: Boolean = false,
+    /** Tasks: optional custom notification sound URI; null uses the system default. */
+    val taskAlarmSound: String? = null,
+    /** Tasks: opt-in two-way Google Calendar sync for calendar-compatible tasks (disabled by default). */
+    val taskCalendarSync: Boolean = false,
     /** Share of the editor pane width used by the floating chat pane. */
     val llmChatWidthFraction: Float = LLM_CHAT_WIDTH_DEFAULT,
     /** Share of the editor pane height used by the floating chat pane. */
@@ -310,6 +316,9 @@ data class Preferences(
         .put("llm_trim_formatting", llmTrimFormatting)
         .put("llm_max_output_tokens", llmMaxOutputTokens)
         .put("vlm_tool_policies", JSONObject().apply { for ((k, v) in vlmToolPolicies) put(k, v) })
+        .put("task_background_sync", taskBackgroundSync)
+        .put("task_alarm_sound", taskAlarmSound ?: JSONObject.NULL)
+        .put("task_calendar_sync", taskCalendarSync)
         .put("llm_chat_width_fraction", llmChatWidthFraction.toDouble())
         .put("llm_chat_height_fraction", llmChatHeightFraction.toDouble())
         .put("llm_chat_x_fraction", llmChatXFraction.toDouble())
@@ -613,6 +622,9 @@ data class Preferences(
                 llmBackgroundModelRole = o.optString("llm_background_model_role", "light").let { if (it == "reasoning") "reasoning" else "light" },
                 llmTrimFormatting = o.optBoolean("llm_trim_formatting", true),
                 llmMaxOutputTokens = o.optInt("llm_max_output_tokens", 4096).coerceIn(128, 8192),
+                taskBackgroundSync = o.optBoolean("task_background_sync", false),
+                taskAlarmSound = o.optString("task_alarm_sound").takeIf { it.isNotBlank() && it != "null" },
+                taskCalendarSync = o.optBoolean("task_calendar_sync", false),
                 vlmToolPolicies = o.optJSONObject("vlm_tool_policies")?.let { map ->
                     buildMap {
                         val keys = map.keys()

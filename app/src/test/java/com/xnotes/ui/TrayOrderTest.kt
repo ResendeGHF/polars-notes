@@ -30,7 +30,7 @@ class TrayOrderTest {
                 listOf(
                     TrayItem.HOME, TrayItem.SIDEBAR,
                     TrayItem.CLOCK, TrayItem.TIMER, TrayItem.PREFERENCES,
-                    TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SETTINGS, TrayItem.CAST,
+                    TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SETTINGS, TrayItem.TODOS, TrayItem.CAST,
                     TrayItem.COMPUTE,
                 ),
                 restored.ordered,
