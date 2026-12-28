@@ -1243,96 +1243,102 @@ private fun MonthCalendar(
                             inMonth -> palette.border.toComposeColor().copy(alpha = 0.65f)
                             else -> palette.border.toComposeColor().copy(alpha = 0.22f)
                         }
-                        Column(
-                            Modifier.weight(1f).height(86.dp).clip(cellShape)
+                        Box(
+                            Modifier.weight(1f).height(90.dp).clip(cellShape)
                                 .background(bg)
                                 .border(if (selected) 1.6.dp else 1.dp, borderColor, cellShape)
-                                .clickable { onSelectDate(day) }
-                                .padding(horizontal = 3.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .clickable { onSelectDate(day) },
                         ) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier.size(22.dp).clip(RoundedCornerShape(8.dp))
-                                        .background(if (isToday) palette.accent.toComposeColor() else Color.Transparent),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        day.dayOfMonth.toString(),
-                                        color = when {
-                                            isToday -> palette.onAccent.toComposeColor()
-                                            selected -> palette.accent.toComposeColor()
-                                            inMonth -> palette.text.toComposeColor()
-                                            else -> palette.textDim.toComposeColor().copy(alpha = 0.55f)
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isToday || selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                }
-                                Spacer(Modifier.weight(1f))
-                                if (dayTasks.isNotEmpty()) {
+                            Column(
+                                Modifier.fillMaxSize().padding(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Box(
-                                        Modifier.size(16.dp).clip(CircleShape)
-                                            .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.2f) else panelColors().raised),
+                                        Modifier.size(22.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(if (isToday) palette.accent.toComposeColor() else Color.Transparent),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            dayTasks.size.toString(),
-                                            color = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 8.sp,
+                                            day.dayOfMonth.toString(),
+                                            color = when {
+                                                isToday -> palette.onAccent.toComposeColor()
+                                                selected -> palette.accent.toComposeColor()
+                                                inMonth -> palette.text.toComposeColor()
+                                                else -> palette.textDim.toComposeColor().copy(alpha = 0.55f)
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isToday || selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
                                         )
                                     }
-                                }
-                            }
-                            Row(
-                                Modifier.weight(1f).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (dayTasks.isNotEmpty()) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        dayTasks.take(4).forEach { t ->
-                                            Box(
-                                                Modifier.size(5.5.dp).clip(CircleShape)
-                                                    .background(Color(t.colorArgb).copy(alpha = if (t.completed) 0.35f else 1f)),
+                                    Spacer(Modifier.weight(1f))
+                                    if (dayTasks.isNotEmpty()) {
+                                        Box(
+                                            Modifier.size(16.dp).clip(CircleShape)
+                                                .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.2f) else panelColors().raised),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                dayTasks.size.toString(),
+                                                color = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 8.sp,
                                             )
                                         }
                                     }
-                                    if (dayTasks.size > 4) {
-                                        Text(
-                                            "+${dayTasks.size - 4}",
-                                            color = palette.textDim.toComposeColor(),
-                                            fontSize = 8.sp,
-                                            lineHeight = 8.sp,
-                                            modifier = Modifier.padding(start = 2.dp),
-                                        )
+                                }
+                                Box(
+                                    Modifier.weight(1f).fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (dayTasks.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            dayTasks.take(4).forEach { t ->
+                                                Box(
+                                                    Modifier.size(5.5.dp).clip(CircleShape)
+                                                        .background(Color(t.colorArgb).copy(alpha = if (t.completed) 0.35f else 1f)),
+                                                )
+                                            }
+                                            if (dayTasks.size > 4) {
+                                                Text(
+                                                    "+${dayTasks.size - 4}",
+                                                    color = palette.textDim.toComposeColor(),
+                                                    fontSize = 8.sp,
+                                                    lineHeight = 8.sp,
+                                                    modifier = Modifier.padding(start = 2.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                             if (inMonth) {
+                                val addShape = CircleShape
                                 Box(
-                                    Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(8.dp))
-                                        .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.24f) else panelColors().card)
+                                    Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                                        .size(28.dp).clip(addShape)
+                                        .background(
+                                            if (selected) palette.accent.toComposeColor()
+                                            else palette.accent.toComposeColor().copy(alpha = 0.14f),
+                                        )
                                         .border(
                                             1.dp,
-                                            if (selected) palette.accent.toComposeColor().copy(alpha = 0.45f) else palette.border.toComposeColor().copy(alpha = 0.55f),
-                                            RoundedCornerShape(8.dp),
+                                            if (selected) palette.accent.toComposeColor()
+                                            else palette.accent.toComposeColor().copy(alpha = 0.24f),
+                                            addShape,
                                         )
-                                        .clickable { onQuickAddAt(day) },
+                                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { onQuickAddAt(day) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         XnotesIcons.plus,
                                         stringResource(R.string.task_add_on_day),
-                                        tint = if (selected) palette.accent.toComposeColor() else palette.accent.toComposeColor().copy(alpha = 0.8f),
-                                        modifier = Modifier.size(13.dp),
+                                        tint = if (selected) palette.onAccent.toComposeColor() else palette.accent.toComposeColor(),
+                                        modifier = Modifier.size(15.dp),
                                     )
                                 }
-                            } else {
-                                Spacer(Modifier.height(22.dp))
                             }
                         }
                     }
