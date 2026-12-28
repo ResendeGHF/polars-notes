@@ -3430,4 +3430,8 @@
     <string name="paint_select_lasso">Lasso</string>
     <string name="paint_transform">Move</string>
     <string name="paint_deselect">Deselect</string>
+    <string name="thickness_following">Following the toolbar thickness</string>
+    <string name="toolbar_width">Thickness</string>
+    <string name="tip_width_follow">Make every tool share the selected thickness</string>
+    <string name="caption_follow_tools">Tools that follow the thickness</string>
 </resources>

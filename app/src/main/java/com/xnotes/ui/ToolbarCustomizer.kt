@@ -844,7 +844,7 @@ internal fun toolbarItemCategory(item: ToolbarItem): ToolbarItemCategory = when 
     ToolbarItem.TAPE -> ToolbarItemCategory.INSERT
     ToolbarItem.READER, ToolbarItem.RULER, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.MARGINS,
     ToolbarItem.VIEW, ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
-    ToolbarItem.FULLSCREEN, ToolbarItem.COLORS -> ToolbarItemCategory.VIEW
+    ToolbarItem.FULLSCREEN, ToolbarItem.COLORS, ToolbarItem.WIDTH -> ToolbarItemCategory.VIEW
     ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.TABS,
     ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.SETTINGS,
     ToolbarItem.PENCILCASE, ToolbarItem.SPACER -> ToolbarItemCategory.NAVIGATION
@@ -893,6 +893,7 @@ internal fun toolbarItemDescription(item: ToolbarItem): String = when (item) {
     ToolbarItem.ZOOM_LOCK -> "Lock zoom and pan to prevent accidental changes."
     ToolbarItem.FULLSCREEN -> "Toggle full screen."
     ToolbarItem.COLORS -> "Show the active colour swatches."
+    ToolbarItem.WIDTH -> "Thickness presets and a follow toggle that shares the selected thickness across tools; drag a preset onto a line to restyle it."
     ToolbarItem.PENCILCASE -> "Show or hide the floating pencilcase of saved tools."
     ToolbarItem.SPACER -> "Flexible blank space between tools."
     ToolbarItem.WAYPOINTS -> "Canvas only: saved views and bookmarks."
@@ -946,6 +947,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.ZOOM_LOCK -> XnotesIcons.lock
     ToolbarItem.FULLSCREEN -> XnotesIcons.fullscreen
     ToolbarItem.COLORS -> XnotesIcons.more
+    ToolbarItem.WIDTH -> XnotesIcons.filter
     ToolbarItem.PENCILCASE -> Icons.Outlined.DesignServices
     ToolbarItem.SPACER -> XnotesIcons.grip
     ToolbarItem.WAYPOINTS -> XnotesIcons.bookmark

@@ -413,6 +413,20 @@ class ToolbarLayoutTest {
         assertEquals(ToolbarLayout.CANVAS_ITEMS.size - 1, items.size)
     }
 
+    @Test fun thicknessToolLivesBesideColoursByDefaultAndInCanvasItems() {
+        assertTrue(ToolbarItem.WIDTH in ToolbarLayout.NOTE_ITEMS)
+        assertTrue(ToolbarItem.WIDTH in ToolbarLayout.CANVAS_ITEMS)
+        for (layout in listOf(ToolbarLayout.DEFAULT, ToolbarLayout.CANVAS_DEFAULT)) {
+            val items = layout.sections.flatMap { sec -> sec.entries.map { it.item } }
+            assertEquals(1, items.count { it == ToolbarItem.WIDTH })
+            assertEquals(items.indexOf(ToolbarItem.COLORS) + 1, items.indexOf(ToolbarItem.WIDTH))
+        }
+        val legacy = ToolbarLayout.DEFAULT.toRaw().map { sec -> sec.filterNot { it.first == ToolbarItem.WIDTH.id } }
+        val restored = ToolbarLayout.fromRaw(legacy)
+        val items = restored.sections.flatMap { sec -> sec.entries.map { it.item } }
+        assertEquals(items.indexOf(ToolbarItem.COLORS) + 1, items.indexOf(ToolbarItem.WIDTH))
+    }
+
     @Test fun canvasTextBoxCanBeHiddenAndRestoredFromPreferences() {
         val base = ToolbarLayout.CANVAS_DEFAULT
         val section = base.sections.indexOfFirst { s -> s.entries.any { it.item == ToolbarItem.TEXT_BOX } }

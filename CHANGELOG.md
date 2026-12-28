@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Thickness tool
+
+- Added a customisable **Thickness** toolbar item (beside the colour swatches by default, on both the note and canvas bars) with four editable presets (2, 4, 7 and 12 dp) and a follow toggle. Re-tapping the armed preset opens a slider to edit it; changing the armed preset applies it immediately when following.
+- The follow toggle makes thickness-bearing tools (pens, highlighter, eraser and shape) share the armed preset while the per-tool thickness sliders show that they are following. Long-press the follow button to choose which tool groups follow (pen family, highlighter, eraser, shape).
+- Thickness presets can be dragged off the toolbar onto a line/item or onto the current selection to restyle its stroke width as one undo step on both paged notes and infinite canvases, with a pill preview while dragging and rectangle preview over a selection. Fills and text/markups are ignored.
+- Thickness presets, active preset, follow flag and follow set persist in settings (including settings backups) with defaults for existing users; no file-format or codec changes were made. Added English and Brazilian Portuguese strings and settings/toolbar layout tests.
+
 ### Pixel painting
 
 - Added a pixel-by-pixel painting editor accessible from the explorer's **New Painting** action (screen, 2048×2048 or 4096×4096). Paintings are stored as normal `.pcanva` bundles holding one `paint` item with a white background layer and transparent ink layer; no new `.spkp` container or third-party engine is introduced, and existing `.pnote`/`.pcanva` readers remain compatible.

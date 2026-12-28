@@ -151,6 +151,7 @@ private fun estimatedFloatingLength(bar: ToolbarBar, index: Int, look: ToolbarLo
                         entry.sizeDp?.toFloat() ?: com.xnotes.core.tools.ToolbarEntry.DEFAULT_SPACER_DP.toFloat()
                     com.xnotes.core.tools.ToolbarItem.COLORS ->
                         entry.colorIndices(colors).count().coerceAtLeast(1) * m.circle.value
+                    com.xnotes.core.tools.ToolbarItem.WIDTH -> 5f * m.circle.value
                     com.xnotes.core.tools.ToolbarItem.PAGE_NAV,
                     com.xnotes.core.tools.ToolbarItem.ZOOM -> 3f * unit
                     com.xnotes.core.tools.ToolbarItem.TITLE -> if (vertical) 0f else 120f

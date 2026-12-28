@@ -90,6 +90,7 @@ import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.tools.ToolConversions
 import com.xnotes.core.stroke.ShapeInk
 import com.xnotes.core.vector.VectorMesher
 import com.xnotes.gl.CanvasScene
@@ -200,7 +201,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onCreateTextBox = { from, to -> createTextBox(from, to) },
         onEditTextBoxAt = { at -> editTextBoxAt(at) },
         onInsertSpace = { from, to -> insertSpace(from, to) },
-        shapeConfig = { shapeConfig },
+        shapeConfig = { shapeConfigForDraw() },
         inkColor = { inkColor },
         detectShapes = { detectShapes },
         selection = { selection },
@@ -284,6 +285,90 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** The shape tool's style. */
     var shapeConfig by mutableStateOf(ShapeConfig())
         private set
+
+    /** When true, the thickness-bearing tools in [followThicknessTools] draw at [globalThickness]
+     *  instead of their own base width. */
+    var followThickness by mutableStateOf(false)
+
+    /** Which thickness-bearing tools follow [globalThickness] while [followThickness] is on. */
+    var followThicknessTools by mutableStateOf(Tool.THICKNESS_TOOLS.toSet())
+
+    /** The armed thickness preset in dp, applied to the following tools while [followThickness] is on. */
+    var globalThickness: Double = ToolDefaults.configFor(Tool.PEN).baseWidth
+
+    /** The shape style the draw path uses: the armed thickness preset when following (and the shape is
+     *  in the follow set). */
+    private fun shapeConfigForDraw(): ShapeConfig =
+        if (followThickness && Tool.SHAPE in followThicknessTools) shapeConfig.copy(strokeWidth = globalThickness.coerceIn(1.0, 20.0)) else shapeConfig
+
+    /** The toolbar's thickness presets, mirrored from the host editor; the canvas reports edits back up. */
+    var toolbarWidths by mutableStateOf(com.xnotes.settings.Settings.DEFAULT_TOOLBAR_WIDTHS)
+        private set
+
+    /** Which of [toolbarWidths] is armed. */
+    var activeWidthIndex by mutableStateOf(1)
+        private set
+
+    /** A preset was edited live; the host persists and mirrors it. */
+    var onWidthChanged: ((Int, Double) -> Unit)? = null
+
+    /** A preset was armed here; the host keeps the paged bar and saved active preset in step. */
+    var onWidthPicked: ((Int) -> Unit)? = null
+
+    /** The thickness popup closed; the host commits the presets. */
+    var onWidthCommitted: (() -> Unit)? = null
+
+    /** The follow-thickness toggle changed; the host persists it. */
+    var onFollowThicknessChanged: ((Boolean) -> Unit)? = null
+
+    /** Which tools follow the armed thickness changed; the host persists it. */
+    var onFollowThicknessToolsChanged: ((Set<Tool>) -> Unit)? = null
+
+    /** Push the presets and armed index from the host (also sets [globalThickness]/[followThickness]). */
+    fun pushThicknessState(widths: List<Double>, activeIndex: Int) {
+        val safe = widths.filter { it.isFinite() && it > 0.0 }.map { it.coerceIn(1.0, 20.0) }
+            .ifEmpty { com.xnotes.settings.Settings.DEFAULT_TOOLBAR_WIDTHS }
+        toolbarWidths = safe
+        activeWidthIndex = activeIndex.coerceIn(0, safe.lastIndex)
+        globalThickness = safe[activeWidthIndex]
+    }
+
+    /** Arm thickness preset [index] on the canvas, the same way the paged bar picks one. */
+    fun pickWidth(index: Int) {
+        if (index !in toolbarWidths.indices) return
+        activeWidthIndex = index
+        globalThickness = toolbarWidths[index]
+        onWidthPicked?.invoke(index)
+        onToolStyleChanged?.invoke()
+    }
+
+    override fun setWidthPreset(index: Int, width: Double) {
+        if (index !in toolbarWidths.indices) return
+        toolbarWidths = toolbarWidths.toMutableList().also { it[index] = width }
+        if (index == activeWidthIndex) globalThickness = width
+        onWidthChanged?.invoke(index, width)
+        onToolStyleChanged?.invoke()
+    }
+
+    override fun commitWidthPreset() { onWidthCommitted?.invoke() }
+
+    /** Turn following the armed thickness on/off on the canvas, and report it up. */
+    fun updateFollowThickness(on: Boolean) {
+        followThickness = on
+        onFollowThicknessChanged?.invoke(on)
+        onToolStyleChanged?.invoke()
+    }
+
+    /** Set which tools follow the armed thickness on the canvas, and report it up. */
+    fun updateFollowThicknessTools(tools: Set<Tool>) {
+        followThicknessTools = tools
+        onFollowThicknessToolsChanged?.invoke(tools)
+        onToolStyleChanged?.invoke()
+    }
+
+    override val hostToolbarWidths: List<Double> get() = toolbarWidths
+
+    override val hostFollowThicknessTools: Set<Tool> get() = followThicknessTools
 
     /** Whether a held freehand stroke may snap to the shape it looks like. */
     private var detectShapes = false
@@ -2491,7 +2576,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val base = toolConfigs.getOrPut(forTool) { ToolDefaults.configFor(forTool) }
         // A tool with a colour override always draws in its own colour; the rest follow the
         // toolbar's active ink.
-        return base.copy(rgba = base.colorOverride ?: inkColor)
+        val inked = base.copy(rgba = base.colorOverride ?: inkColor)
+        // Follow-thickness: a tool in the follow set draws at the armed preset; the eraser's base
+        // width is its radius. Tools not in the set keep their own width.
+        return if (followThickness && forTool in followThicknessTools)
+            inked.copy(baseWidth = ToolConversions.snapWidth(forTool, globalThickness)) else inked
     }
 
     /**
@@ -2520,6 +2609,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override fun updatePreferences(p: com.xnotes.settings.Preferences) { preferencesHost?.updatePreferences(p) }
 
     override val hostShapeConfig: ShapeConfig get() = shapeConfig
+    override val hostFollowThickness: Boolean get() = followThickness
 
     /** The app's hidden shape chips and pages, read live from the preferences the paged editor holds. */
     var hiddenShapes: () -> Set<String> = { emptySet() }
@@ -2597,15 +2687,32 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Where a colour drag looks for areas, fixed for the drag: the screen and a margin round it, and what lies there. */
     private var dropWindow: Rect? = null
     private var dropItems: List<CanvasItem> = emptyList()
+    private var dropSelectionBounds: Rect? = null
+    private var widthDropActive = false
+
+    private fun prepareDropWindow() {
+        val seen = viewport.visibleContentRect()
+        val window = seen.outset(maxOf(seen.w, seen.h) * DROP_MARGIN)
+        dropWindow = window
+        dropItems = document.itemsIn(window).filter { document.layers.open(it) }
+    }
 
     private val colorDropper = ColorDropper(object : DropSurface {
         override fun beginDrop() {
+            widthDropActive = false
+            dropSelectionBounds = null
             if (editingLabel != null) commitText()
             interaction.clearSelection()
-            val seen = viewport.visibleContentRect()
-            val window = seen.outset(maxOf(seen.w, seen.h) * DROP_MARGIN)
-            dropWindow = window
-            dropItems = document.itemsIn(window).filter { document.layers.open(it) }
+            prepareDropWindow()
+        }
+
+        override fun beginWidthDrop() {
+            widthDropActive = true
+            if (editingLabel != null) commitText()
+            dropSelectionBounds = selection.items.fold<CanvasItem, Rect?>(null) { acc, item ->
+                val b = item.paintBounds(); acc?.union(b) ?: b
+            }
+            prepareDropWindow()
         }
 
         override fun spotAt(view: Pt): DropSpot? {
@@ -2621,10 +2728,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 grid = grid,
                 reach = DROP_REACH_DP * devicePxPerDp / zoom,
                 smallHole = (DROP_SMALL_HOLE_MM / 25.4 * appContext.resources.displayMetrics.xdpi / zoom * grid.scale).toInt(),
+                selection = if (widthDropActive) dropSelectionBounds else null,
             )
         }
 
         override fun applyDrop(spot: DropSpot, action: DropAction, color: Rgba) = applyColorDrop(action, color)
+
+        override fun applyWidthDrop(spot: DropSpot, action: DropAction, width: Double) = doWidthDrop(spot, action, width)
 
         override fun viewInWindow(): Offset {
             val at = IntArray(2).also { view.getLocationInWindow(it) }
@@ -2637,6 +2747,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override val colorDrag: ColorDrag? get() = colorDropper.drag
 
     override fun beginColorDrag(color: Rgba, window: Offset) = colorDropper.begin(color, window)
+
+    override fun beginWidthDrag(width: Double, window: Offset) = colorDropper.beginWidth(width, window)
 
     override fun moveColorDrag(window: Offset) = colorDropper.move(window)
 
@@ -2685,6 +2797,39 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 return
             }
             DropAction.None -> return
+        }
+        command.redo()
+        history.push(command)
+        markDirty()
+        refresh()
+        publishOverlay()
+    }
+
+    /** Carry out a thickness drop as one undo step: restyle the line or the selection it lands on to
+     *  [width]. The canvas has no markups or fills to recolour, so only lines and the selection apply. */
+    private fun doWidthDrop(spot: DropSpot, action: DropAction, width: Double) {
+        val onSelection = spot.selection?.outset(spot.reach)?.contains(spot.at) == true
+        if (onSelection) {
+            val entries = selection.items.mapNotNull { item ->
+                DrawStyle.of(item)?.let { RestyleItems.Entry(item, it, it.copy(width = width)) }
+            }
+            if (entries.isEmpty()) return
+            val command = OnCanvas(document, RestyleItems(entries), entries.map { it.item })
+            command.redo()
+            history.push(command)
+            markDirty()
+            refresh()
+            publishOverlay()
+            return
+        }
+        val command: Command = when (action) {
+            is DropAction.Recolour -> {
+                val item = action.item.takeIf { document.containsRef(it) } ?: return
+                if (item is com.xnotes.core.model.TextItem) return
+                val before = DrawStyle.of(item) ?: return
+                OnCanvas(document, RestyleItems(listOf(RestyleItems.Entry(item, before, before.copy(width = width)))), listOf(item))
+            }
+            else -> return
         }
         command.redo()
         history.push(command)

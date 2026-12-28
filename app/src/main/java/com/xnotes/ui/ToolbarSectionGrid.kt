@@ -41,7 +41,7 @@ internal fun ToolbarSectionGrid(
     val measuredCell: @Composable (ToolbarEntry) -> Unit = { entry ->
         val metrics = if (entry.item == ToolbarItem.SPACER) base else entryBarMetrics(base, entry)
         CompositionLocalProvider(LocalBar provides metrics) {
-            if (entry.item == ToolbarItem.COLORS) {
+            if (entry.item == ToolbarItem.COLORS || entry.item == ToolbarItem.WIDTH) {
                 // Swatches are shorter than tool buttons. Give the entire palette block
                 // a button-height slot, centered on the cross-axis in any orientation.
                 if (base.vertical) {

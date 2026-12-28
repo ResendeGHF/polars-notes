@@ -48,6 +48,13 @@ Both use the same ink, editing, selection, shapes, text flow engine, Math Studio
 - **Layers:** the Layers popup has thumbnails and supports add, rename, show/hide, opacity, blend modes (normal, multiply, screen, overlay, darken, lighten, add), alpha lock, duplicate, merge down, clear, flip horizontally/vertically, move up/down and delete. Every pixel operation and layer change is undoable/redoable.
 - **Saving and compatibility:** edits autosave 1.2 s after the last change and save when closing. Layers are stored as PNG assets inside the existing `.pcanva` assets (`assets/image-NNN.png`) with optional per-layer metadata in the manifest; default `.pnote`/`.pcanva` files remain byte-identical. Dimensions are capped at 8192, layers at 64, and asset names are validated on load.
 
+### Thickness tool
+
+- **Toolbar presets:** the **Thickness** toolbar item (placed after the colour swatches on both bars and available in **Configure toolbars**) shows four presets — 2, 4, 7 and 12 dp by default — as pill-shaped marks whose height shows the width. Tap a preset to arm it; tap the armed preset again to open a slider and edit that preset's width. The choice applies as soon as it changes.
+- **Follow thickness:** the hollow ring beside the presets toggles **Follow thickness**. When on, every tool in the follow set draws at the armed preset instead of its own base width, and the per-tool thickness sliders in the pen, eraser and shape popups show *Following the toolbar thickness* instead of editing an ignored width. Long-press the ring to open a chip filter and choose which groups follow: the pen family, highlighter, eraser and shape. Tools not included keep their own width; turning follow off restores every tool's own width.
+- **Drag to restyle:** drag a preset off the toolbar onto a line/item or onto the current selection to set its stroke width as one undoable edit. A thickness pill follows the pointer and lines or selections preview the result before dropping; fills and text are left alone. Works on paged notes and infinite canvases.
+- **Persistence:** presets, active preset, follow flag and follow set are saved in settings and included in settings backups; no `.pnote`/`.pcanva` format changes are needed.
+
 ### Ink layers
 
 - **Layer manager:** add the **Layers** toolbar item (it is in the **Styles** group by default; configure it in **Configure toolbars**). On a paged note it opens the **Layers** side-panel tab; on an infinite canvas it opens a themed sheet. Layers are document-wide, so the same stack and active layer apply to every page of a note or the whole canvas.

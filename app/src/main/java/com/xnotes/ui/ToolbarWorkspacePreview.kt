@@ -517,6 +517,9 @@ private fun PreviewTool(
             ToolbarItem.COLORS -> entry.colorIndices(colors.size).forEach { index ->
                 Swatch(colors[index].toComposeColor(), active = index == activeColorIndex, onClick = onSelect)
             }
+            ToolbarItem.WIDTH -> {
+                ToolbarIcon(XnotesIcons.filter, stringResource(R.string.toolbar_width), onClick = onSelect)
+            }
             ToolbarItem.PAGE_NAV -> {
                 ToolbarIcon(XnotesIcons.prev, stringResource(R.string.previous_page), onClick = onSelect)
                 PageCounter(pageNumber, pageCount, Modifier)
@@ -537,7 +540,7 @@ private fun PreviewTool(
             }
         }
     }
-    if (item == ToolbarItem.COLORS || item == ToolbarItem.PAGE_NAV || item == ToolbarItem.ZOOM) {
+    if (item == ToolbarItem.COLORS || item == ToolbarItem.WIDTH || item == ToolbarItem.PAGE_NAV || item == ToolbarItem.ZOOM) {
         if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { controls() }
         else Row(verticalAlignment = Alignment.CenterVertically) { controls() }
     } else {

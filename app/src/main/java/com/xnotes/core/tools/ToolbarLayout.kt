@@ -60,6 +60,10 @@ enum class ToolbarItem(val id: String) {
     ZOOM_LOCK("zoom_lock"),
     FULLSCREEN("fullscreen"),
     COLORS("colors"),
+
+    /** A row of stroke-thickness presets, with a follow toggle that makes every thickness-bearing
+     *  tool share the selected preset. */
+    WIDTH("width"),
     /** Shows or hides the floating bar of saved tools. */
     PENCILCASE("pencilcase"),
     /** An invisible, independently sized gap along the toolbar's main axis. */
@@ -398,6 +402,7 @@ data class ToolbarLayout(
             ToolbarItem.INSERT_SPACE to ToolbarItem.SELECT,
             ToolbarItem.OMIT to ToolbarItem.INSERT_SPACE,
             ToolbarItem.MARKUP to ToolbarItem.TEXT_BOX,
+            ToolbarItem.WIDTH to ToolbarItem.COLORS,
             ToolbarItem.READER to ToolbarItem.PAN,
             ToolbarItem.PENCILCASE to ToolbarItem.PAN,
             ToolbarItem.MATH to ToolbarItem.SHAPE,
@@ -418,7 +423,7 @@ data class ToolbarLayout(
             ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
-            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
+            ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.WIDTH, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
             ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
             ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
             ToolbarItem.SPACER,
@@ -439,7 +444,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT, ToolbarItem.SCREENSHOT),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
-            listOf(ToolbarItem.COLORS),
+            listOf(ToolbarItem.COLORS, ToolbarItem.WIDTH),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
             listOf(ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.MARGINS, ToolbarItem.VIEW),
             listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK),
@@ -456,7 +461,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE),
             listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.TEXT_BOX),
             listOf(ToolbarItem.IMAGE),
-            listOf(ToolbarItem.COLORS),
+            listOf(ToolbarItem.COLORS, ToolbarItem.WIDTH),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
             listOf(ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.CHAT, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP),
             listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK, ToolbarItem.SETTINGS),

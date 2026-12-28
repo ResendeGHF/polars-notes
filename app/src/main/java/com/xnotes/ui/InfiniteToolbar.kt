@@ -106,6 +106,7 @@ fun InfiniteToolbar(
     // Which swatch has the colour picker open, as on the paged bar: tapping the armed swatch again
     // opens it, so the five colours are both the ink and the way to change it.
     var switcherIndex by remember { mutableStateOf<Int?>(null) }
+    var widthSwitcherIndex by remember { mutableStateOf<Int?>(null) }
     val tutorialPenConfig = if (owner.tutorialOpen && owner.tutorialStep == TutorialStep.CANVAS_PEN_SETTINGS) Tool.PEN else null
     var tutorialDrivenPen by remember { mutableStateOf<Tool?>(null) }
     LaunchedEffect(tutorialPenConfig) {
@@ -211,6 +212,23 @@ fun InfiniteToolbar(
                                 if (switcherIndex == i) ColorSwitcherPopup(editor, i) { switcherIndex = null }
                             }
                         }
+
+                    ToolbarItem.WIDTH -> {
+                        editor.toolbarWidths.forEachIndexed { i, w ->
+                            Box {
+                                ThicknessSwatch(w, active = editor.activeWidthIndex == i, drag = editor) {
+                                    if (editor.activeWidthIndex == i) widthSwitcherIndex = i else editor.pickWidth(i)
+                                }
+                                if (widthSwitcherIndex == i) WidthSwitcherPopup(editor, i) { widthSwitcherIndex = null }
+                            }
+                        }
+                        FollowThicknessButton(
+                            follow = editor.followThickness,
+                            tools = editor.followThicknessTools,
+                            onToggle = { editor.updateFollowThickness(!editor.followThickness) },
+                            onChangeTools = { editor.updateFollowThicknessTools(it) },
+                        )
+                    }
 
                     ToolbarItem.UNDO ->
                         ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }

@@ -3278,4 +3278,8 @@
     <string name="paint_select_lasso">Laço</string>
     <string name="paint_transform">Mover</string>
     <string name="paint_deselect">Desselecionar</string>
+    <string name="thickness_following">Seguindo a espessura da barra de ferramentas</string>
+    <string name="toolbar_width">Espessura</string>
+    <string name="tip_width_follow">Faça todas as ferramentas usarem a espessura selecionada</string>
+    <string name="caption_follow_tools">Ferramentas que seguem a espessura</string>
 </resources>
