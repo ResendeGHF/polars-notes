@@ -19,6 +19,8 @@ Version code: `109`
 
 ### Pixel painting
 
+- Rebuilt the paint brush picker as a **ProCraft-style Brush Library modal**: scrollable sets on the left (all 37 ProCraft stock sets plus its Legacy set), and on the right the set's brushes with live sample-stroke previews, selection check and a **Settings** view for size, opacity, stabilization, pressure and mirror controls.
+- Added the full ProCraft brush-name catalogue (598 brushes across the 38 sets, including all Pencils, Sketching, Charcoals, Pastels and Legacy pencils), each mapped deterministically to an equivalent native paint-engine preset; old saved brush names remain compatible via aliases.
 - Stylus side-button presses now **toggle the eraser** in the pixel-paint editor (and pressing it again returns to the previous paint tool), across touch button state, hover/generic-motion and Bluetooth/USI stylus key reports, deduplicated so pens that report a press twice toggle only once.
 - Reworked brush rendering so pressure and media texture actually read on strokes: dry media (Pencil, Charcoal, Chalk, Dry Brush) now paints through a world-anchored paper-grain shader with butt-joined segments so overlaps reinforce the same grain instead of filling it solid; soft brushes stamp with spaced accumulation and pressure-aware flow/alpha; single taps still produce one detailed textured dot.
 - Added a **Pan** tool to the paint toolbar: with it armed, one-finger drags pan the canvas and two-finger gestures zoom without laying down unintended points.

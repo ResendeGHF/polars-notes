@@ -45,29 +45,122 @@ data class PaintBrush(
     val flow: Float = 1f,
     /** Dry media rendered as a world-aligned grain stroke: overlaps reinforce the same paper grain. */
     val grainStroke: Boolean = false,
-)
+) {
+    /** Unique id across sets (some ProCraft sets share display names). */
+    val id: String get() = "$set/$name"
+}
 
 object PaintBrushes {
-    val SETS: List<Pair<String, List<String>>> = listOf(
-        "Basic" to listOf("Round Pen", "Ink Pen", "Soft Round", "Marker", "Airbrush"),
-        "Sketch" to listOf("Pencil", "Charcoal", "Chalk"),
-        "Paint" to listOf("Flat Brush", "Dry Brush", "Splatter"),
+    /** ProCraft's set layout with the same brush names, each mapped to our own paint-engine preset. */
+    val SETS: List<Pair<String, List<String>>> = ProCraftBrushSets.SETS
+    val ALL: List<PaintBrush> by lazy { SETS.flatMap { (set, names) -> names.map { build(set, it) } } }
+    val byId: Map<String, PaintBrush> by lazy { ALL.associateBy { it.id } }
+    private val byName: Map<String, PaintBrush> by lazy { ALL.groupBy { it.name }.mapValues { it.value.first() } }
+
+    /** Old paint-editor brush names keep working when they were saved in preferences. */
+    private val legacyAliases = mapOf(
+        "Round Pen" to "Legacy/Round Pen",
+        "Ink Pen" to "Legacy/Studio Ink",
+        "Soft Round" to "Airbrushing/Soft Airbrush",
+        "Marker" to "Legacy/Marker",
+        "Airbrush" to "Legacy/Soft Airbrush",
+        "Pencil" to "Sketching/HB Pencil",
+        "Charcoal" to "Sketching/Charcoal Pencil",
+        "Chalk" to "Legacy/Chalk",
+        "Flat Brush" to "Legacy/Flat Brush",
+        "Dry Brush" to "Legacy/Dry Brush",
+        "Splatter" to "Spraypaints/Splatter",
     )
-    val ALL: List<PaintBrush> = listOf(
-        PaintBrush("Round Pen", "Basic", round = true, spacing = 0.14f, pressureSize = 0.55f, pressureOpacity = 0.18f, flow = 1f),
-        PaintBrush("Ink Pen", "Basic", round = true, spacing = 0.12f, pressureSize = 0.78f, pressureOpacity = 0.05f, flow = 1f),
-        PaintBrush("Soft Round", "Basic", soft = true, spacing = 0.22f, pressureSize = 0.55f, pressureOpacity = 0.5f, flow = 0.5f),
-        PaintBrush("Marker", "Basic", spacing = 0.22f, pressureSize = 0.25f, pressureOpacity = 0.3f, flow = 0.58f),
-        PaintBrush("Airbrush", "Basic", soft = true, spacing = 0.22f, pressureSize = 0.25f, pressureOpacity = 0.78f, flow = 0.26f),
-        PaintBrush("Pencil", "Sketch", spacing = 0.18f, pressureSize = 0.4f, pressureOpacity = 0.7f, texture = 0.8f, flow = 0.8f, grainStroke = true),
-        PaintBrush("Charcoal", "Sketch", spacing = 0.18f, pressureSize = 0.45f, pressureOpacity = 0.8f, texture = 1f, flow = 0.85f, grainStroke = true),
-        PaintBrush("Chalk", "Sketch", spacing = 0.18f, pressureSize = 0.4f, pressureOpacity = 0.7f, texture = 0.9f, flow = 0.82f, grainStroke = true),
-        PaintBrush("Flat Brush", "Paint", spacing = 0.18f, pressureSize = 0.5f, pressureOpacity = 0.3f, texture = 0.25f, flow = 0.9f),
-        PaintBrush("Dry Brush", "Paint", spacing = 0.18f, pressureSize = 0.45f, pressureOpacity = 0.7f, texture = 0.78f, flow = 0.78f, grainStroke = true),
-        PaintBrush("Splatter", "Paint", spacing = 0.30f, pressureSize = 0.3f, pressureOpacity = 0.6f, texture = 0.65f, flow = 0.75f),
+
+    fun of(key: String?): PaintBrush {
+        if (key.isNullOrBlank()) return byId[legacyAliases["Round Pen"]] ?: ALL.first()
+        return byId[key] ?: byName[key] ?: legacyAliases[key]?.let { byId[it] } ?: ALL.first()
+    }
+
+    fun brushesIn(set: String): List<PaintBrush> {
+        val names = SETS.firstOrNull { it.first == set }?.second ?: return emptyList()
+        return names.mapNotNull { byId["$set/$it"] }
+    }
+
+    fun setOf(brush: PaintBrush): String = brush.set
+
+    // --- heuristic presets (deterministic per set + brush name) ---
+
+    private val drySets = setOf("pencils", "sketching", "charcoals", "pastels")
+    private val dryWords = listOf(
+        "pencil", "graphite", "charcoal", "chalk", "pastel", "crayon", "conté", "conte", "litho",
+        "lead holder", "shading", "vine", "willow", "burnt", "carbon", "6b", "4b", "2b", "hb", "sketch", "dry brush",
     )
-    val byName: Map<String, PaintBrush> = ALL.associateBy { it.name }
-    fun of(name: String): PaintBrush = byName[name] ?: ALL.first()
+    private val softSets = setOf("airbrushing", "spraypaints", "watercolors", "watercolor", "watercolour", "gouache")
+    private val softWords = listOf(
+        "airbrush", "air brush", "spray", "mist", "nozzle", "water", "wash", "wet", "bleed", "blot",
+        "gouache", "smoke", "cloud", "fog", "bokeh", "glow", "flare", "light", "aurora", "nebula",
+        "blend", "highlighter", "soft air", "soft round",
+    )
+    private val markerSets = setOf("markers")
+    private val flatSets = setOf("calligraphy", "lettering")
+    private val inkSets = setOf("pens", "inks", "inking", "comics")
+    private val texturizedSets = setOf(
+        "textures", "materials", "grunge", "street art", "vintage", "retro", "abstract",
+        "organic", "nature", "earth", "pixel", "industrial", "elements", "effects",
+    )
+
+    private fun build(set: String, name: String): PaintBrush {
+        val sl = set.lowercase()
+        val nl = name.lowercase()
+        val hash = set.hashCode() * 31 + name.hashCode()
+        fun vary(min: Float, max: Float, shift: Int): Float {
+            val u = ((hash ushr shift) and 0xFF) / 255f
+            return min + (max - min) * u
+        }
+        val hasPencil = nl.contains("pencil")
+        val hasPen = !hasPencil && (nl.contains("pen") || nl.contains("liner") || nl.contains("ink") ||
+            nl.contains("ballpoint") || nl.contains("monoline") || nl.contains("nib"))
+        val dry = !hasPen && (sl in drySets || dryWords.any { nl.contains(it) })
+        val soft = !dry && !hasPen && (sl in softSets || softWords.any { nl.contains(it) })
+        val marker = !dry && !soft && (sl in markerSets || nl.contains("marker"))
+        val flat = !dry && !soft && !marker && (sl in flatSets || nl.contains("chisel") || nl.contains("script") || nl.contains("broad") || nl.contains("flat"))
+        val ink = !dry && !soft && !marker && !flat && (sl in inkSets || hasPen || nl.contains("gel") || nl.contains("technical"))
+        val grainSet = !dry && !soft && !marker && !ink && !flat && (sl in texturizedSets ||
+            nl.contains("grunge") || nl.contains("rough") || nl.contains("scratch") || nl.contains("speckle") || nl.contains("grit") || nl.contains("sand"))
+        return when {
+            dry -> PaintBrush(
+                name, set, round = false, spacing = vary(0.16f, 0.30f, 2),
+                pressureSize = vary(0.28f, 0.62f, 6), pressureOpacity = vary(0.55f, 0.90f, 10),
+                texture = vary(0.62f, 1f, 14), flow = vary(0.62f, 0.90f, 18), grainStroke = true,
+            )
+            soft -> PaintBrush(
+                name, set, soft = true, round = false, spacing = vary(0.14f, 0.24f, 2),
+                pressureSize = vary(0.18f, 0.42f, 6), pressureOpacity = vary(0.58f, 0.88f, 10),
+                texture = 0f, flow = vary(0.20f, 0.46f, 18), grainStroke = false,
+            )
+            marker -> PaintBrush(
+                name, set, round = false, spacing = vary(0.15f, 0.24f, 2),
+                pressureSize = vary(0.20f, 0.38f, 6), pressureOpacity = vary(0.18f, 0.42f, 10),
+                texture = vary(0f, 0.12f, 14), flow = vary(0.52f, 0.82f, 18),
+            )
+            flat -> PaintBrush(
+                name, set, round = false, spacing = vary(0.14f, 0.22f, 2),
+                pressureSize = vary(0.28f, 0.52f, 6), pressureOpacity = vary(0.25f, 0.55f, 10),
+                texture = vary(0.04f, 0.22f, 14), flow = vary(0.68f, 0.94f, 18),
+            )
+            ink -> PaintBrush(
+                name, set, round = true, spacing = vary(0.10f, 0.16f, 2),
+                pressureSize = vary(0.48f, 0.82f, 6), pressureOpacity = vary(0.06f, 0.26f, 10),
+                texture = 0f, flow = vary(0.90f, 1f, 18),
+            )
+            grainSet -> PaintBrush(
+                name, set, round = false, spacing = vary(0.18f, 0.36f, 2),
+                pressureSize = vary(0.25f, 0.56f, 6), pressureOpacity = vary(0.50f, 0.86f, 10),
+                texture = vary(0.55f, 1f, 14), flow = vary(0.52f, 0.88f, 18), grainStroke = true,
+            )
+            else -> PaintBrush(
+                name, set, round = false, spacing = vary(0.17f, 0.34f, 2),
+                pressureSize = vary(0.28f, 0.58f, 6), pressureOpacity = vary(0.30f, 0.72f, 10),
+                texture = vary(0.25f, 0.88f, 14), flow = vary(0.50f, 0.86f, 18),
+            )
+        }
+    }
 }
 
 data class PaintLayerInfo(
@@ -914,7 +1007,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val alpha = (strokeOpacity * (1f - pressureOp * (1f - effectivePressure(pressure))) * strokeBrush.flow).coerceIn(0.01f, 1f)
         return linePaintScratch.apply {
             style = Paint.Style.STROKE
-            strokeCap = if (strokeBrush.name == "Flat Brush") Paint.Cap.SQUARE else Paint.Cap.ROUND
+            strokeCap = if (strokeBrush.name.contains("Flat")) Paint.Cap.SQUARE else Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             strokeWidth = (strokeSize * pressureScale(pressure)).coerceAtLeast(1f)
             xfermode = null
@@ -1029,13 +1122,13 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun grainShader(): android.graphics.BitmapShader {
         val erase = strokeKind == PaintStrokeKind.ERASER
         val inkColor = if (erase) Color.BLACK else strokeColor
-        val key = "${strokeBrush.name}|${strokeBrush.texture}|$inkColor"
+        val key = "${strokeBrush.id}|${strokeBrush.texture}|$inkColor"
         grainShader?.takeIf { grainKey == key && grainTile?.isRecycled == false }?.let { return it }
         grainTile?.let { runCatching { it.recycle() } }
         val dim = 192
         val grid = 24
         val pixels = IntArray(dim * dim)
-        var seed = (strokeBrush.name.hashCode().toLong() * 31L + 0x517CC1B7L) and 0xFFFFFFFFL
+        var seed = (strokeBrush.id.hashCode().toLong() * 31L + 0x517CC1B7L) and 0xFFFFFFFFL
         fun nextUnit(): Float {
             seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
             return ((seed ushr 8) and 0xFFFF) / 65535f
@@ -1087,12 +1180,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun stampFor(variant: Int): Bitmap {
         val erase = strokeKind == PaintStrokeKind.ERASER
         val colorKey = if (erase) 0 else strokeColor
-        val same = stampKeyErase == erase && stampKeyBrush == strokeBrush.name &&
+        val same = stampKeyErase == erase && stampKeyBrush == strokeBrush.id &&
             stampKeySize == strokeSize && stampKeyColor == colorKey && stampKeyOpacity == strokeOpacity
         if (!same) {
             clearStampCache()
             stampKeyErase = erase
-            stampKeyBrush = strokeBrush.name
+            stampKeyBrush = strokeBrush.id
             stampKeySize = strokeSize
             stampKeyColor = colorKey
             stampKeyOpacity = strokeOpacity
@@ -1137,7 +1230,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val pixels = IntArray(dim * dim)
         val grid = 13
         val coarse = FloatArray(grid * grid)
-        var seed = (strokeBrush.name.hashCode().toLong() * 31L + variant * 7919L + 0x9E3779B9L) and 0xFFFFFFFFL
+        var seed = (strokeBrush.id.hashCode().toLong() * 31L + variant * 7919L + 0x9E3779B9L) and 0xFFFFFFFFL
         fun nextUnit(): Float {
             seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
             return ((seed ushr 8) and 0xFFFF) / 65535f
@@ -1692,7 +1785,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val length = measure.length
         var d = 0f
         val pos = floatArrayOf(0f, 0f)
-        var seed = preset.name.hashCode().toLong() and 0xFFFFFFFFL
+        var seed = preset.id.hashCode().toLong() and 0xFFFFFFFFL
         fun unit(): Float {
             seed = (seed * 1664525L + 1013904223L) and 0xFFFFFFFFL
             return ((seed ushr 8) and 0xFFFF) / 65535f

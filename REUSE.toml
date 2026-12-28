@@ -345,3 +345,9 @@ path = ["tools/python310-linux-x86_64.tar.gz", "tools/PYTHON-3.10-LICENSE.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "Python Software Foundation"
 SPDX-License-Identifier = "PSF-2.0"
+
+[[annotations]]
+path = "app/src/main/java/com/xnotes/paint/ProCraftBrushSets.kt"
+precedence = "override"
+SPDX-FileCopyrightText = "ProCraft contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"

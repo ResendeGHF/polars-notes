@@ -150,18 +150,22 @@ class PaintFormatTest {
     }
 
     @Test fun brushLibraryHasStableUniquePresets() {
+        val sets = com.xnotes.paint.PaintBrushes.SETS
         val all = com.xnotes.paint.PaintBrushes.ALL
-        assertTrue(all.size >= 8)
-        assertEquals(all.size, all.map { it.name }.toSet().size)
-        assertTrue(all.all { it.name.isNotBlank() && it.spacing > 0f })
+        assertEquals(38, sets.size)
+        assertEquals(598, all.size)
+        assertEquals(all.size, all.map { it.id }.toSet().size)
+        assertTrue(all.all { it.name.isNotBlank() && it.set.isNotBlank() && it.spacing > 0f })
+        assertEquals("Legacy/Round Pen", com.xnotes.paint.PaintBrushes.of("Round Pen").id)
     }
 
     @Test fun dryMediaBrushesUseWorldAnchoredGrainStrokes() {
-        for (name in listOf("Pencil", "Charcoal", "Chalk", "Dry Brush")) {
-            val brush = com.xnotes.paint.PaintBrushes.of(name)
-            assertTrue("$name should preserve paper grain", brush.grainStroke)
-            assertTrue("$name should carry texture", brush.texture > 0f)
-            assertTrue("$name should be pressure opacity sensitive", brush.pressureOpacity > 0.5f)
+        for (key in listOf("Pencils/Pangolin", "Sketching/HB Pencil", "Charcoals/Carbon Stick", "Legacy/Charcoal Pencil", "Legacy/Dry Brush")) {
+            val brush = com.xnotes.paint.PaintBrushes.of(key)
+            assertEquals(key, brush.id)
+            assertTrue("$key should preserve paper grain", brush.grainStroke)
+            assertTrue("$key should carry texture", brush.texture > 0f)
+            assertTrue("$key should be pressure opacity sensitive", brush.pressureOpacity > 0.5f)
         }
     }
 }

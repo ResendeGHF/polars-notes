@@ -25,18 +25,24 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SliderDefaults
@@ -69,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.canvas.ResizeMath
 import com.xnotes.canvas.StylusButtonLatch
@@ -83,6 +91,7 @@ import com.xnotes.core.shapes.PathRole
 import com.xnotes.core.stroke.ShapeRecognizer
 import com.xnotes.core.tools.ShapeConfig
 import com.xnotes.core.vector.PathFlattener
+import com.xnotes.paint.PaintBrush
 import com.xnotes.paint.PaintBrushes
 import com.xnotes.paint.PaintEngine
 import com.xnotes.paint.PaintLayerInfo
@@ -268,7 +277,7 @@ internal fun PaintScreen(
     var previousPaintTool by remember { mutableStateOf(PaintTool.BRUSH) }
     var menu by remember { mutableStateOf<PaintMenu?>(null) }
     var color by remember { mutableStateOf(Rgba(0, 0, 0, 255)) }
-    var brush by remember { mutableStateOf(prefs.getString("brush", null) ?: "Round Pen") }
+    var brush by remember { mutableStateOf(PaintBrushes.of(prefs.getString("brush", null)).id) }
     var brushSize by remember { mutableFloatStateOf(prefs.getFloat("size", 12f).coerceIn(1f, 400f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 1f).coerceIn(0.01f, 1f)) }
     var stabilization by remember { mutableFloatStateOf(prefs.getFloat("stabilization", 0f).coerceIn(0f, 1f)) }
@@ -761,95 +770,239 @@ private fun BrushMenu(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    var set by remember { mutableStateOf(PaintBrushes.SETS.firstOrNull { brush in it.second }?.first ?: "Basic") }
-    ToolMenu("$title · $brush", onDismiss = onDismiss, width = 288.dp) {
-        // Compact category chips and a single horizontally scrolling row of brush swatches keep the
-        // picker short and easy to scan instead of a tall grid with a large hero preview.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for ((name, _) in PaintBrushes.SETS) PaintChip(name, name == set) { set = name }
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val ink = palette.text
-            val names = PaintBrushes.SETS.firstOrNull { it.first == set }?.second.orEmpty()
-            for (name in names) {
-                LaunchedEffect(engine, name) {
-                    if (name !in previews) {
-                        runCatching { engine?.brushPreview(name, ink, 280, 84) }.getOrNull()?.let { previews[name] = it.asImageBitmap() }
+    val current = PaintBrushes.of(brush)
+    var selectedSet by remember { mutableStateOf(current.set) }
+    var settingsMode by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(max = 700.dp).fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.panel.toComposeColor())
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(20.dp)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().height(54.dp).padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            color = palette.text.toComposeColor(),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "${current.set} · ${current.name}",
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    PaintChip(
+                        if (settingsMode) stringResource(R.string.paint_brushes) else stringResource(R.string.settings),
+                        selected = settingsMode,
+                    ) { settingsMode = !settingsMode }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) {
+                        Icon(XnotesIcons.close, stringResource(R.string.close), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
                     }
                 }
-                val on = name == brush
-                val shape = RoundedCornerShape(9.dp)
-                Column(
-                    Modifier.width(78.dp).clip(shape)
-                        .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-                        .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
-                        .clickable { onBrush(name) }
-                        .padding(horizontal = 5.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    BrushPreviewBox(previews[name], Modifier.fillMaxWidth().height(22.dp), framed = false)
-                    Text(
-                        name,
-                        color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
-                        fontSize = 10.sp,
-                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+                if (!settingsMode) {
+                    Row(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            Modifier.width(116.dp).fillMaxHeight().background(palette.surface.toComposeColor()),
+                        ) {
+                            items(PaintBrushes.SETS, key = { it.first }) { (setName, names) ->
+                                val selected = setName == selectedSet
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { selectedSet = setName }
+                                        .background(if (selected) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            setName,
+                                            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            names.size.toString(),
+                                            color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+                                            fontSize = 9.5.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+                        val brushes = remember(selectedSet) { PaintBrushes.brushesIn(selectedSet) }
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxHeight().padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            item(key = "header_$selectedSet") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        selectedSet,
+                                        color = palette.text.toComposeColor(),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        "${brushes.size}",
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 10.5.sp,
+                                    )
+                                }
+                            }
+                            items(brushes, key = { it.id }) { b ->
+                                BrushLibraryRow(
+                                    brush = b,
+                                    engine = engine,
+                                    ink = palette.text,
+                                    previews = previews,
+                                    selected = b.id == current.id,
+                                ) { onBrush(b.id) }
+                            }
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Column(
+                            Modifier.fillMaxWidth().widthIn(max = 420.dp).fillMaxHeight()
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp))
+                                    .background(palette.surface.toComposeColor())
+                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp)),
+                            ) {
+                                LaunchedEffect(engine, current.id, palette.text) {
+                                    if (current.id !in previews) {
+                                        val bmp = withContext(Dispatchers.Default) {
+                                            runCatching { engine?.brushPreview(current.id, palette.text, 520, 112) }.getOrNull()
+                                        }
+                                        if (bmp != null) {
+                                            if (previews.size > 180) previews.clear()
+                                            previews[current.id] = bmp.asImageBitmap()
+                                        }
+                                    }
+                                }
+                                BrushPreviewBox(previews[current.id], Modifier.fillMaxSize(), framed = false)
+                            }
+                            MenuCard(listOf<MenuGroup>({
+                                PaintSlider(stringResource(R.string.paint_size), "${size.roundToInt()}", size, 1f..400f, onSize)
+                                PaintSlider(stringResource(R.string.paint_opacity), "${(opacity * 100f).roundToInt()}%", opacity * 100f, 1f..100f) { onOpacity(it / 100f) }
+                                PaintSlider(stringResource(R.string.caption_stabilization), "${(stabilization * 100f).roundToInt()}%", stabilization * 100f, 0f..100f) { onStabilization(it / 100f) }
+                            }))
+                            MenuCard(listOf<MenuGroup>({
+                                Row(
+                                    Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.paint_pressure),
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.width(88.dp),
+                                    )
+                                    PressureCurvePreview(
+                                        pressureSize, pressureOpacity, pressureSensitivity,
+                                        Modifier.weight(1f).height(22.dp),
+                                    )
+                                }
+                                PaintSlider(stringResource(R.string.paint_pressure_size), "${(pressureSize * 100f).roundToInt()}%", pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) }
+                                PaintSlider(stringResource(R.string.paint_pressure_opacity), "${(pressureOpacity * 100f).roundToInt()}%", pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) }
+                                PaintSlider(stringResource(R.string.paint_pressure_sensitivity), "${(pressureSensitivity * 100f).roundToInt()}%", pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) }
+                            }))
+                            MenuCard(listOf<MenuGroup>({
+                                Row(
+                                    Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.paint_symmetry),
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    PaintChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
+                                    PaintChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
+                                }
+                            }))
+                        }
+                    }
                 }
             }
         }
-        MenuCard(listOf<MenuGroup>({
-            PaintSlider(stringResource(R.string.paint_size), "${size.roundToInt()}", size, 1f..400f, onSize)
-            PaintSlider(stringResource(R.string.paint_opacity), "${(opacity * 100f).roundToInt()}%", opacity * 100f, 1f..100f) { onOpacity(it / 100f) }
-            PaintSlider(stringResource(R.string.caption_stabilization), "${(stabilization * 100f).roundToInt()}%", stabilization * 100f, 0f..100f) { onStabilization(it / 100f) }
-        }))
-        MenuCard(listOf<MenuGroup>({
-            Row(
-                Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    stringResource(R.string.paint_pressure),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                    modifier = Modifier.width(88.dp),
-                )
-                PressureCurvePreview(
-                    pressureSize, pressureOpacity, pressureSensitivity,
-                    Modifier.weight(1f).height(22.dp),
-                )
+    }
+}
+
+@Composable
+private fun BrushLibraryRow(
+    brush: PaintBrush,
+    engine: PaintEngine?,
+    ink: Rgba,
+    previews: MutableMap<String, ImageBitmap>,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    LaunchedEffect(engine, brush.id, ink) {
+        if (brush.id !in previews) {
+            val bmp = withContext(Dispatchers.Default) {
+                runCatching { engine?.brushPreview(brush.id, ink, 520, 112) }.getOrNull()
             }
-            PaintSlider(stringResource(R.string.paint_pressure_size), "${(pressureSize * 100f).roundToInt()}%", pressureSize * 100f, 0f..100f) { onPressureSize(it / 100f) }
-            PaintSlider(stringResource(R.string.paint_pressure_opacity), "${(pressureOpacity * 100f).roundToInt()}%", pressureOpacity * 100f, 0f..100f) { onPressureOpacity(it / 100f) }
-            PaintSlider(stringResource(R.string.paint_pressure_sensitivity), "${(pressureSensitivity * 100f).roundToInt()}%", pressureSensitivity * 100f, 0f..100f) { onPressureSensitivity(it / 100f) }
-        }))
-        MenuCard(listOf<MenuGroup>({
-            Row(
-                Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    stringResource(R.string.paint_symmetry),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                PaintChip(stringResource(R.string.paint_mirror_h), mirrorX) { onMirrorX(!mirrorX) }
-                PaintChip(stringResource(R.string.paint_mirror_v), mirrorY) { onMirrorY(!mirrorY) }
+            if (bmp != null) {
+                if (previews.size > 180) previews.clear()
+                previews[brush.id] = bmp.asImageBitmap()
             }
-        }))
+        }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).clip(shape)
+            .background(if (selected) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
+            .border(1.dp, if (selected) palette.accent.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.weight(0.46f).height(38.dp).clip(RoundedCornerShape(8.dp))
+                .background(palette.surface.toComposeColor()),
+        ) {
+            BrushPreviewBox(previews[brush.id], Modifier.fillMaxSize(), framed = false)
+        }
+        Text(
+            brush.name,
+            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(0.54f),
+        )
+        if (selected) {
+            Icon(XnotesIcons.check, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+        }
     }
 }
 
