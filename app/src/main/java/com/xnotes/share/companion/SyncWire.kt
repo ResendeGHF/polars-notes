@@ -331,6 +331,13 @@ object SyncWire {
             }
             o.put("cell_styles", styles)
         }
+        if (t.cellTextColors.isNotEmpty()) {
+            val colors = org.json.JSONArray()
+            for ((at, color) in t.cellTextColors) {
+                colors.put(JSONObject().put("row", at.first).put("col", at.second).put("rgba", hexAlpha(color)))
+            }
+            o.put("cell_text_colors", colors)
+        }
         return o
     }
 

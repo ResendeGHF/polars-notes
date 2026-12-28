@@ -145,6 +145,23 @@ class TableStyleTest {
         assertEquals(TableItem.DEFAULT_CELL_PADDING, t.cellPadding, 1e-9)
     }
 
+    @Test fun cellTextDefaultsToWhiteAndUsesPerCellColourWhenSet() {
+        val t = TableItem.create(Rect(0.0, 0.0, 300.0, 300.0), 3, 3, Rgba(0, 0, 0, 255))
+        t.setCell(0, 0, "typed")
+        t.setCell(1, 0, "inked")
+        t.setCellTextColor(0, 1, Rgba(220, 40, 40, 255))
+        val r = FakeRenderer()
+        t.paint(r)
+        val byText = r.drawnTexts.associateBy { it.text }
+        assertEquals(Rgba(255, 255, 255, 255), byText.getValue("typed").color)
+        assertEquals(Rgba(220, 40, 40, 255), byText.getValue("inked").color)
+        t.setCellTextColor(0, 1, null)
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, t.cellTextColor(1, 0))
+        assertTrue(t.cellTextColors.isEmpty())
+        t.setCellTextColor(9, 9, Rgba(1, 2, 3, 255))
+        assertTrue("out-of-grid cell colour is ignored", t.cellTextColors.isEmpty())
+    }
+
     @Test fun deepCopyKeepsFrameLinesAndCellStyles() {
         val t = table()
         t.box = BoxStyle(fill = Rgba(1, 2, 3, 255), border = Rgba(4, 5, 6, 255), borderWidth = 2.0, corner = 5.0)
@@ -153,6 +170,7 @@ class TableStyleTest {
         t.bandedRows = true
         t.cellPadding = 8.0
         t.setCellStyle(0, 0, CellStyle(fill = Rgba(9, 9, 9, 255)))
+        t.setCellTextColor(0, 0, Rgba(220, 40, 40, 255))
         val c = t.deepCopy(FakeTextMeasurer()) as TableItem
         assertEquals(t.box, c.box)
         assertEquals(t.lines, c.lines)
@@ -160,6 +178,7 @@ class TableStyleTest {
         assertTrue(c.bandedRows)
         assertEquals(8.0, c.cellPadding, 1e-9)
         assertEquals(t.cellStyles, c.cellStyles)
+        assertEquals(t.cellTextColors, c.cellTextColors)
         assertEquals(t.cellGrid(), c.cellGrid())
     }
 

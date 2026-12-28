@@ -135,11 +135,11 @@ class FakeRenderer : Renderer {
     /** Each [clipPolygon], in call order. */
     val polygonClips = mutableListOf<List<Pt>>()
     override fun clipPolygon(points: List<Pt>) { ops += "clipPolygon"; polygonClips += points }
-    data class DrawnText(val text: String, val rect: Rect, val font: FontSpec, val flags: TextFlags)
+    data class DrawnText(val text: String, val rect: Rect, val font: FontSpec, val flags: TextFlags, val color: Rgba = Rgba(0, 0, 0, 255))
     val drawnTexts = mutableListOf<DrawnText>()
     override fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags) {
         ops += "drawText"
-        drawnTexts += DrawnText(text, rect, font, flags)
+        drawnTexts += DrawnText(text, rect, font, flags, color)
     }
     override fun drawTextTurned(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags, angle: Double) {
         ops += "drawTextTurned:$text@$angle"

@@ -1440,6 +1440,16 @@ class HostEngine(
                     it.setCellStyle(row, col, style)
                 }
             }
+            t.optJSONArray("cell_text_colors")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val c = arr.optJSONObject(i) ?: continue
+                    val row = c.optInt("row", -1)
+                    val col = c.optInt("col", -1)
+                    if (row < 0 || col < 0) continue
+                    val color = com.xnotes.canvas.RemoteLiveStrokes.parseColor(c.optString("rgba")) ?: continue
+                    it.setCellTextColor(row, col, color)
+                }
+            }
         }
     }
 

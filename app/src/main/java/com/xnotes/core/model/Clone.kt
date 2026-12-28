@@ -43,6 +43,7 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
             it.bandedRows = bandedRows
             it.cellPadding = cellPadding
             it.cellStyles.putAll(cellStyles)
+            it.cellTextColors.putAll(cellTextColors)
         }
     is StickyNoteItem ->
         StickyNoteItem(Rect(rect.x, rect.y, rect.w, rect.h), color, collapsed, text, ink.mapTo(mutableListOf()) { Stroke(it) }, measurer)

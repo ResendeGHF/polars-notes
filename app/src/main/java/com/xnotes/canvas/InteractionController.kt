@@ -972,6 +972,8 @@ class InteractionController(
     private var editingTableRow = -1
     private var editingTableCol = -1
     private var editingTableBefore: GeometrySnapshot? = null
+    private var editingTableOriginalText: String? = null
+    private var editingTableOriginalColor: Rgba = TableItem.DEFAULT_CELL_TEXT
     private var tableEditSession = 0L
 
     /** The table cell currently open for inline typing, or null. */
@@ -1016,6 +1018,8 @@ class InteractionController(
         editingTableRow = ref.row
         editingTableCol = ref.col
         editingTableBefore = table.snapshotGeometry()
+        editingTableOriginalText = table.cell(ref.col, ref.row)
+        editingTableOriginalColor = table.cellTextColor(ref.row, ref.col)
         // TableItem keys editingCell by (column, row), matching its paint loop and cell(c, r).
         table.editingCell = ref.col to ref.row
         tableEditSession++
@@ -5652,6 +5656,11 @@ class InteractionController(
         editingTableCell?.let { table ->
             if (editingTableRow in 0 until table.rows && editingTableCol in 0 until table.cols) {
                 table.setCell(editingTableCol, editingTableRow, text)
+                // Keyboard-entered text is white; only an untouched converted cell keeps its ink colour.
+                table.setCellTextColor(
+                    editingTableRow, editingTableCol,
+                    if (text == editingTableOriginalText) editingTableOriginalColor else null,
+                )
             }
             // Keep the host's EditingField (and any external text sync/dictation) in step with the
             // cell text; the overlay suppresses re-seeding when the text came from its own IME.
@@ -5703,7 +5712,7 @@ class InteractionController(
                 fontPx = fontPx,
                 zoom = state.zoom,
                 face = FontFace.SANS,
-                rgba = table.strokeRgba,
+                rgba = table.cellTextColor(editingTableRow, editingTableCol),
                 text = table.cell(editingTableCol, editingTableRow),
                 rotation = state.rotationDeg.toDouble(),
                 bold = table.headerRow && editingTableRow == 0,
@@ -5744,6 +5753,10 @@ class InteractionController(
         val before = editingTableBefore
         if (finalText != null && row in 0 until table.rows && col in 0 until table.cols) {
             table.setCell(col, row, finalText)
+            table.setCellTextColor(
+                row, col,
+                if (finalText == editingTableOriginalText) editingTableOriginalColor else null,
+            )
         }
         table.editingCell = null
         editingTableCell = null
@@ -5751,6 +5764,8 @@ class InteractionController(
         editingTableRow = -1
         editingTableCol = -1
         editingTableBefore = null
+        editingTableOriginalText = null
+        editingTableOriginalColor = TableItem.DEFAULT_CELL_TEXT
         val changed = before != null && table.snapshotGeometry() != before
         if (changed) {
             val after = table.snapshotGeometry()
@@ -6516,7 +6531,18 @@ class InteractionController(
     fun adoptTableCellValues(page: Page, table: TableItem, values: Map<Pair<Int, Int>, String>, consumed: List<Stroke>) {
         if (page.items.none { it === table }) return
         val before = table.snapshotGeometry()
-        for ((cell, v) in values) table.setCell(cell.first, cell.second, v)
+        val strokesByCell = consumed.groupBy { s ->
+            val c = s.bounds().center
+            if (c.x.isFinite() && c.y.isFinite()) table.cellAt(c) else null
+        }
+        for ((cell, v) in values) {
+            val col = cell.first
+            val row = cell.second
+            table.setCell(col, row, v)
+            // Converted handwriting inherits its ink colour per cell; absent strokes fall back to white.
+            val ss = strokesByCell[cell].orEmpty()
+            table.setCellTextColor(row, col, com.xnotes.core.text.TableCellInk.colorFor(ss))
+        }
         val after = table.snapshotGeometry()
         val removals = consumed.filter { page.items.contains(it) }.map { page to it }
         var dirty = if (after != before) table.paintBounds() else null
@@ -6629,6 +6655,9 @@ class InteractionController(
     fun setSelectedTableCells(cells: List<List<String>>) {
         val t = singleSelectedTable() ?: return
         val before = t.snapshotGeometry()
+        val oldGrid = t.cellGrid()
+        val oldRows = t.rows
+        val oldCols = t.cols
         // The dialog may add or drop rows/columns: resize the grid first so every
         // saved cell lands in a real cell, then fill the values.
         val needC = cells.maxOfOrNull { it.size }?.coerceIn(1, TableItem.MAX_LINES) ?: t.cols
@@ -6636,6 +6665,12 @@ class InteractionController(
         t.setColumns(needC)
         t.setRows(needR)
         t.setCells(cells)
+        // Text typed in the keyboard cell editor is white by default; untouched converted cells
+        // keep the ink colour recorded when their handwriting was recognised.
+        for (r in 0 until t.rows) for (c in 0 until t.cols) {
+            val old = if (r < oldRows && c < oldCols) oldGrid[r][c] else null
+            if (t.cell(c, r) != old) t.setCellTextColor(r, c, null)
+        }
         val after = t.snapshotGeometry()
         if (after == before) return
         history.push(TransformItems(listOf(t), listOf(before), listOf(after)))

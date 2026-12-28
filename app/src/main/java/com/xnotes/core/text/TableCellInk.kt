@@ -1,5 +1,6 @@
 package com.xnotes.core.text
 
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 
 /**
@@ -12,6 +13,29 @@ import com.xnotes.core.model.Stroke
  * "O", and so on).
  */
 object TableCellInk {
+
+    /**
+     * The ink colour a converted cell's text should take: the colour carrying the most ink in
+     * that cell's strokes (by sample count), so a cell written in one colour reads that colour.
+     * Null when there are no strokes to take a colour from.
+     */
+    fun colorFor(strokes: List<Stroke>): Rgba? {
+        if (strokes.isEmpty()) return null
+        val weights = LinkedHashMap<Rgba, Int>()
+        for (s in strokes) {
+            val c = s.config.rgba
+            weights[c] = (weights[c] ?: 0) + s.sampleCount.coerceAtLeast(1)
+        }
+        var best: Rgba? = null
+        var bestWeight = -1
+        for ((color, weight) in weights) {
+            if (weight > bestWeight) {
+                best = color
+                bestWeight = weight
+            }
+        }
+        return best
+    }
 
     private val FRAC = Regex("""\\(?:d|t|c)?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}""")
     private val TEXT_WRAPPER = Regex(

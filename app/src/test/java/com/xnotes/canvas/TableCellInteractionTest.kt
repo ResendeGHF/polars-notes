@@ -287,4 +287,92 @@ class TableCellInteractionTest {
         assertFalse(page.items.contains(first))
         assertTrue(page.items.contains(outside))
     }
+
+    @Test fun adoptedCellTextTakesItsOwnStrokesColourAndUndoRestoresIt() {
+        val f = setup()
+        val page = f.state.document.pages[0]
+        val table = f.table!!
+        val red = Rgba(220, 40, 40, 255)
+        val blue = Rgba(40, 90, 230, 255)
+        val right = Stroke(
+            Tool.PEN, ToolDefaults.configFor(Tool.PEN).copy(rgba = red),
+            mutableListOf(Sample(280.0, 130.0, 1.0), Sample(300.0, 145.0, 1.0)),
+        ).also { it.finished = true }
+        val left = Stroke(
+            Tool.PEN, ToolDefaults.configFor(Tool.PEN).copy(rgba = blue),
+            mutableListOf(Sample(70.0, 70.0, 1.0), Sample(120.0, 85.0, 1.0)),
+        ).also { it.finished = true }
+        page.items.addAll(listOf(right, left))
+
+        f.controller.adoptTableCellValues(page, table, mapOf((2 to 1) to "7", (0 to 0) to "8"), listOf(right, left))
+        assertEquals(red, table.cellTextColor(1, 2))
+        assertEquals(blue, table.cellTextColor(0, 0))
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, table.cellTextColor(1, 1))
+
+        f.history.undo()
+        assertEquals("", table.cell(2, 1))
+        assertEquals("A1", table.cell(0, 0))
+        assertTrue(table.cellTextColors.isEmpty())
+        assertTrue(page.items.contains(right))
+        assertTrue(page.items.contains(left))
+
+        f.history.redo()
+        assertEquals(red, table.cellTextColor(1, 2))
+        assertEquals(blue, table.cellTextColor(0, 0))
+    }
+
+    @Test fun keyboardCellEntryIsWhiteAndUndoRestoresConvertedColour() {
+        val f = setup()
+        val c = InteractionController(f.state, f.history, FakeTextMeasurer(), requestRender = {})
+        c.setTool(Tool.PEN)
+        val table = f.table!!
+        val red = Rgba(220, 40, 40, 255)
+        table.setCell(2, 1, "7")
+        table.setCellTextColor(1, 2, red)
+
+        c.startTableCellEditing(c.tableCellAt(0, Pt(300.0, 140.0))!!)
+        assertEquals(red, c.editingField()!!.rgba)
+        c.updateEditingText("8")
+        assertEquals("8", table.cell(2, 1))
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, table.cellTextColor(1, 2))
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, c.editingField()!!.rgba)
+        c.commitTextEdit()
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, table.cellTextColor(1, 2))
+
+        f.history.undo()
+        assertEquals("7", table.cell(2, 1))
+        assertEquals(red, table.cellTextColor(1, 2))
+        f.history.redo()
+        assertEquals("8", table.cell(2, 1))
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, table.cellTextColor(1, 2))
+    }
+
+    @Test fun keyboardTableDialogResetsOnlyChangedCellsToWhite() {
+        val f = setup()
+        val table = f.table!!
+        val red = Rgba(220, 40, 40, 255)
+        val blue = Rgba(40, 90, 230, 255)
+        table.setCell(0, 0, "A1")
+        table.setCell(1, 1, "B2")
+        table.setCellTextColor(0, 0, red)
+        table.setCellTextColor(1, 1, blue)
+        f.controller.selectSingle(0, table)
+
+        f.controller.setSelectedTableCells(
+            listOf(
+                listOf("A2", "", ""),
+                listOf("", "B2", ""),
+                listOf("", "", ""),
+            ),
+        )
+        assertEquals("A2", table.cell(0, 0))
+        assertEquals("B2", table.cell(1, 1))
+        assertEquals(TableItem.DEFAULT_CELL_TEXT, table.cellTextColor(0, 0))
+        assertEquals(blue, table.cellTextColor(1, 1))
+
+        f.history.undo()
+        assertEquals("A1", table.cell(0, 0))
+        assertEquals(red, table.cellTextColor(0, 0))
+        assertEquals(blue, table.cellTextColor(1, 1))
+    }
 }

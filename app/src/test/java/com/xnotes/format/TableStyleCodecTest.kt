@@ -55,6 +55,8 @@ class TableStyleCodecTest {
             it.setCell(2, 2, "50%")
             it.setCellStyle(0, 0, CellStyle(fill = Rgba(255, 0, 0, 255)))
             it.setCellStyle(2, 1, CellStyle(border = Rgba(0, 0, 255, 255), borderWidth = 2.5))
+            it.setCellTextColor(0, 0, Rgba(255, 0, 0, 255))
+            it.setCellTextColor(2, 2, Rgba(0, 128, 255, 255))
         }
         val doc = Document().also { it.pages += Page(400.0, 400.0).also { p -> p.items += table } }
         val bytes = bytesOf(doc)
@@ -62,6 +64,7 @@ class TableStyleCodecTest {
         assertTrue(manifest.contains("\"kind\":\"table\""))
         assertTrue(manifest.contains("\"cells\":[[\"1\\/2\""))
         assertTrue(manifest.contains("\"cell_styles\""))
+        assertTrue(manifest.contains("\"cell_text_colors\""))
         assertTrue(manifest.contains("\"box_fill\""))
         assertTrue(manifest.contains("\"neon_strength\":0.9"))
         assertTrue(manifest.contains("\"table_header\":true"))
@@ -80,6 +83,7 @@ class TableStyleCodecTest {
             mapOf((0 to 0) to CellStyle(fill = Rgba(255, 0, 0, 255)), (2 to 1) to ringed),
             t.cellStyles,
         )
+        assertEquals(mapOf((0 to 0) to Rgba(255, 0, 0, 255), (2 to 2) to Rgba(0, 128, 255, 255)), t.cellTextColors)
         t.insertColumn(0)
         t.removeRows(1..1)
         assertEquals("1/2", t.cell(1, 0))
@@ -88,13 +92,14 @@ class TableStyleCodecTest {
             mapOf((0 to 1) to CellStyle(fill = Rgba(255, 0, 0, 255)), (1 to 2) to ringed),
             t.cellStyles,
         )
+        assertEquals(mapOf((0 to 1) to Rgba(255, 0, 0, 255), (1 to 3) to Rgba(0, 128, 255, 255)), t.cellTextColors)
     }
 
     @Test fun aPlainTableWritesNoNewStyleFields() {
         val table = TableItem.create(Rect(0.0, 0.0, 100.0, 80.0), 2, 2, Rgba(0, 0, 0, 255))
         val doc = Document().also { it.pages += Page(400.0, 400.0).also { p -> p.items += table } }
         val manifest = manifestOf(bytesOf(doc))
-        for (key in listOf("box_fill", "box_border", "box_border_width", "box_corner", "dashed", "neon", "cell_styles", "table_header", "table_banded", "table_padding")) {
+        for (key in listOf("box_fill", "box_border", "box_border_width", "box_corner", "dashed", "neon", "cell_styles", "cell_text_colors", "table_header", "table_banded", "table_padding")) {
             assertFalse(key, manifest.contains("\"$key\""))
         }
     }

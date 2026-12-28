@@ -946,7 +946,7 @@ object SdocxExport {
                         TextExport(
                             Rect(x0, y0, x1 - x0, y1 - y0),
                             txt,
-                            Rgba(0, 0, 0, 255),
+                            t.cellTextColor(r, c),
                             13.0,
                             bold = false,
                             italic = false,

@@ -1,18 +1,38 @@
 package com.xnotes.core.text
 
+import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TableCellInkTest {
 
-    private fun stroke(x0: Double, y0: Double, x1: Double, y1: Double): Stroke =
-        Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), mutableListOf(Sample(x0, y0, 1.0), Sample(x1, y1, 1.0)))
+    private fun stroke(x0: Double, y0: Double, x1: Double, y1: Double, color: Rgba? = null): Stroke =
+        Stroke(
+            Tool.PEN,
+            if (color == null) ToolDefaults.configFor(Tool.PEN) else ToolDefaults.configFor(Tool.PEN).copy(rgba = color),
+            mutableListOf(Sample(x0, y0, 1.0), Sample(x1, y1, 1.0)),
+        )
+
+    @Test fun textColourFollowsTheInkCarryingTheMostSamples() {
+        assertNull(TableCellInk.colorFor(emptyList()))
+        val red = Rgba(220, 40, 40, 255)
+        val blue = Rgba(40, 90, 230, 255)
+        val short = stroke(0.0, 0.0, 1.0, 0.0, red)
+        val long = Stroke(
+            Tool.PEN,
+            ToolDefaults.configFor(Tool.PEN).copy(rgba = blue),
+            mutableListOf(Sample(0.0, 0.0, 1.0), Sample(1.0, 0.0, 1.0), Sample(2.0, 0.0, 1.0), Sample(3.0, 0.0, 1.0)),
+        )
+        assertEquals(blue, TableCellInk.colorFor(listOf(short, long)))
+        assertEquals(red, TableCellInk.colorFor(listOf(short)))
+    }
 
     @Test fun plainTextRemovesLatexAndMarkdownSyntax() {
         assertEquals("1/2", TableCellInk.plainText("\\frac{1}{2}"))

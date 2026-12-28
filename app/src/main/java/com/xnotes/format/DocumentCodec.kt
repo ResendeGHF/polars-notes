@@ -764,6 +764,17 @@ class DocumentCodec(
             }
             j.endArray()
         }
+        if (t.cellTextColors.isNotEmpty()) {
+            j.name("cell_text_colors").beginArray()
+            t.cellTextColors.forEach { (at, color) ->
+                j.beginObject()
+                j.name("row").value(at.first)
+                j.name("col").value(at.second)
+                j.name("rgba"); writeRgba(j, color)
+                j.endObject()
+            }
+            j.endArray()
+        }
         if (t.hasCells()) {
             j.name("cells").beginArray()
             for (r in 0 until t.rows) {
@@ -1566,6 +1577,7 @@ class DocumentCodec(
         var tableRows: List<Double>? = null
         var tableCells: List<List<String>>? = null
         var tableCellStyles: Map<Pair<Int, Int>, com.xnotes.core.model.CellStyle>? = null
+        var tableCellTextColors: Map<Pair<Int, Int>, Rgba>? = null
         var tableHeaderRow: Boolean? = null
         var tableBandedRows: Boolean? = null
         var tableCellPadding: Double? = null
@@ -1695,6 +1707,7 @@ class DocumentCodec(
                     if (styles != null) s.tableCellStyles = styles
                 }
                 "cell_styles" -> s.tableCellStyles = cellStylesOrNull(p)
+                "cell_text_colors" -> s.tableCellTextColors = cellTextColorsOrNull(p)
                 "table_header" -> s.tableHeaderRow = boolOr(p, false)
                 "table_banded" -> s.tableBandedRows = boolOr(p, false)
                 "table_padding" -> s.tableCellPadding = doubleOr(p, TableItem.DEFAULT_CELL_PADDING)
@@ -2083,6 +2096,7 @@ class DocumentCodec(
             it.bandedRows = s.tableBandedRows ?: false
             it.cellPadding = (s.tableCellPadding ?: TableItem.DEFAULT_CELL_PADDING).coerceIn(0.0, 24.0)
             s.tableCellStyles?.let { styles -> it.cellStyles.putAll(styles) }
+            s.tableCellTextColors?.let { colors -> it.cellTextColors.putAll(colors) }
         }
     }
 
@@ -2801,6 +2815,35 @@ class DocumentCodec(
             if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
             val style = parseCellStyleObject(p) ?: continue
             out[style.first] = style.second
+        }
+        p.endArray()
+        return out.ifEmpty { null }
+    }
+
+    private fun cellTextColorsOrNull(p: JsonPull): Map<Pair<Int, Int>, Rgba>? {
+        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) {
+            p.skipValue()
+            return null
+        }
+        val out = HashMap<Pair<Int, Int>, Rgba>()
+        p.beginArray()
+        while (p.hasNext()) {
+            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+            var row = -1
+            var col = -1
+            var color: Rgba? = null
+            p.beginObject()
+            while (p.hasNext()) {
+                when (p.nextName()) {
+                    "row" -> row = intOr(p, -1)
+                    "col" -> col = intOr(p, -1)
+                    "rgba" -> color = rgbaOrNull(p)
+                    "color" -> color = rgbaOrNull(p)
+                    else -> p.skipValue()
+                }
+            }
+            p.endObject()
+            if (row >= 0 && col >= 0 && color != null) out[row to col] = color
         }
         p.endArray()
         return out.ifEmpty { null }

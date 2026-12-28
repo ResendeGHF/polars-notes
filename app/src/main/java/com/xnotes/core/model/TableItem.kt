@@ -108,6 +108,13 @@ class TableItem(
     /** Per-cell styles, keyed by (row, column), drawn over the table's own. */
     val cellStyles: MutableMap<Pair<Int, Int>, CellStyle> = mutableMapOf()
 
+    /**
+     * Per-cell text colours, keyed by (row, column). Cells absent here draw in
+     * [DEFAULT_CELL_TEXT] (white), which is what keyboard-entered text always uses; handwriting
+     * converted to a cell records the colour of the strokes it came from.
+     */
+    val cellTextColors: MutableMap<Pair<Int, Int>, Rgba> = mutableMapOf()
+
     val colFractions: MutableList<Double> = colFractions.toMutableList()
     val rowFractions: MutableList<Double> = rowFractions.toMutableList()
     /** Cell contents, rows × cols; entries outside the grid are inert leftovers of structural edits. */
@@ -151,10 +158,32 @@ class TableItem(
         if (style.isEmpty) cellStyles.remove(row to col) else cellStyles[row to col] = style
     }
 
+    /** Colour a cell's text draws in; white unless a converted handwritten cell recorded one. */
+    fun cellTextColor(row: Int, col: Int): Rgba = cellTextColors[row to col] ?: DEFAULT_CELL_TEXT
+
+    /** Set or clear one cell's text colour; null (or the default white) resets it. */
+    fun setCellTextColor(row: Int, col: Int, color: Rgba?) {
+        if (row !in 0 until rows || col !in 0 until cols) return
+        if (color == null || color == DEFAULT_CELL_TEXT) cellTextColors.remove(row to col)
+        else cellTextColors[row to col] = color
+    }
+
+    /** [setCellTextColor] with the cell keyed as (col, row), matching [cell] and OCR results. */
+    fun setCellTextColorAt(col: Int, row: Int, color: Rgba?) = setCellTextColor(row, col, color)
+
     /** Sponka-compatible name for [setCellStyle]. */
     fun setCell(row: Int, col: Int, style: CellStyle) = setCellStyle(row, col, style)
 
     fun cellRect(row: Int, col: Int) = Rect(colX(col), rowY(row), colX(col + 1) - colX(col), rowY(row + 1) - rowY(row))
+
+    /** The (col, row) cell containing [p], or null when [p] lies outside the table. */
+    fun cellAt(p: Pt): Pair<Int, Int>? {
+        if (cols <= 0 || rows <= 0) return null
+        if (!rect.contains(p)) return null
+        val col = (0 until cols).firstOrNull { p.x <= colX(it + 1) } ?: (cols - 1)
+        val row = (0 until rows).firstOrNull { p.y <= rowY(it + 1) } ?: (rows - 1)
+        return col to row
+    }
 
     /** Absolute x of the [i]-th vertical line (0 = left edge, [cols] = right edge). */
     fun colX(i: Int): Double {
@@ -286,7 +315,7 @@ class TableItem(
                 val textTop = top + ((h - th) / 2.0).coerceAtLeast(0.0)
                 r.save()
                 r.clipRect(Rect(left + 1.0, top + 1.0, (w - 2.0).coerceAtLeast(1.0), (h - 2.0).coerceAtLeast(1.0)))
-                r.drawText(drawText, Rect(left + pad, textTop, innerW, th), drawFont, strokeRgba, flags)
+                r.drawText(drawText, Rect(left + pad, textTop, innerW, th), drawFont, cellTextColor(rj, ci), flags)
                 r.restore()
             }
         }
@@ -360,7 +389,7 @@ class TableItem(
     }
 
     override fun snapshotGeometry(): GeometrySnapshot =
-        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid(), box, lines, cellStyles.toMap(), headerRow, bandedRows, cellPadding)
+        TableSnapshot(rect, colFractions.toList(), rowFractions.toList(), strokeWidth, cellGrid(), box, lines, cellStyles.toMap(), cellTextColors.toMap(), headerRow, bandedRows, cellPadding)
 
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is TableSnapshot) return
@@ -375,6 +404,7 @@ class TableItem(
         bandedRows = snap.bandedRows
         cellPadding = snap.cellPadding
         cellStyles.clear(); cellStyles.putAll(snap.cellStyles)
+        cellTextColors.clear(); cellTextColors.putAll(snap.cellTextColors)
     }
 
     /** Scale (and, for a rotation, re-fit upright) the box; fractions are relative, so they follow. */
@@ -431,6 +461,7 @@ class TableItem(
         for (row in grid) row.add(idx.coerceIn(0, row.size), "")
         setCells(grid)
         moveCellStyles { (r, c) -> r to if (c >= idx) c + 1 else c }
+        moveCellTextColors { (r, c) -> r to if (c >= idx) c + 1 else c }
     }
 
     /** Insert a row of average height before row [at] (0..rows), keeping the others' proportions. */
@@ -443,6 +474,7 @@ class TableItem(
         grid.add(idx, MutableList(cols) { "" })
         setCells(grid)
         moveCellStyles { (r, c) -> (if (r >= idx) r + 1 else r) to c }
+        moveCellTextColors { (r, c) -> (if (r >= idx) r + 1 else r) to c }
     }
 
     /** Remove columns [range] (at least one column always stays), renormalizing the rest. */
@@ -453,7 +485,10 @@ class TableItem(
         removeLines(colFractions, range)
         if (keep.size == cols) setCells(old.map { row -> keep.map { row.getOrElse(it) { "" } } })
         else setCells(cellGrid())
-        if (cols != n) moveCellStyles { (r, c) -> if (c in range) null else r to c - range.count { it < c } }
+        if (cols != n) {
+            moveCellStyles { (r, c) -> if (c in range) null else r to c - range.count { it < c } }
+            moveCellTextColors { (r, c) -> if (c in range) null else r to c - range.count { it < c } }
+        }
     }
 
     /** Remove rows [range] (at least one row always stays), renormalizing the rest. */
@@ -464,7 +499,10 @@ class TableItem(
         removeLines(rowFractions, range)
         if (keep.size == rows) setCells(keep.map { old[it] })
         else setCells(cellGrid())
-        if (rows != n) moveCellStyles { (r, c) -> if (r in range) null else (r - range.count { it < r }) to c }
+        if (rows != n) {
+            moveCellStyles { (r, c) -> if (r in range) null else (r - range.count { it < r }) to c }
+            moveCellTextColors { (r, c) -> if (r in range) null else (r - range.count { it < r }) to c }
+        }
     }
 
     /** Re-key every styled cell; a null key drops it. */
@@ -472,6 +510,13 @@ class TableItem(
         val moved = cellStyles.mapNotNull { (k, v) -> to(k)?.let { it to v } }
         cellStyles.clear()
         cellStyles.putAll(moved)
+    }
+
+    /** Re-key every coloured cell's text alongside its content; a null key drops it. */
+    private fun moveCellTextColors(to: (Pair<Int, Int>) -> Pair<Int, Int>?) {
+        val moved = cellTextColors.mapNotNull { (k, v) -> to(k)?.let { it to v } }
+        cellTextColors.clear()
+        cellTextColors.putAll(moved)
     }
 
     /**
@@ -544,6 +589,8 @@ class TableItem(
     companion object {
         const val KIND = "table"
         const val MIN_CELL = 12.0
+        /** Default colour of cell text placed with the keyboard; converted handwriting keeps its ink colour. */
+        val DEFAULT_CELL_TEXT = Rgba(255, 255, 255, 255)
         private const val MIN_FIT_FONT_PX = 7.0
         const val MAX_LINES = 64
         const val DEFAULT_CELL_PADDING = 6.0
@@ -610,6 +657,7 @@ private data class TableSnapshot(
     val box: BoxStyle,
     val lines: TableLines,
     val cellStyles: Map<Pair<Int, Int>, CellStyle>,
+    val cellTextColors: Map<Pair<Int, Int>, Rgba>,
     val headerRow: Boolean,
     val bandedRows: Boolean,
     val cellPadding: Double,
