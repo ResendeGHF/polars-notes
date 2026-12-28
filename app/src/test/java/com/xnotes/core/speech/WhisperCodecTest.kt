@@ -66,6 +66,19 @@ class WhisperCodecTest {
     }
 
     @Test
+    fun degenerateLoopDetectionTrimsOnlyRepeatedSuffix() {
+        val loop = IntArray(3) { it + 1 } + IntArray(16) { 500 + (it % 4) }
+        assertTrue(WhisperText.hasDegenerateTail(loop))
+        assertEquals(3, WhisperText.trimDegenerate(loop).size)
+        val natural = intArrayOf(1, 2, 1, 2, 3, 4, 5, 8)
+        assertFalse(WhisperText.hasDegenerateTail(natural))
+        assertEquals(natural.size, WhisperText.trimDegenerate(natural).size)
+        // Repeating a whole phrase twice is speech, not a stuck decoder loop.
+        val twice = intArrayOf(10, 11, 12, 10, 11, 12)
+        assertFalse(WhisperText.hasDegenerateTail(twice))
+    }
+
+    @Test
     fun joinChunksNormalisesSpacingAndDropsAnnotations() {
         assertEquals("one two, three", WhisperText.joinChunks(listOf(" one ", "[BLANK_AUDIO]", "two,", "", "three")))
     }

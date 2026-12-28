@@ -276,6 +276,44 @@ object WhisperText {
         return if (needsLead) " $core" else core
     }
 
+    /**
+     * Index where a degenerate periodic suffix starts, or -1 when the token tail is not a loop.
+     * Greedy Whisper decoding often gets stuck repeating a short phrase; detecting the loop early
+     * stops generation and lets the caller retry with fallback decoding.
+     */
+    fun repeatedCycleStart(tokens: IntArray): Int {
+        val n = tokens.size
+        for (period in 1..6) {
+            val need = when (period) {
+                1 -> 8
+                2 -> 5
+                else -> 4
+            }
+            val span = period * need
+            if (n < span) continue
+            var ok = true
+            for (rep in 1 until need) {
+                for (j in 0 until period) {
+                    if (tokens[n - 1 - j] != tokens[n - 1 - rep * period - j]) {
+                        ok = false
+                        break
+                    }
+                }
+                if (!ok) break
+            }
+            if (ok) return n - span
+        }
+        return -1
+    }
+
+    fun hasDegenerateTail(tokens: IntArray): Boolean = repeatedCycleStart(tokens) >= 0
+
+    /** Drop a looping suffix (if any) before detokenising a partially generated reply. */
+    fun trimDegenerate(tokens: IntArray): IntArray {
+        val start = repeatedCycleStart(tokens)
+        return if (start > 0) tokens.copyOfRange(0, start) else if (start == 0) IntArray(0) else tokens
+    }
+
     /** Join per-chunk transcripts with single spaces, dropping empty and annotation-only pieces. */
     fun joinChunks(chunks: List<String>): String {
         val out = StringBuilder()

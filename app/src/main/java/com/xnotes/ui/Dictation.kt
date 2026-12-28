@@ -17,7 +17,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -57,6 +60,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
@@ -83,6 +87,9 @@ internal object Dictation {
     var seconds by mutableIntStateOf(0)
         private set
     var level by mutableFloatStateOf(0f)
+        private set
+    /** Live partial transcript of the latest audio while recording; empty when unavailable. */
+    var partial by mutableStateOf("")
         private set
 
     val isActive: Boolean get() = phase != Phase.IDLE
@@ -136,14 +143,35 @@ internal object Dictation {
         phase = Phase.RECORDING
         seconds = 0
         level = 0f
+        partial = ""
         val startedJob = scope.launch {
             val self = coroutineContext[Job]
             val isCancelled = { cancelled || self?.isActive == false || token != runToken }
             var text: String? = null
             var error: Throwable? = null
             var noSpeech = false
+            var partialJob: Job? = null
             try {
+                // While recording, transcribe the recent tail periodically so the status pill shows
+                // words as they are spoken instead of staying silent until the final pass.
+                partialJob = scope.launch {
+                    val selfPartial = coroutineContext[Job]
+                    val partialCancelled = { cancelled || stopRequested || selfPartial?.isActive != true || token != runToken }
+                    while (selfPartial?.isActive == true && !stopRequested && !cancelled) {
+                        delay(900L)
+                        if (stopRequested || cancelled) break
+                        val len = file.length()
+                        if (len < WhisperSpec.SAMPLE_RATE / 2) continue
+                        val res = runCatching {
+                            LocalWhisper.transcribePcmTail(ctx, file, maxSeconds = 6, cancelled = partialCancelled)
+                        }.getOrNull()
+                        if (!res.isNullOrBlank() && !partialCancelled()) {
+                            main.post { if (!partialCancelled()) partial = res }
+                        }
+                    }
+                }
                 val recorded = record(ctx, file)
+                partialJob.cancel()
                 if (!isCancelled()) {
                     if (!recorded || file.length() < 2) {
                         error = IllegalStateException("recording failed")
@@ -164,6 +192,7 @@ internal object Dictation {
             } catch (e: Throwable) {
                 error = e
             } finally {
+                partialJob?.cancel()
                 runCatching { file.delete() }
                 if (tempFile === file) tempFile = null
                 val outcome = text
@@ -176,6 +205,7 @@ internal object Dictation {
                     phase = Phase.IDLE
                     seconds = 0
                     level = 0f
+                    partial = ""
                     val target = deliver
                     val onFail = failed
                     deliver = null
@@ -212,6 +242,7 @@ internal object Dictation {
             phase = Phase.IDLE
             seconds = 0
             level = 0f
+            partial = ""
             deliver = null
             failed = null
         }
@@ -379,40 +410,62 @@ internal fun DictationStatusPill(modifier: Modifier = Modifier) {
     if (phase == Dictation.Phase.IDLE) return
     val palette = LocalPalette.current
     val seconds = Dictation.seconds
+    val partial = Dictation.partial
     val shape = RoundedCornerShape(50)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (phase == Dictation.Phase.RECORDING) {
-            val red = palette.danger.toComposeColor()
-            Box(Modifier.size(9.dp).clip(CircleShape).background(red))
+        Row(
+            modifier = Modifier
+                .clip(shape)
+                .background(palette.menuBg.toComposeColor())
+                .border(1.dp, palette.border.toComposeColor(), shape)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (phase == Dictation.Phase.RECORDING) {
+                val red = palette.danger.toComposeColor()
+                Box(Modifier.size(9.dp).clip(CircleShape).background(red))
+                Text(
+                    stringResource(R.string.dictation_listening, seconds / 60, seconds % 60),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                PillAction(stringResource(R.string.dictation_stop)) { Dictation.stop() }
+                PillAction(stringResource(R.string.dictation_cancel)) { Dictation.cancel() }
+            } else {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.accent.toComposeColor(),
+                )
+                Text(
+                    stringResource(R.string.dictation_transcribing),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                PillAction(stringResource(R.string.dictation_cancel)) { Dictation.cancel() }
+            }
+        }
+        if (partial.isNotBlank()) {
             Text(
-                stringResource(R.string.dictation_listening, seconds / 60, seconds % 60),
+                partial,
+                modifier = Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.menuBg.toComposeColor().copy(alpha = 0.94f))
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 color = palette.text.toComposeColor(),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
-            PillAction(stringResource(R.string.dictation_stop)) { Dictation.stop() }
-            PillAction(stringResource(R.string.dictation_cancel)) { Dictation.cancel() }
-        } else {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 2.dp,
-                color = palette.accent.toComposeColor(),
-            )
-            Text(
-                stringResource(R.string.dictation_transcribing),
-                color = palette.text.toComposeColor(),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-            )
-            PillAction(stringResource(R.string.dictation_cancel)) { Dictation.cancel() }
         }
     }
 }

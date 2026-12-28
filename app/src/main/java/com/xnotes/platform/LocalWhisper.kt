@@ -19,6 +19,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.Random
+import kotlin.math.ln
 import kotlin.math.sqrt
 
 /**
@@ -169,6 +171,47 @@ object LocalWhisper {
     }
 
     /**
+     * Transcribe only the latest [maxSeconds] of a growing raw PCM dictation file, for live partial
+     * captions while recording. Blocks; call off the main thread. Does not modify the file.
+     */
+    fun transcribePcmTail(
+        context: Context,
+        file: File,
+        maxSeconds: Int = 6,
+        cancelled: () -> Boolean = { false },
+    ): String = synchronized(lock) {
+        val l = load(context)
+        try {
+            val maxBytes = maxSeconds.coerceIn(1, 12) * WhisperSpec.SAMPLE_RATE * 2
+            val len = file.length()
+            val minBytes = (WhisperSpec.SAMPLE_RATE * 2) * 2 / 5 // 0.4 s
+            if (len < minBytes) "" else {
+                val start = ((len - maxBytes).coerceAtLeast(0L)) and 1L.inv()
+                val count = ((len - start).coerceAtMost(maxBytes.toLong()).toInt()) and 1.inv()
+                val bytes = ByteArray(count)
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    raf.seek(start)
+                    raf.readFully(bytes)
+                }
+                val samples = FloatArray(count / 2)
+                var bi = 0
+                for (i in samples.indices) {
+                    val lo = bytes[bi++].toInt() and 0xFF
+                    val hi = bytes[bi++].toInt()
+                    samples[i] = ((hi shl 8) or lo).toShort() / 32768f
+                }
+                if (cancelled()) "" else {
+                    val c = Collector(l, cancelled)
+                    c.feed(samples, samples.size)
+                    c.finish()
+                }
+            }
+        } finally {
+            scheduleRelease(l)
+        }
+    }
+
+    /**
      * Transcribe a permanently stored recording or attached audio file. Decodes and resamples on
      * the fly; the original file is never modified. Blocks; call off the main thread.
      */
@@ -264,9 +307,14 @@ object LocalWhisper {
             val rms = sqrt(sum / chunk.size).toFloat()
             if (rms < SILENCE_RMS) return
             val text = transcribeChunk(l, chunk, language, cancelled)
-            if (text.isNotBlank() && !WhisperText.isAnnotation(text)) texts.add(text)
-            // Let the next chunk reuse the language chosen for the first voiced audio.
-            if (language == null) language = detectedLanguage
+            if (text.isNotBlank() && !WhisperText.isAnnotation(text)) {
+                texts.add(text)
+                // Lock the detected language only after enough voiced audio; a short noise burst
+                // must not force the wrong language onto the rest of the recording.
+                if (language == null && chunk.size >= 8 * WhisperSpec.SAMPLE_RATE) {
+                    detectedLanguage?.let { language = it }
+                }
+            }
         }
 
         // Updated by transcribeChunk on the same thread.
@@ -338,6 +386,28 @@ object LocalWhisper {
         }
 
         private fun decode(l: Loaded, hidden: OnnxTensor, prompt: LongArray, cancelled: () -> Boolean): String {
+            var fallback = IntArray(0)
+            for (attempt in 0 until 2) {
+                if (cancelled()) break
+                val temperature = if (attempt == 0) 0f else 0.4f
+                val rng = Random(0x5EEDL + attempt * 7919L)
+                val (generated, degenerate) = decodeOnce(l, hidden, prompt, temperature, rng, cancelled)
+                val trimmed = WhisperText.trimDegenerate(generated)
+                if (!degenerate) return WhisperText.decode(trimmed, l.vocab)
+                if (trimmed.size > fallback.size) fallback = trimmed
+                // Retry a looping decode once with mild temperature sampling before giving up.
+            }
+            return WhisperText.decode(fallback, l.vocab)
+        }
+
+        private fun decodeOnce(
+            l: Loaded,
+            hidden: OnnxTensor,
+            prompt: LongArray,
+            temperature: Float,
+            rng: Random,
+            cancelled: () -> Boolean,
+        ): Pair<IntArray, Boolean> {
             val env = l.env
             val promptTensor = OnnxTensor.createTensor(
                 env,
@@ -345,6 +415,7 @@ object LocalWhisper {
                 longArrayOf(1, prompt.size.toLong()),
             )
             val generated = ArrayList<Int>(64)
+            var degenerate = false
             promptTensor.use { ids ->
                 val inputs = HashMap<String, OnnxTensor>()
                 inputs["input_ids"] = ids
@@ -352,13 +423,17 @@ object LocalWhisper {
                 inputs["use_cache_branch"] = l.noCache
                 inputs.putAll(l.emptyPast)
                 l.decoder.run(inputs, firstOutputs).use { first ->
-                    if (cancelled()) return ""
-                    var next = sampleToken(first, firstToken = generated.isEmpty())
+                    if (cancelled()) return@use
+                    var next = sampleToken(first, firstToken = generated.isEmpty(), temperature = temperature, rng = rng)
                     var prev: OrtSession.Result? = null
                     try {
                         while (next != WhisperSpec.EOT && generated.size < WhisperSpec.MAX_GENERATED_TOKENS) {
                             if (cancelled()) break
                             generated.add(next)
+                            if (generated.size >= 12 && WhisperText.hasDegenerateTail(generated.toIntArray())) {
+                                degenerate = true
+                                break
+                            }
                             val stepIds = OnnxTensor.createTensor(
                                 env,
                                 LongBuffer.wrap(longArrayOf(next.toLong())),
@@ -384,17 +459,17 @@ object LocalWhisper {
                             }
                             prev?.close()
                             prev = result
-                            next = sampleToken(result, firstToken = generated.isEmpty())
+                            next = sampleToken(result, firstToken = generated.isEmpty(), temperature = temperature, rng = rng)
                         }
                     } finally {
                         prev?.close()
                     }
                 }
             }
-            return WhisperText.decode(generated.toIntArray(), l.vocab)
+            return generated.toIntArray() to degenerate
         }
 
-        private fun sampleToken(result: OrtSession.Result, firstToken: Boolean): Int {
+        private fun sampleToken(result: OrtSession.Result, firstToken: Boolean, temperature: Float, rng: Random): Int {
             val logits = result.get("logits").orElseThrow { IllegalStateException("missing logits") } as OnnxTensor
             val row = readLastLogits(logits)
             var best = -1
@@ -403,8 +478,16 @@ object LocalWhisper {
                 if (suppressedMask[t]) continue
                 if (firstToken && beginSuppressedMask[t]) continue
                 val v = row[t]
-                if (v > bestScore) {
-                    bestScore = v
+                val score = if (temperature <= 0f) {
+                    v
+                } else {
+                    // Gumbel-max sampling without normalising the tail.
+                    val u = rng.nextDouble().coerceIn(1e-9, 1.0 - 1e-9)
+                    val gumbel = -ln(-ln(u)).toFloat()
+                    v / temperature + gumbel
+                }
+                if (score > bestScore) {
+                    bestScore = score
                     best = t
                 }
             }
