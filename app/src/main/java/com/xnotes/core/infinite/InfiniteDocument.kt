@@ -136,7 +136,17 @@ class InfiniteDocument(
         val at = layers.slotFor(backing, item)
         backing.add(at, item)
         index.insert(item)
-        invalidateDerived()
+        val map = order
+        if (map != null) {
+            if (at == backing.size - 1) {
+                map[item] = at
+            } else {
+                order = null
+            }
+            contentBoundsValid = false
+        } else {
+            invalidateDerived()
+        }
         listener?.onItemAdded(item)
         listener?.onOrderChanged()
     }

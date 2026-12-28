@@ -3002,13 +3002,12 @@ class InteractionController(
         stroke.freezeSpeedWidths()
         if (StrokeSimplify.enabled && !stroke.straight) {
             val eps = (SIMPLIFY_EPS / state.zoom).coerceAtMost(SIMPLIFY_EPS)
-            val slim = StrokeSimplify.simplify(
-                stroke.samples, stroke.geometry().halfWidths, eps,
+            val keep = StrokeSimplify.simplifyStroke(
+                stroke, stroke.geometry().halfWidths, eps,
                 stroke.smoothScale, stroke.config.directionStrength,
             )
-            if (slim.size != stroke.sampleCount) {
-                stroke.setSamples(slim) // allocates exactly, so no trim needed
-                stroke.invalidate()
+            if (keep != null) {
+                stroke.retainSamples(keep)
                 return
             }
         }

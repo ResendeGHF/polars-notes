@@ -1883,9 +1883,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     override fun copySelectionAsImage() {
-        val bmp = renderSelectionBitmap()
-        val ok = bmp != null && com.xnotes.platform.SystemClipboard.putImage(appContext, bmp, "xnotes selection")
-        onMessage?.invoke(appContext.getString(if (ok) R.string.image_copied else R.string.err_copy_image), null)
+        val bmp = renderSelectionBitmap() ?: run {
+            onMessage?.invoke(appContext.getString(R.string.err_copy_image), null)
+            return
+        }
+        com.xnotes.platform.SystemClipboard.putImageAsync(appContext, bmp, "xnotes selection") { ok ->
+            onMessage?.invoke(appContext.getString(if (ok) R.string.image_copied else R.string.err_copy_image), null)
+        }
     }
 
     override fun selectionImageForShare(): java.io.File? {
@@ -1900,8 +1904,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      */
     private fun renderSelectionBitmap(): android.graphics.Bitmap? {
         if (selection.isEmpty) return null
-        val picked = HashSet(selection.items)
-        val items = document.items.filter { it in picked }.forExport()
+        val items = selection.items.filter { document.holds(it) }.forExport()
         val bounds = items.map { it.paintBounds() }.reduceOrNull { a, b -> a.union(b) } ?: return null
         if (bounds.w <= 0.0 || bounds.h <= 0.0) return null
         val maxDim = 4096.0

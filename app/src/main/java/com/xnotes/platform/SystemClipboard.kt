@@ -57,6 +57,36 @@ object SystemClipboard {
         true
     }.getOrDefault(false)
 
+    /**
+     * PNG-encode [bmp] and publish it to the clipboard off the main thread; [done] is invoked on
+     * the main thread with the result. Rendering itself should be snapshotted before calling.
+     */
+    fun putImageAsync(context: Context, bmp: android.graphics.Bitmap, label: String, done: (Boolean) -> Unit) {
+        val app = context.applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread({
+            val ok = runCatching {
+                val dir = java.io.File(app.cacheDir, "clipboard").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val file = java.io.File(dir, "capture.png")
+                java.io.FileOutputStream(file).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) null else uri
+            }.getOrNull()
+            main.post {
+                val published = if (ok != null) runCatching {
+                    val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = android.content.ClipData.newUri(app.contentResolver, label, ok)
+                    markSensitive(clip)
+                    cm.setPrimaryClip(clip)
+                    true
+                }.getOrDefault(false) else false
+                runCatching { bmp.recycle() }
+                done(published)
+            }
+        }, "clipboard-encode").apply { isDaemon = true; start() }
+    }
+
     /** Mark clipboard content sensitive so Android 13+ hides it from clipboard previews. */
     fun markSensitive(clip: android.content.ClipData): android.content.ClipData {
         if (android.os.Build.VERSION.SDK_INT >= 33) {

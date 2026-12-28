@@ -5,8 +5,10 @@ import java.io.InputStream
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -77,9 +79,11 @@ class ShareServer(
 
     private val serverSocket: SSLServerSocket =
         sslContext.serverSocketFactory.createServerSocket(port) as SSLServerSocket
-    private val pool: ExecutorService = Executors.newCachedThreadPool { r ->
-        Thread(r, "share-conn").apply { isDaemon = true }
-    }
+    private val pool: ExecutorService = ThreadPoolExecutor(
+        2, 16, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(64),
+        { r -> Thread(r, "share-conn").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
     private val running = AtomicBoolean(true)
     private val acceptThread: Thread
 
@@ -135,6 +139,7 @@ class ShareServer(
         val query: Map<String, String>,
         val headers: Map<String, String>,
         val body: ByteArray,
+        val contentLength: Long = body.size.toLong(),
     )
 
     private fun handle(socket: Socket) {
@@ -142,25 +147,34 @@ class ShareServer(
         val input = socket.getInputStream()
         val output = socket.getOutputStream()
         val started = nowMs()
-        val request = readRequest(input) ?: run {
+        // Read only the head first: authenticate before reading/allocating any request body.
+        val headOnly = readRequest(input, includeBody = false) ?: run {
             writeStatus(output, 400, "text/plain", "bad request".toByteArray())
             logger("?? -> 400 (${nowMs() - started}ms, unreadable head)")
             return
         }
-        if (!request.path.startsWith("/api/")) {
+        if (!headOnly.path.startsWith("/api/")) {
             writeStatus(output, 404, "application/json", jsonError("unknown path"))
-            logger("${request.method} ${request.path} -> 404 (${nowMs() - started}ms)")
+            logger("${headOnly.method} ${headOnly.path} -> 404 (${nowMs() - started}ms)")
             return
         }
-        if (!authed(request)) {
+        if (!authed(headOnly)) {
             authDelay()
             val body = jsonError("unauthorized")
             output.write(responseHead(401, "application/json", body.size.toLong(), extra = listOf("WWW-Authenticate: Bearer")))
             output.write(body)
             output.flush()
-            logger("${request.method} ${request.path} -> 401 (${nowMs() - started}ms)")
+            logger("${headOnly.method} ${headOnly.path} -> 401 (${nowMs() - started}ms)")
             return
         }
+        val body = if (headOnly.contentLength > 0) {
+            readBody(input, headOnly.contentLength) ?: run {
+                writeStatus(output, 400, "text/plain", "bad request".toByteArray())
+                logger("${headOnly.method} ${headOnly.path} -> 400 (body)")
+                return
+            }
+        } else ByteArray(0)
+        val request = headOnly.copy(body = body)
         route(request, output)
         logger("${request.method} ${request.path} -> done body=${request.body.size} (${nowMs() - started}ms)")
     }
@@ -533,46 +547,48 @@ class ShareServer(
 
     // --- request parsing ---
 
-    private fun readRequest(input: InputStream): Request? {
+    private fun readRequest(input: InputStream, includeBody: Boolean = true): Request? {
         return try {
-        val head = readHead(input) ?: return null
-        val headerEnd = head.indexOf("\r\n\r\n")
-        if (headerEnd < 0) return null
-        val headerText = head.substring(0, headerEnd)
-        var body = head.substring(headerEnd + 4).toByteArray(StandardCharsets.ISO_8859_1)
-        val lines = headerText.split("\r\n")
-        if (lines.isEmpty()) return null
-        val requestLine = lines[0].split(' ')
-        if (requestLine.size < 2) return null
-        val method = requestLine[0].uppercase()
-        val target = requestLine[1]
-        val headers = HashMap<String, String>()
-        for (line in lines.drop(1)) {
-            val colon = line.indexOf(':')
-            if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+            val head = readHead(input) ?: return null
+            val headerEnd = head.indexOf("\r\n\r\n")
+            if (headerEnd < 0) return null
+            val headerText = head.substring(0, headerEnd)
+            val lines = headerText.split("\r\n")
+            if (lines.isEmpty()) return null
+            val requestLine = lines[0].split(' ')
+            if (requestLine.size < 2) return null
+            val method = requestLine[0].uppercase()
+            val target = requestLine[1]
+            val headers = HashMap<String, String>()
+            for (line in lines.drop(1)) {
+                val colon = line.indexOf(':')
+                if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+            }
+            if (headers.containsKey("transfer-encoding")) return null // chunked unsupported
+            val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+            if (contentLength < 0 || contentLength > ShareProtocol.MAX_PUT_BYTES) return null
+            val q = target.indexOf('?')
+            val path = if (q < 0) target else target.substring(0, q)
+            val query = ShareProtocol.parseParams(if (q < 0) null else target.substring(q + 1))
+            val body = if (includeBody && contentLength > 0) readBody(input, contentLength) ?: return null else ByteArray(0)
+            Request(method, path, query, headers, body, contentLength)
+        } catch (_: Exception) {
+            null
         }
-        if (headers.containsKey("transfer-encoding")) return null // chunked unsupported
-        val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+    }
+
+    private fun readBody(input: InputStream, contentLength: Long): ByteArray? {
         if (contentLength < 0 || contentLength > ShareProtocol.MAX_PUT_BYTES) return null
-        if (body.size > contentLength) return null
         val out = ByteArrayOutputStream()
-        out.write(body)
-        var remaining = contentLength - body.size
-        val buf = ByteArray(256 * 1024)
+        var remaining = contentLength
+        val buf = ByteArray(64 * 1024)
         while (remaining > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
             if (n < 0) return null
             out.write(buf, 0, n)
             remaining -= n
         }
-        body = out.toByteArray()
-        val q = target.indexOf('?')
-        val path = if (q < 0) target else target.substring(0, q)
-        val query = ShareProtocol.parseParams(if (q < 0) null else target.substring(q + 1))
-        Request(method, path, query, headers, body)
-        } catch (_: Exception) {
-            null
-        }
+        return out.toByteArray()
     }
 
     /** Read up to the end of headers (plus any bytes already pipelined), capped. */

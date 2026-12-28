@@ -599,6 +599,8 @@ class CanvasState(
      * frame or two later. The defaults run inline so unit tests stay synchronous.
      */
     var runAsync: (work: () -> Unit) -> Unit = { it() }
+    /** Higher-priority queue for the settled sharp viewport, ahead of page prefetch builds. */
+    var runUrgent: (work: () -> Unit) -> Unit = { runAsync(it) }
     var postToMain: (work: () -> Unit) -> Unit = { it() }
     var onCacheReady: (() -> Unit)? = null
 
@@ -2297,18 +2299,35 @@ class CanvasState(
      * row further. Never sized by the visible page count: that flips as page edges cross the viewport, and every
      * flip evicted the pages just prefetched.
      */
+    private var bandVisible: Rect? = null
+    private var bandRects: List<Rect>? = null
+    private var bandRow = -1
+    private var bandVertical = true
+    private var bandViewportW = -1
+    private var bandViewportH = -1
+    private var bandZoom = Double.NaN
+    private var bandValue: CacheBand? = null
+    private var prefetchedBand: CacheBand? = null
+    private var prefetchedGen = -1
+    private var prefetchedZoom = Double.NaN
+
     fun cacheBand(): CacheBand {
         val pages = document.pages
         val rows = rowRanges()
         if (rows.isEmpty()) return CacheBand(emptyList(), emptySet())
         if (pageRects.size != pages.size) return CacheBand(emptyList(), pages.toHashSet()) // not laid out yet
+        val v = visibleContentRect()
+        if (v === bandVisible && pageRects === bandRects && currentRow == bandRow && verticalScroll == bandVertical &&
+            viewportW == bandViewportW && viewportH == bandViewportH && zoom == bandZoom
+        ) {
+            bandValue?.let { return it }
+        }
         // Rows on screen are first..last (last = first - 1 when the view sits in a gap); lo..hi adds the prefetch.
         var first: Int
         var last: Int
         var lo: Int
         var hi: Int
         if (verticalScroll) {
-            val v = visibleContentRect()
             fun top(r: Int) = rows[r].minOf { pageRects[it].top }
             fun bottom(r: Int) = rows[r].maxOf { pageRects[it].bottom }
             first = 0
@@ -2334,18 +2353,31 @@ class CanvasState(
         }
         val keep = HashSet<Page>()
         for (r in max(lo - 1, 0)..min(hi + 1, rows.lastIndex)) for (i in rows[r]) keep += pages[i]
-        return CacheBand(prefetch, keep)
+        val band = CacheBand(prefetch, keep)
+        bandVisible = v
+        bandRects = pageRects
+        bandRow = currentRow
+        bandVertical = verticalScroll
+        bandViewportW = viewportW
+        bandViewportH = viewportH
+        bandZoom = zoom
+        bandValue = band
+        return band
     }
 
     /** Runs after the visible pages are scheduled, so they build first; a pinch moving the zoom keeps the band but prefetches nothing. */
     fun prefetchAndPrune() {
         val band = cacheBand()
-        if (!zoomingInProgress) {
+        val gen = cacheGen
+        if (!zoomingInProgress && (band !== prefetchedBand || gen != prefetchedGen || zoom != prefetchedZoom)) {
             for (page in band.prefetch) {
                 backgroundForOrSchedule(page)
                 cacheForOrSchedule(page)
                 prefetchMath?.invoke(page, zoom)
             }
+            prefetchedBand = band
+            prefetchedGen = gen
+            prefetchedZoom = zoom
         }
         dropCachesExcept(band.keep)
     }
@@ -2465,7 +2497,7 @@ class CanvasState(
         pendingSharpEdits.clear()
         val seq = markupSeq
         val withFlow = !flowLifted // snapshot; a session toggle bumps sharpGen and discards this
-        runAsync {
+        runUrgent {
             // The viewport moved on (or an edit landed, or a gesture began) while this build
             // waited behind earlier encodes: skip the two viewport-sized encodes — whatever
             // they painted would be discarded at publish. A markup edit stays signalled via
@@ -2499,7 +2531,7 @@ class CanvasState(
                         sharpParked = false
                     }
                 }
-                return@runAsync
+                return@runUrgent
             }
             val built = runBuild {
                 val base = surfaceFactory.create(vw, vh, 1.0).also { it.fill(bg) }

@@ -13,6 +13,10 @@ import android.view.View
 import com.xnotes.R
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Page
@@ -44,10 +48,8 @@ class CanvasView @JvmOverloads constructor(
                 // Rasterize newly visible pages off the UI thread so scrolling never
                 // stalls while a page is built; publish the surface back on the main
                 // thread and ask for a repaint.
-                st.runAsync = { work ->
-                    val ex = cacheExecutor
-                    if (ex != null && !ex.isShutdown) ex.execute(work) else work()
-                }
+                st.runAsync = { work -> enqueueCacheWork(work, urgent = false) }
+                st.runUrgent = { work -> enqueueCacheWork(work, urgent = true) }
                 st.postToMain = { work -> mainHandler.post(work) }
                 st.onCacheReady = { requestRender() }
             }
@@ -58,6 +60,24 @@ class CanvasView @JvmOverloads constructor(
 
     /** Single background thread that builds page caches; lives while the view is attached. */
     private var cacheExecutor: ExecutorService? = null
+    private val cacheTaskSeq = AtomicLong(0)
+
+    private class CacheTask(val urgent: Boolean, val seq: Long, val work: () -> Unit) : Runnable, Comparable<CacheTask> {
+        override fun run() = work()
+        override fun compareTo(other: CacheTask): Int {
+            if (urgent != other.urgent) return if (urgent) -1 else 1
+            return seq.compareTo(other.seq)
+        }
+    }
+
+    private fun enqueueCacheWork(work: () -> Unit, urgent: Boolean) {
+        val ex = cacheExecutor
+        if (ex != null && !ex.isShutdown) {
+            runCatching { ex.execute(CacheTask(urgent, cacheTaskSeq.incrementAndGet(), work)) }.onFailure { work() }
+        } else {
+            work()
+        }
+    }
 
     /** Hook for overlay drawing (selection/live-stroke/eraser), set by the interaction layer. */
     var drawOverlay: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
@@ -515,7 +535,8 @@ class CanvasView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (cacheExecutor?.isShutdown != false) {
-            cacheExecutor = Executors.newSingleThreadExecutor { r ->
+            val queue = PriorityBlockingQueue<Runnable>()
+            cacheExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, queue) { r ->
                 Thread(r, "xnotes-cache").apply { isDaemon = true }
             }
         }

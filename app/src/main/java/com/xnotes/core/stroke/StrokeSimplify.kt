@@ -1,5 +1,6 @@
 package com.xnotes.core.stroke
 
+import com.xnotes.core.model.Stroke
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -101,6 +102,112 @@ object StrokeSimplify {
         val out = ArrayList<Sample>(kept)
         for (i in 0 until n) if (keep[i]) out.add(samples[i])
         return out
+    }
+
+    /**
+     * Primitive-array variant for the pen-up hot path: returns a keep mask (or null when nothing
+     * should be dropped), so no [Sample] wrappers are allocated reading or rebuilding the stroke.
+     */
+    fun simplifyStroke(
+        stroke: Stroke,
+        halfWidths: FloatArray,
+        eps: Double,
+        scale: Double = 1.0,
+        directionStrength: Double = 0.0,
+    ): BooleanArray? {
+        val n = stroke.sampleCount
+        if (n < MIN_SAMPLES || halfWidths.size != n || eps <= 0.0) return null
+        val k = if (scale > 0.0) scale else 1.0
+        val cum = DoubleArray(n)
+        var px = stroke.xAt(0)
+        var py = stroke.yAt(0)
+        for (i in 1 until n) {
+            val x = stroke.xAt(i)
+            val y = stroke.yAt(i)
+            cum[i] = cum[i - 1] + hypot(x - px, y - py)
+            px = x
+            py = y
+        }
+        if (cum[n - 1] <= MIN_ARC * k) return null
+        val keep = BooleanArray(n)
+        for (i in 0 until END_KEEP) {
+            keep[i] = true
+            keep[n - 1 - i] = true
+        }
+        rdpStroke(stroke, halfWidths, keep, END_KEEP - 1, n - END_KEEP, eps)
+        keepCornerNeighborhoodsStroke(stroke, keep, cum, k)
+        if (directionStrength > 0.0) keepHead(keep, cum, k)
+        capGaps(keep, cum, k)
+        var kept = 0
+        for (i in 0 until n) if (keep[i]) kept++
+        return if (kept == n) null else keep
+    }
+
+    private fun rdpStroke(stroke: Stroke, hw: FloatArray, keep: BooleanArray, first: Int, last: Int, eps: Double) {
+        if (last - first < 2) return
+        val stack = ArrayDeque<Int>()
+        stack.addLast(first)
+        stack.addLast(last)
+        while (stack.isNotEmpty()) {
+            val b = stack.removeLast()
+            val a = stack.removeLast()
+            if (b - a < 2) continue
+            val ax = stroke.xAt(a)
+            val ay = stroke.yAt(a)
+            val dx = stroke.xAt(b) - ax
+            val dy = stroke.yAt(b) - ay
+            val ha = hw[a].toDouble()
+            val hb = hw[b].toDouble()
+            val lenSq = dx * dx + dy * dy
+            var worst = -1
+            var worstDev = eps
+            for (i in a + 1 until b) {
+                val px = stroke.xAt(i) - ax
+                val py = stroke.yAt(i) - ay
+                val t = if (lenSq < 1e-12) 0.0 else ((px * dx + py * dy) / lenSq).coerceIn(0.0, 1.0)
+                var dev = hypot(px - t * dx, py - t * dy)
+                val wDev = abs(hw[i] - (ha + (hb - ha) * t))
+                if (wDev > dev) dev = wDev
+                if (dev > worstDev) {
+                    worstDev = dev
+                    worst = i
+                }
+            }
+            if (worst >= 0) {
+                keep[worst] = true
+                stack.addLast(a)
+                stack.addLast(worst)
+                stack.addLast(worst)
+                stack.addLast(b)
+            }
+        }
+    }
+
+    private fun keepCornerNeighborhoodsStroke(stroke: Stroke, keep: BooleanArray, cum: DoubleArray, scale: Double) {
+        val n = stroke.sampleCount
+        val cornerArc = CORNER_KEEP_ARC * scale
+        val kept = ArrayList<Int>()
+        for (i in 0 until n) if (keep[i]) kept.add(i)
+        for (k in 1 until kept.size - 1) {
+            val p = kept[k - 1]
+            val c = kept[k]
+            val q = kept[k + 1]
+            val cx = stroke.xAt(c)
+            val cy = stroke.yAt(c)
+            val ux = cx - stroke.xAt(p)
+            val uy = cy - stroke.yAt(p)
+            val vx = stroke.xAt(q) - cx
+            val vy = stroke.yAt(q) - cy
+            val ul = hypot(ux, uy)
+            val vl = hypot(vx, vy)
+            if (ul < 1e-9 || vl < 1e-9) continue
+            if ((ux * vx + uy * vy) / (ul * vl) >= CORNER_COS) continue
+            var i = c
+            while (i > 0 && cum[c] - cum[i - 1] <= cornerArc) i--
+            var j = c
+            while (j < n - 1 && cum[j + 1] - cum[c] <= cornerArc) j++
+            for (t in i..j) keep[t] = true
+        }
     }
 
     /** Iterative RDP on `(first, last)`: split at the worst position/width deviation until none

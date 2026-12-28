@@ -218,6 +218,38 @@ class Stroke(
         invalidate()
     }
 
+    /** Keep only the samples whose [keep] entry is true, rebuilding the primitive arrays in place. */
+    fun retainSamples(keep: BooleanArray): Boolean {
+        val cur = pts
+        if (cur.n == 0 || keep.size != cur.n) return false
+        var kept = 0
+        for (i in 0 until cur.n) if (keep[i]) kept++
+        if (kept == cur.n) return false
+        if (kept == 0) {
+            pts = Samples.EMPTY
+            invalidate()
+            return true
+        }
+        val xa = FloatArray(kept)
+        val ya = FloatArray(kept)
+        val pa = FloatArray(kept)
+        val ta = if (cur.ta != null) FloatArray(kept) else null
+        val fa = if (cur.fa != null) FloatArray(kept) else null
+        var j = 0
+        for (i in 0 until cur.n) {
+            if (!keep[i]) continue
+            xa[j] = cur.xa[i]
+            ya[j] = cur.ya[i]
+            pa[j] = cur.pa[i]
+            ta?.set(j, cur.ta!![i])
+            fa?.set(j, cur.fa!![i])
+            j++
+        }
+        pts = Samples(cur.ox, cur.oy, xa, ya, pa, ta, fa, kept)
+        invalidate()
+        return true
+    }
+
     /**
      * Replace every sample from parallel raw arrays [count] long, which is how the codec hands them
      * over: a dense note otherwise materializes one boxed [Sample] per point on the way in and then

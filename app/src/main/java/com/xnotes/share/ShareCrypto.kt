@@ -37,11 +37,12 @@ import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo
  *
  * Threat model: the server may run on hostile LANs (university, cafe), so it
  * listens on TLS *only* — there is deliberately no plaintext socket — with a
- * device-generated self-signed certificate plus a 256-bit bearer token. The
- * first connection is trust-on-first-use: the client shows the certificate's
- * SHA-256 fingerprint and the user confirms it matches the one shown on the
- * device. Every request also carries the token, so a network observer that
- * somehow bypasses certificate verification still cannot call the API.
+ * device-generated self-signed certificate plus a 256-bit bearer token. Client
+ * certificates are not required by this server; authentication is the bearer
+ * token every API request must carry (the desktop companion uses mutual TLS on
+ * the host-dial path, see CompanionClient). The first connection is
+ * trust-on-first-use: the client shows the certificate's SHA-256 fingerprint and
+ * the user confirms it matches the one shown on the device.
  */
 object ShareCrypto {
     private const val CERT_FILE = "cert.pem"

@@ -15,6 +15,7 @@ class GlProgram private constructor(val id: Int, val contextGen: Int) {
 
     private val uniforms = HashMap<String, Int>()
     private val attribs = HashMap<String, Int>()
+    private val mat2Scratch = FloatArray(4)
 
     fun use() = GLES30.glUseProgram(id)
 
@@ -30,8 +31,11 @@ class GlProgram private constructor(val id: Int, val contextGen: Int) {
         GLES30.glUniform4f(uniform(name), x, y, z, w)
 
     /** A 2x2 in column-major order: the columns are (a, b) and (c, d). */
-    fun setMat2(name: String, a: Float, b: Float, c: Float, d: Float) =
-        GLES30.glUniformMatrix2fv(uniform(name), 1, false, floatArrayOf(a, b, c, d), 0)
+    fun setMat2(name: String, a: Float, b: Float, c: Float, d: Float) {
+        val m = mat2Scratch
+        m[0] = a; m[1] = b; m[2] = c; m[3] = d
+        GLES30.glUniformMatrix2fv(uniform(name), 1, false, m, 0)
+    }
 
     fun release() {
         if (id != 0) GLES30.glDeleteProgram(id)

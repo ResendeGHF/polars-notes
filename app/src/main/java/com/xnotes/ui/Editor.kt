@@ -4013,11 +4013,17 @@ class Editor(
     /** Render the screenshot tool's capture rectangle to a PNG and put it on the system clipboard. */
     fun copyScreenshotAsImage() {
         val rect = controller.screenshotRect ?: return
-        val bmp = renderRegionBitmap(rect)
-        val ok = bmp != null && com.xnotes.platform.SystemClipboard.putImage(appContext, bmp, "xnotes capture")
+        val bmp = renderRegionBitmap(rect) ?: run {
+            controller.clearScreenshot()
+            controller.switchBackAfterScreenshot()
+            message = appContext.getString(R.string.err_copy_image)
+            return
+        }
         controller.clearScreenshot()
         controller.switchBackAfterScreenshot() // return to the previous pen, like the eraser
-        message = if (ok) appContext.getString(R.string.image_copied) else appContext.getString(R.string.err_copy_image)
+        com.xnotes.platform.SystemClipboard.putImageAsync(appContext, bmp, "xnotes capture") { ok ->
+            message = appContext.getString(if (ok) R.string.image_copied else R.string.err_copy_image)
+        }
     }
 
     /** The screenshot tool's capture placed beside it as a picture, selected, as one undo step. */
@@ -4125,9 +4131,13 @@ class Editor(
     }
 
     override fun copySelectionAsImage() {
-        val bmp = renderSelectionBitmap()
-        val ok = bmp != null && com.xnotes.platform.SystemClipboard.putImage(appContext, bmp, "xnotes selection")
-        message = appContext.getString(if (ok) R.string.image_copied else R.string.err_copy_image)
+        val bmp = renderSelectionBitmap() ?: run {
+            message = appContext.getString(R.string.err_copy_image)
+            return
+        }
+        com.xnotes.platform.SystemClipboard.putImageAsync(appContext, bmp, "xnotes selection") { ok ->
+            message = appContext.getString(if (ok) R.string.image_copied else R.string.err_copy_image)
+        }
     }
 
     override fun selectionImageForShare(): java.io.File? {
@@ -8567,6 +8577,21 @@ class Editor(
                 ed.clearInactiveDocuments()
                 ed.openVaultId = null
                 synchronized(ed.noteThumbs) { ed.noteThumbs.evictAll() }
+            }
+            // Legacy tab-sessions for this vault are plaintext snapshots too; overwrite/delete them.
+            val root = browseRoot
+            autosaveScope.launch(Dispatchers.IO) {
+                val base = java.io.File(appContext.filesDir, "tab-sessions")
+                base.listFiles()?.forEach { dir ->
+                    val meta = runCatching {
+                        org.json.JSONObject(java.io.File(dir, "session.json").readText(Charsets.UTF_8))
+                    }.getOrNull()
+                    val path = meta?.optString("path", "")?.ifEmpty { null }
+                    val inVault = path != null && runCatching {
+                        root != null && protectingVault(root, path) == folderId
+                    }.getOrDefault(true)
+                    if (inVault) runCatching { com.xnotes.crypto.VaultCrypto.secureDeleteTree(dir) }
+                }
             }
             vaultPrompt = null
             pendingVaultOpen = null
@@ -19124,6 +19149,14 @@ class Editor(
     /** Writes [parked], or with none the document on screen, as tab [id]'s session; the bytes go out off the main thread. */
     fun saveTabSession(id: Long, parked: Parked?) {
         val dir = tabSessionDir(id)
+        val activeVault = parked == null && openVaultId != null
+        val notePath = when {
+            parked is ParkedNote -> parked.document.path
+            parked is ParkedCanvas -> parked.document.path
+            parked == null && !canvasOpen -> state.document.path
+            parked == null -> infinite.document.path
+            else -> null
+        }
         val write: () -> Unit = when {
             parked is ParkedNote -> {
                 val doc = parked.document.snapshot()
@@ -19147,7 +19180,17 @@ class Editor(
                 ({ com.xnotes.platform.SessionStore(dir, codec, pdfDir, imageDir).save(doc, zoom, sx, sy, locked, vo, writeDocument = true) })
             }
         }
-        autosaveScope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { write() } }
+        autosaveScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                // Tab sessions carry plaintext bytes: never persist one for a vault note.
+                val vault = activeVault || (notePath != null && runCatching { isVaultUri(notePath) }.getOrDefault(true))
+                if (vault) {
+                    runCatching { com.xnotes.crypto.VaultCrypto.secureDeleteTree(dir) }
+                } else {
+                    write()
+                }
+            }
+        }
     }
 
     /** Lets tab [id]'s session go, its edits saved or its tab closed. */

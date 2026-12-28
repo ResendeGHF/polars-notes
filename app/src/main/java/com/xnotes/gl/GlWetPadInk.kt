@@ -98,7 +98,7 @@ class GlWetPadInk {
     private var capsuleShader: CapsuleShader? = null
 
     private val runs = GeometryStore()
-    private var runPieces: List<Piece> = emptyList()
+    private val runPieces = ArrayList<Piece>()
 
     private val tail = GeometryStore(orphanOnClear = true, initialVertices = 1024, initialIndices = 3072)
     private var tailPieces: List<Piece> = emptyList()
@@ -495,7 +495,7 @@ class GlWetPadInk {
         peakH = SCRATCH_MIN
         runs.clear()
         tail.clear()
-        runPieces = emptyList()
+        runPieces.clear()
         tailPieces = emptyList()
         capsuleRuns.clear()
         capsuleTail.clear()
@@ -537,7 +537,7 @@ class GlWetPadInk {
                 } else {
                     val parts = batch.parts ?: batch.meshWork?.invoke() ?: emptyList()
                     val added = upload(parts, runs, s)
-                    if (added.isNotEmpty()) runPieces = runPieces + added
+                    if (added.isNotEmpty()) runPieces.addAll(added)
                     for (piece in added) piece.bounds?.let { damage.union(it) }
                 }
             } else {
