@@ -3379,6 +3379,8 @@
     <string name="task_checklist_add_item">Add checkbox item</string>
     <string name="task_checklist_item_hint">Checkbox item…</string>
     <string name="task_subitem_hint">Each unchecked checkbox on a Calendar-synced task becomes its own Google event.</string>
+    <string name="task_quick_add_title">Quick add</string>
+    <string name="task_month_task_count">%1$d tasks</string>
     <string name="task_quick_add_hint">Quick add task…</string>
     <string name="task_quick_add_hint_calendar">Quick add calendar event (title, date/time)…</string>
     <string name="task_calendar_parse_hint">Format: Title @ 2026-12-31 14:00 for 45m</string>

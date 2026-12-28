@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,6 +37,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,6 +102,8 @@ import kotlin.math.min
 
 private enum class TaskFilter { ALL, CALENDAR, LOCAL, PRIORITY }
 private enum class TaskViewMode { CALENDAR, AGENDA, WEEK, GRAPH }
+
+private fun viewModeCount(): Int = TaskViewMode.values().size
 
 private val DUE_FMT = DateTimeFormatter.ofPattern("MMM d, HH:mm")
 private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
@@ -430,35 +436,52 @@ internal fun TaskDashboardPane(
         onOpenNote(uri)
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val headerDate = when (viewMode) {
+        TaskViewMode.WEEK -> weekAnchor
+        TaskViewMode.AGENDA, TaskViewMode.GRAPH -> today
+        else -> selectedDate
+    }
+    val headerSubtitle = remember(headerDate) {
+        DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault()).format(headerDate).replaceFirstChar { it.uppercase() }
+    }
+
+    Column(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (!sidebarOpen) {
-                Tooltip(stringResource(R.string.show_sidebar)) {
-                    IconButton(onClick = onShowSidebar) {
-                        Icon(XnotesIcons.menu, stringResource(R.string.show_sidebar), tint = palette.text.toComposeColor(), modifier = Modifier.size(24.dp))
-                    }
-                }
+                RoundButton(XnotesIcons.menu, stringResource(R.string.show_sidebar), 40.dp, onClick = onShowSidebar)
             }
-            Text(
-                stringResource(R.string.task_dashboard_title),
-                color = palette.text.toComposeColor(),
-                fontWeight = FontWeight.Bold,
-                fontSize = 21.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = if (sidebarOpen) 12.dp else 0.dp),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.task_dashboard_title),
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    headerSubtitle,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (gsState.connected && prefs.taskCalendarSync) {
-                IconButton(onClick = { scope.launch { withContext(Dispatchers.IO) { com.xnotes.tasks.GoogleCalendarSync.syncNow() } } }, enabled = !gsState.busy) {
-                    Icon(XnotesIcons.sync, stringResource(R.string.task_google_sync_now), tint = palette.accent.toComposeColor(), modifier = Modifier.size(22.dp))
+                RoundButton(XnotesIcons.sync, stringResource(R.string.task_google_sync_now), 40.dp, enabled = !gsState.busy) {
+                    scope.launch { withContext(Dispatchers.IO) { com.xnotes.tasks.GoogleCalendarSync.syncNow() } }
                 }
             }
         }
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "actions") {
                 Row(
@@ -486,69 +509,68 @@ internal fun TaskDashboardPane(
             }
 
             item(key = "quickadd") {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface.toComposeColor())
-                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = quickTitle,
-                            onValueChange = { quickTitle = it },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            placeholder = {
-                                Text(
-                                    stringResource(if (syncCalendar) R.string.task_quick_add_hint_calendar else R.string.task_quick_add_hint),
-                                    fontSize = 13.sp,
-                                )
-                            },
-                        )
-                        DictationMicButton(onText = { t -> quickTitle = (quickTitle + " " + t).trim() })
-                        AccentButton(stringResource(R.string.task_add), enabled = quickTitle.isNotBlank()) { quickAdd(quickTitle) }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.task_sync_calendar), color = palette.text.toComposeColor(), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = syncCalendar, onCheckedChange = { syncCalendar = it })
-                    }
-                    if (syncCalendar) {
-                        Text(stringResource(R.string.task_sync_calendar_hint), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
-                    }
-                }
+                QuickAddCard(
+                    quickTitle = quickTitle,
+                    onQuickTitle = { quickTitle = it },
+                    syncCalendar = syncCalendar,
+                    onSyncCalendar = { syncCalendar = it },
+                    onAdd = { quickAdd(quickTitle) },
+                    onDictate = { t -> quickTitle = (quickTitle + " " + t).trim() },
+                )
             }
 
             item(key = "controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(selected = viewMode == TaskViewMode.CALENDAR, onClick = { viewMode = TaskViewMode.CALENDAR }, label = { Text(stringResource(R.string.task_view_calendar), fontSize = 12.sp) })
-                        FilterChip(selected = viewMode == TaskViewMode.AGENDA, onClick = { viewMode = TaskViewMode.AGENDA }, label = { Text(stringResource(R.string.task_view_agenda), fontSize = 12.sp) })
-                        FilterChip(selected = viewMode == TaskViewMode.WEEK, onClick = { viewMode = TaskViewMode.WEEK }, label = { Text(stringResource(R.string.task_view_week), fontSize = 12.sp) })
-                        FilterChip(selected = viewMode == TaskViewMode.GRAPH, onClick = { viewMode = TaskViewMode.GRAPH }, label = { Text(stringResource(R.string.task_view_graph), fontSize = 12.sp) })
+                    val viewLabels = listOf(
+                        stringResource(R.string.task_view_calendar),
+                        stringResource(R.string.task_view_agenda),
+                        stringResource(R.string.task_view_week),
+                        stringResource(R.string.task_view_graph),
+                    )
+                    PanelSegmented(
+                        count = viewModeCount(),
+                        selected = viewMode.ordinal,
+                        onSelect = { i -> viewMode = TaskViewMode.values()[i] },
+                        height = 38.dp,
+                    ) { i, on ->
+                        Text(
+                            viewLabels[i],
+                            color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FilterChip(selected = filter == TaskFilter.ALL, onClick = { filter = TaskFilter.ALL }, label = { Text(stringResource(R.string.task_filter_all), fontSize = 12.sp) })
-                        FilterChip(selected = filter == TaskFilter.CALENDAR, onClick = { filter = TaskFilter.CALENDAR }, label = { Text(stringResource(R.string.task_filter_calendar), fontSize = 12.sp) })
-                        FilterChip(selected = filter == TaskFilter.LOCAL, onClick = { filter = TaskFilter.LOCAL }, label = { Text(stringResource(R.string.task_filter_local), fontSize = 12.sp) })
-                        FilterChip(selected = filter == TaskFilter.PRIORITY, onClick = { filter = TaskFilter.PRIORITY }, label = { Text(stringResource(R.string.task_filter_priority), fontSize = 12.sp) })
+                        PanelChip(stringResource(R.string.task_filter_all), selected = filter == TaskFilter.ALL) { filter = TaskFilter.ALL }
+                        PanelChip(stringResource(R.string.task_filter_calendar), selected = filter == TaskFilter.CALENDAR) { filter = TaskFilter.CALENDAR }
+                        PanelChip(stringResource(R.string.task_filter_local), selected = filter == TaskFilter.LOCAL) { filter = TaskFilter.LOCAL }
+                        PanelChip(stringResource(R.string.task_filter_priority), selected = filter == TaskFilter.PRIORITY) { filter = TaskFilter.PRIORITY }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Switch(checked = showCompleted, onCheckedChange = { showCompleted = it })
-                        Text(stringResource(R.string.task_show_completed), color = palette.textDim.toComposeColor(), fontSize = 12.5.sp)
+                        PanelChip(
+                            stringResource(R.string.task_show_completed),
+                            selected = showCompleted,
+                            icon = if (showCompleted) XnotesIcons.check else XnotesIcons.checkboxItem,
+                        ) { showCompleted = !showCompleted }
                         Spacer(Modifier.weight(1f))
-                        Text(
-                            if (gsState.connected && prefs.taskCalendarSync) stringResource(R.string.task_google_connected) else if (allTasks.size > visibleTasks.size) stringResource(R.string.task_locked_hidden) else "",
-                            color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, maxLines = 2,
-                        )
+                        val status = if (gsState.connected && prefs.taskCalendarSync) stringResource(R.string.task_google_connected)
+                        else if (allTasks.size > visibleTasks.size) stringResource(R.string.task_locked_hidden) else ""
+                        if (status.isNotEmpty()) {
+                            Text(
+                                status,
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 10.5.sp,
+                                maxLines = 2,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(max = 150.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -583,71 +605,16 @@ internal fun TaskDashboardPane(
                         )
                     }
                     item(key = "dayHeader") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(
-                                Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
-                                    .background(palette.accent.toComposeColor()),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    selectedDate.dayOfMonth.toString(),
-                                    color = palette.onAccent.toComposeColor(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                    lineHeight = 19.sp,
-                                )
-                                Text(
-                                    selectedDate.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())).uppercase(Locale.getDefault()),
-                                    color = palette.onAccent.toComposeColor().copy(alpha = 0.85f),
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    lineHeight = 9.sp,
-                                )
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    dayLabel.replaceFirstChar { it.uppercase() },
-                                    color = palette.text.toComposeColor(),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    if (dayTasks.isEmpty()) stringResource(R.string.task_day_empty)
-                                    else "${dayTasks.size} · " + dayTasks.take(3).joinToString(", ") { it.title.ifBlank { "Task" } }.take(46),
-                                    color = palette.textDim.toComposeColor(),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            AccentButton(stringResource(R.string.task_add_on_day)) { beginNew(false, selectedDate) }
-                        }
+                        DayHeaderCard(
+                            selectedDate = selectedDate,
+                            dayLabel = dayLabel,
+                            dayTasks = dayTasks,
+                            onAdd = { beginNew(false, selectedDate) },
+                        )
                     }
                     if (dayTasks.isEmpty()) {
                         item(key = "dayEmpty") {
-                            Column(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                    .background(palette.surface.toComposeColor())
-                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 16.dp, vertical = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(XnotesIcons.checkboxItem, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(22.dp))
-                                Text(
-                                    stringResource(R.string.task_day_empty),
-                                    color = palette.textDim.toComposeColor(),
-                                    fontSize = 13.sp,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
-                            }
+                            CalendarEmptyDay()
                         }
                     } else {
                         items(dayTasks, key = { it.id }) { task ->
@@ -665,25 +632,11 @@ internal fun TaskDashboardPane(
                     }
                     if (unscheduled.isNotEmpty()) {
                         item(key = "unscheduledHeader") {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(palette.textDim.toComposeColor()))
-                                Text(
-                                    stringResource(R.string.task_no_due),
-                                    color = palette.textDim.toComposeColor(),
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    unscheduled.size.toString(),
-                                    color = palette.textDim.toComposeColor(),
-                                    fontSize = 12.sp,
-                                )
-                            }
+                            SectionHeading(
+                                icon = XnotesIcons.clock,
+                                title = stringResource(R.string.task_no_due),
+                                count = unscheduled.size,
+                            )
                         }
                         items(unscheduled, key = { "undated_${it.id}" }) { task ->
                             TaskCard(
@@ -702,9 +655,17 @@ internal fun TaskDashboardPane(
                 }
                 TaskViewMode.AGENDA -> {
                     val sections = agendaSectionsBy(filtered, filter, now, today, zone) { resId -> context.getString(resId) }
+                    if (sections.isEmpty()) {
+                        item(key = "emptyAgenda") {
+                            CalendarEmptyState(
+                                icon = XnotesIcons.checkboxItem,
+                                text = stringResource(R.string.task_empty),
+                            )
+                        }
+                    }
                     for ((sectionTitle, list) in sections) {
                         item(key = "sec_$sectionTitle") {
-                            Text(sectionTitle, color = palette.accent.toComposeColor(), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+                            SectionHeading(icon = XnotesIcons.filter, title = sectionTitle, count = list.size)
                         }
                         items(list, key = { it.id }) { task ->
                             TaskCard(
@@ -737,101 +698,87 @@ internal fun TaskDashboardPane(
                     )
                 }
                 TaskViewMode.GRAPH -> item(key = "graph") {
-                    FlowGraph(tasks = filtered, onEdit = { loadTask(it) }, onOpenNote = { id -> openNoteByFileId(id) })
-                }
-            }
-
-            if (filtered.isEmpty() && viewMode == TaskViewMode.AGENDA) {
-                item(key = "empty") {
-                    Text(
-                        stringResource(R.string.task_empty),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 13.sp,
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                    )
+                    CalendarCard {
+                        FlowGraph(tasks = filtered, onEdit = { loadTask(it) }, onOpenNote = { id -> openNoteByFileId(id) })
+                    }
                 }
             }
         }
     }
 
     if (composerOpen) {
-        Dialog(onDismissRequest = { clearComposer() }) {
-            Column(
-                Modifier.fillMaxWidth().widthIn(max = 640.dp).heightIn(max = 720.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.menuBg.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(18.dp))
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(
-                            when {
-                                editingId != null -> R.string.task_composer_edit
-                                composerTodoList -> R.string.task_new_todo_list
-                                else -> R.string.task_new_task
-                            }
-                        ),
-                        color = palette.text.toComposeColor(),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { clearComposer() }, modifier = Modifier.size(34.dp)) {
-                        Icon(XnotesIcons.close, stringResource(R.string.task_cancel), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-                    }
-                }
-                TaskComposer(
-                    editor = editor,
-                    title = title,
-                    onTitle = { title = it },
-                    body = body,
-                    onBody = { body = it },
-                    syncCalendar = syncCalendar,
-                    onSyncCalendar = {
-                        syncCalendar = it
-                        if (it) { linkNoteId = null; linkNoteTitle = null }
-                    },
-                    dueDate = dueDate,
-                    onDueDate = { dueDate = it },
-                    dueTime = dueTime,
-                    onDueTime = { dueTime = it },
-                    duration = duration,
-                    onDuration = { duration = it },
-                    priority = priority,
-                    onPriority = { priority = it },
-                    tagsText = tagsText,
-                    onTags = { tagsText = it },
-                    color = color,
-                    onColor = { color = it },
-                    linkNoteId = linkNoteId,
-                    linkNoteTitle = linkNoteTitle,
-                    onPickNote = { notePickerOpen = true },
-                    onClearNote = { linkNoteId = null; linkNoteTitle = null },
-                    onAttachCurrent = editor.currentFileId?.let { cur ->
-                        {
-                            linkNoteId = cur
-                            linkNoteTitle = editor.openDocumentTitle
-                        }
-                    },
-                    checklistDraft = checklistDraft,
-                    onChecklistDraft = { checklistDraft = it },
-                    onAddChecklist = {
-                        if (checklistDraft.isNotBlank()) {
-                            body = TaskMarkdown.appendChecklistItem(body, checklistDraft)
-                            checklistDraft = ""
-                        }
-                    },
-                    error = composerError,
-                    editing = editingId != null,
-                    canSave = title.isNotBlank(),
-                    onSave = { saveComposer() },
-                    onCancel = { clearComposer() },
-                    todoListMode = composerTodoList,
-                )
+        val composerTitle = stringResource(
+            when {
+                editingId != null -> R.string.task_composer_edit
+                composerTodoList -> R.string.task_new_todo_list
+                else -> R.string.task_new_task
             }
+        )
+        SheetDialog(
+            title = composerTitle,
+            onDismiss = { clearComposer() },
+            width = 420.dp,
+            gap = 10.dp,
+            foot = {
+                DialogButtons {
+                    DialogButton(stringResource(R.string.task_cancel)) { clearComposer() }
+                    DialogButton(
+                        stringResource(if (editingId != null) R.string.task_save else R.string.task_add),
+                        kind = ButtonKind.CONFIRM,
+                        enabled = title.isNotBlank(),
+                    ) { saveComposer() }
+                }
+            },
+        ) {
+            TaskComposer(
+                editor = editor,
+                title = title,
+                onTitle = { title = it },
+                body = body,
+                onBody = { body = it },
+                syncCalendar = syncCalendar,
+                onSyncCalendar = {
+                    syncCalendar = it
+                    if (it) { linkNoteId = null; linkNoteTitle = null }
+                },
+                dueDate = dueDate,
+                onDueDate = { dueDate = it },
+                dueTime = dueTime,
+                onDueTime = { dueTime = it },
+                duration = duration,
+                onDuration = { duration = it },
+                priority = priority,
+                onPriority = { priority = it },
+                tagsText = tagsText,
+                onTags = { tagsText = it },
+                color = color,
+                onColor = { color = it },
+                linkNoteId = linkNoteId,
+                linkNoteTitle = linkNoteTitle,
+                onPickNote = { notePickerOpen = true },
+                onClearNote = { linkNoteId = null; linkNoteTitle = null },
+                onAttachCurrent = editor.currentFileId?.let { cur ->
+                    {
+                        linkNoteId = cur
+                        linkNoteTitle = editor.openDocumentTitle
+                    }
+                },
+                checklistDraft = checklistDraft,
+                onChecklistDraft = { checklistDraft = it },
+                onAddChecklist = {
+                    if (checklistDraft.isNotBlank()) {
+                        body = TaskMarkdown.appendChecklistItem(body, checklistDraft)
+                        checklistDraft = ""
+                    }
+                },
+                error = composerError,
+                editing = editingId != null,
+                canSave = title.isNotBlank(),
+                onSave = { saveComposer() },
+                onCancel = { clearComposer() },
+                todoListMode = composerTodoList,
+                showActions = false,
+            )
         }
     }
 
@@ -850,6 +797,23 @@ internal fun TaskDashboardPane(
 }
 
 @Composable
+private fun CalendarCard(
+    modifier: Modifier = Modifier,
+    padding: androidx.compose.foundation.layout.PaddingValues = androidx.compose.foundation.layout.PaddingValues(12.dp),
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.extraLarge
+    Column(
+        modifier.fillMaxWidth().clip(shape)
+            .background(if (palette.isDark) panelColors().card else palette.surface.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), shape)
+            .padding(padding),
+        content = content,
+    )
+}
+
+@Composable
 private fun CalendarPrimaryAction(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -858,13 +822,13 @@ private fun CalendarPrimaryAction(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MaterialTheme.shapes.medium
     Row(
-        modifier.clip(shape)
-            .background(if (primary) palette.accent.toComposeColor() else palette.surface.toComposeColor())
+        modifier.height(46.dp).clip(shape)
+            .background(if (primary) palette.accent.toComposeColor() else panelColors().card)
             .border(1.dp, if (primary) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -885,6 +849,238 @@ private fun CalendarPrimaryAction(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun QuickAddCard(
+    quickTitle: String,
+    onQuickTitle: (String) -> Unit,
+    syncCalendar: Boolean,
+    onSyncCalendar: (Boolean) -> Unit,
+    onAdd: () -> Unit,
+    onDictate: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(palette.accent.toComposeColor()))
+                Text(
+                    stringResource(R.string.task_quick_add_title).uppercase(Locale.getDefault()),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DialogField(
+                    value = quickTitle,
+                    onValueChange = onQuickTitle,
+                    placeholder = stringResource(if (syncCalendar) R.string.task_quick_add_hint_calendar else R.string.task_quick_add_hint),
+                    modifier = Modifier.weight(1f),
+                    trailing = { DictationMicButton(onText = onDictate) },
+                    onDone = { if (quickTitle.isNotBlank()) onAdd() },
+                )
+                val addShape = RoundedCornerShape(14.dp)
+                Box(
+                    Modifier.size(48.dp).clip(addShape)
+                        .background(if (quickTitle.isNotBlank()) palette.accent.toComposeColor() else palette.border.toComposeColor().copy(alpha = 0.55f))
+                        .clickable(enabled = quickTitle.isNotBlank(), role = androidx.compose.ui.semantics.Role.Button, onClick = onAdd),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        XnotesIcons.plus,
+                        stringResource(R.string.task_add),
+                        tint = if (quickTitle.isNotBlank()) palette.onAccent.toComposeColor() else palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor().copy(alpha = 0.6f)))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    XnotesIcons.sync,
+                    null,
+                    tint = if (syncCalendar) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                    modifier = Modifier.size(16.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.task_sync_calendar),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.5.sp,
+                    )
+                    if (syncCalendar) {
+                        Text(
+                            stringResource(R.string.task_sync_calendar_hint),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
+                Switch(checked = syncCalendar, onCheckedChange = onSyncCalendar)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarPillButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    filled: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.height(36.dp).clip(shape)
+            .background(if (filled) palette.accent.toComposeColor() else panelColors().card)
+            .border(1.dp, if (filled) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = if (filled) palette.onAccent.toComposeColor() else palette.accent.toComposeColor(), modifier = Modifier.size(15.dp))
+        }
+        Text(
+            label,
+            color = if (filled) palette.onAccent.toComposeColor() else palette.text.toComposeColor(),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun DayHeaderCard(
+    selectedDate: LocalDate,
+    dayLabel: String,
+    dayTasks: List<TaskRecord>,
+    onAdd: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(palette.accent.toComposeColor()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    selectedDate.dayOfMonth.toString(),
+                    color = palette.onAccent.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    lineHeight = 20.sp,
+                )
+                Text(
+                    selectedDate.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())).uppercase(Locale.getDefault()),
+                    color = palette.onAccent.toComposeColor().copy(alpha = 0.86f),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 10.sp,
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    dayLabel.replaceFirstChar { it.uppercase() },
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (dayTasks.isEmpty()) stringResource(R.string.task_day_empty)
+                    else stringResource(R.string.task_month_task_count, dayTasks.size),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.5.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            CalendarPillButton(stringResource(R.string.task_add), XnotesIcons.plus, filled = true, onClick = onAdd)
+        }
+    }
+}
+
+@Composable
+private fun CalendarEmptyState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+) {
+    val palette = LocalPalette.current
+    CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 24.dp)) {
+        Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(palette.accent.toComposeColor().copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(21.dp))
+            }
+            Text(
+                text,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CalendarEmptyDay() {
+    CalendarEmptyState(
+        icon = XnotesIcons.checkboxItem,
+        text = stringResource(R.string.task_day_empty),
+    )
+}
+
+@Composable
+private fun SectionHeading(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    count: Int,
+) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(26.dp).clip(CircleShape).background(palette.accent.toComposeColor().copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp))
+        }
+        Text(
+            title,
+            color = palette.text.toComposeColor(),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            Modifier.clip(RoundedCornerShape(8.dp)).background(panelColors().raised)
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+        ) {
+            Text(count.toString(), color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -918,31 +1114,31 @@ private fun TaskSummaryStrip(
         Triple(todayCount, R.string.task_summary_today, palette.accent),
         Triple(upcoming, R.string.task_summary_upcoming, palette.text),
     )
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for ((count, label, tint) in items) {
-            Column(
-                Modifier.width(128.dp).clip(RoundedCornerShape(14.dp))
-                    .background(palette.surface.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(tint.toComposeColor()))
-                    Text(
-                        stringResource(label).uppercase(Locale.getDefault()),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.3.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            items.forEachIndexed { index, (count, label, tint) ->
+                if (index > 0) {
+                    Box(Modifier.width(1.dp).height(34.dp).align(Alignment.CenterVertically).background(palette.border.toComposeColor().copy(alpha = 0.7f)))
                 }
-                Text(count.toString(), color = tint.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(tint.toComposeColor()))
+                        Text(
+                            stringResource(label).uppercase(Locale.getDefault()),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(count.toString(), color = tint.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 23.sp)
+                }
             }
         }
     }
@@ -974,89 +1170,91 @@ private fun MonthCalendar(
     val monthTitle = remember(monthAnchor) {
         DateTimeFormatter.ofPattern("MMMM", Locale.getDefault()).format(monthAnchor).replaceFirstChar { it.uppercase() }
     }
+    val monthTaskCount = remember(tasksByDay, monthAnchor) {
+        tasksByDay.filterKeys { it != null && it.year == monthAnchor.year && it.month == monthAnchor.month }.values.sumOf { it.size }
+    }
     val weekdays = remember {
         DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3).uppercase(Locale.getDefault()) }
     }
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        Modifier.fillMaxWidth().clip(shape)
-            .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            IconButton(onClick = onPrevMonth, modifier = Modifier.size(34.dp)) {
-                Icon(XnotesIcons.prev, stringResource(R.string.task_month_prev), tint = palette.text.toComposeColor(), modifier = Modifier.size(19.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    monthTitle,
-                    color = palette.text.toComposeColor(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoundButton(XnotesIcons.prev, stringResource(R.string.task_month_prev), 38.dp, onClick = onPrevMonth)
+                Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                    Text(
+                        monthTitle,
+                        color = palette.text.toComposeColor(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${monthAnchor.year} · ${stringResource(R.string.task_month_task_count, monthTaskCount)}",
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                PanelChip(
+                    stringResource(R.string.task_today),
+                    selected = monthAnchor.year == today.year && monthAnchor.month == today.month,
+                    onClick = onToday,
                 )
-                Text(
-                    monthAnchor.year.toString(),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+                RoundButton(XnotesIcons.next, stringResource(R.string.task_month_next), 38.dp, onClick = onNextMonth)
             }
-            OutlineButton(stringResource(R.string.task_week_this)) { onToday() }
-            IconButton(onClick = onNextMonth, modifier = Modifier.size(34.dp)) {
-                Icon(XnotesIcons.next, stringResource(R.string.task_month_next), tint = palette.text.toComposeColor(), modifier = Modifier.size(19.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(panelColors().well).padding(vertical = 6.dp),
+            ) {
+                for (label in weekdays) {
+                    Text(
+                        label,
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-        }
-        Row(Modifier.fillMaxWidth()) {
-            for (label in weekdays) {
-                Text(
-                    label,
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f).padding(vertical = 2.dp),
-                )
-            }
-        }
-        for (week in 0 until 6) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (col in 0 until 7) {
-                    val day = days[week * 7 + col]
-                    val inMonth = day.month == monthAnchor.month && day.year == monthAnchor.year
-                    val selected = day == selectedDate
-                    val isToday = day == today
-                    val dayTasks = tasksByDay[day].orEmpty().let { list ->
-                        list.sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
-                    }
-                    val bg = when {
-                        selected -> palette.accent.withAlpha(30).toComposeColor()
-                        isToday -> palette.accent.withAlpha(14).toComposeColor()
-                        inMonth -> palette.panel.toComposeColor().copy(alpha = 0.62f)
-                        else -> palette.surface.toComposeColor().copy(alpha = 0.28f)
-                    }
-                    val border = when {
-                        selected -> palette.accent.toComposeColor()
-                        isToday -> palette.accent.toComposeColor().copy(alpha = 0.5f)
-                        inMonth -> palette.border.toComposeColor().copy(alpha = 0.65f)
-                        else -> palette.border.toComposeColor().copy(alpha = 0.25f)
-                    }
-                    Box(
-                        Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp))
-                            .background(bg)
-                            .border(if (selected) 1.8.dp else 1.dp, border, RoundedCornerShape(12.dp))
-                            .clickable { onSelectDate(day) },
-                    ) {
-                        Column(Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+            for (week in 0 until 6) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (col in 0 until 7) {
+                        val day = days[week * 7 + col]
+                        val inMonth = day.month == monthAnchor.month && day.year == monthAnchor.year
+                        val selected = day == selectedDate
+                        val isToday = day == today
+                        val dayTasks = tasksByDay[day].orEmpty().let { list ->
+                            list.sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
+                        }
+                        val cellShape = RoundedCornerShape(16.dp)
+                        val bg = when {
+                            selected -> palette.accent.toComposeColor().copy(alpha = 0.17f)
+                            isToday -> palette.accent.toComposeColor().copy(alpha = 0.09f)
+                            inMonth -> panelColors().well
+                            else -> Color.Transparent
+                        }
+                        val borderColor = when {
+                            selected -> palette.accent.toComposeColor()
+                            isToday -> palette.accent.toComposeColor().copy(alpha = 0.45f)
+                            inMonth -> palette.border.toComposeColor().copy(alpha = 0.65f)
+                            else -> palette.border.toComposeColor().copy(alpha = 0.22f)
+                        }
+                        Column(
+                            Modifier.weight(1f).height(86.dp).clip(cellShape)
+                                .background(bg)
+                                .border(if (selected) 1.6.dp else 1.dp, borderColor, cellShape)
+                                .clickable { onSelectDate(day) }
+                                .padding(horizontal = 3.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    Modifier.size(20.dp).clip(RoundedCornerShape(7.dp)).background(
-                                        if (isToday) palette.accent.toComposeColor() else Color.Transparent,
-                                    ),
+                                    Modifier.size(22.dp).clip(RoundedCornerShape(8.dp))
+                                        .background(if (isToday) palette.accent.toComposeColor() else Color.Transparent),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -1073,89 +1271,68 @@ private fun MonthCalendar(
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
-                                if (selected || dayTasks.isNotEmpty()) {
+                                if (dayTasks.isNotEmpty()) {
                                     Box(
-                                        Modifier.size(16.dp).clip(RoundedCornerShape(5.dp))
-                                            .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.18f) else Color.Transparent)
-                                            .clickable { onQuickAddAt(day) },
+                                        Modifier.size(16.dp).clip(CircleShape)
+                                            .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.2f) else panelColors().raised),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(
-                                            XnotesIcons.plus,
-                                            stringResource(R.string.task_add_on_day),
-                                            tint = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
-                                            modifier = Modifier.size(10.dp),
+                                        Text(
+                                            dayTasks.size.toString(),
+                                            color = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 8.sp,
                                         )
                                     }
                                 }
                             }
-                            if (dayTasks.isNotEmpty()) {
-                                val shown = dayTasks.take(2)
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 2.dp)) {
-                                    for (t in shown) {
-                                        val c = Color(t.colorArgb)
-                                        Row(
-                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                                .background(c.copy(alpha = if (t.completed) 0.08f else 0.16f))
-                                                .padding(horizontal = 3.dp, vertical = 1.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Box(Modifier.size(3.5.dp).clip(CircleShape).background(c))
-                                            Text(
-                                                t.title.ifBlank { "Untitled" },
-                                                color = if (t.completed) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
-                                                fontSize = 8.sp,
-                                                lineHeight = 9.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textDecoration = if (t.completed) TextDecoration.LineThrough else TextDecoration.None,
+                            Row(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (dayTasks.isNotEmpty()) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        dayTasks.take(4).forEach { t ->
+                                            Box(
+                                                Modifier.size(5.5.dp).clip(CircleShape)
+                                                    .background(Color(t.colorArgb).copy(alpha = if (t.completed) 0.35f else 1f)),
                                             )
                                         }
                                     }
-                                    if (dayTasks.size > shown.size) {
+                                    if (dayTasks.size > 4) {
                                         Text(
-                                            "+${dayTasks.size - shown.size}",
+                                            "+${dayTasks.size - 4}",
                                             color = palette.textDim.toComposeColor(),
                                             fontSize = 8.sp,
                                             lineHeight = 8.sp,
-                                            modifier = Modifier.padding(start = 3.dp),
+                                            modifier = Modifier.padding(start = 2.dp),
                                         )
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-        val selectedTasks = tasksByDay[selectedDate].orEmpty()
-        if (selectedTasks.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (task in selectedTasks.take(8)) {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(10.dp))
-                            .background(palette.panel.toComposeColor().copy(alpha = 0.7f))
-                            .clickable { onEdit(task) }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Checkbox(checked = task.completed, onCheckedChange = { onToggle(task, it) }, modifier = Modifier.size(22.dp))
-                        Text(
-                            task.title.ifBlank { "Untitled" },
-                            color = palette.text.toComposeColor(),
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (task.noteId != null) {
-                            Box(Modifier.size(16.dp).clickable { task.noteId?.let(onOpenNote) }, contentAlignment = Alignment.Center) {
-                                Icon(XnotesIcons.link, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(10.dp))
+                            if (inMonth) {
+                                Box(
+                                    Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.24f) else panelColors().card)
+                                        .border(
+                                            1.dp,
+                                            if (selected) palette.accent.toComposeColor().copy(alpha = 0.45f) else palette.border.toComposeColor().copy(alpha = 0.55f),
+                                            RoundedCornerShape(8.dp),
+                                        )
+                                        .clickable { onQuickAddAt(day) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        XnotesIcons.plus,
+                                        stringResource(R.string.task_add_on_day),
+                                        tint = if (selected) palette.accent.toComposeColor() else palette.accent.toComposeColor().copy(alpha = 0.8f),
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.height(22.dp))
                             }
                         }
                     }
@@ -1172,6 +1349,7 @@ private fun titleForNote(noteId: String): String {
     return decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Note" }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskComposer(
     editor: Editor,
@@ -1207,130 +1385,150 @@ private fun TaskComposer(
     onSave: () -> Unit,
     onCancel: () -> Unit,
     todoListMode: Boolean = false,
+    showActions: Boolean = true,
 ) {
     val palette = LocalPalette.current
-    val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = onTitle,
-                singleLine = true,
-                label = { Text(stringResource(if (editing) R.string.task_composer_edit else R.string.task_composer_title), fontSize = 12.sp) },
-                modifier = Modifier.weight(1f),
-            )
-            DictationMicButton(onText = { t -> onTitle((title + " " + t).trim()) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.task_sync_calendar), color = palette.text.toComposeColor(), fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-            Switch(checked = syncCalendar, onCheckedChange = onSyncCalendar)
-        }
-        if (todoListMode) {
-            Text(stringResource(R.string.task_todo_list_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-        }
-        if (syncCalendar) {
-            Text(stringResource(R.string.task_sync_calendar_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-        } else {
-            // Rich local-only fields; hidden while Google Calendar sync is on.
-            OutlinedTextField(
-                value = body,
-                onValueChange = onBody,
-                label = { Text(stringResource(if (todoListMode) R.string.task_checklist_item_hint else R.string.task_body_hint), fontSize = 11.5.sp) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 220.dp),
-                maxLines = 10,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = checklistDraft,
-                    onValueChange = onChecklistDraft,
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.task_checklist_item_hint), fontSize = 11.5.sp) },
-                    modifier = Modifier.weight(1f),
-                )
-                DictationMicButton(onText = { t -> onChecklistDraft((checklistDraft + " " + t).trim()) })
-                OutlineButton(stringResource(R.string.task_checklist_add_item), enabled = checklistDraft.isNotBlank()) { onAddChecklist() }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (linkNoteId != null) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        DialogField(
+            value = title,
+            onValueChange = onTitle,
+            label = stringResource(if (editing) R.string.task_composer_edit else R.string.task_composer_title),
+            placeholder = stringResource(R.string.task_title_hint),
+            modifier = Modifier.fillMaxWidth(),
+            trailing = { DictationMicButton(onText = { t -> onTitle((title + " " + t).trim()) }) },
+        )
+        CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        XnotesIcons.sync,
+                        null,
+                        tint = if (syncCalendar) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(16.dp),
+                    )
                     Text(
-                        "${stringResource(R.string.task_linked_note)}: ${linkNoteTitle ?: titleForNote(linkNoteId)}",
-                        color = palette.accent.toComposeColor(),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        stringResource(R.string.task_sync_calendar),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.5.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlineButton(stringResource(R.string.task_linked_note_clear)) { onClearNote() }
-                } else {
-                    Text(stringResource(R.string.task_linked_note_none), color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = syncCalendar, onCheckedChange = onSyncCalendar)
                 }
-                if (onAttachCurrent != null) OutlineButton(stringResource(R.string.task_linked_note)) { onAttachCurrent() }
-                OutlineButton(stringResource(R.string.task_linked_note_pick)) { onPickNote() }
+                if (todoListMode) {
+                    Text(stringResource(R.string.task_todo_list_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                }
+                if (syncCalendar) {
+                    Text(stringResource(R.string.task_sync_calendar_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp, lineHeight = 15.sp)
+                }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
+        if (!syncCalendar) {
+            DialogField(
+                value = body,
+                onValueChange = onBody,
+                label = stringResource(if (todoListMode) R.string.task_checklist_item_hint else R.string.task_body_hint),
+                lines = 4,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DialogField(
+                    value = checklistDraft,
+                    onValueChange = onChecklistDraft,
+                    label = stringResource(R.string.task_checklist_item_hint),
+                    modifier = Modifier.weight(1f),
+                    trailing = { DictationMicButton(onText = { t -> onChecklistDraft((checklistDraft + " " + t).trim()) }) },
+                    onDone = { if (checklistDraft.isNotBlank()) onAddChecklist() },
+                )
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (checklistDraft.isNotBlank()) palette.accent.toComposeColor() else panelColors().raised)
+                        .clickable(enabled = checklistDraft.isNotBlank(), role = androidx.compose.ui.semantics.Role.Button, onClick = onAddChecklist),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        XnotesIcons.plus,
+                        stringResource(R.string.task_checklist_add_item),
+                        tint = if (checklistDraft.isNotBlank()) palette.onAccent.toComposeColor() else palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            if (linkNoteId != null) XnotesIcons.link else XnotesIcons.unlink,
+                            null,
+                            tint = if (linkNoteId != null) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            if (linkNoteId != null) "${stringResource(R.string.task_linked_note)}: ${linkNoteTitle ?: titleForNote(linkNoteId)}"
+                            else stringResource(R.string.task_linked_note_none),
+                            color = if (linkNoteId != null) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onAttachCurrent != null) {
+                            PanelChip(stringResource(R.string.task_current_note), icon = XnotesIcons.link, onClick = onAttachCurrent)
+                        }
+                        PanelChip(stringResource(R.string.task_linked_note_pick), icon = XnotesIcons.search, onClick = onPickNote)
+                        if (linkNoteId != null) {
+                            PanelChip(stringResource(R.string.task_linked_note_clear), icon = XnotesIcons.unlink, onClick = onClearNote)
+                        }
+                    }
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DialogField(
                 value = dueDate,
                 onValueChange = onDueDate,
-                singleLine = true,
-                label = { Text(stringResource(R.string.task_date), fontSize = 11.sp) },
-                modifier = Modifier.weight(1.2f),
+                label = stringResource(R.string.task_date),
+                modifier = Modifier.weight(1.25f),
             )
-            OutlinedTextField(
+            DialogField(
                 value = dueTime,
                 onValueChange = onDueTime,
-                singleLine = true,
-                label = { Text(stringResource(R.string.task_time), fontSize = 11.sp) },
-                modifier = Modifier.weight(0.8f),
+                label = stringResource(R.string.task_time),
+                modifier = Modifier.weight(0.75f),
             )
-            OutlinedTextField(
+            DialogField(
                 value = duration,
                 onValueChange = onDuration,
-                singleLine = true,
-                label = { Text(stringResource(R.string.task_duration), fontSize = 11.sp) },
-                modifier = Modifier.weight(0.8f),
+                label = stringResource(R.string.task_duration),
+                modifier = Modifier.weight(0.75f),
             )
         }
         if (syncCalendar) {
             Text(stringResource(R.string.task_subitem_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.task_priority), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-            TaskPriority.entries.forEach { p ->
-                val selected = priority == p
-                val c = paletteForPriority(p)
-                Box(
-                    Modifier.clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) c else palette.surface.toComposeColor())
-                        .border(1.dp, c, RoundedCornerShape(8.dp))
-                        .clickable { onPriority(p) }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        stringResource(priorityLabel(p)),
-                        color = if (selected) Color.White else c,
-                        fontSize = 11.sp,
-                    )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.task_priority), color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TaskPriority.entries.forEach { p ->
+                    PanelChip(stringResource(priorityLabel(p)), selected = priority == p, onClick = { onPriority(p) })
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
+            DialogField(
                 value = tagsText,
                 onValueChange = onTags,
-                singleLine = true,
-                label = { Text(stringResource(R.string.task_tags), fontSize = 11.sp) },
+                label = stringResource(R.string.task_tags),
                 modifier = Modifier.weight(1f),
             )
-            TaskColorSwatches(selected = color, onSelect = {
-                onColor(it)
-            })
+            TaskColorSwatches(selected = color, onSelect = onColor)
         }
-        error?.let { Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AccentButton(if (editing) stringResource(R.string.task_save) else stringResource(R.string.task_add), enabled = canSave) { onSave() }
-            if (editing || title.isNotBlank() || body.isNotBlank()) {
-                OutlineButton(stringResource(R.string.task_cancel)) { onCancel() }
+        error?.let { Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+        if (showActions) {
+            DialogButtons {
+                DialogButton(stringResource(R.string.task_cancel)) { onCancel() }
+                DialogButton(stringResource(if (editing) R.string.task_save else R.string.task_add), kind = ButtonKind.CONFIRM, enabled = canSave) { onSave() }
             }
         }
     }
@@ -1398,6 +1596,63 @@ private fun agendaSectionsBy(
 }
 
 @Composable
+private fun TaskCheck(
+    checked: Boolean,
+    tint: Color,
+    onCheckedChange: (Boolean) -> Unit,
+    compact: Boolean = false,
+) {
+    val palette = LocalPalette.current
+    val outer = if (compact) 28.dp else 34.dp
+    val inner = if (compact) 18.dp else 22.dp
+    Box(
+        Modifier.size(outer).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { onCheckedChange(!checked) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(inner).clip(RoundedCornerShape(if (compact) 6.dp else 7.dp))
+                .background(if (checked) tint else Color.Transparent)
+                .border(1.5.dp, if (checked) tint else palette.border.toComposeColor(), RoundedCornerShape(if (compact) 6.dp else 7.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) Icon(XnotesIcons.check, null, tint = Color.White, modifier = Modifier.size(if (compact) 12.dp else 14.dp))
+        }
+    }
+}
+
+@Composable
+private fun TaskPill(
+    text: String,
+    color: Color = LocalPalette.current.textDim.toComposeColor(),
+    background: Color = panelColors().raised,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: (() -> Unit)? = null,
+    maxWidth: androidx.compose.ui.unit.Dp = 180.dp,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val base = Modifier.clip(shape).background(background)
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 6.dp, vertical = 3.dp)
+    Row(
+        base,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (icon != null) Icon(icon, null, tint = color, modifier = Modifier.size(11.dp))
+        Text(
+            text,
+            color = color,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = maxWidth),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun TaskCard(
     task: TaskRecord,
     now: Long,
@@ -1412,117 +1667,136 @@ private fun TaskCard(
     val palette = LocalPalette.current
     var confirmDelete by remember { mutableStateOf(false) }
     val pColor = paletteForPriority(task.priority)
-    val cardColor = if (task.completed) palette.surface.toComposeColor().copy(alpha = 0.65f) else palette.surface.toComposeColor()
+    val taskColor = Color(task.colorArgb)
+    val shape = RoundedCornerShape(18.dp)
+    val cardColor = when {
+        task.completed -> palette.surface.toComposeColor().copy(alpha = 0.58f)
+        palette.isDark -> panelColors().card
+        else -> palette.surface.toComposeColor()
+    }
+    val urls = remember(task) { extractUrls(task) }
+    val wiki = remember(task) { extractWikiLinks(task) }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().clip(shape)
             .background(cardColor)
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .border(1.dp, palette.border.toComposeColor(), shape),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = task.completed, onCheckedChange = onToggle)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(task.colorArgb)))
-                    Text(
-                        task.title.ifBlank { "Untitled" },
-                        color = palette.text.toComposeColor(),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = if (compact) 2 else 4,
-                        overflow = TextOverflow.Ellipsis,
-                        textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(6.dp)).background(pColor.copy(alpha = 0.18f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(stringResource(priorityLabel(task.priority)), color = pColor, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Row(
+            Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp, end = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            TaskCheck(checked = task.completed, tint = taskColor, onCheckedChange = onToggle)
+            Column(
+                Modifier.weight(1f).padding(start = 2.dp, end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    task.title.ifBlank { "Untitled" },
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    lineHeight = 19.sp,
+                    maxLines = if (compact) 2 else 4,
+                    overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                    modifier = Modifier.clickable(onClick = onEdit),
+                )
+                if (task.bodyMarkdown.isNotBlank() && !compact) {
+                    val lines = task.bodyMarkdown.replace("\r\n", "\n").split('\n')
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        lines.forEachIndexed { index, line ->
+                            val m = Regex("""^(\s*)[-*]\s+\[([ xX])]\s+(.*)$""").matchEntire(line)
+                            if (m != null) {
+                                val checked = m.groupValues[2].lowercase() == "x"
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TaskCheck(
+                                        checked = checked,
+                                        tint = taskColor,
+                                        onCheckedChange = { checkedNew -> onOpenBody(TaskMarkdown.setChecked(task.bodyMarkdown, index, checkedNew)) },
+                                        compact = true,
+                                    )
+                                    Text(
+                                        m.groupValues[3],
+                                        color = if (checked) palette.textDim.toComposeColor() else palette.text.toComposeColor().copy(alpha = 0.86f),
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.sp,
+                                        textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+                                    )
+                                }
+                            } else if (line.isNotBlank()) {
+                                Text(line, color = palette.textDim.toComposeColor(), fontSize = 12.5.sp, lineHeight = 17.sp)
+                            }
+                        }
                     }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    TaskPill(
+                        stringResource(priorityLabel(task.priority)),
+                        color = pColor,
+                        background = pColor.copy(alpha = 0.16f),
+                    )
                     task.dueAt?.let { due ->
-                        Text(formatDue(due, now), color = if (due < now && !task.completed) palette.danger.toComposeColor() else palette.textDim.toComposeColor(), fontSize = 11.sp)
+                        val overdue = due < now && !task.completed
+                        TaskPill(
+                            formatDue(due, now),
+                            color = if (overdue) palette.danger.toComposeColor() else palette.textDim.toComposeColor(),
+                            background = if (overdue) palette.danger.toComposeColor().copy(alpha = 0.13f) else panelColors().raised,
+                            icon = XnotesIcons.clock,
+                        )
                     }
                     if (task.calendarSynced) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Icon(XnotesIcons.sync, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(12.dp))
-                            Text("Google", color = palette.accent.toComposeColor(), fontSize = 10.sp)
-                        }
-                    } else {
-                        Text(stringResource(if (task.scope == TaskScope.FILE) R.string.task_current_note else R.string.task_filter_local), color = palette.textDim.toComposeColor(), fontSize = 10.sp)
-                    }
-                    if (!task.noteTitle.isNullOrBlank()) {
-                        Text(
-                            task.noteTitle!!,
+                        TaskPill(
+                            "Google",
                             color = palette.accent.toComposeColor(),
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 110.dp),
+                            background = palette.accent.toComposeColor().copy(alpha = 0.13f),
+                            icon = XnotesIcons.sync,
+                        )
+                    } else {
+                        TaskPill(
+                            stringResource(if (task.scope == TaskScope.FILE) R.string.task_current_note else R.string.task_filter_local),
+                            color = palette.textDim.toComposeColor(),
+                            background = panelColors().raised,
+                        )
+                    }
+                    if (task.noteId != null) {
+                        TaskPill(
+                            task.noteTitle?.takeIf { it.isNotBlank() } ?: titleForNote(task.noteId),
+                            color = palette.accent.toComposeColor(),
+                            background = palette.accent.toComposeColor().copy(alpha = 0.12f),
+                            icon = XnotesIcons.link,
+                            onClick = onOpenNote,
+                            maxWidth = 140.dp,
                         )
                     }
                     task.tags.take(3).forEach { tag ->
-                        Text("#$tag", color = palette.accent.toComposeColor(), fontSize = 10.5.sp, maxLines = 1)
+                        TaskPill(
+                            "#$tag",
+                            color = palette.accent.toComposeColor(),
+                            background = palette.accent.toComposeColor().copy(alpha = 0.10f),
+                            maxWidth = 90.dp,
+                        )
                     }
                 }
-            }
-            if (task.noteId != null) {
-                Tooltip(stringResource(R.string.task_action_open_note)) {
-                    IconButton(onClick = onOpenNote, modifier = Modifier.size(34.dp)) {
-                        Icon(XnotesIcons.link, stringResource(R.string.task_action_open_note), tint = palette.accent.toComposeColor(), modifier = Modifier.size(17.dp))
-                    }
-                }
-            }
-            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-                Icon(XnotesIcons.edit, stringResource(R.string.task_composer_edit), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(17.dp))
-            }
-            IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(34.dp)) {
-                Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(17.dp))
-            }
-        }
-        if (task.bodyMarkdown.isNotBlank() && !compact) {
-            val lines = task.bodyMarkdown.replace("\r\n", "\n").split('\n')
-            Column(Modifier.padding(start = 42.dp, end = 4.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                lines.forEachIndexed { index, line ->
-                    val m = Regex("""^(\s*)[-*]\s+\[([ xX])]\s+(.*)$""").matchEntire(line)
-                    if (m != null) {
-                        val checked = m.groupValues[2].lowercase() == "x"
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { checkedNew -> onOpenBody(TaskMarkdown.setChecked(task.bodyMarkdown, index, checkedNew)) },
-                                modifier = Modifier.size(26.dp),
-                            )
-                            Text(m.groupValues[3], color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                if ((urls.isNotEmpty() || wiki.isNotEmpty()) && !compact) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        wiki.forEach { name ->
+                            TaskPill("[[$name]]", color = palette.accent.toComposeColor(), background = panelColors().raised, icon = XnotesIcons.link, onClick = onOpenNote)
                         }
-                    } else if (line.isNotBlank()) {
-                        Text(line, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                        urls.forEach { url ->
+                            TaskPill(url.take(48), color = palette.accent.toComposeColor(), background = panelColors().raised, icon = XnotesIcons.globe, onClick = { onOpenUrl(url) })
+                        }
                     }
                 }
             }
-        }
-        val urls = remember(task) { extractUrls(task) }
-        val wiki = remember(task) { extractWikiLinks(task) }
-        if ((urls.isNotEmpty() || wiki.isNotEmpty()) && !compact) {
-            Row(
-                Modifier.padding(start = 42.dp, bottom = 2.dp).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                wiki.forEach { name ->
-                    Box(
-                        Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenNote).padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) { Text("[[$name]]", color = palette.accent.toComposeColor(), fontSize = 11.sp) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
+                    Icon(XnotesIcons.edit, stringResource(R.string.task_composer_edit), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
                 }
-                urls.forEach { url ->
-                    Box(
-                        Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                            .clickable { onOpenUrl(url) }.padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) { Text(url.take(48), color = palette.accent.toComposeColor(), fontSize = 11.sp, maxLines = 1) }
+                IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -1554,78 +1828,113 @@ private fun WeekBoard(
     onOpenNote: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
-    val context = LocalContext.current
     val start = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val days = (0L..6L).map { start.plusDays(it) }
     val tasksByDay = remember(tasks, anchor) {
         tasks.groupBy { t -> t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlineButton(stringResource(R.string.task_week_prev)) { onPrev() }
-            OutlineButton(stringResource(R.string.task_week_this)) { onThis() }
-            OutlineButton(stringResource(R.string.task_week_next)) { onNext() }
-            Text(
-                "${DATE_FMT.format(days.first())} – ${DATE_FMT.format(days.last())}",
-                color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 1,
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CalendarCard(padding = androidx.compose.foundation.layout.PaddingValues(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoundButton(XnotesIcons.prev, stringResource(R.string.task_week_prev), 38.dp, onClick = onPrev)
+                Column(Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                    Text(
+                        "${DATE_FMT.format(days.first())} – ${DATE_FMT.format(days.last())}",
+                        color = palette.text.toComposeColor(),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        stringResource(R.string.task_view_week),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                    )
+                }
+                PanelChip(stringResource(R.string.task_week_this), onClick = onThis)
+                RoundButton(XnotesIcons.next, stringResource(R.string.task_week_next), 38.dp, onClick = onNext)
+            }
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             for (day in days) {
                 val isToday = day == LocalDate.now()
+                val dayShape = RoundedCornerShape(18.dp)
                 Column(
-                    Modifier.width(210.dp).heightIn(min = 180.dp).clip(RoundedCornerShape(12.dp))
-                        .background(if (isToday) palette.accent.withAlpha(26).toComposeColor() else palette.surface.toComposeColor())
-                        .border(1.dp, if (isToday) palette.accent.toComposeColor().copy(alpha = 0.6f) else palette.border.toComposeColor(), RoundedCornerShape(12.dp))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.width(220.dp).heightIn(min = 190.dp).clip(dayShape)
+                        .background(if (isToday) palette.accent.withAlpha(20).toComposeColor() else if (palette.isDark) panelColors().card else palette.surface.toComposeColor())
+                        .border(1.dp, if (isToday) palette.accent.toComposeColor().copy(alpha = 0.55f) else palette.border.toComposeColor(), dayShape)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text(day.format(DateTimeFormatter.ofPattern("EEE")), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                            Text(DATE_FMT.format(day), color = palette.text.toComposeColor(), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(
+                                day.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())).replaceFirstChar { it.uppercase() },
+                                color = if (isToday) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                DATE_FMT.format(day),
+                                color = palette.text.toComposeColor(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
                         }
-                        IconButton(onClick = { onQuickAddAt(day) }, modifier = Modifier.size(30.dp)) {
-                            Icon(XnotesIcons.plus, stringResource(R.string.task_add), tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+                        Box(
+                            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+                                .background(palette.accent.toComposeColor().copy(alpha = 0.14f))
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { onQuickAddAt(day) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(XnotesIcons.plus, stringResource(R.string.task_add), tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
                         }
                     }
-                    val dayTasks = tasksByDay[day].orEmpty()
+                    val dayTasks = tasksByDay[day].orEmpty().sortedWith(
+                        compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank },
+                    )
                     if (dayTasks.isEmpty()) {
-                        Text(stringResource(R.string.task_empty), color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, maxLines = 2)
+                        Text(
+                            stringResource(R.string.task_day_empty),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        )
                     }
                     dayTasks.forEach { task ->
+                        val rowShape = RoundedCornerShape(12.dp)
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                .background(palette.panel.toComposeColor().copy(alpha = 0.5f))
-                                .clickable { onEdit(task) }.padding(vertical = 2.dp),
+                            Modifier.fillMaxWidth().clip(rowShape)
+                                .background(panelColors().well)
+                                .clickable { onEdit(task) }
+                                .padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(checked = task.completed, onCheckedChange = { onToggle(task, it) }, modifier = Modifier.size(28.dp))
-                            Column(Modifier.weight(1f)) {
+                            TaskCheck(checked = task.completed, tint = Color(task.colorArgb), onCheckedChange = { onToggle(task, it) }, compact = true)
+                            Column(Modifier.weight(1f).padding(start = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     task.title.ifBlank { "Untitled" },
                                     color = palette.text.toComposeColor(),
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Box(Modifier.size(6.dp).clip(CircleShape).background(paletteForPriority(task.priority)))
-                                    task.dueAt?.let { Text(formatDue(it, now), color = palette.textDim.toComposeColor(), fontSize = 9.5.sp, maxLines = 1) }
-                                    if (task.calendarSynced) Icon(XnotesIcons.sync, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(10.dp))
+                                    task.dueAt?.let { Text(formatDue(it, now), color = palette.textDim.toComposeColor(), fontSize = 10.sp, maxLines = 1) }
+                                    if (task.noteId != null) Icon(XnotesIcons.link, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(11.dp))
                                 }
                             }
-                            if (task.noteId != null) {
-                                IconButton(onClick = { task.noteId?.let(onOpenNote) }, modifier = Modifier.size(26.dp)) {
-                                    Icon(XnotesIcons.link, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(13.dp))
-                                }
-                            }
-                            IconButton(onClick = { onDelete(task) }, modifier = Modifier.size(26.dp)) {
-                                Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(13.dp))
+                            IconButton(onClick = { onDelete(task) }, modifier = Modifier.size(28.dp)) {
+                                Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
                             }
                         }
                     }

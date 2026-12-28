@@ -3227,6 +3227,8 @@
     <string name="task_checklist_add_item">Adicionar checkbox</string>
     <string name="task_checklist_item_hint">Item de checkbox…</string>
     <string name="task_subitem_hint">Cada checkbox desmarcado em tarefa sincronizada vira um evento próprio no Google.</string>
+    <string name="task_quick_add_title">Adição rápida</string>
+    <string name="task_month_task_count">%1$d tarefas</string>
     <string name="task_quick_add_hint">Adicionar tarefa rápida…</string>
     <string name="task_quick_add_hint_calendar">Adicionar evento rápido (título, data/hora)…</string>
     <string name="task_calendar_parse_hint">Formato: Título @ 2026-12-31 14:00 por 45m</string>
