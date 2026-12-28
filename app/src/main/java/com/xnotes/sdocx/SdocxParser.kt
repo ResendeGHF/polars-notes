@@ -1,5 +1,12 @@
 package com.xnotes.sdocx
 
+import com.xnotes.core.model.Rgba
+import com.xnotes.core.text.CharStyle
+import com.xnotes.core.text.ListKind
+import com.xnotes.core.text.ParaAlign
+import com.xnotes.core.text.Paragraph
+import com.xnotes.core.text.Run
+
 /**
  * Reverse-engineered parser for Samsung Notes `.sdocx` (ZIP) files.
  * Kotlin port of the Saber fork's `sdocx_parser.dart` (itself based on
@@ -7,9 +14,12 @@ package com.xnotes.sdocx
  *
  * Scope: pages, strokes (types 1/15/18), colors, images (page objects,
  * page backgrounds and photos embedded in note.note's title/body text),
- * PDFs, text, shapes, lines, voice memos (types 10/8), tables (type 22 +
- * note-body tables, with cell values) and sticky memos (nested `.sdocx`).
- * Paintings (`.spi`), videos and other attachments stay skipped.
+ * PDFs, rich text (page text boxes with per-character colour/highlight/
+ * decoration spans, plus typed notes' flowing body text with paragraph
+ * alignment/indent/list/heading), shapes, lines, voice memos (types 10/8),
+ * tables (type 22 + note-body tables, with cell values) and sticky memos
+ * (nested `.sdocx`). Paintings (`.spi`), videos and other attachments stay
+ * skipped.
  */
 object SdocxParser {
     /** Parse an already-unzipped archive: entry name -> bytes. */
@@ -75,6 +85,9 @@ object SdocxParser {
         var defaultTemplateUri: String? = null
         var bodyImages = listOf<SdocxImage>()
         var bodyTables = listOf<SdocxTable>()
+        var bodyParagraphs = listOf<Paragraph>()
+        var noteWidth: Double? = null
+        var noteHeight: Double? = null
         var docTitle: String? = null
         var noteVoices = listOf<SdocxNoteVoice>()
         val noteBytes = entries["note.note"]
@@ -90,10 +103,13 @@ object SdocxParser {
             // Photos and tables pasted into Samsung text live here, not in any
             // `.page`: without them every such photo/table vanishes on import.
             try {
-                val body = parseNoteBody(noteBytes)
-                bodyImages = body.first
-                bodyTables = body.second
-                docTitle = body.third
+                val content = parseNoteContent(noteBytes)
+                bodyImages = content.images
+                bodyTables = content.tables
+                bodyParagraphs = content.bodyParagraphs
+                noteWidth = content.width
+                noteHeight = content.height
+                docTitle = content.title
             } catch (_: Exception) {
                 try {
                     bodyImages = parseNoteBodyImages(noteBytes)
@@ -170,6 +186,9 @@ object SdocxParser {
             bodyTables = bodyTables,
             title = docTitle,
             noteVoices = noteVoices,
+            bodyParagraphs = bodyParagraphs,
+            noteWidth = noteWidth,
+            noteHeight = noteHeight,
         )
     }
 
@@ -230,6 +249,15 @@ object SdocxParser {
         return ids
     }
 
+    /** Skip the note id string; some writers store 0xFFFF as a null sentinel. */
+    private fun skipNoteId(r: SdocxReader) {
+        if (r.remaining < 2) throw SdocxFormatException("Truncated note id length")
+        val units = r.readU16()
+        if (units == 0xFFFF) return
+        if (units * 2 > r.remaining) throw SdocxFormatException("Truncated note id")
+        if (units > 0) r.skip(units * 2)
+    }
+
     /** Returns (stringTable, defaultTemplateUri). */
     fun parseNoteMetadata(data: ByteArray): Pair<Map<Int, String>, String?> {
         val r = SdocxReader(data)
@@ -237,11 +265,13 @@ object SdocxParser {
         SdocxMask.read(r) // properties
         val fields = SdocxMask.read(r)
         r.skip(4) // format version
-        r.readUtf16U16() // note id
+        skipNoteId(r)
         r.skip(4 + 8 + 8 + 4 + 4 + 4 + 4 + 4)
         val titleSize = r.readU32().toInt()
+        if (titleSize < 0 || titleSize > r.remaining) throw SdocxFormatException("Note title outside payload")
         r.skip(titleSize)
         val bodySize = r.readU32().toInt()
+        if (bodySize < 0 || bodySize > r.remaining) throw SdocxFormatException("Note body outside payload")
         r.skip(bodySize)
         val payloadEnd = data.size - 32
         if (flexibleOffset < r.offset || flexibleOffset > payloadEnd || payloadEnd < 0) {
@@ -340,7 +370,7 @@ object SdocxParser {
             val fields = SdocxMask.read(r)
             if (!fields.contains(13)) return emptyList()
             r.skip(4) // format version
-            r.readUtf16U16() // note id
+            skipNoteId(r)
             r.skip(4 + 8 + 8 + 4 + 4 + 4 + 4 + 4)
             val titleSize = r.readU32().toInt()
             if (titleSize < 0 || titleSize > r.remaining) return emptyList()
@@ -552,47 +582,113 @@ object SdocxParser {
     }
 
     /**
-     * Full note-body walk: images, tables and the note title from `note.note`'s
-     * title/body text objects (base + 6 + 7 frames, TextCommon). Never throws;
-     * malformed blobs yield empty lists and null title.
+     * Full note-body walk: images, tables, title and flowing body paragraphs from
+     * `note.note`'s title/body text objects (base + 6 + 7 frames, TextCommon).
+     * Never throws; malformed blobs yield empty lists and null title.
      *
-     * Every candidate header size (the known 44/40 first, then a bounded scan
-     * for the fixed sizes other Samsung versions use) is scored by coherence
-     * and the best parse wins, so body photos/tables do not vanish. Title and
-     * body are validated independently: an unreadable title blob never drops
-     * a valid body (and vice versa).
+     * The standard fixed header is read first (O(1), authoritative dimensions).
+     * If its layout does not parse, a bounded scan of older/odd header sizes is
+     * scored by content coherence, so body photos/tables/text still survive.
      */
+    private class NoteContent(
+        val images: List<SdocxImage>,
+        val tables: List<SdocxTable>,
+        val title: String?,
+        val bodyParagraphs: List<Paragraph>,
+        val width: Double?,
+        val height: Double?,
+    )
+
+    private class ParsedNoteBlobs(
+        val images: List<SdocxImage>,
+        val tables: List<SdocxTable>,
+        val title: String?,
+        val bodyParagraphs: List<Paragraph>,
+        val parsedCount: Int,
+    ) {
+        val score: Int
+            get() = (title?.length ?: 0) + bodyParagraphs.sumOf { it.length } +
+                1000 * (images.size + tables.size)
+    }
+
+    /** Parse the full note body; exposed for callers that need only pieces. */
     fun parseNoteBody(data: ByteArray): Triple<List<SdocxImage>, List<SdocxTable>, String?> {
+        val c = parseNoteContent(data)
+        return Triple(c.images, c.tables, c.title)
+    }
+
+    private fun parseNoteContent(data: ByteArray): NoteContent {
+        val directPair = try {
+            parseNoteDirect(data)
+        } catch (_: Exception) {
+            null
+        }
+        // Fast path: both title and body blobs parsed with the standard header.
+        if (directPair != null && directPair.second >= 2) return directPair.first
+        val direct = directPair?.first
+        val directScore = direct?.let { c ->
+            (c.title?.length ?: 0) + c.bodyParagraphs.sumOf { it.length } +
+                1000 * (c.images.size + c.tables.size)
+        } ?: -1
         return try {
-            var best = Triple<List<SdocxImage>, List<SdocxTable>, String?>(emptyList(), emptyList(), null)
-            var bestScore = 0
-            val dimsList = (listOf(44, 40) + (24..72 step 4).filter { it != 44 && it != 40 }).distinct()
-            for (dims in dimsList) {
-                val blobs = try {
-                    readNoteBlobsWithDims(data, dims)
-                } catch (_: Exception) {
-                    null
-                } ?: continue
-                val res = tryParseBlobs(blobs.first, blobs.second)
-                val score = (res.third?.length ?: 0) + 1000 * (res.first.size + res.second.size)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = res
+            var best: NoteContent? = null
+            var bestScore = directScore
+            if (directPair == null || directPair.second < 2) {
+                // Known standard size first, then a bounded scan for unusual writers.
+                val dimsList = (listOf(40, 44) + (24..72 step 4).filter { it != 40 && it != 44 }).distinct()
+                for (dims in dimsList) {
+                    val blobs = try {
+                        readNoteBlobsWithDims(data, dims)
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    val res = tryParseBlobs(blobs.first, blobs.second)
+                    if (res.parsedCount == 0) continue
+                    if (res.score > bestScore) {
+                        bestScore = res.score
+                        best = NoteContent(res.images, res.tables, res.title, res.bodyParagraphs, null, null)
+                    }
                 }
             }
-            best
+            best ?: direct ?: NoteContent(emptyList(), emptyList(), null, emptyList(), null, null)
         } catch (_: Exception) {
-            Triple(emptyList(), emptyList(), null)
+            direct ?: NoteContent(emptyList(), emptyList(), null, emptyList(), null, null)
         }
+    }
+
+    /** Parse the exact standard note fixed header (dimensions + title/body blobs) in one pass. */
+    private fun parseNoteDirect(data: ByteArray): Pair<NoteContent, Int>? {
+        val r = SdocxReader(data)
+        r.readU32() // flexible data offset
+        SdocxMask.read(r) // header properties
+        SdocxMask.read(r) // note field mask
+        r.skip(4) // format version
+        skipNoteId(r)
+        r.skip(4 + 8 + 8) // file revision, created, modified
+        val width = r.readU32().toDouble().takeIf { it.isFinite() && it > 0 }
+        val height = r.readU32().toDouble().takeIf { it.isFinite() && it > 0 }
+        r.skip(4 + 4 + 4) // page padding x/y, minimum format version
+        val titleSize = r.readU32().toInt()
+        if (titleSize < 0 || titleSize > r.remaining) return null
+        val titleBlob = r.readBytes(titleSize)
+        if (r.remaining < 4) return null
+        val bodySize = r.readU32().toInt()
+        if (bodySize < 0 || bodySize > r.remaining) return null
+        val bodyBlob = r.readBytes(bodySize)
+        val res = tryParseBlobs(titleBlob, bodyBlob)
+        if (res.parsedCount == 0) return null
+        return NoteContent(res.images, res.tables, res.title, res.bodyParagraphs, width, height) to res.parsedCount
     }
 
     /** Parse one title/body blob pair; never throws. Each blob is validated on
      *  its own, so an unreadable title never drops a valid body (and vice versa). */
-    private fun tryParseBlobs(titleBlob: ByteArray, bodyBlob: ByteArray): Triple<List<SdocxImage>, List<SdocxTable>, String?> {
+    private fun tryParseBlobs(titleBlob: ByteArray, bodyBlob: ByteArray): ParsedNoteBlobs {
         return try {
             val images = ArrayList<SdocxImage>()
             val tables = ArrayList<SdocxTable>()
             var title: String? = null
+            var bodyParagraphs = listOf<Paragraph>()
+            var parsedCount = 0
             val blobs = listOf(titleBlob, bodyBlob)
             for (idx in blobs.indices) {
                 val blob = blobs[idx]
@@ -608,17 +704,20 @@ object SdocxParser {
                     if (shapeText.kind != 7 || !shapeText.fields.contains(0)) continue
                     val flex = SdocxReader(shapeText.flexible)
                     val rich = decodeTextCommon(flex.readBytes(flex.remaining))
+                    parsedCount++
                     images.addAll(rich.images)
                     tables.addAll(rich.tables)
                     if (idx == 0 && rich.text.isNotBlank()) {
                         title = rich.text
+                    } else if (idx == 1 && rich.text.isNotEmpty()) {
+                        bodyParagraphs = flowParagraphs(rich)
                     }
                 } catch (_: Exception) {
                 }
             }
-            Triple(images, tables, title?.takeIf { it.isNotBlank() })
+            ParsedNoteBlobs(images, tables, title?.takeIf { it.isNotBlank() }, bodyParagraphs, parsedCount)
         } catch (_: Exception) {
-            Triple(emptyList(), emptyList(), null)
+            ParsedNoteBlobs(emptyList(), emptyList(), null, emptyList(), 0)
         }
     }
 
@@ -650,6 +749,216 @@ object SdocxParser {
             Pair(title, body)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    // --- rich text style helpers ---
+
+    private class StyledChars(
+        val bold: BooleanArray,
+        val italic: BooleanArray,
+        val underline: BooleanArray,
+        val strike: BooleanArray,
+        val color: Array<Rgba?>,
+        val highlight: Array<Rgba?>,
+    ) {
+        fun sameAt(a: Int, b: Int): Boolean =
+            bold[a] == bold[b] && italic[a] == italic[b] && underline[a] == underline[b] &&
+                strike[a] == strike[b] && color[a] == color[b] && highlight[a] == highlight[b]
+
+        fun styleAt(i: Int): CharStyle = CharStyle(
+            bold = bold[i],
+            italic = italic[i],
+            underline = underline[i],
+            strike = strike[i],
+            color = color[i],
+            highlight = highlight[i],
+        )
+    }
+
+    private fun spanArgb(span: SdocxSpan): Int? {
+        if (span.payload.size < 4) return null
+        return (span.payload[0].toInt() and 0xFF) or
+            ((span.payload[1].toInt() and 0xFF) shl 8) or
+            ((span.payload[2].toInt() and 0xFF) shl 16) or
+            ((span.payload[3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun spanBoolValue(span: SdocxSpan): Boolean? {
+        if (span.payload.size < 2) return null
+        return ((span.payload[0].toInt() and 0xFF) or ((span.payload[1].toInt() and 0xFF) shl 8)) == 1
+    }
+
+    private fun charStyleArrays(rich: SdocxRichText): StyledChars {
+        val n = rich.text.length
+        val bold = BooleanArray(n)
+        val italic = BooleanArray(n)
+        val underline = BooleanArray(n)
+        val strike = BooleanArray(n)
+        val color = arrayOfNulls<Rgba>(n)
+        val highlight = arrayOfNulls<Rgba>(n)
+        for (span in rich.spans) {
+            val start = span.start.coerceIn(0, n)
+            val end = span.end.coerceIn(0, n)
+            if (end <= start) continue
+            when (span.kind) {
+                1 -> spanArgb(span)?.let { c -> val rgba = Rgba.fromArgb(c); for (i in start until end) color[i] = rgba }
+                5 -> spanBoolValue(span)?.let { v -> for (i in start until end) bold[i] = v }
+                6 -> spanBoolValue(span)?.let { v -> for (i in start until end) italic[i] = v }
+                7 -> spanBoolValue(span)?.let { v -> for (i in start until end) underline[i] = v }
+                17 -> spanArgb(span)?.let { c -> val rgba = Rgba.fromArgb(c); for (i in start until end) highlight[i] = rgba }
+                20 -> spanBoolValue(span)?.let { v -> for (i in start until end) strike[i] = v }
+            }
+        }
+        return StyledChars(bold, italic, underline, strike, color, highlight)
+    }
+
+    /** Merge per-character styles into non-overlapping ranges, omitting default runs. */
+    private fun mergedStyleSpans(rich: SdocxRichText): List<SdocxStyleSpan> {
+        val n = rich.text.length
+        if (n == 0 || rich.spans.isEmpty()) return emptyList()
+        val chars = charStyleArrays(rich)
+        val out = ArrayList<SdocxStyleSpan>()
+        var at = 0
+        while (at < n) {
+            var end = at + 1
+            while (end < n && chars.sameAt(at, end)) end++
+            val span = SdocxStyleSpan(
+                start = at,
+                end = end,
+                bold = chars.bold[at],
+                italic = chars.italic[at],
+                underline = chars.underline[at],
+                strike = chars.strike[at],
+                colorArgb = chars.color[at]?.toArgb(),
+                highlightArgb = chars.highlight[at]?.toArgb(),
+            )
+            if (!span.isEmpty) out.add(span)
+            at = end
+        }
+        return out
+    }
+
+    /**
+     * Body rich text as flow paragraphs: one per line, with spans mapped to
+     * per-run character styles and paragraph attributes (alignment, indent,
+     * list/checkbox, heading). Samsung's font sizes stay out of flow runs so
+     * body text keeps the flow's own base size.
+     */
+    private fun flowParagraphs(rich: SdocxRichText): List<Paragraph> {
+        val text = rich.text
+        if (text.isEmpty() || text.length > 1_000_000) return emptyList()
+        val chars = charStyleArrays(rich)
+        val paragraphs = ArrayList<Paragraph>()
+        var lineStart = 0
+        while (lineStart <= text.length) {
+            val nl = text.indexOf('\n', lineStart)
+            val lineEnd = if (nl < 0) text.length else nl
+            val runs = ArrayList<Run>()
+            var at = lineStart
+            while (at < lineEnd) {
+                var end = at + 1
+                while (end < lineEnd && chars.sameAt(at, end)) end++
+                runs.add(Run(text.substring(at, end), chars.styleAt(at)))
+                at = end
+            }
+            paragraphs.add(Paragraph(runs))
+            if (nl < 0) break
+            lineStart = lineEnd + 1
+        }
+        applyFlowParagraphAttrs(rich, paragraphs)
+        return paragraphs
+    }
+
+    /** Per-line alignment codes from TextCommon paragraph records, defaulting to 0 (left). */
+    private fun richParagraphAligns(rich: SdocxRichText): List<Int> {
+        if (rich.text.isEmpty()) return emptyList()
+        val lines = rich.text.count { it == '\n' } + 1
+        val out = IntArray(lines)
+        for (rec in rich.paragraphs) {
+            if (rec.kind != 3 || rec.payload.size < 4) continue
+            val align = try {
+                SdocxReader(rec.payload).readU32().toInt().takeIf { it in 0..3 } ?: continue
+            } catch (_: Exception) {
+                continue
+            }
+            val start = rec.start.coerceIn(0, lines)
+            val end = rec.end.coerceIn(0, lines)
+            for (i in start until end) out[i] = align
+        }
+        return out.toList()
+    }
+
+    private fun applyFlowParagraphAttrs(rich: SdocxRichText, paragraphs: List<Paragraph>) {
+        for (rec in rich.paragraphs) {
+            val start = rec.start.coerceIn(0, paragraphs.size)
+            val end = rec.end.coerceIn(0, paragraphs.size)
+            if (start >= end) continue
+            try {
+                val r = SdocxReader(rec.payload)
+                when (rec.kind) {
+                    2 -> { // indent level + writing direction
+                        if (r.remaining < 8) continue
+                        val indent = r.readU32().toInt().coerceIn(0, Paragraph.MAX_INDENT)
+                        r.readU32() // direction (0 auto, 1 ltr, 2 rtl); flow uses automatic bidi
+                        for (idx in start until end) {
+                            val p = paragraphs[idx]
+                            p.indent = indent
+                            p.touch()
+                        }
+                    }
+                    3 -> { // paragraph alignment
+                        if (r.remaining < 4) continue
+                        val align = when (r.readU32().toInt()) {
+                            1 -> ParaAlign.RIGHT
+                            2 -> ParaAlign.CENTER
+                            3 -> ParaAlign.JUSTIFY
+                            else -> ParaAlign.LEFT
+                        }
+                        for (idx in start until end) {
+                            val p = paragraphs[idx]
+                            p.align = align
+                            p.touch()
+                        }
+                    }
+                    5 -> { // bullet, numbered list or checkbox
+                        if (r.remaining < 16) continue
+                        val bullet = r.readU32()
+                        r.readU32() // list level/reserved
+                        val checked = r.readU32() != 0L
+                        val startNo = r.readU32()
+                        val listKind = when (bullet) {
+                            0L -> ListKind.NONE
+                            2L -> ListKind.CHECK
+                            4L, 5L, 6L, 7L, 10L -> ListKind.ORDERED
+                            else -> ListKind.BULLET
+                        }
+                        for (idx in start until end) {
+                            val p = paragraphs[idx]
+                            p.list = listKind
+                            p.checked = checked
+                            if (startNo in 1L..Int.MAX_VALUE.toLong()) p.listStart = startNo.toInt()
+                            p.touch()
+                        }
+                    }
+                    10 -> { // heading level
+                        if (r.remaining < 4) continue
+                        val level = when (r.readU32().toInt()) {
+                            0 -> 1
+                            1 -> 2
+                            2 -> 3
+                            else -> 0
+                        }
+                        if (level == 0) continue
+                        for (idx in start until end) {
+                            val p = paragraphs[idx]
+                            p.headingLevel = level
+                            p.touch()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1691,26 +2000,32 @@ object SdocxParser {
             val f = java.lang.Float.intBitsToFloat(it.toInt())
             if (f.isFinite()) size = f
         }
-        var bold = spanBool(rich.spans, 5)
-        var italic = spanBool(rich.spans, 6)
-        if ((bold == null || italic == null) && len > 0) {
-            // Uniform per-range styling (e.g. every run bold) counts as box styling.
+        fun wholeBool(kind: Int): Boolean {
+            // Explicit whole-text record first, then uniform per-range coverage.
+            for (i in rich.spans.indices.reversed()) {
+                val s = rich.spans[i]
+                if (s.kind == kind && s.start == 0 && s.end == len && len > 0) {
+                    spanBoolValue(s)?.let { return it }
+                }
+            }
+            if (len == 0) return false
+            val state = BooleanArray(len)
             val covered = BooleanArray(len)
-            var allBold = true
-            var allItalic = true
             for (s in rich.spans) {
-                if ((s.kind != 5 && s.kind != 6) || s.payload.size < 2) continue
-                val on = ((s.payload[0].toInt() and 0xFF) or ((s.payload[1].toInt() and 0xFF) shl 8)) == 1
+                if (s.kind != kind) continue
+                val v = spanBoolValue(s) ?: continue
                 val a = s.start.coerceIn(0, len)
                 val b = s.end.coerceIn(0, len)
                 if (a >= b) continue
-                for (k in a until b) covered[k] = true
-                if (s.kind == 5 && !on) allBold = false
-                if (s.kind == 6 && !on) allItalic = false
+                for (k in a until b) {
+                    state[k] = v
+                    covered[k] = true
+                }
             }
-            if (bold == null) bold = allBold && covered.all { it }
-            if (italic == null) italic = allItalic && covered.all { it }
+            return covered.all { it } && state.all { it }
         }
+        val bold = wholeBool(5)
+        val italic = wholeBool(6)
         var align = 0
         for (p in rich.paragraphs) {
             if (p.kind == 3 && p.payload.size >= 4) {
@@ -1722,8 +2037,8 @@ object SdocxParser {
                 }
             }
         }
-        return BoxStyle(color, size, bold == true, italic == true,
-            spanBool(rich.spans, 7) == true, spanBool(rich.spans, 20) == true, align)
+        return BoxStyle(color, size, bold, italic,
+            wholeBool(7), wholeBool(20), align)
     }
 
     private class BoxStyle(
@@ -1761,7 +2076,9 @@ object SdocxParser {
             if (rich.text.isEmpty()) return null
             val st = resolveBoxStyle(rich)
             SdocxTextBox(meta.bbox, rich.text, st.colorArgb, st.fontSize, st.bold, st.italic,
-                st.underline, st.strike, st.align, meta.rotationDegrees)
+                st.underline, st.strike, st.align, meta.rotationDegrees,
+                spans = mergedStyleSpans(rich),
+                paragraphAligns = richParagraphAligns(rich))
         } catch (_: Exception) {
             null
         }
@@ -1988,7 +2305,9 @@ object SdocxParser {
                     if (rich.text.isNotEmpty()) {
                         val st = resolveBoxStyle(rich)
                         label = SdocxTextBox(geo, rich.text, st.colorArgb, st.fontSize, st.bold,
-                            st.italic, st.underline, st.strike, st.align, null)
+                            st.italic, st.underline, st.strike, st.align, null,
+                            spans = mergedStyleSpans(rich),
+                            paragraphAligns = richParagraphAligns(rich))
                     }
                 }
             } catch (_: Exception) {
@@ -2053,19 +2372,40 @@ object SdocxParser {
         return try {
             val r = SdocxReader(payload)
             readFrame(r) // kind 0
-            if (r.isEof) return null
-            val voice = readFrame(r)
-            if (voice.kind != 10) return null
+            // Some newer writers omit the type-10 frame payload (or carry only
+            // the bind id); the note metadata's voice record still supplies the
+            // media id, name and duration, so keep the placement instead of
+            // dropping the recording.
+            if (r.isEof) return SdocxVoice(meta.bbox, null, "", 0)
+            val voice = try {
+                readFrame(r)
+            } catch (_: Exception) {
+                return SdocxVoice(meta.bbox, null, "", 0)
+            }
+            if (voice.kind != 10) return SdocxVoice(meta.bbox, null, "", 0)
             val flex = SdocxReader(voice.flexible)
-            if (flex.remaining < 4) return null
-            val mediaId = flex.readI32()
-            if (flex.remaining < 2) return null
-            val title = flex.readUtf16U16()
-            if (title.length > 200 || flex.remaining < 2) return null
-            val durationStr = flex.readUtf16U16()
-            if (durationStr.length > 32) return null
-            // Layout bytes after the duration describe the pill and are not needed.
-            SdocxVoice(meta.bbox, mediaId.takeIf { it >= 0 }, title, parseVoiceDuration(durationStr))
+            var mediaId: Int? = null
+            if (flex.remaining >= 4) {
+                mediaId = flex.readI32().takeIf { it >= 0 }
+            }
+            var title = ""
+            if (flex.remaining >= 2) {
+                try {
+                    title = flex.readUtf16U16()
+                } catch (_: Exception) {
+                    title = ""
+                }
+            }
+            if (title.length > 200) title = title.take(200)
+            var durationMs = 0
+            if (flex.remaining >= 2) {
+                try {
+                    val durationStr = flex.readUtf16U16()
+                    if (durationStr.length <= 32) durationMs = parseVoiceDuration(durationStr)
+                } catch (_: Exception) {
+                }
+            }
+            SdocxVoice(meta.bbox, mediaId, title, durationMs)
         } catch (_: Exception) {
             null
         }

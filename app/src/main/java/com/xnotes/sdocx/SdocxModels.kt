@@ -73,7 +73,27 @@ class SdocxPdfPaper(
     val rect: SdocxRect,
 )
 
-/** A decoded Samsung text box: plain text plus whole-box styling. */
+/**
+ * One merged per-character style range from a Samsung rich-text record.
+ * Ranges are non-overlapping, half-open UTF-16 offsets `[start, end)`, and carry the
+ * complete character style for that range (so a span's absent properties mean the
+ * default style, not "inherit the previous span").
+ */
+data class SdocxStyleSpan(
+    val start: Int,
+    val end: Int,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
+    val colorArgb: Int? = null,
+    val highlightArgb: Int? = null,
+) {
+    val isEmpty: Boolean
+        get() = !bold && !italic && !underline && !strike && colorArgb == null && highlightArgb == null
+}
+
+/** A decoded Samsung text box: plain text plus whole-box styling and per-run style spans. */
 class SdocxTextBox(
     val bbox: SdocxRect,
     val text: String,
@@ -86,6 +106,10 @@ class SdocxTextBox(
     /** Samsung paragraph alignment: 0 = left, 1 = right, 2 = center, 3 = both. */
     val align: Int,
     val rotationDegrees: Double?,
+    /** Per-character colour, highlight and decoration spans (non-overlapping). */
+    val spans: List<SdocxStyleSpan> = emptyList(),
+    /** Samsung alignment code per paragraph line (0 = left, 1 = right, 2 = center, 3 = both). */
+    val paragraphAligns: List<Int> = emptyList(),
 )
 
 /**
@@ -239,4 +263,13 @@ class SdocxDocument(
      * has no recording (imported `.m4a` files arrive as type-10 page voices).
      */
     val noteVoices: List<SdocxNoteVoice> = emptyList(),
+    /**
+     * Flowing rich text from `note.note`'s body: one [com.xnotes.core.text.Paragraph]
+     * per line, with per-run colour/highlight/bold/italic/underline/strike and
+     * paragraph alignment/list/indent/heading. Empty for ink-only or legacy notes.
+     */
+    val bodyParagraphs: List<com.xnotes.core.text.Paragraph> = emptyList(),
+    /** Page size recorded in `note.note`'s fixed header, when readable. */
+    val noteWidth: Double? = null,
+    val noteHeight: Double? = null,
 )

@@ -11,6 +11,12 @@ Version code: `109`
 - Thickness presets can be dragged off the toolbar onto a line/item or onto the current selection to restyle its stroke width as one undo step on both paged notes and infinite canvases, with a pill preview while dragging and rectangle preview over a selection. Fills and text/markups are ignored.
 - Thickness presets, active preset, follow flag and follow set persist in settings (including settings backups) with defaults for existing users; no file-format or codec changes were made. Added English and Brazilian Portuguese strings and settings/toolbar layout tests.
 
+### Samsung Notes import/export polish
+
+- Typed Samsung Notes whose content lives only in `note.note` (with no `.page` records) now import instead of being rejected: the body becomes editable flowing text and the note metadata's dimensions seed the pages. Import preserves per-character colour, highlight, bold, italic, underline and strike on page text boxes and flow text, plus paragraph alignment, indent, list/checkbox and heading attributes.
+- Export now writes the document's flow text into `note.note`'s body with its run styles and paragraph attributes, and exports rich text boxes with per-run styles and per-paragraph alignment, so typed notes and formatted boxes round-trip through Samsung Notes. The standard `note.note` header is parsed directly first (O(1) fast path) with the older-size fallback scan retained only for unusual writers.
+- Voice memos now resolve missing media IDs/names/durations from note metadata, prefer the probed container duration when available (falling back to Samsung's `mm:ss` label), match replay sync IDs without duplicating pills, and still skip unsupported or malformed items individually. No `.sdocx` format version changes; added synthetic tests covering typed-note flow, per-character spans, metadata voices and broken-page isolation.
+
 ### Pixel painting
 
 - Added a pixel-by-pixel painting editor accessible from the explorer's **New Painting** action (screen, 2048×2048 or 4096×4096). Paintings are stored as normal `.pcanva` bundles holding one `paint` item with a white background layer and transparent ink layer; no new `.spkp` container or third-party engine is introduced, and existing `.pnote`/`.pcanva` readers remain compatible.

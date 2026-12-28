@@ -32,6 +32,10 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.text.CharStyle
+import com.xnotes.core.text.ParaAlign
+import com.xnotes.core.text.Paragraph
+import com.xnotes.core.text.Run
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -50,10 +54,15 @@ import kotlin.math.roundToInt
  * recorded-while-writing sessions as note-level pills with per-stroke
  * [SyncMark] replay offsets so ink re-appears with the audio).
  *
+ * Rich text keeps per-character colour, highlight and bold/italic/underline/
+ * strike on page text boxes and typed-note flow paragraphs, plus paragraph
+ * alignment/indent/list/heading; typed notes with no `.page` records still
+ * land their note.note body text and dimensions.
+ *
  * Deliberately dropped: fills on imported shapes (outlines only), text
- * rotation (boxes land upright), mixed per-range styling (collapses to
- * whole-box bold/italic), custom fonts (Samsung's font names map to the sans
- * face), video/painting media and containers' hidden layers.
+ * rotation (boxes land upright), custom fonts (Samsung's font names map to
+ * the sans face), paragraph direction metadata (flow uses automatic bidi),
+ * video/painting media and containers' hidden layers.
  */
 object SdocxImport {
     private class NoteVoiceSlot(
@@ -71,7 +80,10 @@ object SdocxImport {
         imageCodec: ImageCodec,
         textMeasurer: TextMeasurer,
     ): Document? {
-        if (sdocx.pages.isEmpty()) return null
+        if (sdocx.pages.isEmpty() && sdocx.bodyParagraphs.isEmpty() &&
+            sdocx.bodyImages.isEmpty() && sdocx.bodyTables.isEmpty() &&
+            sdocx.noteVoices.isEmpty() && sdocx.title.isNullOrBlank()
+        ) return null
         val doc = Document(dpi = dpi)
         if (!sdocx.title.isNullOrBlank()) {
             doc.displayName = sdocx.title
@@ -122,6 +134,10 @@ object SdocxImport {
         } catch (_: Exception) {
             emptyList()
         }
+        // Note metadata voices claimed by a placed type-10 page voice use the
+        // same rid so replay sync marks still line up; they are not also added
+        // as separate note-level pills.
+        val consumedNoteVoices = HashSet<Int>()
         fun syncForStroke(strokeTsUs: Long?): com.xnotes.core.model.SyncMark? {
             try {
                 val ts = strokeTsUs ?: return null
@@ -144,6 +160,9 @@ object SdocxImport {
         // Samsung pages are 1440 x 2036 px; fall back to the Samsung size
         // (not A4) when a header carries no usable dimensions.
         val (fallbackW, fallbackH) = PageSize.SAMSUNG_NOTES.pixels(Orientation.PORTRAIT, dpi)
+        // Typed notes keep their page dimensions in note.note, not a .page record.
+        val noteW = saneDim(sdocx.noteWidth ?: fallbackW, fallbackW)
+        val noteH = saneDim(sdocx.noteHeight ?: fallbackH, fallbackH)
         // Note-level Samsung default template: pages without a template of
         // their own inherit this, so the note keeps one editable default
         // instead of an explicit copy stamped onto every page.
@@ -218,7 +237,40 @@ object SdocxImport {
                 page.items.addAll(toLineItems(ln))
             }
             for (v in spage.voices) {
-                toVoice(v, sdocx, imageDir, nextRid++, dpi, textMeasurer)?.let { page.items.add(it) }
+                // Match a note metadata voice for missing media id/name/duration.
+                var metaIdx = -1
+                if (v.mediaId != null) {
+                    for (i in sdocx.noteVoices.indices) {
+                        if (i !in consumedNoteVoices && sdocx.noteVoices[i].mediaId == v.mediaId) {
+                            metaIdx = i
+                            break
+                        }
+                    }
+                }
+                if (metaIdx < 0 && v.title.isNotEmpty()) {
+                    for (i in sdocx.noteVoices.indices) {
+                        if (i !in consumedNoteVoices && sdocx.noteVoices[i].title == v.title) {
+                            metaIdx = i
+                            break
+                        }
+                    }
+                }
+                if (metaIdx < 0 && (v.mediaId == null || v.title.isEmpty() || v.durationMs <= 0)) {
+                    for (i in sdocx.noteVoices.indices) {
+                        if (i in consumedNoteVoices) continue
+                        val entry = sdocx.mediaByBindId[sdocx.noteVoices[i].mediaId]
+                        if (entry?.isAudio == true && entry.bytes?.isNotEmpty() == true) {
+                            metaIdx = i
+                            break
+                        }
+                    }
+                }
+                val meta = if (metaIdx >= 0) {
+                    consumedNoteVoices.add(metaIdx)
+                    sdocx.noteVoices[metaIdx]
+                } else null
+                val voiceRid = if (metaIdx in noteVoiceSlots.indices) noteVoiceSlots[metaIdx].rid else nextRid++
+                toVoice(v, sdocx, imageDir, voiceRid, dpi, textMeasurer, meta)?.let { page.items.add(it) }
             }
             for (t in spage.tables) {
                 toTable(t, w, h, textMeasurer, flowCoords = false)?.let { page.items.add(it) }
@@ -237,6 +289,13 @@ object SdocxImport {
             if (page.items.isEmpty() && !hasPdf && !hasMeaningfulStyle && !hostsSticky) continue
             doc.pages.add(page)
             hostPageOf[spage] = page
+        }
+
+        // A typed note may have no .page records at all (all content lives in
+        // note.note). Give its flow/photos/tables/recordings a base page at the
+        // note metadata's own dimensions.
+        if (sdocx.pages.isEmpty() && doc.pages.isEmpty()) {
+            doc.pages.add(Page(noteW, noteH))
         }
 
         // Photos pasted into Samsung text live in note.note's body, not in
@@ -303,7 +362,8 @@ object SdocxImport {
         // recording at its page's center (stacked when sharing a page) and
         // leave stroke SyncMarks pointing at it for replay.
         try {
-            importNoteVoices(sdocx, doc, imageDir, dpi, textMeasurer, noteVoiceSlots)
+            val remainingSlots = noteVoiceSlots.filterIndexed { idx, _ -> idx !in consumedNoteVoices }
+            importNoteVoices(sdocx, doc, imageDir, dpi, textMeasurer, remainingSlots)
         } catch (_: Exception) {
         }
 
@@ -317,10 +377,14 @@ object SdocxImport {
 
         if (doc.pages.isEmpty()) {
             // All shells: keep one page so the note is never page-less.
-            val first = sdocx.pages.first()
-            val w = saneDim(first.width, fallbackW)
-            val h = saneDim(first.height, fallbackH)
-            doc.pages.add(Page(w, h))
+            doc.pages.add(Page(noteW, noteH))
+        }
+        // Typed notes' flowing text comes from note.note's body. Page objects
+        // (ink, placed photos, etc.) still import alongside it.
+        if (sdocx.bodyParagraphs.isNotEmpty()) {
+            doc.flow.paragraphs.clear()
+            doc.flow.paragraphs.addAll(sdocx.bodyParagraphs.map { it.deepCopy() })
+            doc.flow.reshapeAll()
         }
         // Later pages added to an imported Samsung note keep Samsung's page
         // size instead of dropping back to the app default.
@@ -1002,21 +1066,90 @@ object SdocxImport {
                 face = FontFace.SANS,
                 measurer = measurer,
             )
-            val charStyle = com.xnotes.core.text.CharStyle(
-                bold = t.bold,
-                italic = t.italic,
-                underline = t.underline,
-                strike = t.strike,
-            )
-            val paraAlign = when (SdocxMapping.samsungAlignToHAlign(t.align)) {
-                com.xnotes.core.pal.HAlign.CENTER -> com.xnotes.core.text.ParaAlign.CENTER
-                com.xnotes.core.pal.HAlign.RIGHT -> com.xnotes.core.text.ParaAlign.RIGHT
-                else -> com.xnotes.core.text.ParaAlign.LEFT
+            fun alignFor(paraIdx: Int): ParaAlign {
+                val code = t.paragraphAligns.getOrNull(paraIdx) ?: t.align
+                return when (SdocxMapping.samsungAlignToHAlign(code)) {
+                    com.xnotes.core.pal.HAlign.CENTER -> ParaAlign.CENTER
+                    com.xnotes.core.pal.HAlign.RIGHT -> ParaAlign.RIGHT
+                    else -> ParaAlign.LEFT
+                }
             }
-            for (para in item.flow.paragraphs) {
-                for (run in para.runs) run.style = charStyle
-                para.align = paraAlign
-                para.touch()
+            // Apply whole-box styling first, then per-character Samsung spans
+            // (colour, highlight, bold/italic/underline/strike) as flow runs.
+            if (t.spans.isEmpty()) {
+                val charStyle = CharStyle(
+                    bold = t.bold,
+                    italic = t.italic,
+                    underline = t.underline,
+                    strike = t.strike,
+                )
+                item.flow.paragraphs.forEachIndexed { idx, para ->
+                    for (run in para.runs) run.style = charStyle
+                    para.align = alignFor(idx)
+                    para.touch()
+                }
+            } else {
+                val n = t.text.length
+                val bold = BooleanArray(n) { t.bold }
+                val italic = BooleanArray(n) { t.italic }
+                val underline = BooleanArray(n) { t.underline }
+                val strike = BooleanArray(n) { t.strike }
+                val color = arrayOfNulls<Rgba>(n)
+                val highlight = arrayOfNulls<Rgba>(n)
+                for (sp in t.spans) {
+                    val a = sp.start.coerceIn(0, n)
+                    val b = sp.end.coerceIn(0, n)
+                    if (a >= b) continue
+                    val spColor = sp.colorArgb?.let { Rgba.fromArgb(it) }
+                    val spHighlight = sp.highlightArgb?.let { Rgba.fromArgb(it) }
+                    for (k in a until b) {
+                        bold[k] = sp.bold
+                        italic[k] = sp.italic
+                        underline[k] = sp.underline
+                        strike[k] = sp.strike
+                        color[k] = spColor
+                        highlight[k] = spHighlight
+                    }
+                }
+                item.flow.paragraphs.clear()
+                var lineStart = 0
+                while (lineStart <= n) {
+                    val nl = t.text.indexOf('\n', lineStart)
+                    val lineEnd = if (nl < 0) n else nl
+                    val runs = ArrayList<Run>()
+                    var at = lineStart
+                    while (at < lineEnd) {
+                        var end = at + 1
+                        while (end < lineEnd &&
+                            bold[end] == bold[at] && italic[end] == italic[at] &&
+                            underline[end] == underline[at] && strike[end] == strike[at] &&
+                            color[end] == color[at] && highlight[end] == highlight[at]
+                        ) end++
+                        runs.add(
+                            Run(
+                                t.text.substring(at, end),
+                                CharStyle(
+                                    bold = bold[at],
+                                    italic = italic[at],
+                                    underline = underline[at],
+                                    strike = strike[at],
+                                    color = color[at],
+                                    highlight = highlight[at],
+                                ),
+                            ),
+                        )
+                        at = end
+                    }
+                    val para = Paragraph(runs)
+                    para.align = alignFor(item.flow.paragraphs.size)
+                    para.touch()
+                    item.flow.paragraphs.add(para)
+                    if (nl < 0) break
+                    lineStart = lineEnd + 1
+                }
+                if (item.flow.paragraphs.isEmpty()) {
+                    item.flow.paragraphs.add(Paragraph().also { it.align = alignFor(0); it.touch() })
+                }
             }
             item.reflow()
             return item
@@ -1171,16 +1304,18 @@ object SdocxImport {
         rid: Int,
         dpi: Int,
         measurer: TextMeasurer,
+        meta: SdocxNoteVoice? = null,
     ): AudioItem? {
         try {
+            val mediaId = v.mediaId ?: meta?.mediaId
             // Explicit id first with a sniff check; on failure fall through to
             // any audio payload so renamed or mis-indexed memos still import.
-            v.mediaId?.let { id ->
+            mediaId?.let { id ->
                 val entry = doc.mediaByBindId[id]
                 val bytes = entry?.bytes
                 if (bytes != null && bytes.isNotEmpty()) {
                     audioExtFor(bytes, entry?.fileName ?: "")?.let { ext ->
-                        return@toVoice audioItemFor(bytes, ext, v, imageDir, rid, dpi, measurer)
+                        return@toVoice audioItemFor(bytes, ext, v, meta, imageDir, rid, dpi, measurer)
                     }
                 }
             }
@@ -1191,7 +1326,7 @@ object SdocxImport {
                 val ext = audioExtFor(bytes, entry.fileName) ?: continue
                 // Skip non-audio names when the payload does not sniff as audio.
                 if (sniffAudioExt(bytes) == null && !looksLikeAudioName(entry.fileName) && !entry.isAudio) continue
-                return audioItemFor(bytes, ext, v, imageDir, rid, dpi, measurer)
+                return audioItemFor(bytes, ext, v, meta, imageDir, rid, dpi, measurer)
             }
             return null
         } catch (_: Exception) {
@@ -1203,6 +1338,7 @@ object SdocxImport {
         bytes: ByteArray,
         ext: String,
         v: SdocxVoice,
+        meta: SdocxNoteVoice?,
         imageDir: File,
         rid: Int,
         dpi: Int,
@@ -1211,7 +1347,18 @@ object SdocxImport {
         return try {
             val file = File.createTempFile("sdocx-aud", ".$ext", imageDir)
             file.writeBytes(bytes)
-            val audio = AudioData(file, ext, v.durationMs, ByteArray(0))
+            // Prefer the real container duration when the platform can probe
+            // it, falling back to the Samsung metadata label (mm:ss).
+            val probed = try {
+                com.xnotes.platform.AudioFiles.durationOf(file)
+            } catch (_: Throwable) {
+                null
+            }
+            val duration = probed?.takeIf { it > 0 }
+                ?: v.durationMs.takeIf { it > 0 }
+                ?: meta?.durationMs?.takeIf { it > 0 }
+                ?: 0
+            val audio = AudioData(file, ext, duration, ByteArray(0))
             val w = v.bbox.width
             val h = v.bbox.height
             val rect = if (w > 10 && h > 10 && w.isFinite() && h.isFinite()) {
@@ -1219,7 +1366,7 @@ object SdocxImport {
             } else {
                 AudioItem.boxAt(Pt((v.bbox.left + v.bbox.right) / 2.0, (v.bbox.top + v.bbox.bottom) / 2.0), dpi)
             }
-            val name = v.title.ifEmpty { "Voice memo" }
+            val name = v.title.ifEmpty { meta?.title.orEmpty() }.ifEmpty { "Voice memo" }
             AudioItem(audio, rect, name, rid, measurer)
         } catch (_: Exception) {
             null

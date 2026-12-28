@@ -20,6 +20,11 @@ import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolDefaults
+import com.xnotes.core.text.CharStyle
+import com.xnotes.core.text.ListKind
+import com.xnotes.core.text.ParaAlign
+import com.xnotes.core.text.Paragraph
+import com.xnotes.core.text.TextFlow
 import com.xnotes.core.vector.PathFlattener
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -283,7 +288,7 @@ object SdocxExport {
         }
 
         val mediaInfo = buildMediaManifest(media, now)
-        val noteData = buildNoteFile(pages, now, doc.title, penEntries, recordedVoices)
+        val noteData = buildNoteFile(pages, now, doc.title, penEntries, recordedVoices, doc.flow)
         val noteHash = sha256(noteData.dropLast(32).toByteArray())
         val pageManifest = buildPageManifest(noteHash, pageRecords.map { Pair(it.first, it.third) })
         val endTag = buildEndTag(pages, now)
@@ -418,6 +423,20 @@ object SdocxExport {
             strike = false,
             alignValue = 0,
         )
+        return wrapNoteTextBlob(flex, pageW)
+    }
+
+    /** The typed-note body object: `doc.flow` with per-run styles and paragraph attributes. */
+    private fun buildNoteFlowBlob(flow: TextFlow, now: Long, pageW: Int): ByteArray {
+        val flex = richTextCommonBytes(
+            paragraphs = flow.paragraphs,
+            baseColorArgb = flow.defaultColor?.toArgb(),
+            baseSize = 14f,
+        )
+        return wrapNoteTextBlob(flex, pageW)
+    }
+
+    private fun wrapNoteTextBlob(flex: ByteArray, pageW: Int): ByteArray {
         val bbox = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
         val objectId = UUID.randomUUID().toString()
         val base6 = base6FrameForText()
@@ -444,18 +463,23 @@ object SdocxExport {
         return out.toByteArray()
     }
 
-    /** Minimal note.note Samsung Notes accepts: empty body + pen table. */
+    /** Minimal note.note Samsung Notes accepts: title + body (flow text when present) + pen table. */
     private fun buildNoteFile(
         pages: List<Page>,
         now: Long,
         title: String,
         penEntries: List<Pair<Int, String>>,
         noteVoices: List<VoiceOut> = emptyList(),
+        flow: TextFlow? = null,
     ): ByteArray {
         val width = pages.maxOfOrNull { it.width.roundToInt() }?.coerceIn(200, 5000) ?: 1113
         val height = (pages.sumOf { it.height.roundToInt().coerceIn(200, 5000) }) + 8
         val titleObj = buildNoteTextBlob(title, now, pageW = width)
-        val bodyObj = buildNoteTextBlob("", now, pageW = width)
+        val bodyObj = if (flow != null && !flow.isEmpty) {
+            buildNoteFlowBlob(flow, now, pageW = width)
+        } else {
+            buildNoteTextBlob("", now, pageW = width)
+        }
 
         val data = SdocxWriter()
         data.writeBytes(ByteArray(4)) // flexible offset placeholder
@@ -855,7 +879,7 @@ object SdocxExport {
         return Pair(fin.bytes(), pageHash)
     }
 
-    /** A text run to write as one native Samsung text box. */
+    /** A text box to write as one native Samsung text box. */
     private class TextExport(
         val rect: Rect,
         val text: String,
@@ -866,17 +890,24 @@ object SdocxExport {
         val underline: Boolean,
         val strike: Boolean,
         val align: HAlign,
+        /** When present, per-run styles and paragraph attributes come from these. */
+        val paragraphs: List<Paragraph>? = null,
     )
 
     private fun textExportOf(t: TextItem): TextExport {
-        val para = t.flow.paragraphs.firstOrNull()
-        val run = para?.runs?.firstOrNull()?.style ?: com.xnotes.core.text.CharStyle.DEFAULT
+        val paragraphs = t.content.frozen.paragraphs.map { it.deepCopy() }
+        val para = paragraphs.firstOrNull()
+        val run = para?.runs?.firstOrNull()?.style ?: CharStyle.DEFAULT
         val align = when (para?.align) {
-            com.xnotes.core.text.ParaAlign.CENTER -> HAlign.CENTER
-            com.xnotes.core.text.ParaAlign.RIGHT -> HAlign.RIGHT
+            ParaAlign.CENTER -> HAlign.CENTER
+            ParaAlign.RIGHT -> HAlign.RIGHT
             else -> HAlign.LEFT
         }
-        return TextExport(t.bounds(), t.text, t.rgba, t.pointSize, run.bold, run.italic, run.underline, run.strike, align)
+        return TextExport(
+            t.bounds(), t.text, t.rgba, t.pointSize,
+            run.bold, run.italic, run.underline, run.strike, align,
+            paragraphs = paragraphs,
+        )
     }
 
     /** A shape's label as a text box on the page, or null when it has no words. */
@@ -1663,6 +1694,158 @@ object SdocxExport {
         return flex.bytes()
     }
 
+    /**
+     * Encode paragraphs as a Samsung TextCommon blob: combined text (paragraphs joined
+     * with `\n`), per-run colour/highlight/bold/italic/underline/strike spans, and
+     * paragraph alignment/indent/list/heading records. Used for typed note bodies and
+     * rich text boxes; labels and table cells keep [textCommonBytes].
+     */
+    private fun richTextCommonBytes(
+        paragraphs: List<Paragraph>,
+        baseColorArgb: Int?,
+        baseSize: Float,
+    ): ByteArray {
+        val sb = StringBuilder()
+        for ((i, para) in paragraphs.withIndex()) {
+            if (i > 0) sb.append('\n')
+            sb.append(para.plainText())
+        }
+        val fullText = sb.toString()
+        val text = if (fullText.length > MAX_TEXT_UNITS) fullText.substring(0, MAX_TEXT_UNITS) else fullText
+        val units = text.length
+        val spans = ArrayList<ByteArray>()
+        fun addSpan(kind: Int, start: Int, end: Int, payload: ByteArray) {
+            val a = start.coerceIn(0, units)
+            val b = end.coerceIn(0, units)
+            if (a >= b) return
+            val rec = SdocxWriter()
+            rec.writeU32(kind.toLong())
+            rec.writeU32(a.toLong())
+            rec.writeU32(b.toLong())
+            rec.writeU32(0) // ClosedOpen
+            rec.writeBytes(payload)
+            val rb = rec.bytes()
+            val h = SdocxWriter()
+            h.writeU16(rb.size)
+            h.writeBytes(rb)
+            spans.add(h.bytes())
+        }
+        fun colorPayload(argb: Int): ByteArray {
+            val p = SdocxWriter()
+            p.writeU32(argb.toLong() and 0xFFFFFFFFL)
+            p.writeU32(0)
+            return p.bytes()
+        }
+        if (baseColorArgb != null) addSpan(1, 0, units, colorPayload(baseColorArgb))
+        run {
+            val p = SdocxWriter()
+            p.writeF32(baseSize)
+            p.writeU32(0)
+            addSpan(3, 0, units, p.bytes())
+        }
+        val boolOn = byteArrayOf(0x01, 0x00)
+        var offset = 0
+        for (para in paragraphs) {
+            for (run in para.runs) {
+                val start = offset
+                val end = offset + run.text.length
+                offset = end
+                if (start >= units) continue
+                val st = run.style
+                if (st.bold) addSpan(5, start, end, boolOn)
+                if (st.italic) addSpan(6, start, end, boolOn)
+                if (st.underline) addSpan(7, start, end, boolOn)
+                if (st.strike) addSpan(20, start, end, boolOn)
+                st.color?.let { c ->
+                    val argb = c.toArgb()
+                    if (baseColorArgb == null || argb != baseColorArgb) addSpan(1, start, end, colorPayload(argb))
+                }
+                st.highlight?.let { h -> addSpan(17, start, end, colorPayload(h.toArgb())) }
+            }
+            offset += 1 // newline between paragraphs
+        }
+
+        val paras = ArrayList<ByteArray>()
+        fun addPara(kind: Int, start: Int, end: Int, payload: ByteArray) {
+            if (start < 0 || end <= start) return
+            val rec = SdocxWriter()
+            rec.writeU32(kind.toLong())
+            rec.writeU32(start.toLong())
+            rec.writeU32(end.toLong())
+            rec.writeBytes(payload)
+            val rb = rec.bytes()
+            val h = SdocxWriter()
+            h.writeU16(rb.size)
+            h.writeBytes(rb)
+            paras.add(h.bytes())
+        }
+        var pOffset = 0
+        for ((i, para) in paragraphs.withIndex()) {
+            val paraLen = para.length
+            if (pOffset < units) {
+                // Alignment (always written so readers that expect the record see it).
+                val alignValue = when (para.align) {
+                    ParaAlign.RIGHT -> 1L
+                    ParaAlign.CENTER -> 2L
+                    ParaAlign.JUSTIFY -> 3L
+                    else -> 0L
+                }
+                val ap = SdocxWriter()
+                ap.writeU32(alignValue)
+                addPara(3, i, i + 1, ap.bytes())
+
+                // Indent + automatic direction.
+                if (para.indent > 0) {
+                    val ip = SdocxWriter()
+                    ip.writeU32(para.indent.coerceIn(0, Paragraph.MAX_INDENT).toLong())
+                    ip.writeU32(0)
+                    addPara(2, i, i + 1, ip.bytes())
+                }
+                if (para.list != ListKind.NONE) {
+                    val listCode = when (para.list) {
+                        ListKind.CHECK -> 2L
+                        ListKind.ORDERED -> 4L
+                        ListKind.BULLET -> 1L
+                        else -> 0L
+                    }
+                    val lp = SdocxWriter()
+                    lp.writeU32(listCode)
+                    lp.writeU32(0)
+                    lp.writeU32(if (para.checked) 1L else 0L)
+                    lp.writeU32((para.listStart ?: 0).coerceAtLeast(0).toLong())
+                    addPara(5, i, i + 1, lp.bytes())
+                }
+                if (para.headingLevel in 1..3) {
+                    val hp = SdocxWriter()
+                    hp.writeU32((para.headingLevel - 1).toLong())
+                    hp.writeU32(0)
+                    addPara(10, i, i + 1, hp.bytes())
+                }
+            }
+            pOffset += paraLen + 1
+        }
+
+        val common = SdocxWriter()
+        common.writeUtf16U32(text)
+        common.writeU32(spans.size.toLong())
+        for (sp in spans) common.writeBytes(sp)
+        common.writeU32(paras.size.toLong())
+        for (p in paras) common.writeBytes(p)
+        common.writeF32(0f)
+        common.writeF32(0f)
+        common.writeF32(0f)
+        common.writeF32(0f)
+        common.writeU8(0)
+        common.writeU16(0)
+        common.writeU32(0)
+        common.writeU32(0)
+        val commonBytes = common.bytes()
+        val flex = SdocxWriter()
+        flex.writeU32(commonBytes.size.toLong())
+        flex.writeBytes(commonBytes)
+        return flex.bytes()
+    }
+
     private fun buildTextObject(t: TextExport, now: Long, pageW: Int = 1440, pageH: Int = 2036): Pair<ByteArray, ByteArray>? {
         try {
             if (t.text.isEmpty() || t.text.length > MAX_TEXT_UNITS) return null
@@ -1676,8 +1859,12 @@ object SdocxExport {
                 HAlign.CENTER -> 2
                 else -> 0
             }
-            val flex = textCommonBytes(t.text, t.rgba.toArgb(), t.pointSize.toFloat(),
-                t.bold, t.italic, t.underline, t.strike, alignValue)
+            val flex = if (t.paragraphs != null && t.paragraphs.isNotEmpty()) {
+                richTextCommonBytes(t.paragraphs, t.rgba.toArgb(), t.pointSize.toFloat())
+            } else {
+                textCommonBytes(t.text, t.rgba.toArgb(), t.pointSize.toFloat(),
+                    t.bold, t.italic, t.underline, t.strike, alignValue)
+            }
 
             val base6 = base6FrameForText()
             val shape = writeFrame(

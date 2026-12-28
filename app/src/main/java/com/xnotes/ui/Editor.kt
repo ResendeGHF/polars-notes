@@ -9277,7 +9277,6 @@ class Editor(
             }
             if (entries.isEmpty()) return null
             val parsed = com.xnotes.sdocx.SdocxParser.parseArchive(entries)
-            if (parsed.pages.isEmpty()) return null
             com.xnotes.sdocx.SdocxImport.toDocument(parsed, state.document.dpi, imageDir, pdfDir, imageCodec, textMeasurer)
                 ?.also { doc ->
                     val importedStyle = doc.style
@@ -9288,6 +9287,9 @@ class Editor(
                         doc.style = importedStyle
                         com.xnotes.platform.TemplateLibrary.embed(doc, doc.style.template, imageDir)
                     }
+                    // Imported typed notes carry their flow text from note.note;
+                    // grow the page stack to match before the note is saved.
+                    paginateFlow(doc)
                 }
         } catch (_: Exception) {
             null

@@ -390,7 +390,7 @@ These are Polars-original implementations built for this fork rather than stock 
 
 - **Additional file import:** create notes from PDF, images, TXT, Markdown, RTF, HTML, EPUB, DOCX, XLSX, CSV, and Samsung Notes (`.sdocx`), including files shared from other apps.
 - **Read-only reader and conversion:** open MD, DOCX, PPTX, XLSX, CSV, and PDF as read-only documents, then convert supported files to editable notes or export reader output to PDF.
-- **Samsung Notes exchange:** import/export `.sdocx` structures including pages, ink, flattened shapes/tables, text, images, PDFs, voice memos, and nested sticky-note bundles where present. A `.sdocx` in the notes folder can be converted from the explorer.
+- **Samsung Notes exchange:** import/export `.sdocx` structures including pages, ink, flattened shapes/tables, rich text, images, PDFs, voice memos, and nested sticky-note bundles where present. Typed notes stored only in `note.note` import as editable flow text with per-run colour/highlight/bold/italic/underline/strike and paragraph alignment/indent/list/heading (the note dimensions seed the pages); page text boxes keep per-character styling and per-paragraph alignment, and exports write both flow bodies and rich boxes back to native rich text. Voice memos resolve metadata for missing IDs/names/durations, prefer probed container durations with `mm:ss` fallback, and imported pages/items are isolated so one broken or unsupported object never drops the rest of the note. A `.sdocx` in the notes folder can be converted from the explorer.
 - **Automatic PDF import:** when the browse root is scanned, every `.pdf` in that tree without a sibling `.pnote` of the same stem is imported silently as a PDF-backed note beside the source, with no dialog. Existing notes are the record of prior import, so the model is not duplicated. Manual imports follow the configured `ask` / keep-as-PDF / convert-to-note policy.
 - **Automatic `.sdocx` import (opt-in):** **Preferences → Home → Trash and imports → Automatically import .sdocx files** scans the notes tree recursively when the app opens, when the folder changes, or when enabled, converts each `.sdocx` to a `.pnote` beside it, and permanently deletes each original only after the new note is written. Existing same-stem notes are left untouched and their `.sdocx` source is skipped; failed parses/writes keep the source for a later retry. Disabled by default; manual conversion from the explorer remains available when off.
 - **Import into existing note / merge notes / add pages** from images/photos and other supported files.
@@ -590,7 +590,7 @@ All four share the Drive implementation's three-way planner, `.xnote/syncignore`
 
 - Settings backup zip for preferences/fonts/templates/stickers/code theme.
 - PDF export for notes, reader files, and pages.
-- `.sdocx` export/import for Samsung Notes exchange.
+- `.sdocx` export/import for Samsung Notes exchange, including typed-note flow rich text and per-character text-box styles.
 - OpenPGP `.pgp` export/import for signed, encrypted note transfer.
 - Direct file sharing/export of `.pnote`, `.pcanva`, images, audio, and pages through Android shares.
 
