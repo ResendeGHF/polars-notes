@@ -69,7 +69,7 @@ object DeviceKind {
 @androidx.room.Entity(tableName = "grants", primaryKeys = ["deviceFp", "fileId"])
 data class GrantEntity(
     val deviceFp: String,
-    /** Stable file/folder id (URI on the host). A folder id shares its whole subtree. */
+    /** Stable unique file/folder id (never the name or reusable URI). A folder id shares its whole subtree. */
     val fileId: String,
 )
 

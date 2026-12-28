@@ -3102,12 +3102,12 @@
     <string name="task_action_open_note">Abrir nota vinculada</string>
     <string name="task_priority_label">Prioridade: %1$s</string>
     <string name="task_linked_note_label">Nota: %1$s</string>
-    <string name="task_dashboard_title">Painel e Calendário</string>
-    <string name="task_dashboard">Painel e Calendário</string>
+    <string name="task_dashboard_title">Calendário</string>
+    <string name="task_dashboard">Calendário</string>
     <string name="task_current_context">TODOs do contexto atual</string>
     <string name="task_context_empty">Sem TODOs nesta nota ou para hoje.</string>
     <string name="task_current_note">Esta nota</string>
-    <string name="task_dashboard_section">Painel de hoje</string>
+    <string name="task_dashboard_section">Tarefas de hoje</string>
     <string name="task_composer_title">Nova tarefa</string>
     <string name="task_composer_edit">Editar tarefa</string>
     <string name="task_title_hint">Título da tarefa</string>
@@ -3207,6 +3207,7 @@
     <string name="task_month_prev">Mês anterior</string>
     <string name="task_month_next">Próximo mês</string>
     <string name="task_day_tasks">Tarefas em %1$s</string>
+    <string name="task_day_empty">Nenhuma tarefa neste dia. Toque em + para adicionar.</string>
     <string name="task_add_on_day">Adicionar tarefa neste dia</string>
     <string name="task_pane_resize">Redimensionar painel de tarefas</string>
     <string name="task_week_prev">Anterior</string>
@@ -3217,7 +3218,7 @@
     <string name="task_priority_medium">Média</string>
     <string name="task_priority_low">Baixa</string>
     <string name="task_done_badge">Concluída</string>
-    <string name="task_context_open_dashboard">Abrir painel</string>
+    <string name="task_context_open_dashboard">Abrir calendário</string>
     <string name="task_composer_collapse">Ocultar editor</string>
     <string name="task_composer_expand">Nova tarefa</string>
     <string name="tray_todos">TODOs do contexto atual</string>

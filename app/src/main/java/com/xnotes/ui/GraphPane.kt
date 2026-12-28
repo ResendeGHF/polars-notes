@@ -135,21 +135,21 @@ internal fun GraphPane(
     var query by remember { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<String?>(null) }
 
-    val files = remember(graph) { (graph?.files.orEmpty()).associate { it.uri to it.name } }
-    // Identity is the document key (authority + id), not the raw URI string: the same
-    // file picked through different URI forms (tree child vs open-document) still
-    // resolves to one node, so no link is ever dropped by a URI mismatch.
-    val keyToUri = remember(files) { files.keys.associateBy { editor.graphKey(it) } }
+    // Nodes are stable file ids, never names or reusable URIs: moves and renames keep an edge,
+    // and a new file taking a deleted file's name/URI gets a fresh node with no inherited edges.
+    val files = remember(graph) { (graph?.files.orEmpty()).associate { it.id to it.name } }
+    val fileUris = remember(graph) { (graph?.files.orEmpty()).associate { it.id to it.uri } }
+    val uriToId = remember(graph) { (graph?.files.orEmpty()).associate { it.uri to it.id } }
     fun resolveTarget(source: String, target: String): String? {
-        if (target.isEmpty()) return source // a blank target is a self-link
+        if (target.isBlank()) return source // a blank target is a self-link
         if (target in files) return target
-        return keyToUri[editor.graphKey(target)]
+        return uriToId[target]
     }
     val adjacency = remember(graph, files) {
         val adj = HashMap<String, List<String>>()
         for ((source, edges) in graph?.edges.orEmpty()) {
             if (source !in files) continue
-            adj[source] = edges.mapNotNull { resolveTarget(source, it.targetUri) }.distinct()
+            adj[source] = edges.mapNotNull { resolveTarget(source, it.targetId) }.distinct()
         }
         adj
     }
@@ -402,7 +402,7 @@ internal fun GraphPane(
             var k = 0
             for (from in capped) {
                 for (e in graph?.edges?.get(from).orEmpty()) {
-                    val to = resolveTarget(from, e.targetUri) ?: continue
+                    val to = resolveTarget(from, e.targetId) ?: continue
                     if (to !in visibleSet) continue
                     out.add(GraphLinkEdge(from, to, "$from->$to#$k", NoteLinkItem.formatPages(e.targetPages), e.colorArgb))
                     k++
@@ -569,7 +569,7 @@ internal fun GraphPane(
                             rootUri = sel
                             showAll = false
                         }
-                        PanelChip(stringResource(R.string.open)) { onOpenFile(sel) }
+                        PanelChip(stringResource(R.string.open)) { fileUris[sel]?.let(onOpenFile) }
                         PanelChip(stringResource(R.string.clear), icon = XnotesIcons.close) { selectedUri = null }
                     }
                     if (outgoing.isEmpty()) {
@@ -580,14 +580,14 @@ internal fun GraphPane(
                         )
                     } else {
                         LazyColumn(Modifier.fillMaxWidth().height((outgoing.size.coerceAtMost(4) * 40).dp)) {
-                            items(outgoing, key = { "${it.targetUri}#${it.sourcePage}#${it.label}" }) { edge ->
+                            items(outgoing, key = { "${it.targetId}#${it.sourcePage}#${it.label}" }) { edge ->
                                 // A blank target is a self-link: it points at this file.
-                                val targetUri = resolveTarget(sel, edge.targetUri)
-                                val targetKnown = targetUri != null
+                                val targetId = resolveTarget(sel, edge.targetId)
+                                val targetKnown = targetId != null
                                 Row(
                                     Modifier.fillMaxWidth().height(40.dp).clip(MaterialTheme.shapes.small)
                                         .clickable(enabled = targetKnown) {
-                                            targetUri?.let {
+                                            targetId?.let {
                                                 selectedUri = it
                                                 if (it !in visibleSet) {
                                                     rootUri = it
@@ -600,7 +600,7 @@ internal fun GraphPane(
                                     Box(Modifier.size(10.dp).clip(CircleShape).background(Color(edge.colorArgb)))
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        if (targetKnown) files[targetUri!!]!! else edge.targetName.ifEmpty { edge.targetUri },
+                                        if (targetKnown) files[targetId!!]!! else edge.targetName.ifEmpty { edge.targetId },
                                         color = palette.text.toComposeColor(), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )

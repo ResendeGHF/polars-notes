@@ -74,6 +74,8 @@ object LinkExport {
          * as it is (best effort). Runs on the caller's thread; IO is expected.
          */
         bakePdfBackground: ((source: Document, page: Page) -> BakedBackground?)? = null,
+        /** Resolves a stable link target id to its current URI; null when the file is gone. */
+        resolveTargetId: ((id: String) -> String?)? = null,
     ): Result {
         // Deep copy first so rewiring never mutates the live open note.
         val out = doc.deepCopy(measurer)
@@ -83,13 +85,14 @@ object LinkExport {
         // Snapshot the links per original page (identity-matched later by fields).
         data class LinkKey(
             val displayName: String,
+            val targetId: String,
             val targetUri: String,
             val targetName: String,
             val pages: List<Int>,
             val color: com.xnotes.core.model.Rgba,
             val targetPoint: LinkTarget.Point?,
         )
-        fun keyOf(l: NoteLinkItem) = LinkKey(l.displayName, l.targetUri, l.targetName, l.pages.toList(), l.color, l.targetPoint)
+        fun keyOf(l: NoteLinkItem) = LinkKey(l.displayName, l.targetId, l.targetUri, l.targetName, l.pages.toList(), l.color, l.targetPoint)
         val srcLinks: List<List<NoteLinkItem>> = doc.pages.map { it.items.filterIsInstance<NoteLinkItem>() }
 
         val loadedSources = ArrayList<LoadedSource>()
@@ -160,7 +163,10 @@ object LinkExport {
                     continue
                 }
                 if (src.isSelf && !expandSelf) continue
-                val loaded: LoadedSource? = if (src.isSelf) LoadedSource(doc, false) else loadExternal(src.targetUri)
+                val loaded: LoadedSource? = if (src.isSelf) LoadedSource(doc, false) else {
+                    val uri = if (src.targetId.isNotBlank()) resolveTargetId?.invoke(src.targetId) else src.targetUri
+                    if (uri.isNullOrBlank()) null else loadExternal(uri)
+                }
                 val source: Document? = loaded?.doc
                 if (loaded != null) loadedSources.add(loaded)
                 if (source == null) {
@@ -205,6 +211,7 @@ object LinkExport {
             for ((k, dst) in rws.withIndex()) {
                 val count = cts.getOrElse(k) { 0 }
                 dst.targetUri = ""
+                dst.targetId = ""
                 val oldPages = dst.pages
                 val pointIdx = dst.targetSpot()?.let { p -> oldPages.indexOf(p.page) } ?: -1
                 dst.pages = (pos until pos + count).toList()

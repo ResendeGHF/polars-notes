@@ -462,7 +462,7 @@ internal object MathStudioCatalog {
         // Tasks / agenda
         spec(
             "create_calendar_event", "Tasks", "Create calendar event",
-            "Create a calendar-compatible task/event in the local Dashboard and mark it eligible for opt-in Google Calendar sync.",
+            "Create a calendar-compatible task/event in the local Calendar and mark it eligible for opt-in Google Calendar sync.",
             schema(
                 mapOf(
                     "title" to str("Event title."),
@@ -482,7 +482,7 @@ internal object MathStudioCatalog {
                 mapOf(
                     "title" to str("Task title."),
                     "markdown_body" to str("Markdown body: numbered lists, checkboxes, [[Note]] links, file refs and URLs."),
-                    "linked_note_id" to str("Optional document URI/note id of the file whose sidecar metadata stores this TODO."),
+                    "linked_note_id" to str("Optional stable unique file id of the note whose sidecar metadata stores this TODO."),
                     "due_timestamp" to num("Optional due timestamp (epoch milliseconds; seconds are accepted too)."),
                     "priority" to str("Priority: urgent, high, medium or low."),
                     "tags" to arr("Optional tags."),
@@ -501,7 +501,7 @@ internal object MathStudioCatalog {
                         .put("type", "object")
                         .put("description", "Optional range with from/to epoch milliseconds or ISO/YYYY-MM-DD dates.")
                         .put("properties", JSONObject().put("from", str("Range start.")).put("to", str("Range end."))),
-                    "note_id" to str("Optional linked note id/URI."),
+                    "note_id" to str("Optional linked note unique id."),
                     "completed" to bool("Optional completion filter."),
                 ),
             ),

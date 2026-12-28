@@ -3254,12 +3254,12 @@
     <string name="task_action_open_note">Open linked note</string>
     <string name="task_priority_label">Priority: %1$s</string>
     <string name="task_linked_note_label">Note: %1$s</string>
-    <string name="task_dashboard_title">Dashboard &amp; Calendar</string>
-    <string name="task_dashboard">Dashboard and Calendar</string>
+    <string name="task_dashboard_title">Calendar</string>
+    <string name="task_dashboard">Calendar</string>
     <string name="task_current_context">Current context TODOs</string>
     <string name="task_context_empty">No TODOs in this note or today.</string>
     <string name="task_current_note">This note</string>
-    <string name="task_dashboard_section">Today\'s Dashboard</string>
+    <string name="task_dashboard_section">Today\'s tasks</string>
     <string name="task_composer_title">New task</string>
     <string name="task_composer_edit">Edit task</string>
     <string name="task_title_hint">Task title</string>
@@ -3359,6 +3359,7 @@
     <string name="task_month_prev">Previous month</string>
     <string name="task_month_next">Next month</string>
     <string name="task_day_tasks">Tasks on %1$s</string>
+    <string name="task_day_empty">No tasks on this day. Tap + to add one.</string>
     <string name="task_add_on_day">Add task on this day</string>
     <string name="task_pane_resize">Resize task pane</string>
     <string name="task_week_prev">Previous</string>
@@ -3369,7 +3370,7 @@
     <string name="task_priority_medium">Medium</string>
     <string name="task_priority_low">Low</string>
     <string name="task_done_badge">Done</string>
-    <string name="task_context_open_dashboard">Open Dashboard</string>
+    <string name="task_context_open_dashboard">Open calendar</string>
     <string name="task_composer_collapse">Hide composer</string>
     <string name="task_composer_expand">New task</string>
     <string name="tray_todos">Current context TODOs</string>

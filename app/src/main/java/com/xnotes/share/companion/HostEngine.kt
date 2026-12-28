@@ -2142,12 +2142,12 @@ class HostEngine(
                 send(JSONObject().put("t", "delete_result").put("in_reply_to", msg.optInt("seq", -1)).put("ok", false).put("reason", "declined"))
                 return@onApproval
             }
+            // Revoke the whole subtree while it can still be listed, before the delete
+            // lands, so no descendant grant can outlive its files.
+            revokeTree(id)
             val ok = files.delete(id)
             if (ok) {
                 dropFile(id)
-                // Revoke the whole subtree first: ids are path-derived, so a
-                // same-named file recreated later must not inherit these shares.
-                revokeTree(id)
                 pushIndexDelta()
             }
             send(JSONObject().put("t", "delete_result").put("in_reply_to", msg.optInt("seq", -1)).put("ok", ok))
@@ -2237,7 +2237,7 @@ class HostEngine(
 
     /** Whether [id] names a real file/folder on this host (vs a typo or probe). */
     private fun backendKnows(id: String): Boolean = try {
-        files.read(id) != null
+        backend.displayNameFor(id) != null || files.read(id) != null
     } catch (_: Exception) {
         false
     }
@@ -2255,7 +2255,9 @@ class HostEngine(
 
     private fun displayName(id: String): String {
         val p = synchronized(lock) { idPaths[id] }
-        return p?.substringAfterLast('/')?.takeIf { it.isNotEmpty() } ?: id
+        return p?.substringAfterLast('/')?.takeIf { it.isNotEmpty() }
+            ?: backend.displayNameFor(id)
+            ?: "Shared file"
     }
 
     private fun dropFile(id: String) {

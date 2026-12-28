@@ -143,6 +143,7 @@ fun PolicyPane(editor: Editor, onBack: (() -> Unit)? = null) {
             }
             runCatching {
                 val backend = ShareBackendImpl(context.applicationContext)
+                runCatching { store.migrateGrantsToIds { uri -> backend.fileIdForLegacyUri(uri) } }
                 val orderBy = store.grantIds(fp ?: "").toSet()
                 val order = sharedFirst(orderBy)
                 // Phase 1: everything already shared — stat each URI directly.

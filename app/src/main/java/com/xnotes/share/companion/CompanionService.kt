@@ -151,7 +151,9 @@ class CompanionService : Service() {
                         prefs.getString(KEY_IP, "") ?: "",
                         prefs.getString(KEY_PORT, "42317")?.toIntOrNull() ?: 0,
                     )
+                    runCatching { store.migrateGrantsToIds { uri -> backend.fileIdForLegacyUri(uri) } }
                 }
+                runCatching { grants.refreshNow() }
                 val deviceName = prefs.getString(KEY_NAME, "")?.ifBlank { null }
                     ?: android.os.Build.MODEL ?: "Android"
                 this.deviceName = deviceName

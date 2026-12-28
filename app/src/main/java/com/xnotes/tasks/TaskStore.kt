@@ -20,12 +20,17 @@ import java.io.File
 
 /** Adapter implemented by the editor for note sidecar metadata (`.xnote/metadata.json`). */
 interface TaskNoteMirror {
+    /** [noteId] is the file's stable unique id, never its name or reusable URI. */
     fun isLocked(noteId: String): Boolean
     fun isVault(noteId: String): Boolean
     /** Current sidecar tasks for [noteId], or null when unreadable/locked. */
     fun read(noteId: String): List<TaskRecord>?
     /** Write [tasks] into [noteId]'s sidecar metadata; false when locked/failed (caller queues). */
     fun write(noteId: String, tasks: List<TaskRecord>): Boolean
+    /** Resolve a pre-migration URI-keyed task to the current file's unique id. */
+    fun fileIdForLegacyNoteId(legacy: String): String? = null
+    /** Where the file with [fileId] currently lives, for opening it. */
+    fun uriForFileId(fileId: String): String? = null
 }
 
 /**
@@ -275,6 +280,36 @@ object TaskStore {
         notifyChanged()
     }
 
+    fun deleteForNoteBlocking(noteId: String) {
+        if (db == null) return
+        runCatching { runBlocking(Dispatchers.IO) { deleteForNote(noteId) } }
+    }
+
+    /** Move legacy URI-keyed task links to stable file ids once, so recreated files cannot inherit them. */
+    suspend fun migrateLegacyNoteIds() {
+        val m = mirror ?: return
+        val all = runCatching { db().tasks().all().toList() }.getOrNull() ?: return
+        val queued = runCatching { db().tasks().queue() }.getOrDefault(emptyList())
+        for (entity in all) {
+            val rec = decode(entity)
+            val nid = rec.noteId ?: continue
+            if (!nid.contains('/') && !nid.contains(':')) continue
+            val fid = runCatching { m.fileIdForLegacyNoteId(nid) }.getOrNull()?.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: continue
+            if (fid == nid) continue
+            val updated = rec.copy(noteId = fid)
+            db().tasks().upsert(encode(updated, updated.encrypted))
+            // The queued metadata mutations for the old reference must target the same uuid.
+            for (row in queued) {
+                val plain = runCatching { TaskCrypto.decrypt(row.noteId) }.getOrDefault(row.noteId)
+                if (plain != nid) continue
+                val nextNote = if (TaskCrypto.isEncrypted(row.noteId) || isVault(fid)) {
+                    runCatching { TaskCrypto.encrypt(fid) }.getOrNull() ?: continue
+                } else fid
+                db().tasks().enqueue(row.copy(noteId = nextNote))
+            }
+        }
+    }
+
     /** Sync one note's file-level TODOs into/out of its metadata sidecar. */
     suspend fun syncNoteFromSidecar(noteId: String) {
         val m = mirror ?: return
@@ -448,6 +483,7 @@ object TaskStore {
             }
         }
         for (noteId in affectedNotes) mirrorNote(noteId)
+        runCatching { migrateLegacyNoteIds() }
         notifyChanged()
         runCatching { onCalendarLocalChange?.invoke(ctx()) }
         return merged

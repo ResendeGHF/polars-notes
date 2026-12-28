@@ -29,6 +29,14 @@ class LinkScanTest {
         assertEquals("B", links[0].label)
         assertEquals(red.toArgb(), links[0].colorArgb)
         assertEquals(2, links[1].sourcePage)
+        assertEquals("", links[0].targetId)
+
+        val byId = NoteLinkItem(
+            Rect(0.0, 0.0, 10.0, 10.0), "Stable", "old-uri", "Stable.pnote", listOf(0), red,
+            targetId = "stable-id",
+        )
+        val scanned = NoteLinkScan.of(Document(mutableListOf(Page(400.0, 600.0, mutableListOf(byId))))).single()
+        assertEquals("stable-id", scanned.targetId)
     }
 
     @Test fun skipsLinksWithoutPages() {

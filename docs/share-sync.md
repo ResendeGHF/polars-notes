@@ -12,9 +12,14 @@ strokes live, and pushes edits back as real device strokes.
 Nothing leaves the device until you tick it. The sidebar's **Policy** button
 (between Browse and Graph) lists every file under the granted folder — name
 and metadata only, no thumbnails — with a search box. Ticked files become
-visible to the paired desktop; unticked URIs answer 404 as if they did not
-exist (no existence leak). Policy changes apply to the running server
-immediately; pruning dead selections happens automatically.
+visible to the paired desktop; unticked files answer 404 as if they did not
+exist (no existence leak). Every file and folder has a persistent unique id
+stored in the hidden `.xnote/ids.json` sidecar (and embedded as `file_id` in
+`.pnote`/`.pcanva` manifests); policy grants and every API `uri=` value use
+that id, never the display name or a reusable SAF URI, so renames keep shares
+and a deleted file recreated under the same name inherits nothing. Policy
+changes apply to the running server immediately; pruning dead selections
+happens automatically.
 
 ## Drawing canvas (no external viewer needed)
 

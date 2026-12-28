@@ -1892,7 +1892,9 @@ private fun ExplorerSection(
     fun recolor(items: List<BrowseEntry>, c: Rgba?) {
         scope.launch {
             withContext(Dispatchers.IO) {
-                items.groupBy { it.parentDocId }.forEach { (parent, list) -> editor.setItemColors(root, parent, list.associate { it.name to c }) }
+                items.groupBy { it.parentDocId }.forEach { (parent, list) ->
+                    editor.setItemColors(root, parent, list.associate { (it.fileId.takeIf { id -> id.isNotEmpty() } ?: it.name) to c })
+                }
             }
             refreshKey++
         }
@@ -3192,7 +3194,7 @@ private fun ExplorerSection(
         editingMeta = null
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                editor.setNoteMetadata(root, target.parentDocId, target.name, if (meta.isEmpty) null else meta)
+                editor.setNoteMetadata(root, target.parentDocId, target.fileId.takeIf { it.isNotEmpty() } ?: target.name, if (meta.isEmpty) null else meta)
             }
             if (!ok) {
                 opError = context.getString(R.string.err_note_metadata)
@@ -3208,12 +3210,13 @@ private fun ExplorerSection(
     }
 
     inspecting?.let { e ->
-        NoteInfoDialog(body, e, onDismiss = { inspecting = null }, onEditMeta = { editingMeta = e }, noteId = e.documentUri)
+        NoteInfoDialog(body, e, onDismiss = { inspecting = null }, onEditMeta = { editingMeta = e }, noteId = e.fileId.takeIf { it.isNotEmpty() }, noteTitle = e.name.substringBeforeLast('.'))
     }
     editingMeta?.let { e ->
         NoteMetaDialog(
             initial = NoteMeta(e.abstractText, e.keywords),
-            noteId = e.documentUri,
+            noteId = e.fileId.takeIf { it.isNotEmpty() },
+            noteTitle = e.name.substringBeforeLast('.'),
             onDismiss = { editingMeta = null },
             onSave = { saveNoteMeta(e, it) },
         )
@@ -3249,8 +3252,9 @@ private fun ExplorerSection(
                                 if (editor.deleteDocument(e.documentUri)) {
                                     // Drop its colour entry from the parent sidecar (a deleted folder's
                                     // own sidecar goes with it).
-                                    if (e.color != null) editor.setItemColor(root, e.parentDocId, e.name, null)
-                                    if (!e.isDir) editor.setNoteMetadata(root, e.parentDocId, e.name, null)
+                                    val key = e.fileId.takeIf { it.isNotEmpty() } ?: e.name
+                                    if (e.color != null) editor.setItemColor(root, e.parentDocId, key, null)
+                                    if (!e.isDir) editor.setNoteMetadata(root, e.parentDocId, key, null)
                                 } else {
                                     ok = false
                                 }

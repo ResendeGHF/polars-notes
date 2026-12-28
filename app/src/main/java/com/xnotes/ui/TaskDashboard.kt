@@ -113,7 +113,7 @@ internal fun priorityLabel(p: TaskPriority): Int = when (p) {
     TaskPriority.LOW -> R.string.task_priority_low
 }
 
-private fun parseDue(dateRaw: String, timeRaw: String): Result<Long?> {
+internal fun parseDue(dateRaw: String, timeRaw: String): Result<Long?> {
     val d = dateRaw.trim()
     if (d.isEmpty()) return Result.success(null)
     return runCatching {
@@ -300,7 +300,7 @@ internal fun TaskDashboardPane(
         val existing = editingId?.let { id -> allTasks.firstOrNull { it.id == id } }
         val nowMs = System.currentTimeMillis()
         val linkedId = if (syncCalendar) null else linkNoteId
-        val linkedTitle = if (linkedId != null) (linkNoteTitle ?: titleForNote(linkedId)) else null
+        val linkedTitle = if (linkedId != null) (editor.displayNameForFileId(linkedId)?.substringBeforeLast('.')?.ifBlank { null } ?: linkNoteTitle ?: titleForNote(linkedId)) else null
         scope.launch {
             if (syncCalendar) {
                 // Each actionable checkbox becomes its own calendar event (each synced task -> one event).
@@ -371,7 +371,7 @@ internal fun TaskDashboardPane(
         val clean = text.trim()
         if (clean.isEmpty()) return
         val nowMs = System.currentTimeMillis()
-        val current = editor.currentUri
+        val current = editor.currentFileId
         val currentVault = current != null && runCatching {
             com.xnotes.tasks.TaskStore.isVaultNote(current) ||
                 com.xnotes.tasks.TaskStore.mirror?.isLocked(current) == true
@@ -420,6 +420,15 @@ internal fun TaskDashboardPane(
     val dayLabel = remember(selectedDate) {
         DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()).format(selectedDate)
     }
+    val unscheduled = remember(filtered) {
+        filtered.filter { it.dueAt == null }.sortedWith(
+            compareBy<TaskRecord> { it.completed }.thenBy { it.priority.rank }.thenBy { it.createdAt },
+        )
+    }
+    fun openNoteByFileId(fileId: String) {
+        val uri = editor.uriForFileId(fileId) ?: fileId.takeIf { it.contains("://") } ?: return
+        onOpenNote(uri)
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -453,12 +462,22 @@ internal fun TaskDashboardPane(
         ) {
             item(key = "actions") {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AccentButton(stringResource(R.string.task_new_task)) { beginNew(false) }
-                    OutlineButton(stringResource(R.string.task_new_todo_list)) { beginNew(true) }
+                    CalendarPrimaryAction(
+                        label = stringResource(R.string.task_new_task),
+                        icon = XnotesIcons.plus,
+                        primary = true,
+                        modifier = Modifier.weight(1f),
+                    ) { beginNew(false) }
+                    CalendarPrimaryAction(
+                        label = stringResource(R.string.task_new_todo_list),
+                        icon = XnotesIcons.checkboxItem,
+                        primary = false,
+                        modifier = Modifier.weight(1f),
+                    ) { beginNew(true) }
                 }
             }
 
@@ -560,24 +579,75 @@ internal fun TaskDashboardPane(
                             onQuickAddAt = { date -> beginNew(false, date) },
                             onEdit = { loadTask(it) },
                             onToggle = { task, done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
-                            onOpenNote = { id -> onOpenNote(id) },
+                            onOpenNote = { id -> openNoteByFileId(id) },
                         )
                     }
                     item(key = "dayHeader") {
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                stringResource(R.string.task_day_tasks, dayLabel),
-                                color = palette.accent.toComposeColor(),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlineButton(stringResource(R.string.task_add_on_day)) { beginNew(false, selectedDate) }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(
+                                Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
+                                    .background(palette.accent.toComposeColor()),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    selectedDate.dayOfMonth.toString(),
+                                    color = palette.onAccent.toComposeColor(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    lineHeight = 19.sp,
+                                )
+                                Text(
+                                    selectedDate.format(DateTimeFormatter.ofPattern("MMM", Locale.getDefault())).uppercase(Locale.getDefault()),
+                                    color = palette.onAccent.toComposeColor().copy(alpha = 0.85f),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 9.sp,
+                                )
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    dayLabel.replaceFirstChar { it.uppercase() },
+                                    color = palette.text.toComposeColor(),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (dayTasks.isEmpty()) stringResource(R.string.task_day_empty)
+                                    else "${dayTasks.size} · " + dayTasks.take(3).joinToString(", ") { it.title.ifBlank { "Task" } }.take(46),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            AccentButton(stringResource(R.string.task_add_on_day)) { beginNew(false, selectedDate) }
                         }
                     }
                     if (dayTasks.isEmpty()) {
                         item(key = "dayEmpty") {
-                            Text(stringResource(R.string.task_empty), color = palette.textDim.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surface.toComposeColor())
+                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(XnotesIcons.checkboxItem, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(22.dp))
+                                Text(
+                                    stringResource(R.string.task_day_empty),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 13.sp,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
                         }
                     } else {
                         items(dayTasks, key = { it.id }) { task ->
@@ -587,9 +657,45 @@ internal fun TaskDashboardPane(
                                 onToggle = { done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
                                 onEdit = { loadTask(task) },
                                 onDelete = { scope.launch { TaskStore.delete(task.id) } },
-                                onOpenNote = { task.noteId?.let(onOpenNote) },
+                                onOpenNote = { task.noteId?.let(::openNoteByFileId) },
                                 onOpenBody = { newBody -> scope.launch { TaskStore.upsert(task.copy(bodyMarkdown = newBody)) } },
                                 onOpenUrl = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+                            )
+                        }
+                    }
+                    if (unscheduled.isNotEmpty()) {
+                        item(key = "unscheduledHeader") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(palette.textDim.toComposeColor()))
+                                Text(
+                                    stringResource(R.string.task_no_due),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    unscheduled.size.toString(),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        items(unscheduled, key = { "undated_${it.id}" }) { task ->
+                            TaskCard(
+                                task = task,
+                                now = now,
+                                onToggle = { done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
+                                onEdit = { loadTask(task) },
+                                onDelete = { scope.launch { TaskStore.delete(task.id) } },
+                                onOpenNote = { task.noteId?.let(::openNoteByFileId) },
+                                onOpenBody = { newBody -> scope.launch { TaskStore.upsert(task.copy(bodyMarkdown = newBody)) } },
+                                onOpenUrl = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+                                compact = true,
                             )
                         }
                     }
@@ -607,7 +713,7 @@ internal fun TaskDashboardPane(
                                 onToggle = { done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
                                 onEdit = { loadTask(task) },
                                 onDelete = { scope.launch { TaskStore.delete(task.id) } },
-                                onOpenNote = { task.noteId?.let(onOpenNote) },
+                                onOpenNote = { task.noteId?.let(::openNoteByFileId) },
                                 onOpenBody = { newBody -> scope.launch { TaskStore.upsert(task.copy(bodyMarkdown = newBody)) } },
                                 onOpenUrl = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
                             )
@@ -627,11 +733,11 @@ internal fun TaskDashboardPane(
                         onEdit = { loadTask(it) },
                         onToggle = { task, done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
                         onDelete = { task -> scope.launch { TaskStore.delete(task.id) } },
-                        onOpenNote = { id -> onOpenNote(id) },
+                        onOpenNote = { id -> openNoteByFileId(id) },
                     )
                 }
                 TaskViewMode.GRAPH -> item(key = "graph") {
-                    FlowGraph(tasks = filtered, onEdit = { loadTask(it) }, onOpenNote = onOpenNote)
+                    FlowGraph(tasks = filtered, onEdit = { loadTask(it) }, onOpenNote = { id -> openNoteByFileId(id) })
                 }
             }
 
@@ -704,7 +810,7 @@ internal fun TaskDashboardPane(
                     linkNoteTitle = linkNoteTitle,
                     onPickNote = { notePickerOpen = true },
                     onClearNote = { linkNoteId = null; linkNoteTitle = null },
-                    onAttachCurrent = editor.currentUri?.let { cur ->
+                    onAttachCurrent = editor.currentFileId?.let { cur ->
                         {
                             linkNoteId = cur
                             linkNoteTitle = editor.openDocumentTitle
@@ -734,11 +840,50 @@ internal fun TaskDashboardPane(
             editor = editor,
             excludeUri = null,
             onPick = { uri, name ->
-                linkNoteId = uri
+                linkNoteId = editor.fileIdForUri(uri) ?: uri
                 linkNoteTitle = name
                 notePickerOpen = false
             },
             onDismiss = { notePickerOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun CalendarPrimaryAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.clip(shape)
+            .background(if (primary) palette.accent.toComposeColor() else palette.surface.toComposeColor())
+            .border(1.dp, if (primary) palette.accent.toComposeColor() else palette.border.toComposeColor(), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(
+                if (primary) palette.onAccent.toComposeColor().copy(alpha = 0.18f)
+                else palette.accent.toComposeColor().copy(alpha = 0.14f),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (primary) palette.onAccent.toComposeColor() else palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+        }
+        Text(
+            label,
+            color = if (primary) palette.onAccent.toComposeColor() else palette.text.toComposeColor(),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -779,13 +924,25 @@ private fun TaskSummaryStrip(
     ) {
         for ((count, label, tint) in items) {
             Column(
-                Modifier.width(118.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.width(128.dp).clip(RoundedCornerShape(14.dp))
                     .background(palette.surface.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(count.toString(), color = tint.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Text(stringResource(label), color = palette.textDim.toComposeColor(), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(tint.toComposeColor()))
+                    Text(
+                        stringResource(label).uppercase(Locale.getDefault()),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(count.toString(), color = tint.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 22.sp)
             }
         }
     }
@@ -815,109 +972,156 @@ private fun MonthCalendar(
         tasks.groupBy { t -> t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } }
     }
     val monthTitle = remember(monthAnchor) {
-        DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()).format(monthAnchor)
+        DateTimeFormatter.ofPattern("MMMM", Locale.getDefault()).format(monthAnchor).replaceFirstChar { it.uppercase() }
     }
     val weekdays = remember {
-        DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+        DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3).uppercase(Locale.getDefault()) }
     }
+    val shape = RoundedCornerShape(18.dp)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        Modifier.fillMaxWidth().clip(shape)
             .background(palette.surface.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .border(1.dp, palette.border.toComposeColor(), shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlineButton(stringResource(R.string.task_month_prev)) { onPrevMonth() }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            IconButton(onClick = onPrevMonth, modifier = Modifier.size(34.dp)) {
+                Icon(XnotesIcons.prev, stringResource(R.string.task_month_prev), tint = palette.text.toComposeColor(), modifier = Modifier.size(19.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    monthTitle,
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    monthAnchor.year.toString(),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
             OutlineButton(stringResource(R.string.task_week_this)) { onToday() }
-            Text(
-                monthTitle,
-                color = palette.text.toComposeColor(),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                modifier = Modifier.weight(1f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            OutlineButton(stringResource(R.string.task_month_next)) { onNextMonth() }
+            IconButton(onClick = onNextMonth, modifier = Modifier.size(34.dp)) {
+                Icon(XnotesIcons.next, stringResource(R.string.task_month_next), tint = palette.text.toComposeColor(), modifier = Modifier.size(19.dp))
+            }
         }
         Row(Modifier.fillMaxWidth()) {
             for (label in weekdays) {
                 Text(
                     label,
                     color = palette.textDim.toComposeColor(),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.weight(1f).padding(vertical = 2.dp),
                 )
             }
         }
         for (week in 0 until 6) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (col in 0 until 7) {
                     val day = days[week * 7 + col]
                     val inMonth = day.month == monthAnchor.month && day.year == monthAnchor.year
                     val selected = day == selectedDate
                     val isToday = day == today
-                    val dayTasks = tasksByDay[day].orEmpty()
+                    val dayTasks = tasksByDay[day].orEmpty().let { list ->
+                        list.sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
+                    }
                     val bg = when {
-                        selected -> palette.accent.withAlpha(34).toComposeColor()
-                        isToday -> palette.accent.withAlpha(16).toComposeColor()
-                        inMonth -> palette.panel.toComposeColor().copy(alpha = 0.55f)
-                        else -> palette.surface.toComposeColor().copy(alpha = 0.35f)
+                        selected -> palette.accent.withAlpha(30).toComposeColor()
+                        isToday -> palette.accent.withAlpha(14).toComposeColor()
+                        inMonth -> palette.panel.toComposeColor().copy(alpha = 0.62f)
+                        else -> palette.surface.toComposeColor().copy(alpha = 0.28f)
+                    }
+                    val border = when {
+                        selected -> palette.accent.toComposeColor()
+                        isToday -> palette.accent.toComposeColor().copy(alpha = 0.5f)
+                        inMonth -> palette.border.toComposeColor().copy(alpha = 0.65f)
+                        else -> palette.border.toComposeColor().copy(alpha = 0.25f)
                     }
                     Box(
-                        Modifier.weight(1f).height(72.dp).clip(RoundedCornerShape(8.dp))
+                        Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp))
                             .background(bg)
-                            .border(
-                                1.dp,
-                                if (selected || isToday) palette.accent.toComposeColor().copy(alpha = if (selected) 0.9f else 0.45f)
-                                else palette.border.toComposeColor().copy(alpha = if (inMonth) 0.7f else 0.35f),
-                                RoundedCornerShape(8.dp),
-                            )
+                            .border(if (selected) 1.8.dp else 1.dp, border, RoundedCornerShape(12.dp))
                             .clickable { onSelectDate(day) },
                     ) {
-                        Column(Modifier.fillMaxSize().padding(3.dp)) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    day.dayOfMonth.toString(),
-                                    color = if (inMonth) palette.text.toComposeColor() else palette.textDim.toComposeColor().copy(alpha = 0.65f),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isToday || selected) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.weight(1f),
-                                )
                                 Box(
-                                    Modifier.size(15.dp).clip(RoundedCornerShape(4.dp))
-                                        .clickable { onQuickAddAt(day) },
+                                    Modifier.size(20.dp).clip(RoundedCornerShape(7.dp)).background(
+                                        if (isToday) palette.accent.toComposeColor() else Color.Transparent,
+                                    ),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        XnotesIcons.plus,
-                                        stringResource(R.string.task_add_on_day),
-                                        tint = palette.accent.toComposeColor(),
-                                        modifier = Modifier.size(11.dp),
+                                    Text(
+                                        day.dayOfMonth.toString(),
+                                        color = when {
+                                            isToday -> palette.onAccent.toComposeColor()
+                                            selected -> palette.accent.toComposeColor()
+                                            inMonth -> palette.text.toComposeColor()
+                                            else -> palette.textDim.toComposeColor().copy(alpha = 0.55f)
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isToday || selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
                                     )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (selected || dayTasks.isNotEmpty()) {
+                                    Box(
+                                        Modifier.size(16.dp).clip(RoundedCornerShape(5.dp))
+                                            .background(if (selected) palette.accent.toComposeColor().copy(alpha = 0.18f) else Color.Transparent)
+                                            .clickable { onQuickAddAt(day) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            XnotesIcons.plus,
+                                            stringResource(R.string.task_add_on_day),
+                                            tint = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                                            modifier = Modifier.size(10.dp),
+                                        )
+                                    }
                                 }
                             }
                             if (dayTasks.isNotEmpty()) {
                                 val shown = dayTasks.take(2)
-                                for (t in shown) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Box(Modifier.size(5.dp).clip(CircleShape).background(paletteForPriority(t.priority)))
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 2.dp)) {
+                                    for (t in shown) {
+                                        val c = Color(t.colorArgb)
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
+                                                .background(c.copy(alpha = if (t.completed) 0.08f else 0.16f))
+                                                .padding(horizontal = 3.dp, vertical = 1.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Box(Modifier.size(3.5.dp).clip(CircleShape).background(c))
+                                            Text(
+                                                t.title.ifBlank { "Untitled" },
+                                                color = if (t.completed) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
+                                                fontSize = 8.sp,
+                                                lineHeight = 9.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textDecoration = if (t.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                            )
+                                        }
+                                    }
+                                    if (dayTasks.size > shown.size) {
                                         Text(
-                                            t.title.ifBlank { "Untitled" },
-                                            color = if (t.completed) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
-                                            fontSize = 8.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textDecoration = if (t.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                            "+${dayTasks.size - shown.size}",
+                                            color = palette.textDim.toComposeColor(),
+                                            fontSize = 8.sp,
+                                            lineHeight = 8.sp,
+                                            modifier = Modifier.padding(start = 3.dp),
                                         )
                                     }
-                                }
-                                if (dayTasks.size > shown.size) {
-                                    Text("+${dayTasks.size - shown.size}", color = palette.textDim.toComposeColor(), fontSize = 8.sp)
                                 }
                             }
                         }
@@ -934,8 +1138,8 @@ private fun MonthCalendar(
             ) {
                 for (task in selectedTasks.take(8)) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(8.dp))
-                            .background(palette.panel.toComposeColor().copy(alpha = 0.6f))
+                        Modifier.clip(RoundedCornerShape(10.dp))
+                            .background(palette.panel.toComposeColor().copy(alpha = 0.7f))
                             .clickable { onEdit(task) }
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -962,6 +1166,7 @@ private fun MonthCalendar(
 }
 
 private fun titleForNote(noteId: String): String {
+    if (!noteId.contains('/') && !noteId.contains('%') && !noteId.contains('.')) return "Note"
     val last = noteId.substringAfterLast('/').substringAfterLast('%')
     val decoded = runCatching { java.net.URLDecoder.decode(last, "UTF-8") }.getOrDefault(last)
     return decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Note" }
@@ -1249,6 +1454,16 @@ private fun TaskCard(
                     } else {
                         Text(stringResource(if (task.scope == TaskScope.FILE) R.string.task_current_note else R.string.task_filter_local), color = palette.textDim.toComposeColor(), fontSize = 10.sp)
                     }
+                    if (!task.noteTitle.isNullOrBlank()) {
+                        Text(
+                            task.noteTitle!!,
+                            color = palette.accent.toComposeColor(),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 110.dp),
+                        )
+                    }
                     task.tags.take(3).forEach { tag ->
                         Text("#$tag", color = palette.accent.toComposeColor(), fontSize = 10.5.sp, maxLines = 1)
                     }
@@ -1409,6 +1624,9 @@ private fun WeekBoard(
                                     Icon(XnotesIcons.link, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(13.dp))
                                 }
                             }
+                            IconButton(onClick = { onDelete(task) }, modifier = Modifier.size(26.dp)) {
+                                Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(13.dp))
+                            }
                         }
                     }
                 }
@@ -1426,6 +1644,8 @@ private fun FlowGraph(
     onEdit: (TaskRecord) -> Unit,
     onOpenNote: (String) -> Unit,
 ) {
+    fun noteLabel(id: String, tasks: List<TaskRecord>): String =
+        tasks.firstOrNull { it.noteId == id }?.noteTitle?.takeIf { it.isNotBlank() } ?: titleForNote(id)
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val zone = ZoneId.systemDefault()
@@ -1459,7 +1679,7 @@ private fun FlowGraph(
         // color for task nodes handled in draw from taskId map; store default accent
         val taskColors = taskNodes.associate { it.id to it.colorArgb }
         place(dateKeys.toList(), 1, 1, { it as String }, 0)
-        place(noteKeys.toList(), 2, 2, { titleForNote(it as String) }, 0)
+        place(noteKeys.toList(), 2, 2, { noteLabel(it as String, taskNodes) }, 0)
         place(linkKeys.toList(), 3, 3, { (it as String).removePrefix("https://").removePrefix("http://").take(24) }, 0)
         fun nodeKey(col: Int, item: Any): String = "$col:${item.hashCode()}"
         for (t in taskNodes) {
@@ -1599,7 +1819,7 @@ internal fun CurrentContextTodosSheet(
     val context = LocalContext.current
     val allTasks by TaskStore.tasks.collectAsState()
     val visible = remember(allTasks, editor) { TaskStore.visibleTasks(allTasks) }
-    val currentNoteId = editor.currentUri ?: editor.openDocumentUri
+    val currentNoteId = editor.currentFileId
     val currentNoteTitle = editor.openDocumentTitle
     val zone = ZoneId.systemDefault()
     val now = remember { System.currentTimeMillis() }
@@ -1620,6 +1840,8 @@ internal fun CurrentContextTodosSheet(
     }
     var noteQuick by remember { mutableStateOf("") }
     var dashQuick by remember { mutableStateOf("") }
+    var editingTask by remember { mutableStateOf<TaskRecord?>(null) }
+    var deleteConfirm by remember { mutableStateOf<TaskRecord?>(null) }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onDismiss)) {
         Column(
@@ -1673,7 +1895,9 @@ internal fun CurrentContextTodosSheet(
                                 task = t,
                                 now = now,
                                 onToggle = { done -> scope.launch { TaskStore.toggleCompleted(t.id, done) } },
-                                onOpenNote = t.noteId?.let { id -> { onDismiss(); onOpenNote(id) } },
+                                onOpenNote = t.noteId?.let { id -> { onDismiss(); (editor.uriForFileId(id) ?: id.takeIf { it.contains("://") })?.let(onOpenNote) } },
+                                onEdit = { editingTask = t },
+                                onDelete = { deleteConfirm = t },
                             )
                         }
                     }
@@ -1711,7 +1935,9 @@ internal fun CurrentContextTodosSheet(
                             task = t,
                             now = now,
                             onToggle = { done -> scope.launch { TaskStore.toggleCompleted(t.id, done) } },
-                            onOpenNote = t.noteId?.let { id -> { onOpenNote(id); onDismiss() } },
+                            onOpenNote = t.noteId?.let { id -> { (editor.uriForFileId(id) ?: id.takeIf { it.contains("://") })?.let(onOpenNote); onDismiss() } },
+                            onEdit = { editingTask = t },
+                            onDelete = { deleteConfirm = t },
                         )
                     }
                 }
@@ -1724,6 +1950,30 @@ internal fun CurrentContextTodosSheet(
             }
         }
     }
+    editingTask?.let { task ->
+        TaskQuickEditDialog(
+            task = task,
+            onDismiss = { editingTask = null },
+            onSave = { updated ->
+                editingTask = null
+                scope.launch { TaskStore.upsert(updated, mirrorNote = true, touch = true) }
+            },
+        )
+    }
+    deleteConfirm?.let { task ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = null },
+            title = { Text(stringResource(R.string.task_delete)) },
+            text = { Text(stringResource(R.string.task_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteConfirm = null
+                    scope.launch { TaskStore.delete(task.id) }
+                }) { Text(stringResource(R.string.task_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text(stringResource(R.string.task_cancel)) } },
+        )
+    }
 }
 
 @Composable
@@ -1732,6 +1982,8 @@ internal fun ContextTaskRow(
     now: Long,
     onToggle: (Boolean) -> Unit,
     onOpenNote: (() -> Unit)?,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1756,6 +2008,150 @@ internal fun ContextTaskRow(
         if (onOpenNote != null) {
             IconButton(onClick = onOpenNote, modifier = Modifier.size(32.dp)) {
                 Icon(XnotesIcons.link, stringResource(R.string.task_action_open_note), tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
+            }
+        }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
+                Icon(XnotesIcons.edit, stringResource(R.string.task_composer_edit), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(15.dp))
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+}
+
+/** Compact dialog for editing any task/to-do, including ones shown in context panes. */
+@Composable
+internal fun TaskQuickEditDialog(
+    task: TaskRecord,
+    onDismiss: () -> Unit,
+    onSave: (TaskRecord) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val zone = ZoneId.systemDefault()
+    val dt = task.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
+    var title by remember(task.id) { mutableStateOf(task.title) }
+    var body by remember(task.id) { mutableStateOf(task.bodyMarkdown) }
+    var dueDate by remember(task.id) { mutableStateOf(dt?.toLocalDate()?.toString().orEmpty()) }
+    var dueTime by remember(task.id) { mutableStateOf(dt?.toLocalTime()?.format(TIME_FMT).orEmpty()) }
+    var duration by remember(task.id) { mutableStateOf(task.durationMin.coerceAtLeast(5).toString()) }
+    var priority by remember(task.id) { mutableStateOf(task.priority) }
+    var tagsText by remember(task.id) { mutableStateOf(task.tags.joinToString(", ")) }
+    var color by remember(task.id) { mutableStateOf(task.colorArgb) }
+    var error by remember(task.id) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().widthIn(max = 560.dp).heightIn(max = 680.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.menuBg.toComposeColor())
+                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.task_composer_edit),
+                    color = palette.text.toComposeColor(),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(XnotesIcons.close, stringResource(R.string.task_cancel), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                }
+            }
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it; error = null },
+                singleLine = true,
+                label = { Text(stringResource(R.string.task_composer_title), fontSize = 12.sp) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = body,
+                onValueChange = { body = it },
+                label = { Text(stringResource(R.string.task_body_hint), fontSize = 11.5.sp) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 200.dp),
+                maxLines = 8,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = dueDate,
+                    onValueChange = { dueDate = it; error = null },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.task_date), fontSize = 11.sp) },
+                    modifier = Modifier.weight(1.2f),
+                )
+                OutlinedTextField(
+                    value = dueTime,
+                    onValueChange = { dueTime = it; error = null },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.task_time), fontSize = 11.sp) },
+                    modifier = Modifier.weight(0.8f),
+                )
+                OutlinedTextField(
+                    value = duration,
+                    onValueChange = { duration = it.filter { c -> c.isDigit() }.take(4) },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.task_duration), fontSize = 11.sp) },
+                    modifier = Modifier.weight(0.8f),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.task_priority), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                TaskPriority.entries.forEach { p ->
+                    val selected = priority == p
+                    val c = paletteForPriority(p)
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) c else palette.surface.toComposeColor())
+                            .border(1.dp, c, RoundedCornerShape(8.dp))
+                            .clickable { priority = p }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        Text(stringResource(priorityLabel(p)), color = if (selected) Color.White else c, fontSize = 11.sp)
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.task_tags), fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f),
+                )
+                TaskColorSwatches(selected = color, onSelect = { color = it })
+            }
+            error?.let { Text(it, color = palette.danger.toComposeColor(), fontSize = 12.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                AccentButton(stringResource(R.string.task_save), enabled = title.isNotBlank()) {
+                    val due = parseDue(dueDate, dueTime)
+                    if (due.isFailure) {
+                        error = context.getString(R.string.task_parse_failed)
+                        return@AccentButton
+                    }
+                    val dur = duration.trim().toIntOrNull()?.coerceIn(5, 1440) ?: task.durationMin
+                    val tags = tagsText.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    onSave(
+                        task.copy(
+                            title = title.trim(),
+                            bodyMarkdown = body,
+                            dueAt = due.getOrNull(),
+                            durationMin = dur,
+                            priority = priority,
+                            tags = tags,
+                            colorArgb = color,
+                            updatedAt = System.currentTimeMillis(),
+                        ).normalized(),
+                    )
+                }
+                OutlineButton(stringResource(R.string.task_cancel)) { onDismiss() }
             }
         }
     }

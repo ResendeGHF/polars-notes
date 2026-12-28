@@ -7,7 +7,6 @@ import com.xnotes.core.tasks.TaskRecord
 import com.xnotes.core.tasks.TaskScope
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLDecoder
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -99,7 +98,8 @@ object TaskApi {
         val title = args.optString("title").trim()
         if (title.isBlank()) return JSONObject().put("ok", false).put("error", "title is required")
         val body = args.optString("markdown_body").let { if (it.isBlank()) args.optString("body_markdown") else it }
-        val linkedNote = args.optString("linked_note_id").ifBlank { args.optString("note_id") }.ifBlank { null }
+        val linkedRaw = args.optString("linked_note_id").ifBlank { args.optString("note_id") }.ifBlank { null }
+        val linkedNote = resolveNoteId(linkedRaw)
         val dueRaw = when {
             args.has("due_timestamp") && !args.isNull("due_timestamp") -> args.optLong("due_timestamp", 0L)
             args.has("due_at") && !args.isNull("due_at") -> args.optLong("due_at", 0L)
@@ -133,15 +133,25 @@ object TaskApi {
         return ok("task_id" to saved.id, "task" to saved.toJson(), "calendar_synced" to false)
     }
 
+    /** Resolve a note reference (stable file id, or a legacy URI from an older prompt) to its unique id. */
+    private suspend fun resolveNoteId(raw: String?): String? {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val looksLikeUri = value.contains("://")
+        if (!looksLikeUri) return value.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+        val mapped = runCatching { TaskStore.mirror?.fileIdForLegacyNoteId(value) }.getOrNull()
+        return mapped?.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+    }
+
+    /** User-facing title of a linked note, resolved from its unique id (never parsed out of a name/URI). */
     private fun displayTitleOf(noteId: String): String {
-        val last = noteId.substringAfterLast('/').substringAfterLast('%', noteId.substringAfterLast('/'))
-        val decoded = runCatching { URLDecoder.decode(last, "UTF-8") }.getOrDefault(last)
-        return decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Linked note" }
+        val name = com.xnotes.platform.FileIdentity.nameForId(noteId)
+        if (!name.isNullOrBlank()) return com.xnotes.core.util.DocumentKind.stripSuffix(name)
+        return "Linked note"
     }
 
     private suspend fun queryTodos(args: JSONObject): JSONObject {
         val scope = args.optString("scope").trim().lowercase()
-        val noteId = args.optString("note_id").ifBlank { args.optString("linked_note_id") }.ifBlank { null }
+        val noteId = resolveNoteId(args.optString("note_id").ifBlank { args.optString("linked_note_id") })
         var from: Long? = null
         var to: Long? = null
         val range = args.optJSONObject("date_range")

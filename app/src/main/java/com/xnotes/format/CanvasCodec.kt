@@ -153,6 +153,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         j.name("format").value(FORMAT)
         j.name("version").value(VERSION)
         j.name("writer").value(WRITER)
+        doc.fileId.takeIf { it.isNotEmpty() }?.let { j.name("file_id").value(it) }
         doc.created?.let { j.name("created").value(java.time.Instant.ofEpochMilli(it).toString()) }
         j.name("dpi").value(doc.dpi)
         writeBackground(j, doc.background)
@@ -537,6 +538,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         id?.let { j.name("id").value(it) }
         j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
         if (item.displayName.isNotEmpty()) j.name("display_name").value(item.displayName)
+        if (item.targetId.isNotEmpty()) j.name("target_id").value(item.targetId)
         if (item.targetUri.isNotEmpty()) j.name("target_uri").value(item.targetUri)
         if (item.targetName.isNotEmpty()) j.name("target_name").value(item.targetName)
         if (item.pages.isNotEmpty()) {
@@ -767,6 +769,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (!m.formatOk) throw XCanvasFormatException(NOT_XCANVAS)
 
         val doc = InfiniteDocument(dpi = m.dpi)
+        doc.fileId = m.fileId
         doc.created = m.created
         doc.background = m.background
         doc.lastView = m.view
@@ -881,18 +884,20 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var isCanvas = false
         var created: Long? = null
         var writer = 0
+        var fileId: String? = null
         p.beginObject()
         while (p.hasNext()) {
             when (p.nextName()) {
                 "format" -> isCanvas = stringOr(p, "") in CANVAS_FORMATS
                 "writer" -> writer = intOr(p, 0)
+                "file_id" -> fileId = stringOrNull(p)?.takeIf { it.isNotBlank() }
                 "created" -> created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 // The writer puts every field the peek wants ahead of the items, so the rest can go unread.
                 "items" -> break
                 else -> p.skipValue()
             }
         }
-        return if (isCanvas) CanvasPeek(created, writer) else null
+        return if (isCanvas) CanvasPeek(created, writer, fileId) else null
     }
 
     private class ParsedManifest {
@@ -900,6 +905,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var layers: List<Layer> = emptyList()
         var activeLayer: Int? = null
         var writer = 0
+        var fileId = ""
         var created: Long? = null
         var dpi = PageSize.DEFAULT_DPI
         var background = CanvasBackground()
@@ -971,6 +977,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                     m.formatOk = true
                 }
                 "writer" -> m.writer = intOr(p, 0)
+                "file_id" -> m.fileId = stringOr(p, "")
                 "created" -> m.created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 "dpi" -> m.dpi = intOr(p, PageSize.DEFAULT_DPI)
                 "background" -> m.background = parseBackground(p)
@@ -1132,6 +1139,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var tapeWidth: Double? = null
         var rgba: Rgba? = null
         var targetUri = ""
+        var targetId = ""
         var targetName = ""
         var displayName = ""
         var notePages: List<Int>? = null
@@ -1251,6 +1259,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "pattern" -> s.pattern = stringOrNull(p)
                 "width" -> doubleOrNull(p)?.let { s.width = it; s.tapeWidth = it }
                 "rgba" -> s.rgba = rgbaOrNull(p)
+                "target_id" -> s.targetId = stringOr(p, "")
                 "target_uri" -> s.targetUri = stringOr(p, "")
                 "target_name" -> s.targetName = stringOr(p, "")
                 "display_name" -> s.displayName = stringOr(p, "")
@@ -1400,6 +1409,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             displayName = s.displayName,
             targetUri = s.targetUri,
             targetName = s.targetName,
+            targetId = s.targetId,
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
             targetPoint = s.linkPoint,
@@ -2021,7 +2031,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
 }
 
 /** What the explorer reads from a canvas without loading it. */
-class CanvasPeek(val created: Long?, val writer: Int = 0)
+class CanvasPeek(val created: Long?, val writer: Int = 0, val fileId: String? = null)
 
 private fun ZipOutputStream.putStored(name: String, file: File, isCancelled: () -> Boolean) {
     val buf = ByteArray(64 * 1024)

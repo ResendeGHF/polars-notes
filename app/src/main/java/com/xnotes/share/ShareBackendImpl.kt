@@ -8,10 +8,12 @@ import com.xnotes.core.model.insets
 import com.xnotes.core.model.resolvedInvertColors
 import com.xnotes.core.model.resolvedPageColor
 import com.xnotes.core.util.DocumentKind
+import com.xnotes.core.util.FileIds
 import com.xnotes.core.vault.VaultNames
 import com.xnotes.format.DocumentCodec
 import com.xnotes.platform.AndroidImageCodec
 import com.xnotes.platform.AndroidTextMeasurer
+import com.xnotes.platform.FileIdentity
 import com.xnotes.platform.PdfExporter
 import com.xnotes.platform.PdfSource
 import com.xnotes.settings.SettingsRepository
@@ -46,38 +48,82 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         DocumentCodec(AndroidImageCodec(), AndroidTextMeasurer())
     }
 
+    private val linkIndex by lazy { com.xnotes.platform.NoteLinkIndex(appContext) }
+
     // --- ShareBackend ---
 
-    override fun versionOf(uri: String): String? {
-        if (!grants.isShared(uri)) return null
+    private fun uriForId(id: String): String? = FileIdentity.uriForId(id)
+
+    private fun versionOfUri(uri: String): String? {
         val stamp = stampOf(uri) ?: return null
         return ShareProtocol.etagFor(stamp.first, stamp.second)
     }
 
+    override fun versionOf(uri: String): String? {
+        val id = uri
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        return versionOfUri(resolved)
+    }
+
     override fun browseRootSet(): Boolean = browseRoot() != null
 
-    override fun isShared(uri: String): Boolean = grants.isShared(uri)
+    /** Shared directly, or through an ancestor folder granted by its own stable id. */
+    private fun covered(id: String, resolvedUri: String): Boolean {
+        if (grants.isShared(id)) return true
+        val root = browseRoot() ?: return false
+        val tree = Uri.parse(root)
+        val rootId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return false
+        val docId = runCatching { DocumentsContract.getDocumentId(Uri.parse(resolvedUri)) }.getOrNull() ?: return false
+        val shared = grants.sharedUris()
+        if (shared.isEmpty()) return false
+        var at = docId.substringBeforeLast('/', "")
+        while (at.isNotEmpty()) {
+            val ancestorUri = DocumentsContract.buildDocumentUriUsingTree(tree, at).toString()
+            val ancestorId = FileIdentity.idForUri(ancestorUri)
+            if (ancestorId != null && ancestorId in shared) return true
+            if (at == rootId) break
+            val next = at.substringBeforeLast('/', "")
+            if (next == at) break
+            at = next
+        }
+        return false
+    }
+
+    override fun isShared(uri: String): Boolean {
+        val resolved = uriForId(uri) ?: return false
+        return covered(uri, resolved)
+    }
+
+    override fun displayNameFor(id: String): String? {
+        val uri = uriForId(id) ?: return null
+        return displayNameOf(uri)
+    }
 
     override fun pdfBytes(uri: String): ShareServer.PdfSnapshot? {
-        if (!grants.isShared(uri)) return null
-        val name = displayNameOf(uri) ?: return null
-        val version = versionOf(uri) ?: return null
-        touch(uri, version)
+        val id = uri
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        val name = displayNameOf(resolved) ?: return null
+        val version = versionOfUri(resolved) ?: return null
+        touch(id, version)
         return when (kindOf(name)) {
             "pdf" -> {
-                val bytes = readUri(uri, 64L * 1024 * 1024) ?: return null
+                val bytes = readUri(resolved, 64L * 1024 * 1024) ?: return null
                 ShareServer.PdfSnapshot(bytes, version, ensurePdfName(name))
             }
-            "note" -> cachedNotePdf(uri, name, version) ?: return null
-            else -> null // canvases: export lands as a follow-up; listing still shows them.
+            "note" -> cachedNotePdf(resolved, name, version) ?: return null
+            else -> null
         }
     }
 
     override fun rawBytes(uri: String): ShareServer.RawSnapshot? {
-        if (!grants.isShared(uri)) return null
-        val name = displayNameOf(uri) ?: return null
-        val version = versionOf(uri) ?: return null
-        val bytes = readUri(uri, 64L * 1024 * 1024) ?: return null
+        val id = uri
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        val name = displayNameOf(resolved) ?: return null
+        val version = versionOfUri(resolved) ?: return null
+        val bytes = readUri(resolved, 64L * 1024 * 1024) ?: return null
         val mime = when (kindOf(name)) {
             "pdf" -> "application/pdf"
             "note" -> "application/x-xnote"
@@ -87,32 +133,35 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
     }
 
     override fun replacePdf(uri: String, bytes: ByteArray, baseVersion: String): ShareServer.ReplaceResult {
+        val id = uri
         if (bytes.isEmpty() || bytes.size > ShareProtocol.MAX_PUT_BYTES) {
             return ShareServer.ReplaceResult.Rejected(413, "size out of range")
         }
         if (!bytes.startsWithPdf()) {
             return ShareServer.ReplaceResult.Rejected(415, "not a pdf")
         }
-        if (!grants.isShared(uri)) {
-            return ShareServer.ReplaceResult.Rejected(404, "no such file")
-        }
         synchronized(saveLock) {
-            val name = displayNameOf(uri)
+            val resolved = uriForId(id)
                 ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
-            val current = versionOf(uri)
+            if (!covered(id, resolved)) return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            val name = displayNameOf(resolved)
+                ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            val current = versionOfUri(resolved)
                 ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
             if (current != baseVersion) {
                 return ShareServer.ReplaceResult.Rejected(409, "stale base; re-fetch and rebase")
             }
             val ok = when (kindOf(name)) {
-                "pdf" -> replaceRawPdf(uri, bytes)
-                "note" -> replaceEmbeddedPdf(uri, bytes)
+                "pdf" -> replaceRawPdf(resolved, bytes)
+                "note" -> replaceEmbeddedPdf(resolved, bytes)
                 else -> return ShareServer.ReplaceResult.Rejected(415, "canvas replace unsupported")
             }
             if (!ok) return ShareServer.ReplaceResult.Rejected(500, "write failed; device copy kept")
-            touch(uri, versionOf(uri) ?: current)
+            touchIdentity(id)
+            val next = versionOfUri(resolved) ?: current
+            touch(id, next)
             synchronized(monitorObj) { (monitorObj as Object).notifyAll() }
-            return ShareServer.ReplaceResult.Ok(versionOf(uri) ?: current)
+            return ShareServer.ReplaceResult.Ok(next)
         }
     }
 
@@ -155,7 +204,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
                 }
                 val settled = versionOf(uri) ?: continue
                 if (settled == known) continue
-                dropCachedPdf(uri)
+                uriForId(uri)?.let { dropCachedPdf(it) }
                 synchronized(this) { observed[uri] = settled }
                 changed = true
             }
@@ -329,11 +378,13 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
     // --- companion canvas ---
 
     override fun canvasInfo(uri: String): ShareServer.ShareBackend.CanvasInfo? {
-        if (!grants.isShared(uri)) return null
-        val version = versionOf(uri) ?: return null
-        val name = displayNameOf(uri) ?: return null
+        val id = uri
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        val version = versionOfUri(resolved) ?: return null
+        val name = displayNameOf(resolved) ?: return null
         if (kindOf(name) != "note") return null
-        val doc = withNoteDoc(uri) { it } ?: return null
+        val doc = withNoteDoc(resolved) { it } ?: return null
         val pt = 72.0 / doc.dpi
         return ShareServer.ShareBackend.CanvasInfo(
             version = version,
@@ -346,11 +397,13 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
     }
 
     override fun pageStrokes(uri: String, page: Int): ShareServer.ShareBackend.StrokesPage? {
-        if (!grants.isShared(uri)) return null
-        val version = versionOf(uri) ?: return null
-        val name = displayNameOf(uri) ?: return null
+        val id = uri
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        val version = versionOfUri(resolved) ?: return null
+        val name = displayNameOf(resolved) ?: return null
         if (kindOf(name) != "note") return null
-        val doc = withNoteDoc(uri) { it } ?: return null
+        val doc = withNoteDoc(resolved) { it } ?: return null
         if (page !in doc.pages.indices) return null
         val pxToPt = 72.0 / doc.dpi
         val strokes = doc.pages[page].items
@@ -365,31 +418,36 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         baseVersion: String,
         strokes: List<ShareStrokes.WireStroke>,
     ): ShareServer.ReplaceResult {
+        val id = uri
         if (strokes.isEmpty() || strokes.size > ShareStrokes.MAX_STROKES_PER_POST) {
             return ShareServer.ReplaceResult.Rejected(400, "stroke batch out of range")
         }
-        if (!grants.isShared(uri)) return ShareServer.ReplaceResult.Rejected(404, "no such file")
         synchronized(saveLock) {
-            val current = versionOf(uri) ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            val resolved = uriForId(id) ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            if (!covered(id, resolved)) return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            val current = versionOfUri(resolved) ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
             if (current != baseVersion) {
                 return ShareServer.ReplaceResult.Rejected(409, "stale base; re-fetch and rebase")
             }
-            val name = displayNameOf(uri) ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
+            val name = displayNameOf(resolved) ?: return ShareServer.ReplaceResult.Rejected(404, "no such file")
             if (kindOf(name) != "note") {
                 return ShareServer.ReplaceResult.Rejected(415, "strokes need a note")
             }
-            val ok = withNoteDoc(uri) { doc ->
+            val ok = withNoteDoc(resolved) { doc ->
                 if (page !in doc.pages.indices) return@withNoteDoc false
                 val ptToPx = doc.dpi / 72.0
                 val native = strokes.map { ShareStrokes.toNative(it, ptToPx) }
                 if (native.any { it == null }) return@withNoteDoc false
+                doc.fileId = id
                 doc.pages[page].items.addAll(native.filterNotNull())
-                storeNoteDoc(uri, doc)
+                storeNoteDoc(resolved, doc)
             } == true
             if (!ok) return ShareServer.ReplaceResult.Rejected(500, "write failed; device copy kept")
-            touch(uri, versionOf(uri) ?: current)
+            touchIdentity(id)
+            val next = versionOfUri(resolved) ?: current
+            touch(id, next)
             synchronized(monitorObj) { (monitorObj as Object).notifyAll() }
-            return ShareServer.ReplaceResult.Ok(versionOf(uri) ?: current)
+            return ShareServer.ReplaceResult.Ok(next)
         }
     }
 
@@ -399,12 +457,14 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
      * from the cached export (which also carries the device's ink).
      */
     override fun pagePng(uri: String, page: Int, dpi: Int): ShareServer.ShareBackend.PagePng? {
-        if (!grants.isShared(uri)) return null
+        val id = uri
         if (page < 0 || dpi !in 36..300) return null
-        val version = versionOf(uri) ?: return null
-        val name = displayNameOf(uri) ?: return null
-        touch(uri, version)
-        val key = "pg-${cacheKey(uri)}-$page-$dpi"
+        val resolved = uriForId(id) ?: return null
+        if (!covered(id, resolved)) return null
+        val version = versionOfUri(resolved) ?: return null
+        val name = displayNameOf(resolved) ?: return null
+        touch(id, version)
+        val key = "pg-${cacheKey(resolved)}-$page-$dpi"
         val cachedFile = File(pdfCacheDir, "$key.png")
         val versionFile = File(pdfCacheDir, "$key.version")
         if (cachedFile.exists() && versionFile.readTextOrNull() == version) {
@@ -413,7 +473,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
                 return ShareServer.ShareBackend.PagePng(bytes, version, page, dpi)
             }
         }
-        val bytes = renderPagePng(uri, name, page, dpi) ?: return null
+        val bytes = renderPagePng(resolved, name, page, dpi) ?: return null
         runCatching {
             val tmp = File(pdfCacheDir, "$key.png.tmp")
             FileOutputStream(tmp).use { it.write(bytes) }
@@ -431,7 +491,7 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         val pfd = when (kindOf(name)) {
             "pdf" -> appContext.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
             "note" -> {
-                val version = versionOf(uri) ?: return null
+                val version = versionOfUri(uri) ?: return null
                 cachedNotePdf(uri, name, version) ?: return null
                 val snap = File(pdfCacheDir, "${cacheKey(uri)}.pdf")
                 if (!snap.exists()) return null
@@ -465,26 +525,22 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
 
     // --- SAF helpers ---
 
-    override fun listEntries(dirUri: String?, onlyShared: Boolean): List<ShareServer.ShareBackend.Entry> {
-        val root = browseRoot() ?: return emptyList()
-        val treeUri = Uri.parse(root)
-        val dirDocId = if (dirUri.isNullOrEmpty()) {
-            DocumentsContract.getTreeDocumentId(treeUri)
-        } else {
-            // Never escape the granted tree, however the client crafts the uri.
-            if (!isUnderTree(dirUri, root)) return emptyList()
-            runCatching { DocumentsContract.getDocumentId(Uri.parse(dirUri)) }.getOrNull() ?: return emptyList()
-        }
-        // When filtering, a directory shows only while a shared file lives under it.
-        val sharedIds: Set<String>? = if (onlyShared) {
-            val ids = grants.sharedUris().mapNotNull { runCatching { DocumentsContract.getDocumentId(Uri.parse(it)) }.getOrNull() }.toSet()
-            if (!ids.any { it == dirDocId || it.startsWith("$dirDocId/") }) return emptyList()
-            ids
-        } else {
-            null
-        }
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
-        val cursor = runCatching {
+    private data class ChildRow(
+        val docId: String,
+        val uri: String,
+        val name: String,
+        val isDir: Boolean,
+        val size: Long,
+        val mtime: Long,
+        val id: String,
+    )
+
+    /** Reconcile a SAF folder's children with its ids.json sidecar and register the id index. */
+    private fun reconcileFolder(treeUri: String, tree: Uri, folderDocId: String, folderUri: String): Pair<String, List<ChildRow>> {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderDocId)
+        val raw = ArrayList<Triple<String, String, Boolean>>()
+        val meta = HashMap<String, Tuple4>()
+        runCatching {
             appContext.contentResolver.query(
                 childrenUri,
                 arrayOf(
@@ -495,31 +551,99 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED,
                 ),
                 null, null, null,
-            )
-        }.getOrNull() ?: return emptyList()
-        val out = ArrayList<ShareServer.ShareBackend.Entry>()
-        cursor.use {
-            while (it.moveToNext()) {
-                val docId = it.getString(0) ?: continue
-                val name = it.getString(1) ?: continue
-                if (name.startsWith(".") && name != VaultNames.MARKER) continue
-                val mime = it.getString(2) ?: ""
-                val size = if (it.isNull(3)) -1L else it.getLong(3)
-                val mtime = if (it.isNull(4)) 0L else it.getLong(4)
-                val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
-                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    if (sharedIds == null || sharedIds.any { it == docId || it.startsWith("$docId/") }) {
-                        out.add(ShareServer.ShareBackend.Entry(uri, name, size, mtime, "dir", isDir = true))
-                    }
-                    continue
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val docId = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val mime = c.getString(2) ?: ""
+                    val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                    // Match Editor's sidecar population: keep other hidden entries tracked so a
+                    // companion listing never drops their ids; only the sidecar dir and vault marker
+                    // are internal. Hidden rows are filtered out of the visible entry list below.
+                    if ((isDir && name == ".xnote") || name == VaultNames.MARKER) continue
+                    val size = if (c.isNull(3)) 0L else c.getLong(3)
+                    val mtime = if (c.isNull(4)) 0L else c.getLong(4)
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString()
+                    raw.add(Triple(childUri, name, isDir))
+                    meta[childUri] = Tuple4(docId, size, mtime, isDir)
                 }
-                if (sharedIds != null) {
-                    val shared = runCatching { DocumentsContract.getDocumentId(Uri.parse(uri)) }
-                        .getOrNull()?.let { it in sharedIds } == true
-                    if (!shared) continue
-                }
-                out.add(ShareServer.ShareBackend.Entry(uri, name, size, mtime, kindOf(name)))
             }
+        }
+        val stored = FileIdentity.readPlainFolder(appContext, treeUri, folderDocId) ?: FileIds.Folder()
+        val selfId = FileIdentity.idForUri(folderUri)?.takeIf { FileIds.valid(it) }
+            ?: stored.selfId.takeIf { FileIds.valid(it) }
+            ?: FileIds.newId()
+        val live = raw.map { (uri, name, isDir) ->
+            val m = meta[uri]!!
+            FileIds.Live(name, m.third, m.second, isDir)
+        }
+        val base = stored.copy(selfId = selfId)
+        val rec = FileIds.reconcile(
+            base,
+            live,
+            dirSelfId = { name ->
+                val row = raw.firstOrNull { it.second == name && it.third }
+                val childId = row?.let { meta[it.first]?.first } ?: ""
+                if (childId.isEmpty()) "" else FileIdentity.readPlainFolder(appContext, treeUri, childId)?.selfId.orEmpty()
+            },
+        )
+        if (rec.folder != stored) FileIdentity.writePlainFolder(appContext, treeUri, folderDocId, rec.folder)
+        FileIdentity.register(folderUri, selfId, displayNameOf(folderUri).orEmpty(), true, folderDocId)
+        val rows = raw.map { (uri, name, isDir) ->
+            val m = meta[uri]!!
+            val id = rec.idsByName[name] ?: FileIds.newId()
+            FileIdentity.register(uri, id, name, isDir, folderDocId)
+            ChildRow(m.first, uri, name, isDir, m.second, m.third, id)
+        }
+        return selfId to rows
+    }
+
+    private data class Tuple4(val first: String, val second: Long, val third: Long, val fourth: Boolean)
+
+    /** Expose the shared tree by stable unique file ids; names/paths are resolved from those ids. */
+    override fun listEntries(dirUri: String?, onlyShared: Boolean): List<ShareServer.ShareBackend.Entry> {
+        val root = browseRoot() ?: return emptyList()
+        val treeUri = root
+        val tree = Uri.parse(treeUri)
+        val rootDocId = DocumentsContract.getTreeDocumentId(tree)
+        val dirDocId: String
+        val folderUri: String
+        if (dirUri.isNullOrEmpty()) {
+            dirDocId = rootDocId
+            folderUri = DocumentsContract.buildDocumentUriUsingTree(tree, rootDocId).toString()
+        } else {
+            val resolved = uriForId(dirUri) ?: return emptyList()
+            if (!isUnderTree(resolved, root)) return emptyList()
+            dirDocId = runCatching { DocumentsContract.getDocumentId(Uri.parse(resolved)) }.getOrNull() ?: return emptyList()
+            folderUri = resolved
+        }
+        if (folderIsInVault(tree, dirDocId)) return emptyList()
+        val (_, rows) = reconcileFolder(treeUri, tree, dirDocId, folderUri)
+        val shared = grants.sharedUris()
+        val sharedDocIds: Set<String> = if (onlyShared) {
+            shared.mapNotNull { id -> uriForId(id)?.let { runCatching { DocumentsContract.getDocumentId(Uri.parse(it)) }.getOrNull() } }.toSet()
+        } else emptySet()
+        val inherited = onlyShared && sharedDocIds.any { sid -> dirDocId == sid || dirDocId.startsWith("$sid/") }
+        val out = ArrayList<ShareServer.ShareBackend.Entry>()
+        for (row in rows) {
+            // Hidden files/folders stay out of the companion picker, like the explorer does.
+            if (row.name.startsWith(".")) continue
+            // Never expose an encrypted folder or its contents to a companion.
+            if (row.isDir && hasVaultMarker(tree, row.docId)) continue
+            if (onlyShared && !inherited) {
+                val visible = if (row.isDir) {
+                    row.id in shared || sharedDocIds.any { sid -> sid == row.docId || sid.startsWith("${row.docId}/") }
+                } else {
+                    row.id in shared
+                }
+                if (!visible) continue
+            }
+            out.add(
+                ShareServer.ShareBackend.Entry(
+                    row.id, row.name, row.size, row.mtime,
+                    if (row.isDir) "dir" else kindOf(row.name), isDir = row.isDir,
+                ),
+            )
         }
         out.sortWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
         return out
@@ -561,14 +685,45 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         }
     }.getOrNull()
 
-    /** Name/size/mtime/kind for one URI, without walking the tree (for the policy screen). */
-    fun statEntry(uri: String): ShareServer.ShareBackend.Entry? {
+    /** Name/size/mtime/kind for one stable id, resolved through the unique-id index. */
+    fun statEntry(id: String): ShareServer.ShareBackend.Entry? {
+        val uri = uriForId(id) ?: return null
         if (!isUnderTree(uri, browseRoot() ?: return null)) return null
         val name = displayNameOf(uri) ?: return null
         if (name.startsWith(".") && name != VaultNames.MARKER) return null
         val dir = isDirUri(uri)
         val (size, mtime) = if (dir) (-1L to 0L) else stampOf(uri) ?: (-1L to 0L)
-        return ShareServer.ShareBackend.Entry(uri, name, size, mtime, if (dir) "folder" else kindOf(name), isDir = dir)
+        return ShareServer.ShareBackend.Entry(id, name, size, mtime, if (dir) "folder" else kindOf(name), isDir = dir)
+    }
+
+    /** Resolve a pre-upgrade URI-keyed grant to the current file's stable id, if present. */
+    fun fileIdForLegacyUri(legacyUri: String): String? {
+        FileIdentity.idForUri(legacyUri)?.let { return it }
+        val root = browseRoot() ?: return null
+        if (!isUnderTree(legacyUri, root)) return null
+        val tree = Uri.parse(root)
+        val docId = runCatching { DocumentsContract.getDocumentId(Uri.parse(legacyUri)) }.getOrNull() ?: return null
+        val parentId = docId.substringBeforeLast('/', "")
+        if (parentId.isEmpty()) return null
+        if (folderIsInVault(tree, parentId)) return null
+        val parentFolderUri = DocumentsContract.buildDocumentUriUsingTree(tree, parentId).toString()
+        runCatching { reconcileFolder(root, tree, parentId, parentFolderUri) }
+        return FileIdentity.idForUri(legacyUri)
+    }
+
+    private fun touchIdentity(id: String) {
+        val uri = uriForId(id) ?: return
+        val root = browseRoot() ?: return
+        val parent = FileIdentity.parentForId(id) ?: return
+        val name = FileIdentity.nameForId(id) ?: displayNameOf(uri) ?: return
+        val folder = FileIdentity.readPlainFolder(appContext, root, parent) ?: return
+        val st = stampOf(uri)
+        val updated = folder.copy(
+            entries = folder.entries + (name to FileIds.Entry(
+                id, st?.second ?: -1L, st?.first ?: -1L, isDirUri(uri),
+            )),
+        )
+        if (updated != folder) FileIdentity.writePlainFolder(appContext, root, parent, updated)
     }
 
     private fun isDirUri(uri: String): Boolean = runCatching {
@@ -610,13 +765,16 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
     }
 
     /** Replace a shared file's bytes (sealed temp+copy, never a truncation of a good file). */
-    fun writeRawBytes(uri: String, bytes: ByteArray): Boolean {
+    fun writeRawBytes(id: String, bytes: ByteArray): Boolean {
         if (bytes.isEmpty()) return false
+        val uri = uriForId(id) ?: return false
         return try {
             val tmp = File.createTempFile("share-replace", null, appContext.cacheDir)
             try {
                 tmp.writeBytes(bytes)
-                copyFileToUri(tmp, uri)
+                val ok = copyFileToUri(tmp, uri)
+                if (ok) touchIdentity(id)
+                ok
             } finally {
                 tmp.delete()
             }
@@ -625,32 +783,80 @@ class ShareBackendImpl(private val appContext: Context) : ShareServer.ShareBacke
         }
     }
 
-    /** Delete a shared document. */
-    fun deleteDoc(uri: String): Boolean = try {
-        DocumentsContract.deleteDocument(appContext.contentResolver, android.net.Uri.parse(uri))
-    } catch (_: Exception) {
-        false
+    /** Delete a shared document by its stable id, purging its subtree identity, tasks, links and grants. */
+    fun deleteDoc(id: String): Boolean {
+        val uri = uriForId(id) ?: return false
+        val goneIds = HashSet<String>(FileIdentity.idsUnder(uri))
+        goneIds.add(id)
+        val root = browseRoot()
+        val parent = FileIdentity.parentForId(id)
+        val name = FileIdentity.nameForId(id)
+        val ok = try {
+            DocumentsContract.deleteDocument(appContext.contentResolver, Uri.parse(uri))
+        } catch (_: Exception) {
+            false
+        }
+        if (ok) {
+            for (gone in goneIds) {
+                runCatching { com.xnotes.tasks.TaskStore.deleteForNoteBlocking(gone) }
+                runCatching { linkIndex.remove(gone) }
+            }
+            runCatching {
+                if (root != null && parent != null && name != null) {
+                    val folder = FileIdentity.readPlainFolder(appContext, root, parent)
+                    if (folder != null && (folder.entries.containsKey(name) || folder.entries.values.any { it.id == id })) {
+                        val next = folder.copy(entries = folder.entries.filterNot { (k, v) -> k == name || v.id == id })
+                        FileIdentity.writePlainFolder(appContext, root, parent, next)
+                    }
+                }
+            }
+            FileIdentity.forgetTree(uri)
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    com.xnotes.share.db.ShareStore.of(appContext).revokeFileIds(goneIds)
+                }
+                com.xnotes.share.db.DeviceGrants.of(appContext).refresh()
+            }
+        }
+        return ok
     }
 
     /**
-     * Create a file or folder under [dirUri] (or the browse root): returns the
-     * new document URI. A creation the user approved is shared from birth.
+     * Create a file or folder under the stable id [dirUri] (or the browse root): returns the
+     * new file's fresh unique id. A creation the user approved is shared from birth.
      */
     fun createDoc(dirUri: String?, name: String, isDir: Boolean): String? {
-      return try {
-        val treeUri = browseRoot() ?: return null
-        val tree = android.net.Uri.parse(treeUri)
-        val parent = dirUri?.let { android.net.Uri.parse(it) }
-            ?: DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val parentId = runCatching { DocumentsContract.getDocumentId(parent) }.getOrNull() ?: return null
-        // Never let a companion create a plaintext-named file inside an encrypted folder; vault
-        // contents are edited by the Android editor, which owns the key and physical mapping.
-        if (folderIsInVault(tree, parentId)) return null
-        val mime = if (isDir) DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
-        DocumentsContract.createDocument(appContext.contentResolver, parent, mime, name)?.toString()
-      } catch (_: Exception) {
-        null
-      }
+        return try {
+            val treeUri = browseRoot() ?: return null
+            val tree = Uri.parse(treeUri)
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val parentUri = if (dirUri.isNullOrEmpty()) {
+                DocumentsContract.buildDocumentUriUsingTree(tree, rootId).toString()
+            } else {
+                uriForId(dirUri) ?: return null
+            }
+            if (!isUnderTree(parentUri, treeUri)) return null
+            val parentId = DocumentsContract.getDocumentId(Uri.parse(parentUri))
+            // Never let a companion create a plaintext-named file inside an encrypted folder; vault
+            // contents are edited by the Android editor, which owns the key and physical mapping.
+            if (folderIsInVault(tree, parentId)) return null
+            val mime = if (isDir) DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
+            val made = DocumentsContract.createDocument(appContext.contentResolver, Uri.parse(parentUri), mime, name) ?: return null
+            val madeUri = made.toString()
+            val actualName = displayNameOf(madeUri) ?: name
+            val folder = FileIdentity.readPlainFolder(appContext, treeUri, parentId)
+                ?: FileIds.Folder(selfId = FileIdentity.idForUri(parentUri) ?: FileIds.newId())
+            val newId = FileIds.newId()
+            val st = stampOf(madeUri)
+            val updated = folder.copy(
+                entries = folder.entries + (actualName to FileIds.Entry(newId, st?.second ?: -1L, st?.first ?: -1L, isDir)),
+            )
+            FileIdentity.writePlainFolder(appContext, treeUri, parentId, updated)
+            FileIdentity.register(madeUri, newId, actualName, isDir, parentId)
+            newId
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** True when folder [docId] or an ancestor in [tree] carries a vault marker. */

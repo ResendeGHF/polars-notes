@@ -67,6 +67,8 @@ class InfiniteDocument(
     var mathStudioJson: String? = null,
     /** The user's layers; items name theirs through [CanvasItem.layer], and [items] stays grouped in their order. */
     val layers: com.xnotes.core.model.LayerStack = com.xnotes.core.model.LayerStack(),
+    /** Stable unique file identity, persisted in the bundle manifest once assigned. */
+    var fileId: String = "",
 ) {
 
     /** Something that must be patched when the item list changes: the GL geometry store. */
@@ -124,7 +126,7 @@ class InfiniteDocument(
      * drawn or edited.
      */
     fun snapshotForWrite(): InfiniteDocument {
-        val copy = InfiniteDocument(dpi, path, displayName, dirty, background, waypoints.toMutableList(), lastView, created, mathStudioJson)
+        val copy = InfiniteDocument(dpi, path, displayName, dirty, background, waypoints.toMutableList(), lastView, created, mathStudioJson, layers = layers.copy(), fileId = fileId)
         copy.backing.addAll(backing)
         copy.layers.restore(layers)
         return copy

@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,7 +116,7 @@ internal fun NoteMetaContent(meta: NoteMeta, modifier: Modifier = Modifier) {
 
 /** The one modal for both fields, opened by every "Set Abstract" button. */
 @Composable
-internal fun NoteMetaDialog(initial: NoteMeta, noteId: String? = null, onDismiss: () -> Unit, onSave: (NoteMeta) -> Unit) {
+internal fun NoteMetaDialog(initial: NoteMeta, noteId: String? = null, noteTitle: String? = null, onDismiss: () -> Unit, onSave: (NoteMeta) -> Unit) {
     val palette = LocalPalette.current
     var abstractText by remember { mutableStateOf(initial.abstractText) }
     var keywords by remember { mutableStateOf(NoteMeta.keywordsToInput(initial.keywords)) }
@@ -152,28 +154,29 @@ internal fun NoteMetaDialog(initial: NoteMeta, noteId: String? = null, onDismiss
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 10.dp),
             )
-            FileTodosSection(noteId)
+            FileTodosSection(noteId, noteTitle)
         }
     }
 }
 
 /** File-level TODOs stored in the folder's metadata sidecar; checking/editing here updates the Dashboard too. */
 @Composable
-internal fun FileTodosSection(noteId: String?, modifier: Modifier = Modifier) {
+internal fun FileTodosSection(noteId: String?, noteTitle: String? = null, modifier: Modifier = Modifier) {
     if (noteId == null) return
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     val all by TaskStore.tasks.collectAsState()
-    val tasks = remember(all, noteId) {
-        all.filter { it.noteId == noteId && (it.scope == TaskScope.FILE || it.scope == TaskScope.GLOBAL) }
+    // Legacy tasks may still carry a URI; compare against the stable id first.
+    val legacyUri = remember(noteId) { noteId.takeIf { it.contains("://") } }
+    val tasks = remember(all, noteId, legacyUri) {
+        all.filter { (it.noteId == noteId || (legacyUri != null && it.noteId == legacyUri)) && (it.scope == TaskScope.FILE || it.scope == TaskScope.GLOBAL) }
             .sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
     }
     var draft by remember(noteId) { mutableStateOf("") }
-    val noteTitle = remember(noteId) {
-        val seg = noteId.substringAfterLast('/').substringAfterLast('%', noteId.substringAfterLast('/'))
-        val decoded = runCatching { java.net.URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
-        decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Note" }
-    }
+    var editingTask by remember { mutableStateOf<TaskRecord?>(null) }
+    var deleteConfirm by remember { mutableStateOf<TaskRecord?>(null) }
+    val shownTitle = noteTitle?.takeIf { it.isNotBlank() } ?: "Note"
+
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HorizontalDivider(color = palette.border.toComposeColor())
         Text(
@@ -201,7 +204,7 @@ internal fun FileTodosSection(noteId: String?, modifier: Modifier = Modifier) {
                     title = clean.take(TaskRecord.MAX_TITLE),
                     scope = TaskScope.FILE,
                     noteId = noteId,
-                    noteTitle = noteTitle,
+                    noteTitle = shownTitle,
                     createdAt = now,
                     updatedAt = now,
                 ).normalized()
@@ -224,12 +227,39 @@ internal fun FileTodosSection(noteId: String?, modifier: Modifier = Modifier) {
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { scope.launch { TaskStore.delete(task.id) } }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { editingTask = task }, modifier = Modifier.size(34.dp)) {
+                        Icon(XnotesIcons.edit, stringResource(R.string.task_composer_edit), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = { deleteConfirm = task }, modifier = Modifier.size(34.dp)) {
                         Icon(XnotesIcons.trash, stringResource(R.string.task_delete), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
                     }
                 }
             }
         }
+    }
+    editingTask?.let { task ->
+        TaskQuickEditDialog(
+            task = task,
+            onDismiss = { editingTask = null },
+            onSave = { updated ->
+                editingTask = null
+                scope.launch { TaskStore.upsert(updated, mirrorNote = true, touch = true) }
+            },
+        )
+    }
+    deleteConfirm?.let { task ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = null },
+            title = { Text(stringResource(R.string.task_delete)) },
+            text = { Text(stringResource(R.string.task_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteConfirm = null
+                    scope.launch { TaskStore.delete(task.id) }
+                }) { Text(stringResource(R.string.task_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text(stringResource(R.string.task_cancel)) } },
+        )
     }
 }
 
@@ -241,6 +271,7 @@ internal fun NoteInfoDialog(
     onDismiss: () -> Unit,
     onEditMeta: () -> Unit,
     noteId: String? = null,
+    noteTitle: String? = null,
 ) {
     val palette = LocalPalette.current
     val kind = b.kind(e)
@@ -273,7 +304,7 @@ internal fun NoteInfoDialog(
             }
             HorizontalDivider(color = palette.border.toComposeColor())
             NoteMetaContent(NoteMeta(e.abstractText, e.keywords))
-            FileTodosSection(noteId)
+            FileTodosSection(noteId, noteTitle)
         }
     }
 }

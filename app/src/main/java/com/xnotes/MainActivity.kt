@@ -1357,9 +1357,11 @@ private fun EditorScreen(
         val taskNavRequest by com.xnotes.tasks.TaskIntents.request.collectAsState()
         LaunchedEffect(taskNavRequest) {
             val req = com.xnotes.tasks.TaskIntents.consume() ?: return@LaunchedEffect
-            if (req.noteId != null && editor.browseRoot != null) {
+            val noteRef = req.noteId
+            val noteUri = noteRef?.let { id -> editor.uriForFileId(id) ?: id.takeIf { it.contains("://") } }
+            if (noteUri != null && editor.browseRoot != null) {
                 editor.goHomeAll()
-                guarded(editor) { openTreeFile(req.noteId!!) }
+                guarded(editor) { openTreeFile(noteUri) }
             } else {
                 backstageView = com.xnotes.ui.BackstageView.DASHBOARD
                 editor.goHomeAll()
@@ -2576,9 +2578,13 @@ private fun EditorScreen(
                             req.editor.say(context.getString(R.string.note_link_bad_pages))
                             return@launch
                         }
+                        val targetId = if (form.self) "" else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            req.editor.ensureFileId(uri).orEmpty()
+                        }
                         req.editor.insertNoteLink(
                             form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at, point,
                             placementPage = req.pageIndex,
+                            targetId = targetId,
                         )
                         noteLinkRequest = null
                         noteLinkTargetUri = null
@@ -2615,12 +2621,22 @@ private fun EditorScreen(
                             items(mine, key = { "m:${it.uri}" }) { r ->
                                 androidx.compose.material3.TextButton(onClick = {
                                     val ed = markupLinkEditor ?: editor
-                                    markupLinkSel?.let { sel ->
-                                        ed.markSelection(sel, com.xnotes.core.model.MarkupType.NOTE_LINK, link = r.uri)
-                                    }
+                                    val sel = markupLinkSel
                                     markupLinkPicking = false
                                     markupLinkSel = null
                                     markupLinkEditor = null
+                                    if (sel != null) {
+                                        scope.launch {
+                                            val targetId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                ed.ensureFileId(r.uri)
+                                            }
+                                            if (targetId != null) {
+                                                ed.markSelection(sel, com.xnotes.core.model.MarkupType.NOTE_LINK, link = targetId)
+                                            } else {
+                                                ed.say(context.getString(com.xnotes.R.string.note_link_cannot_open))
+                                            }
+                                        }
+                                    }
                                 }) {
                                     androidx.compose.material3.Text(r.name, maxLines = 1)
                                 }

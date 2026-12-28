@@ -44,6 +44,9 @@ class ShareServer(
         /** False when [uri] is not selected for sharing (unshared URIs behave as missing). */
         fun isShared(uri: String): Boolean = true
 
+        /** Human-readable name resolved from the stable file id, for prompts/messages. */
+        fun displayNameFor(id: String): String? = null
+
         /** Page sizes and scale for the companion canvas, or null when unavailable. */
         data class PageSpec(val w: Double, val h: Double)
         data class CanvasInfo(val version: String, val title: String, val dpi: Int, val pages: List<PageSpec>)

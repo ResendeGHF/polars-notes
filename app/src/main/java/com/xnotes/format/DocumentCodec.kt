@@ -320,6 +320,7 @@ class DocumentCodec(
         j.name("format").value(FORMAT)
         j.name("version").value(VERSION)
         j.name("writer").value(WRITER)
+        doc.fileId.takeIf { it.isNotEmpty() }?.let { j.name("file_id").value(it) }
         doc.created?.let { j.name("created").value(java.time.Instant.ofEpochMilli(it).toString()) }
         j.name("dpi").value(doc.dpi)
         j.name("has_pdf").value(doc.pdfFile != null)
@@ -782,6 +783,7 @@ class DocumentCodec(
         id?.let { j.name("id").value(it) }
         j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
         if (item.displayName.isNotEmpty()) j.name("display_name").value(item.displayName)
+        if (item.targetId.isNotEmpty()) j.name("target_id").value(item.targetId)
         if (item.targetUri.isNotEmpty()) j.name("target_uri").value(item.targetUri)
         if (item.targetName.isNotEmpty()) j.name("target_name").value(item.targetName)
         if (item.pages.isNotEmpty()) {
@@ -1151,6 +1153,7 @@ class DocumentCodec(
         if (!m.formatOk) throw XNoteFormatException(NOT_XNOTE)
 
         val doc = Document(dpi = m.dpi)
+        doc.fileId = m.fileId
         doc.created = m.created
         doc.templates = templates
         doc.templatePackages = packages
@@ -1247,6 +1250,7 @@ class DocumentCodec(
         var layers: List<Layer> = emptyList()
         var activeLayer: Int? = null
         var writer = 0
+        var fileId = ""
         var created: Long? = null
         var dpi = PageSize.DEFAULT_DPI
         var hasPdf = false
@@ -1346,11 +1350,13 @@ class DocumentCodec(
         var created: Long? = null
         var pages = 0
         var writer = 0
+        var fileId: String? = null
         p.beginObject()
         while (p.hasNext()) {
             when (p.nextName()) {
                 "format" -> isNote = stringOr(p, "") in NOTE_FORMATS
                 "writer" -> writer = intOr(p, 0)
+                "file_id" -> fileId = stringOrNull(p)?.takeIf { it.isNotBlank() }
                 "created" -> created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 "has_pdf" -> hasPdf = boolOr(p, false)
                 "pages" -> {
@@ -1364,7 +1370,7 @@ class DocumentCodec(
                 else -> p.skipValue()
             }
         }
-        return if (isNote) NotePeek(pages, hasPdf, created, writer) else null
+        return if (isNote) NotePeek(pages, hasPdf, created, writer, fileId) else null
     }
 
     private fun parseManifest(p: JsonPull): ParsedManifest {
@@ -1377,6 +1383,7 @@ class DocumentCodec(
                     m.formatOk = true
                 }
                 "writer" -> m.writer = intOr(p, 0)
+                "file_id" -> m.fileId = stringOr(p, "")
                 "created" -> m.created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 "dpi" -> m.dpi = intOr(p, PageSize.DEFAULT_DPI)
                 "has_pdf" -> m.hasPdf = boolOr(p, false)
@@ -1563,6 +1570,7 @@ class DocumentCodec(
         var tableBandedRows: Boolean? = null
         var tableCellPadding: Double? = null
         var targetUri = ""
+        var targetId = ""
         var targetName = ""
         var displayName = ""
         var notePages: List<Int>? = null
@@ -1690,6 +1698,7 @@ class DocumentCodec(
                 "table_header" -> s.tableHeaderRow = boolOr(p, false)
                 "table_banded" -> s.tableBandedRows = boolOr(p, false)
                 "table_padding" -> s.tableCellPadding = doubleOr(p, TableItem.DEFAULT_CELL_PADDING)
+                "target_id" -> s.targetId = stringOr(p, "")
                 "target_uri" -> s.targetUri = stringOr(p, "")
                 "target_name" -> s.targetName = stringOr(p, "")
                 "display_name" -> s.displayName = stringOr(p, "")
@@ -2085,6 +2094,7 @@ class DocumentCodec(
             displayName = s.displayName,
             targetUri = s.targetUri,
             targetName = s.targetName,
+            targetId = s.targetId,
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
             targetPoint = s.linkPoint,
@@ -2879,7 +2889,7 @@ class DocumentCodec(
 }
 
 /** What the explorer shows about a note without loading it. */
-class NotePeek(val pages: Int, val hasPdf: Boolean, val created: Long?, val writer: Int = 0)
+class NotePeek(val pages: Int, val hasPdf: Boolean, val created: Long?, val writer: Int = 0, val fileId: String? = null)
 
 /** Up to [limit] bytes of [input], or null when it holds more (the rest is left unread). */
 private fun readAtMost(input: InputStream, limit: Int): ByteArray? {

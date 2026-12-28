@@ -60,6 +60,8 @@ class Document(
     var mathStudioJson: String? = null,
     /** User layers shared across pages; items name theirs through [CanvasItem.layer]. */
     val layers: LayerStack = LayerStack(),
+    /** Stable unique file identity, persisted in the bundle manifest once assigned. */
+    var fileId: String = "",
 ) {
     /** Transient: set by the codec when legacy ink was compacted at load (debug overlay readout). */
     var compactedOnLoad = false

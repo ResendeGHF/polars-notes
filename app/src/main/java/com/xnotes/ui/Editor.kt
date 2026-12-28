@@ -149,6 +149,7 @@ import com.xnotes.format.XnotesPdf
 import com.xnotes.format.SvgColors
 import com.xnotes.format.XNoteFormatException
 import com.xnotes.platform.AndroidImageCodec
+import com.xnotes.platform.FileIdentity
 import com.xnotes.platform.AndroidSurfaceFactory
 import com.xnotes.platform.AndroidTextMeasurer
 import com.xnotes.settings.ExplorerSortKey
@@ -221,6 +222,8 @@ data class BrowseEntry(
     val keywords: List<String> = emptyList(),
     /** A note only on Google Drive, shown dimmed until it is downloaded; [documentUri] is then [CLOUD_URI] and its sync path. */
     val cloud: Boolean = false,
+    /** Stable unique identity of this file, independent of its name and URI. */
+    val fileId: String = "",
 ) {
     /** For a [cloud] note: its path under the synced folder. */
     val cloudPath: String get() = documentUri.removePrefix(CLOUD_URI)
@@ -357,6 +360,7 @@ private const val PINS_FILE = "pins.json"
 
 /** Per-folder sidecar file: item name -> {abstract, keywords}, so the metadata travels with the notes. */
 private const val NOTE_META_FILE = "metadata.json"
+private const val IDS_FILE = "ids.json"
 
 /** Inside the top folder's sidecar: deleted items, each in a folder of its own with a [TRASH_INFO] beside it. */
 private const val TRASH_DIR = "trash"
@@ -605,6 +609,7 @@ class Editor(
             if (pane == Pane.PRIMARY) {
                 com.xnotes.tasks.TaskStore.mirror = taskMirror
                 com.xnotes.tasks.TaskScheduler.refresh(appContext)
+                autosaveScope.launch(Dispatchers.IO) { runCatching { com.xnotes.tasks.TaskStore.migrateLegacyNoteIds() } }
             }
         }
     }
@@ -1977,7 +1982,7 @@ class Editor(
     /** Open a fresh, unsaved infinite canvas on top of backstage. */
     fun newCanvas() {
         cancelOpenInProgress() // a blank canvas replaces whatever a slower tab open was loading
-        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = FileIdentity.newId())
         settings.newCanvasBackground?.let { doc.background = it }
         // A blanket default: new canvases start inverted without touching saved backgrounds or old ones.
         if (settings.prefs.invertColorsByDefault) doc.background = doc.background.copy(invertColors = true)
@@ -2013,7 +2018,10 @@ class Editor(
             }
             val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    readXcanvas(uri)?.also { it.created = settleCreated(uri, it.created, vaultId) }
+                    readXcanvas(uri)?.also {
+                        it.created = settleCreated(uri, it.created, vaultId)
+                        it.fileId = bindOpenedDocument(uri, it.fileId, name)
+                    }
                 }.getOrNull()
             }
             if (!isCurrentOpen(request)) return false
@@ -2064,6 +2072,7 @@ class Editor(
         // private work dir, which locking overwrites. [recordingDir] follows imageDir.
         canvas.imageDir = if (vaultId != null) vaultWorkFor(vaultId) else imageDir
         canvas.replaceDocument(doc)
+        com.xnotes.share.companion.CompanionEditors.track(this, doc.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) })
         canvas.applyPalette(palette)
         canvas.applyInputPrefs(
             settings.prefs.fingerDraws,
@@ -2092,7 +2101,16 @@ class Editor(
     }
 
     /** Write [doc] to [uri] through a private temp, so a failed encode never truncates a good file. */
-    private fun writeCanvasSafely(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean =
+    private fun writeCanvasSafely(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean {
+        val ok = bomWriteCanvasSafely(uri, doc)
+        if (ok) {
+            val parent = parentDocIdOf(uri)
+            if (parent != null) runCatching { updateRecordedStamp(browseRoot ?: return@runCatching, parent, uri, doc.displayName, doc.fileId) }
+        }
+        return ok
+    }
+
+    private fun bomWriteCanvasSafely(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean =
         synchronized(saveLock) {
             when (writeSealed(uri) { canvasCodec.write(doc, it) }) {
                 SealedWrite.DONE -> { rememberStamp(uri); return true }
@@ -5078,6 +5096,7 @@ class Editor(
         atContent: com.xnotes.core.geometry.Pt? = null,
         targetPoint: com.xnotes.core.links.LinkTarget.Point? = null,
         placementPage: Int? = null,
+        targetId: String = "",
     ): com.xnotes.core.model.NoteLinkItem? {
         if (canvasOpen) return null
         if (layerBlocked()) return null
@@ -5107,7 +5126,8 @@ class Editor(
             targetUri.isBlank() && it.page >= 0 && it.x.isFinite() && it.y.isFinite()
         }
         val linkPages = if (spot != null && spot.page !in pages) (pages + spot.page).distinct().sorted() else pages
-        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, linkPages, color, spot)
+        val stableTarget = if (targetUri.isBlank()) "" else targetId.ifBlank { FileIdentity.idForUri(targetUri).orEmpty() }
+        val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, linkPages, color, spot, stableTarget)
         addNewPageItem(page, item)
         // Index at once, not only on the next save, so the Graph screen sees the
         // link even if the note is closed before an autosave lands.
@@ -5220,7 +5240,19 @@ class Editor(
         }
         val open = onOpenNoteLink
         if (open != null) {
-            open(link.targetUri, first)
+            val resolved = if (link.targetId.isNotBlank()) {
+                FileIdentity.uriForId(link.targetId)
+            } else {
+                link.targetUri.takeIf { it.isNotBlank() }?.also { legacy ->
+                    val migrated = FileIdentity.idForUri(legacy)
+                    if (migrated != null) link.targetId = migrated
+                }
+            }
+            if (resolved.isNullOrBlank()) {
+                say(appContext.getString(com.xnotes.R.string.note_link_cannot_open))
+            } else {
+                open(resolved, first)
+            }
         } else {
             say(appContext.getString(com.xnotes.R.string.note_link_cannot_open))
         }
@@ -5312,6 +5344,7 @@ class Editor(
             com.xnotes.core.links.LinkExport.expand(
                 doc, ::loadNoteForExport, textMeasurer,
                 bakePdfBackground = ::bakePdfBackground,
+                resolveTargetId = { id -> FileIdentity.uriForId(id) },
             )
         }.getOrElse { none }
     }
@@ -6456,7 +6489,10 @@ class Editor(
     /** A blank document at the user's default page size, custom dimensions included. */
     private fun blankDocument(orientation: Orientation = settings.prefs.defaultPageOrientation): Document {
         val (w, h) = settings.prefs.newPagePixels(orientation = orientation)
-        return Document.blankPixels(Document.DEFAULT_NEW_PAGES, w, h).also { it.created = System.currentTimeMillis() }
+        return Document.blankPixels(Document.DEFAULT_NEW_PAGES, w, h).also {
+            it.created = System.currentTimeMillis()
+            it.fileId = FileIdentity.newId()
+        }
     }
 
     /** A new note's page size in mm, for template previews. */
@@ -7096,7 +7132,10 @@ class Editor(
             val timing = com.xnotes.format.DocumentCodec.ReadTiming()
             val doc = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 fileBytes = fileSizeOf(uri)
-                readXnote(uri, timing)?.also { it.created = settleCreated(uri, it.created, vaultId) }
+                readXnote(uri, timing)?.also {
+                    it.created = settleCreated(uri, it.created, vaultId)
+                    it.fileId = bindOpenedDocument(uri, it.fileId, name)
+                }
             }
             readMs = (System.nanoTime() - readStart) / 1_000_000
             if (!isCurrentOpen(request)) {
@@ -7383,7 +7422,17 @@ class Editor(
     /** Open a note-link target: a local URI. */
     fun openNoteLink(targetId: String, page: Int = 0) {
         // NoteLinkItem cards carry their page; markup links open the target's first page.
-        onOpenNoteLink?.invoke(targetId, page)
+        // The target is a stable unique file id; legacy URI-valued markups resolve through the id index.
+        val uri = if (targetId.contains("://")) {
+            FileIdentity.idForUri(targetId)?.let { FileIdentity.uriForId(it) }
+        } else {
+            FileIdentity.uriForId(targetId)
+        }
+        if (uri == null) {
+            say(appContext.getString(R.string.note_link_cannot_open))
+            return
+        }
+        onOpenNoteLink?.invoke(uri, page)
             ?: say(appContext.getString(R.string.note_link_cannot_open))
     }
 
@@ -8312,15 +8361,16 @@ class Editor(
             val stamp = stampOf(uri.toString()) ?: run { gone.add(r.uri); return null }
             val name = queryDisplayName(uri) ?: r.name
             val parent = parentDocIdOf(uri.toString())
+            val fid = idForExisting(tree, parent.orEmpty(), name, uri.toString(), false)
             val color = parent?.let { p ->
                 synchronized(colors) {
                     colors.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarColors(tree, it) }.orEmpty() }
-                }[name]
+                }[fid ?: name]
             }
             val meta = parent?.let { p ->
                 synchronized(notes) {
                     notes.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarNoteMeta(tree, it) }.orEmpty() }
-                }[name]
+                }[fid ?: name]
             }
             val where = parent?.let { p ->
                 synchronized(folders) {
@@ -8332,6 +8382,7 @@ class Editor(
                     name, uri.toString(), false, stamp.size.coerceAtLeast(0), stamp.modified.coerceAtLeast(0),
                     createdStore.get(documentKey(uri.toString())) ?: 0, parent.orEmpty(), color,
                     abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
+                    fileId = fid.orEmpty(),
                 ),
                 r.opened, where,
             )
@@ -8450,7 +8501,10 @@ class Editor(
         // Writing anything (even an empty folder) into a locked vault would leave files that
         // cannot be sealed until unlock; refuse up front so the UI can explain it.
         if (isLockedFolder(treeUri, parentDocId)) return@runCatching null
-        createChildUri(treeUri, parentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name, isDir = true)?.toString()
+        val made = createChildUri(treeUri, parentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name, isDir = true) ?: return@runCatching null
+        val landed = queryDisplayName(made) ?: name
+        registerCreatedFile(treeUri, parentDocId, made.toString(), FileIdentity.newId(), nameHint = landed, isDir = true)
+        made.toString()
     }.getOrNull()
 
     /**
@@ -8491,6 +8545,7 @@ class Editor(
             com.xnotes.crypto.VaultSession.unlock(folderId, vault.dataKey, hidesNames = true)
             vaultRootCache[folderId] = true
             vaultFormatCache[folderId] = true
+            registerCreatedFile(treeUri, parentDocId, folder.toString(), FileIdentity.newId(), nameHint = name, isDir = true)
             created = true
             return VaultCreateResult.CREATED
         } catch (_: Throwable) {
@@ -8677,7 +8732,8 @@ class Editor(
                 if (e.isDir) {
                     runCatching { browseDocId(e.documentUri) }.getOrNull()?.let { stack.add(it) }
                 } else if (com.xnotes.core.util.DocumentKind.ofName(e.name) == com.xnotes.core.util.DocumentKind.NOTE) {
-                    runCatching { noteLinkIndex.remove(e.documentUri) }
+                    val fid = e.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: e.documentUri
+                    runCatching { noteLinkIndex.remove(fid) }
                     runCatching { llmRagIndex.removeNote(e.documentUri) }
                 }
             }
@@ -8767,10 +8823,11 @@ class Editor(
         parentDocId: String,
         name: String,
         mime: String = "application/octet-stream",
+        stableId: String? = null,
         write: (OutputStream) -> Unit,
     ): String? {
         val uri = createChildUri(treeUri, parentDocId, mime, name, isDir = false) ?: return null
-        return runCatching {
+        val result = runCatching {
             when (writeSealed(uri.toString(), write)) {
                 SealedWrite.FAILED -> error("sealed")
                 SealedWrite.DONE -> uri.toString()
@@ -8782,7 +8839,10 @@ class Editor(
         }.getOrElse {
             runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
             null
-        }
+        } ?: return null
+        val id = stableId?.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.newId()
+        registerCreatedFile(treeUri, parentDocId, result, id, nameHint = name)
+        return result
     }
 
     /** Image work dir used by temporary or materialized image and paint-layer files. */
@@ -8861,9 +8921,10 @@ class Editor(
     ): String? {
         val kind = if (asCanvas) com.xnotes.core.util.DocumentKind.CANVAS else com.xnotes.core.util.DocumentKind.NOTE
         val name = uniqueDocumentName(treeUri, parentDocId, rawName, kind)
-        return createNoteFile(treeUri, parentDocId, name) { out ->
+        val newId = FileIdentity.newId()
+        return createNoteFile(treeUri, parentDocId, name, stableId = newId) { out ->
             if (asCanvas) {
-                val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+                val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = newId)
                 doc.background = doc.background.copy(
                     pattern = com.xnotes.core.model.PagePattern.NONE,
                     paperColor = com.xnotes.core.model.Rgba(255, 255, 255, 255),
@@ -8877,6 +8938,7 @@ class Editor(
                 canvasCodec.write(doc, out)
             } else {
                 val doc = blankDocument().also {
+                    it.fileId = newId
                     stampNewNoteDefaults(it)
                     if (settings.prefs.invertColorsByDefault) it.style = it.style.copy(invertColors = true)
                 }
@@ -8948,20 +9010,21 @@ class Editor(
         val item = com.xnotes.core.model.PaintItem(
             com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()), w, h, layers,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
-        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = FileIdentity.newId())
         doc.background = doc.background.copy(
             pattern = com.xnotes.core.model.PagePattern.NONE,
             paperColor = com.xnotes.core.model.Rgba(255, 255, 255, 255),
         )
         doc.add(item)
-        return createNoteFile(treeUri, parentDocId, name) { canvasCodec.write(doc, it) }
+        return createNoteFile(treeUri, parentDocId, name, stableId = doc.fileId) { canvasCodec.write(doc, it) }
     }
 
     /** Creates a blank `.pcanva` under [parentDocId]; returns its URI, or null. IO — call off-thread. */
     fun createBlankCanvasFile(treeUri: String, parentDocId: String, rawName: String): String? {
         val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.CANVAS)
-        return createNoteFile(treeUri, parentDocId, name) {
-            val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+        val newId = FileIdentity.newId()
+        return createNoteFile(treeUri, parentDocId, name, stableId = newId) {
+            val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = newId)
             settings.newCanvasBackground?.let { doc.background = it }
             if (settings.prefs.invertColorsByDefault) doc.background = doc.background.copy(invertColors = true)
             canvasCodec.write(doc, it)
@@ -8984,7 +9047,7 @@ class Editor(
             // The style override above replaces the stamped default: re-apply the blanket after it.
             if (settings.prefs.invertColorsByDefault) it.style = it.style.copy(invertColors = true)
         }
-        return createNoteFile(treeUri, parentDocId, name) { codec.write(blank, it) }
+        return createNoteFile(treeUri, parentDocId, name, stableId = blank.fileId) { codec.write(blank, it) }
     }
 
     /** What the New note screen chose: the page size in mm, every page's style, and the cover's when there is one. */
@@ -8996,7 +9059,10 @@ class Editor(
         val dpi = PageSize.DEFAULT_DPI
         val w = PageSize.mmToPx(setup.widthMm, dpi)
         val h = PageSize.mmToPx(setup.heightMm, dpi)
-        val doc = Document.blankPixels(Document.DEFAULT_NEW_PAGES, w, h, dpi).also { it.created = System.currentTimeMillis() }
+        val doc = Document.blankPixels(Document.DEFAULT_NEW_PAGES, w, h, dpi).also {
+            it.created = System.currentTimeMillis()
+            it.fileId = FileIdentity.newId()
+        }
         doc.style = setup.style
         if (settings.prefs.invertColorsByDefault) doc.style = doc.style.copy(invertColors = true)
         TemplateLibrary.embed(doc, setup.style.template, imageDir)
@@ -9007,7 +9073,7 @@ class Editor(
             TemplateLibrary.embed(doc, style.template, imageDir)
             doc.pages.add(0, cover)
         }
-        return createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it) }
+        return createNoteFile(treeUri, parentDocId, name, stableId = doc.fileId) { codec.write(doc, it) }
     }
 
     /** Imports the PDF at [pdfFile] into a new `.xnote` under [parentDocId] (named after [rawName]);
@@ -9615,7 +9681,10 @@ class Editor(
     /** Encode [doc] in full first, then replace the file at [uri], so a failed encode never truncates it. IO. */
     private fun writeDocument(uri: String, doc: Document): Boolean = runCatching {
         when (writeSealed(uri) { codec.write(doc, it) }) {
-            SealedWrite.DONE -> return@runCatching true
+            SealedWrite.DONE -> {
+                parentDocIdOf(uri)?.let { p -> runCatching { updateRecordedStamp(browseRoot ?: return@runCatching, p, uri, doc.displayName, doc.fileId) } }
+                return@runCatching true
+            }
             SealedWrite.FAILED -> return@runCatching false
             SealedWrite.NOT_VAULT -> Unit
         }
@@ -9625,6 +9694,9 @@ class Editor(
             appContext.contentResolver.openOutputStream(android.net.Uri.parse(uri), "wt")?.use { out ->
                 java.io.FileInputStream(tmp).use { it.copyTo(out) }
             } ?: return@runCatching false
+            parentDocIdOf(uri)?.let { p ->
+                runCatching { updateRecordedStamp(browseRoot ?: return@runCatching, p, uri, doc.displayName, doc.fileId) }
+            }
             true
         } finally {
             tmp.delete()
@@ -10213,6 +10285,7 @@ class Editor(
 
     /** Carry everything keyed by a document's identity across a rename or move; [newName] is set for a rename. */
     private fun onDocumentMoved(oldUri: String, newUri: String, newName: String? = null) {
+        if (oldUri != newUri) runCatching { moveFileIdentity(oldUri, newUri, newName) }
         com.xnotes.platform.sync.SyncEngine.localMoved(oldUri, newUri)
         val from = documentKey(oldUri)
         val to = documentKey(newUri)
@@ -10233,7 +10306,7 @@ class Editor(
             pdfTails.remove(oldUri)?.let { pdfTails[newUri] = it }
             com.xnotes.platform.PdfExports.moved(oldUri, newUri, newName ?: queryDisplayName(android.net.Uri.parse(newUri)).orEmpty())
             invalidateThumb(oldUri)
-            runCatching { noteLinkIndex.remap(oldUri, newUri, newName) }
+            // Link index is keyed by stable file id, so renames/moves need no remap.
             runCatching { llmRagIndex.remap(oldUri, newUri, newName) }
         }
         val tree = browseRoot?.let { android.net.Uri.parse(it) } ?: return
@@ -10337,6 +10410,10 @@ class Editor(
      * it to recents, autosave rewriting its file, or the unsaved-changes guard offering to save it.
      */
     private fun purgeDeleted(docUri: String) {
+        val purgedFileId = FileIdentity.idForUri(docUri)
+        val purgedIds = HashSet(FileIdentity.idsUnder(docUri))
+        purgedFileId?.let { purgedIds.add(it) }
+        runCatching { forgetFileIdentity(docUri) }
         com.xnotes.platform.sync.SyncEngine.localDeleted(docUri)
         com.xnotes.platform.PdfExports.gone(docUri)
         val target = android.net.Uri.parse(docUri)
@@ -10372,8 +10449,12 @@ class Editor(
         invalidateThumb(docUri)
         dropPinsWithin(docUri)
         dropRecentsWithin(docUri)
-        dropGrantsWithin(docUri)
-        runCatching { noteLinkIndex.remove(docUri) }
+        dropGrantsWithin(purgedIds)
+        for (id in purgedIds) {
+            runCatching { noteLinkIndex.remove(id) }
+            runCatching { com.xnotes.tasks.TaskStore.deleteForNoteBlocking(id) }
+        }
+        if (purgedIds.isEmpty()) runCatching { noteLinkIndex.remove(purgedFileId ?: docUri) }
         runCatching { llmRagIndex.removeNote(docUri) }
     }
 
@@ -10400,9 +10481,9 @@ class Editor(
      * grant ids are path-derived, so a same-named file recreated later would
      * otherwise inherit the dead file's shares.
      */
-    private fun dropGrantsWithin(docUri: String) {
+    private fun dropGrantsWithin(ids: Set<String>) {
         purgeScope.launch {
-            runCatching { com.xnotes.share.db.ShareStore.of(appContext).revokeSubtree(docUri) }
+            if (ids.isNotEmpty()) runCatching { com.xnotes.share.db.ShareStore.of(appContext).revokeFileIds(ids) }
         }
     }
 
@@ -10507,16 +10588,18 @@ class Editor(
         val target = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, targetParentDocId)
         val src = android.net.Uri.parse(sourceUri)
         val srcName = queryDisplayName(src) ?: return@runCatching null
-        // Native copy first: it succeeds outright when there's no name clash (e.g. a different folder).
-        // Wrapped on its own, because providers *throw* (rather than return null) on a same-name clash —
-        // we must catch that here so it falls through to making a renamed duplicate below instead of
-        // failing the whole paste.
+        val isDir = appContext.contentResolver.getType(src) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+        // Folders are transcoded so copies get fresh ids and never inherit the hidden .xnote sidecar.
+        if (isDir) return@runCatching transcodeDocument(treeUri, sourceUri, targetParentDocId)
         val direct = runCatching {
             android.provider.DocumentsContract.copyDocument(appContext.contentResolver, src, target)
         }.getOrNull()
-        if (direct != null) return@runCatching queryDisplayName(direct) ?: srcName
+        if (direct != null) {
+            val copiedName = queryDisplayName(direct) ?: srcName
+            registerCreatedFile(treeUri, targetParentDocId, direct.toString(), FileIdentity.newId(), nameHint = copiedName, isDir = false)
+            return@runCatching copiedName
+        }
         // The clash case (usually pasting into the same folder): duplicate under a free "… copy" name.
-        val isDir = appContext.contentResolver.getType(src) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
         val taken = browseChildren(treeUri, targetParentDocId).mapTo(HashSet()) { it.name.lowercase() }
         val newName = uniqueCopyName(srcName, taken, splitExtension = !isDir)
         if (isDir) {
@@ -10531,7 +10614,9 @@ class Editor(
                 } ?: false
             }.getOrDefault(false)
             if (!copied) { runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, newUri) }; return@runCatching null }
-            queryDisplayName(newUri) ?: newName
+            val landed = queryDisplayName(newUri) ?: newName
+            registerCreatedFile(treeUri, targetParentDocId, newUri.toString(), FileIdentity.newId(), nameHint = landed, isDir = false)
+            landed
         }
     }.getOrNull()
 
@@ -10555,8 +10640,10 @@ class Editor(
         if (isDir) {
             val folder = createChildUri(treeUri, targetParentDocId, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, newName, isDir = true) ?: return null
             val newId = android.provider.DocumentsContract.getDocumentId(folder)
+            registerCreatedFile(treeUri, targetParentDocId, folder.toString(), FileIdentity.newId(), nameHint = newName, isDir = true)
             val children = browseChildren(treeUri, browseDocId(sourceUri))
             for (child in children) {
+                if (child.name == SIDECAR_DIR) continue
                 if (transcodeDocument(treeUri, child.documentUri, newId) == null) return null
             }
             return newName
@@ -10575,7 +10662,9 @@ class Editor(
             runCatching { android.provider.DocumentsContract.deleteDocument(appContext.contentResolver, newUri) }
             return null
         }
-        return queryDisplayName(newUri) ?: newName
+        val landed = queryDisplayName(newUri) ?: newName
+        registerCreatedFile(treeUri, targetParentDocId, newUri.toString(), FileIdentity.newId(), nameHint = landed, isDir = false)
+        return landed
     }
 
     /** Copies [entries] into [targetParentDocId], colour codes, abstracts and keywords included; returns how many were copied. IO. */
@@ -10583,13 +10672,19 @@ class Editor(
         val colors = HashMap<String, Rgba?>()
         val metas = HashMap<String, NoteMeta?>()
         var copied = 0
+        val now = System.currentTimeMillis()
         for (e in entries) {
+            val sourceId = e.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.idForUri(e.documentUri)
+            val todos = if (e.isDir || sourceId == null) emptyList() else readTaskTodos(sourceId).orEmpty()
             val name = copyDocumentAs(treeUri, e.documentUri, targetParentDocId) ?: continue
             copied++
-            e.color?.let { colors[name] = it }
-            val todos = readTaskTodos(e.documentUri).orEmpty()
-            val meta = NoteMeta(e.abstractText, e.keywords, todos).normalized()
-            if (!meta.isEmpty) metas[name] = meta
+            val newId = fileIdForName(treeUri, targetParentDocId, name)
+            val key = newId ?: name
+            e.color?.let { colors[key] = it }
+            // The copy is a new file: its copied TODOs get fresh task ids so they never alias the source's tasks.
+            val copiedTodos = todos.map { it.copy(id = "task_" + java.util.UUID.randomUUID().toString(), createdAt = now, updatedAt = now) }
+            val meta = NoteMeta(e.abstractText, e.keywords, copiedTodos).normalized()
+            if (!meta.isEmpty) metas[key] = meta
         }
         setItemColors(treeUri, targetParentDocId, colors)
         setNoteMetadataChanges(treeUri, targetParentDocId, metas)
@@ -10604,29 +10699,35 @@ class Editor(
      */
     fun moveEntriesInto(treeUri: String, entries: List<BrowseEntry>, targetParentDocId: String): Int {
         val carried = HashMap<String, Rgba?>()
-        val cleared = HashMap<String, HashMap<String, Rgba?>>()
         val carriedMeta = HashMap<String, NoteMeta?>()
-        val clearedMeta = HashMap<String, HashMap<String, NoteMeta?>>()
+        val oldKeys = ArrayList<Triple<BrowseEntry, String?, String>>() // (entry, stable id, old name)
         var moved = 0
         for (e in entries) {
             if (e.parentDocId == targetParentDocId) { moved++; continue }
             if (e.isDir && com.xnotes.core.util.DocKeys.within(targetParentDocId, browseDocId(e.documentUri))) continue
+            val stableId = e.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.idForUri(e.documentUri)
+            // Read the sidecar TODOs while the stable id still resolves to the source folder.
+            val todos = if (e.isDir || stableId == null) emptyList() else readTaskTodos(stableId).orEmpty()
+            val meta = NoteMeta(e.abstractText, e.keywords, todos).normalized()
             val name = moveDocumentAs(treeUri, e.documentUri, e.name, e.isDir, e.parentDocId, targetParentDocId) ?: continue
             moved++
-            e.color?.let {
-                carried[name] = it
-                cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
-            }
-            val todos = readTaskTodos(e.documentUri).orEmpty()
-            val meta = NoteMeta(e.abstractText, e.keywords, todos).normalized()
-            if (!meta.isEmpty) {
-                carriedMeta[name] = meta
-                clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+            oldKeys.add(Triple(e, stableId, e.name))
+            val key = stableId ?: name
+            if (!meta.isEmpty) carriedMeta[key] = meta
+            e.color?.let { carried[key] = it }
+        }
+        // Remove the moved files' metadata/colour from their old folders by stable id (legacy name key too).
+        for ((e, stableId, oldName) in oldKeys) {
+            runCatching {
+                val oldTree = android.net.Uri.parse(treeUri)
+                val side = findChildDocId(oldTree, e.parentDocId, SIDECAR_DIR, dir = true) ?: return@runCatching
+                val colors = readSidecarColors(oldTree, side).toMutableMap()
+                if (colors.remove(stableId) != null || colors.remove(oldName) != null) writeSidecarColors(oldTree, side, colors)
+                val meta = readSidecarNoteMeta(oldTree, side).toMutableMap()
+                if (meta.remove(stableId) != null || meta.remove(oldName) != null) writeSidecarNoteMeta(oldTree, side, meta)
             }
         }
-        for ((parent, changes) in cleared) setItemColors(treeUri, parent, changes)
         setItemColors(treeUri, targetParentDocId, carried)
-        for ((parent, changes) in clearedMeta) setNoteMetadataChanges(treeUri, parent, changes)
         setNoteMetadataChanges(treeUri, targetParentDocId, carriedMeta)
         return moved
     }
@@ -10640,9 +10741,14 @@ class Editor(
         val dest = android.provider.DocumentsContract.createDocument(
             appContext.contentResolver, targetParent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, newName,
         ) ?: return false
+        val destParentId = runCatching { android.provider.DocumentsContract.getDocumentId(targetParent) }.getOrNull().orEmpty()
+        registerCreatedFile(treeUri, destParentId, dest.toString(), FileIdentity.newId(), nameHint = newName, isDir = true)
         val srcDocId = android.provider.DocumentsContract.getDocumentId(srcFolder)
         var ok = true
         for (child in childDocumentUris(treeUri, srcDocId)) {
+            // Never copy the hidden identity sidecar to a new folder: copies must start with fresh ids.
+            val childName = runCatching { android.provider.DocumentsContract.getDocumentId(child).substringAfterLast('/') }.getOrNull()
+            if (childName == SIDECAR_DIR) continue
             val copied = runCatching {
                 android.provider.DocumentsContract.copyDocument(appContext.contentResolver, child, dest)
             }.getOrNull()
@@ -10939,7 +11045,9 @@ class Editor(
         val parentId = parentDocIdOf(uri) ?: return null
         if (isPdfFile(uri)) return forkPdf(root, parentId, doc, title)
         val name = forkName(root, parentId, title, com.xnotes.core.util.DocumentKind.NOTE)
-        val forked = createNoteFile(root, parentId, name) { codec.write(doc, it) } ?: return null
+        val newId = FileIdentity.newId()
+        doc.fileId = newId
+        val forked = createNoteFile(root, parentId, name, stableId = newId) { codec.write(doc, it) } ?: return null
         rememberStamp(forked)
         return Fork(forked, name)
     }
@@ -10965,7 +11073,9 @@ class Editor(
         val root = browseRoot ?: return null
         val parentId = parentDocIdOf(uri) ?: return null
         val name = forkName(root, parentId, title, com.xnotes.core.util.DocumentKind.CANVAS)
-        val forked = createNoteFile(root, parentId, name) { canvasCodec.write(doc, it) } ?: return null
+        val newId = FileIdentity.newId()
+        doc.fileId = newId
+        val forked = createNoteFile(root, parentId, name, stableId = newId) { canvasCodec.write(doc, it) } ?: return null
         rememberStamp(forked)
         return Fork(forked, name)
     }
@@ -11070,13 +11180,20 @@ class Editor(
      * The old path opened the destination in "wt" (truncate) and encoded straight into it, so a
      * throw mid-encode left the note as 0 bytes. Returns true only when [uri] now holds the note.
      */
-    private fun writeNoteSafely(uri: String, doc: Document): Boolean = synchronized(saveLock) {
-        com.xnotes.platform.sync.SavingFiles.begin(uri)
-        try {
-            return@synchronized writeNoteSafelyNow(uri, doc)
-        } finally {
-            com.xnotes.platform.sync.SavingFiles.end(uri)
+    private fun writeNoteSafely(uri: String, doc: Document): Boolean {
+        val ok = synchronized(saveLock) {
+            com.xnotes.platform.sync.SavingFiles.begin(uri)
+            try {
+                writeNoteSafelyNow(uri, doc)
+            } finally {
+                com.xnotes.platform.sync.SavingFiles.end(uri)
+            }
         }
+        if (ok) {
+            val parent = parentDocIdOf(uri)
+            if (parent != null) runCatching { updateRecordedStamp(browseRoot ?: return@runCatching, parent, uri, doc.displayName, doc.fileId) }
+        }
+        return ok
     }
 
     /** [writeNoteSafely]'s work. */
@@ -11213,18 +11330,25 @@ class Editor(
      * migrated device (note_links.db is deliberately excluded from backups) without rereading
      * the file. Vault contents stay out of the index. Best-effort, never throws.
      */
+    private fun linkTargetId(link: com.xnotes.core.links.ParsedLink): String {
+        if (link.targetUri.isBlank()) return ""
+        if (com.xnotes.core.util.FileIds.valid(link.targetId)) return link.targetId
+        return FileIdentity.idForUri(link.targetUri).orEmpty()
+    }
+
     private fun indexOpenedNote(uri: String, doc: Document, name: String? = null) {
         if (openVaultId != null) return
         runCatching {
             val display = name ?: doc.displayName ?: doc.title
-            val links = com.xnotes.core.links.NoteLinkScan.of(doc).filterNot { isVaultLinkTarget(it.targetUri) }
-            noteLinkIndex.setLinks(uri, display, links)
-            // A clean open matches the file on disk, so the next graph pass can trust its mtime
-            // instead of rereading it. A cached document with unsaved edits stays dirty for the
-            // next scan/save so the index is not overwritten by the older file.
+            val sourceId = doc.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: bindOpenedDocument(uri, "", display).also { doc.fileId = it }
+            val links = com.xnotes.core.links.NoteLinkScan.of(doc)
+                .filterNot { isVaultLinkTarget(it.targetUri) }
+                .map { it.copy(targetId = linkTargetId(it)) }
+            noteLinkIndex.setLinks(sourceId, uri, display, links)
             val stamp = if (!doc.dirty) runCatching { stampOf(uri) }.getOrNull() else null
-            if (stamp != null && stamp.modified >= 0) noteLinkIndex.setScanMtime(uri, stamp.modified)
-            else noteLinkIndex.markDirty(uri)
+            if (stamp != null && stamp.modified >= 0) noteLinkIndex.setScanMtime(sourceId, stamp.modified)
+            else noteLinkIndex.markDirty(sourceId)
         }
     }
 
@@ -11237,11 +11361,13 @@ class Editor(
         if (openVaultId != null) return
         runCatching {
             val name = nameOverride ?: doc.displayName ?: doc.title
-            val links = com.xnotes.core.links.NoteLinkScan.of(doc).filterNot { isVaultLinkTarget(it.targetUri) }
-            noteLinkIndex.setLinks(uri, name, links)
-            // The bytes just changed: drop the scan mark so the next graph pass
-            // re-reads this one file instead of trusting a stale timestamp.
-            noteLinkIndex.markDirty(uri)
+            val sourceId = doc.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: bindOpenedDocument(uri, "", name).also { doc.fileId = it }
+            val links = com.xnotes.core.links.NoteLinkScan.of(doc)
+                .filterNot { isVaultLinkTarget(it.targetUri) }
+                .map { it.copy(targetId = linkTargetId(it)) }
+            noteLinkIndex.setLinks(sourceId, uri, name, links)
+            noteLinkIndex.markDirty(sourceId)
         }
     }
 
@@ -11283,13 +11409,12 @@ class Editor(
     /** The graph as the stored index sees it: files and edges, no folder walk, no reads. IO. */
     suspend fun cachedLinkGraph(): LinkGraph = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val files = noteLinkIndex.allFiles().filterNot { runCatching { isVaultUri(it.uri) }.getOrDefault(false) }
-        val known = files.map { it.uri }.toSet()
-        // Drop edges touching vault files (pre-existing rows): neither endpoint may name them.
+        val known = files.map { it.id }.toSet()
         val edges = noteLinkIndex.allEdges().mapNotNull { (source, list) ->
             if (source !in known) null
-            else (source to list.filter { it.targetUri in known }).takeIf { it.second.isNotEmpty() }
+            else (source to list.filter { it.targetId.isBlank() || it.targetId in known }).takeIf { it.second.isNotEmpty() }
         }.toMap()
-        LinkGraph(files.map { LinkGraphFile(it.uri, it.name) }, edges)
+        LinkGraph(files.map { LinkGraphFile(it.id, it.uri, it.name) }, edges)
     }
 
     /** Elapsed milliseconds since a [System.nanoTime] mark, for the debug overlay's save timings. */
@@ -12274,6 +12399,7 @@ class Editor(
         val tree = android.net.Uri.parse(treeUri)
         val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
         val out = ArrayList<BrowseEntry>()
+        val allEntries = ArrayList<BrowseEntry>()
         var sidecarDocId: String? = null
         val vdir = vaultDirFor(treeUri, parentDocId)
         if (covering != null && vaultFormatCache[covering] == true && vdir == null) return emptyList()
@@ -12299,25 +12425,84 @@ class Editor(
                         if (rawName == com.xnotes.crypto.VaultCrypto.MARKER_NAME) continue
                         vaultChildName(treeUri, vdir, id, rawName, isDir) ?: continue
                     } else rawName
-                    if (isDir) {
-                        // The colour sidecar is captured (read below) but never listed, whatever the dot setting.
-                        if (name == SIDECAR_DIR) { sidecarDocId = id; continue }
-                        if (hiddenByDot(name)) continue
-                    } else if (name == com.xnotes.crypto.VaultCrypto.MARKER_NAME) {
+                    if (isDir && name == SIDECAR_DIR) { sidecarDocId = id; continue }
+                    if (name == com.xnotes.crypto.VaultCrypto.MARKER_NAME) {
                         vaultRootCache[parentDocId] = true
-                        continue
-                    } else if (!com.xnotes.core.util.ReaderKind.isListed(name) || hiddenByDot(name)) {
                         continue
                     }
                     val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
                     val size = if (!c.isNull(3)) c.getLong(3) else 0L
                     val modified = if (!c.isNull(4)) c.getLong(4) else 0L
-                    out.add(BrowseEntry(name, docUri, isDir, size, modified, parentDocId = parentDocId))
+                    val entry = BrowseEntry(name, docUri, isDir, size, modified, parentDocId = parentDocId)
+                    // Track identities for every child (including files the explorer doesn't list,
+                    // such as shared attachments) so companion grants keep their stable id.
+                    allEntries.add(entry)
+                    if (hiddenByDot(name)) continue
+                    if (!isDir && !com.xnotes.core.util.ReaderKind.isListed(name)) continue
+                    out.add(entry)
                 }
             }
         }
-        val colors = sidecarDocId?.let { readSidecarColors(tree, it) }.orEmpty()
-        val noteMeta = sidecarDocId?.let { readSidecarNoteMeta(tree, it) }.orEmpty()
+        // Reconcile stable ids against the folder's ids.json. A same-name replacement whose
+        // fingerprint moved gets a fresh id, so old tasks, links and metadata never attach.
+        val existingSidecar = sidecarDocId
+        val liveItems = allEntries.map { com.xnotes.core.util.FileIds.Live(it.name, it.modified, it.size, it.isDir) }
+        val previousIds = existingSidecar?.let { readSidecarIds(tree, it) }
+        var folderIds = previousIds ?: com.xnotes.core.util.FileIds.Folder()
+        var idsChanged = false
+        if (allEntries.isNotEmpty()) {
+            val folderUri = runCatching {
+                android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId).toString()
+            }.getOrNull()
+            val knownSelf = folderUri?.let { FileIdentity.idForUri(it) }?.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+            val self = knownSelf ?: folderIds.selfId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.newId()
+            if (self != folderIds.selfId) {
+                folderIds = folderIds.copy(selfId = self)
+                idsChanged = true
+            }
+        }
+        val reconciled = com.xnotes.core.util.FileIds.reconcile(
+            folderIds,
+            liveItems,
+            dirSelfId = { dirName ->
+                val docUri = allEntries.firstOrNull { it.isDir && it.name == dirName }?.documentUri ?: return@reconcile ""
+                val childDocId = runCatching { browseDocId(docUri) }.getOrNull() ?: return@reconcile ""
+                val side = findChildDocId(tree, childDocId, SIDECAR_DIR, dir = true) ?: return@reconcile ""
+                readSidecarIds(tree, side)?.selfId.orEmpty()
+            },
+        )
+        folderIds = reconciled.folder
+        idsChanged = idsChanged || reconciled.changed
+        val idsByName = reconciled.idsByName
+        var idsSidecar = existingSidecar
+        if (allEntries.isNotEmpty() && idsSidecar == null) {
+            idsSidecar = sidecarDir(tree, parentDocId, create = true)
+            if (idsSidecar != null) idsChanged = true
+        }
+        if (idsSidecar != null && idsChanged) writeSidecarIds(tree, idsSidecar, folderIds)
+        for (e in allEntries) {
+            val fid = idsByName[e.name] ?: continue
+            FileIdentity.register(e.documentUri, fid, e.name, e.isDir, parentDocId, persist = covering == null)
+        }
+        val rawColors = existingSidecar?.let { readSidecarColors(tree, it) }.orEmpty()
+        val rawMeta = existingSidecar?.let { readSidecarNoteMeta(tree, it) }.orEmpty()
+        val liveIds = idsByName.values.toSet()
+        val colors = LinkedHashMap<String, Rgba>()
+        var colorsMigrated = false
+        for ((k, v) in rawColors) {
+            val id = if (k in liveIds) k else idsByName[k]
+            if (id != null) colors[id] = v else colorsMigrated = true
+            if (id != null && id != k) colorsMigrated = true
+        }
+        if (existingSidecar != null && colorsMigrated) writeSidecarColors(tree, existingSidecar, colors)
+        val noteMeta = LinkedHashMap<String, NoteMeta>()
+        var metaMigrated = false
+        for ((k, v) in rawMeta) {
+            val id = if (k in liveIds) k else idsByName[k]
+            if (id != null) noteMeta[id] = v else metaMigrated = true
+            if (id != null && id != k) metaMigrated = true
+        }
+        if (existingSidecar != null && metaMigrated) writeSidecarNoteMeta(tree, existingSidecar, noteMeta)
         // SAF reports no creation time, so an item seen for the first time is stamped with the earlier of
         // now and its modified time: nothing was created after its last edit, and a fresh item gets now.
         // Vault contents are never stamped: created_times.json would leak their document ids.
@@ -12339,12 +12524,14 @@ class Editor(
             )
         }
         val withCreated = out.map {
-            val m = noteMeta[it.name]
+            val fid = idsByName[it.name]
+            val m = fid?.let { id -> noteMeta[id] } ?: noteMeta[it.name]
             it.copy(
                 created = createdStore.get(documentKey(it.documentUri)) ?: now,
-                color = colors[it.name],
+                color = fid?.let { id -> colors[id] } ?: colors[it.name],
                 abstractText = m?.abstractText.orEmpty(),
                 keywords = m?.keywords.orEmpty(),
+                fileId = fid.orEmpty(),
             )
         }
         val result = withCreated.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
@@ -12479,6 +12666,212 @@ class Editor(
         }.getOrNull()
     }
 
+    /** Read a UTF-8 sidecar text file (decrypting in memory inside an encrypted folder). */
+    private fun readSidecarText(tree: android.net.Uri, sidecarDocId: String, fileName: String): String? {
+        val fileId = findChildDocId(tree, sidecarDocId, fileName, dir = false) ?: return null
+        val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
+        return if (sidecarSealed(tree, sidecarDocId)) {
+            openDocumentStream(fileUri.toString())?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } else {
+            runCatching { appContext.contentResolver.openInputStream(fileUri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
+        }
+    }
+
+    private fun readSidecarIds(tree: android.net.Uri, sidecarDocId: String): com.xnotes.core.util.FileIds.Folder? =
+        com.xnotes.core.util.FileIds.parseFolder(readSidecarText(tree, sidecarDocId, IDS_FILE))
+
+    private fun writeSidecarIds(tree: android.net.Uri, sidecarDocId: String, folder: com.xnotes.core.util.FileIds.Folder): Boolean =
+        writeSidecarJson(tree, sidecarDocId, IDS_FILE, org.json.JSONObject(com.xnotes.core.util.FileIds.folderJson(folder)))
+
+    /** Allocate a fresh unique id for a new file/folder in [parentDocId], record it in the sidecar and index. */
+    private fun registerCreatedFile(
+        treeUri: String,
+        parentDocId: String,
+        uri: String,
+        id: String,
+        nameHint: String? = null,
+        isDir: Boolean = false,
+        stamp: com.xnotes.core.util.FileStamp? = null,
+    ): String {
+        val cleanId = if (com.xnotes.core.util.FileIds.valid(id)) id else FileIdentity.newId()
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull()
+        val name = nameHint?.takeIf { it.isNotEmpty() }
+            ?: tree?.let { queryDisplayName(android.net.Uri.parse(uri)) }
+            ?: uri.substringAfterLast('/')
+        val st = stamp ?: runCatching { stampOf(uri) }.getOrNull()
+        if (tree != null) {
+            runCatching {
+                val side = sidecarDir(tree, parentDocId, create = true) ?: return@runCatching
+                val folder = readSidecarIds(tree, side) ?: com.xnotes.core.util.FileIds.Folder()
+                if (folder.selfId.isEmpty()) {
+                    val self = FileIdentity.idForUri(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId).toString()) ?: FileIdentity.newId()
+                    val updated = folder.copy(
+                        selfId = self,
+                        entries = folder.entries + (name to com.xnotes.core.util.FileIds.Entry(cleanId, st?.modified ?: -1L, st?.size ?: -1L, isDir)),
+                    )
+                    writeSidecarIds(tree, side, updated)
+                } else {
+                    val updated = folder.copy(
+                        entries = folder.entries + (name to com.xnotes.core.util.FileIds.Entry(cleanId, st?.modified ?: -1L, st?.size ?: -1L, isDir)),
+                    )
+                    writeSidecarIds(tree, side, updated)
+                }
+            }.onFailure { /* sidecar is best effort; the in-memory index still works */ }
+        }
+        FileIdentity.register(uri, cleanId, name, isDir, parentDocId, persist = identityPersistable(treeUri, parentDocId))
+        return cleanId
+    }
+
+    private fun updateRecordedStamp(treeUri: String, parentDocId: String, uri: String, name: String?, id: String?, isDir: Boolean = false) {
+        val fid = id ?: FileIdentity.idForUri(uri) ?: return
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull() ?: return
+        val nm = name ?: FileIdentity.nameForId(fid) ?: queryDisplayName(android.net.Uri.parse(uri)) ?: return
+        val st = runCatching { stampOf(uri) }.getOrNull()
+        runCatching {
+            val side = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true) ?: sidecarDir(tree, parentDocId, create = true) ?: return@runCatching
+            val folder = readSidecarIds(tree, side) ?: com.xnotes.core.util.FileIds.Folder()
+            val entry = com.xnotes.core.util.FileIds.Entry(fid, st?.modified ?: -1L, st?.size ?: -1L, isDir)
+            if (folder.entries[nm] != entry) writeSidecarIds(tree, side, folder.copy(entries = folder.entries + (nm to entry)))
+        }
+        FileIdentity.register(uri, fid, nm, isDir, parentDocId, persist = identityPersistable(treeUri, parentDocId))
+    }
+
+    /** Bind a document opened from [uri] to its stable id, trusting an embedded non-duplicate id. IO. */
+    private fun bindOpenedDocument(uri: String, embeddedId: String, name: String?, isDir: Boolean = false): String {
+        val root = browseRoot ?: return embeddedId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.newId()
+        val parent = parentDocIdOf(uri)
+        val persist = runCatching {
+            val checkId = parent ?: browseRootDocId(root)
+            vaultCovering(root, checkId) == null
+        }.getOrDefault(false)
+        if (parent == null) {
+            val chosen = embeddedId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.idForUri(uri) ?: FileIdentity.newId()
+            FileIdentity.register(uri, chosen, name ?: uri.substringAfterLast('/'), isDir, persist = persist)
+            return chosen
+        }
+        val tree = android.net.Uri.parse(root)
+        val docName = name?.takeIf { it.isNotBlank() } ?: runCatching { queryDisplayName(android.net.Uri.parse(uri)) }.getOrNull() ?: uri.substringAfterLast('/')
+        val side = runCatching { sidecarDir(tree, parent, create = true) }.getOrNull()
+        val folder = side?.let { runCatching { readSidecarIds(tree, it) }.getOrNull() } ?: com.xnotes.core.util.FileIds.Folder()
+        val recorded = folder.entries[docName]?.id?.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+        val key = FileIdentity.canonicalKey(uri)
+        val embeddedOwner = embeddedId.takeIf { com.xnotes.core.util.FileIds.valid(it) }?.let { FileIdentity.uriForId(it) }?.let { FileIdentity.canonicalKey(it) }
+        val liveExisting = FileIdentity.idForUri(uri)
+        val chosen = when {
+            liveExisting != null && liveExisting != embeddedId -> liveExisting
+            recorded != null && recorded != embeddedId -> recorded
+            com.xnotes.core.util.FileIds.valid(embeddedId) && (embeddedOwner == null || embeddedOwner == key) -> embeddedId
+            liveExisting != null -> liveExisting
+            recorded != null -> recorded
+            else -> FileIdentity.newId()
+        }
+        val st = runCatching { stampOf(uri) }.getOrNull()
+        val entry = com.xnotes.core.util.FileIds.Entry(chosen, st?.modified ?: -1L, st?.size ?: -1L, isDir)
+        if (side != null && folder.entries[docName] != entry) {
+            runCatching { writeSidecarIds(tree, side, folder.copy(entries = folder.entries + (docName to entry))) }
+        }
+        FileIdentity.register(uri, chosen, docName, isDir, parent, persist = persist)
+        return chosen
+    }
+
+    /** Carry a file's/l subtree's stable ids across an app rename or move. */
+    private fun moveFileIdentity(oldUri: String, newUri: String, newName: String?) {
+        val root = browseRoot ?: return
+        val tree = runCatching { android.net.Uri.parse(root) }.getOrNull() ?: return
+        val oldParent = parentDocIdOf(oldUri)
+        val newParent = parentDocIdOf(newUri)
+        val oldId = FileIdentity.idForUri(oldUri)
+        val oldName = FileIdentity.idForUri(oldUri)?.let { FileIdentity.nameForId(it) }
+            ?: runCatching { queryDisplayName(android.net.Uri.parse(oldUri)) }.getOrNull()
+            ?: runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(oldUri)).substringAfterLast('/') }.getOrNull()
+        val targetName = newName ?: FileIdentity.idForUri(oldUri)?.let { FileIdentity.nameForId(it) }
+            ?: runCatching { queryDisplayName(android.net.Uri.parse(newUri)) }.getOrNull()
+            ?: newUri.substringAfterLast('/')
+        var id = oldId
+        if (oldParent != null && oldName != null) {
+            runCatching {
+                val side = findChildDocId(tree, oldParent, SIDECAR_DIR, dir = true) ?: return@runCatching
+                val folder = readSidecarIds(tree, side) ?: return@runCatching
+                val rec = folder.entries[oldName] ?: return@runCatching
+                if (id == null) id = rec.id
+                if (oldParent != newParent || oldName != targetName) {
+                    writeSidecarIds(tree, side, folder.copy(entries = folder.entries - oldName))
+                }
+            }
+        }
+        if (id == null) id = FileIdentity.newId()
+        val isDir = FileIdentity.refForId(id)?.third ?: runCatching {
+            appContext.contentResolver.getType(android.net.Uri.parse(newUri)) ==
+                android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+        }.getOrDefault(false)
+        FileIdentity.remap(oldUri, newUri, targetName)
+        if (isDir) runCatching { FileIdentity.remapSubtree(oldUri, newUri, root) }
+        val persist = newParent == null || identityPersistable(root, newParent)
+        FileIdentity.register(newUri, id, targetName, isDir, newParent.orEmpty(), persist = persist)
+        if (newParent != null) {
+            val st = runCatching { stampOf(newUri) }.getOrNull()
+            runCatching {
+                val side = sidecarDir(tree, newParent, create = true) ?: return@runCatching
+                val folder = readSidecarIds(tree, side) ?: com.xnotes.core.util.FileIds.Folder()
+                if (folder.entries[targetName]?.id != id) {
+                    writeSidecarIds(tree, side, folder.copy(entries = folder.entries + (targetName to com.xnotes.core.util.FileIds.Entry(id, st?.modified ?: -1L, st?.size ?: -1L, isDir))))
+                }
+            }
+        }
+    }
+
+    /** Forget a deleted item's stable id so a same-name replacement can never inherit it. IO. */
+    private fun forgetFileIdentity(uri: String, isDir: Boolean = false) {
+        val root = browseRoot ?: return
+        val tree = runCatching { android.net.Uri.parse(root) }.getOrNull() ?: return
+        val parent = parentDocIdOf(uri) ?: return
+        val id = FileIdentity.idForUri(uri)
+        val name = id?.let { FileIdentity.nameForId(it) }
+            ?: runCatching { queryDisplayName(android.net.Uri.parse(uri)) }.getOrNull()
+            ?: runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(uri)).substringAfterLast('/') }.getOrNull()
+        runCatching {
+            val side = findChildDocId(tree, parent, SIDECAR_DIR, dir = true) ?: return@runCatching
+            val folder = readSidecarIds(tree, side) ?: return@runCatching
+            if (name != null && folder.entries.containsKey(name)) {
+                writeSidecarIds(tree, side, folder.copy(entries = folder.entries - name))
+            }
+        }
+        if (id != null) {
+            runCatching { com.xnotes.tasks.TaskStore.deleteForNoteBlocking(id) }
+            runCatching { noteLinkIndex.remove(id) }
+            runCatching {
+                val side = findChildDocId(tree, parent, SIDECAR_DIR, dir = true) ?: return@runCatching
+                val colors = readSidecarColors(tree, side).toMutableMap()
+                if (colors.remove(id) != null) writeSidecarColors(tree, side, colors)
+                val meta = readSidecarNoteMeta(tree, side).toMutableMap()
+                if (meta.remove(id) != null) writeSidecarNoteMeta(tree, side, meta)
+            }
+        }
+        FileIdentity.forgetTree(uri)
+    }
+
+    /** Resolve a live item's stable id from the folder cache or its registered URI. */
+    private fun fileIdForName(treeUri: String, parentDocId: String, name: String): String? {
+        browseCache["$treeUri|$parentDocId"]?.firstOrNull { it.name == name && it.fileId.isNotEmpty() }?.let { return it.fileId }
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull() ?: return null
+        val docId = findChildDocId(tree, parentDocId, name, dir = false) ?: findChildDocId(tree, parentDocId, name, dir = true) ?: return null
+        val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString()
+        FileIdentity.idForUri(uri)?.let { return it }
+        val side = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true)?.let { readSidecarIds(tree, it) } ?: return null
+        val id = side.entries[name]?.id?.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: return null
+        FileIdentity.register(uri, id, name, false, parentDocId, persist = identityPersistable(treeUri, parentDocId))
+        return id
+    }
+
+    private fun idForExisting(tree: android.net.Uri, parentDocId: String, name: String, uri: String, dir: Boolean): String? {
+        FileIdentity.idForUri(uri)?.let { return it }
+        if (parentDocId.isEmpty()) return null
+        val side = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true)?.let { readSidecarIds(tree, it) }
+        val id = side?.entries?.get(name)?.id?.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: return null
+        FileIdentity.register(uri, id, name, dir, parentDocId, persist = identityPersistable(tree.toString(), parentDocId))
+        return id
+    }
+
     /** colors.json file id per sidecar dir id, so relisting a folder skips a provider
      *  query. Dropped whenever the cached file no longer reads (deleted or replaced). */
     private val sidecarFileCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -12538,7 +12931,7 @@ class Editor(
         }
         val colors = org.json.JSONObject()
         for ((k, v) in map) colors.put(k, Rgba.toHex(v))
-        val obj = org.json.JSONObject().put("version", 1).put("colors", colors)
+        val obj = org.json.JSONObject().put("version", 2).put("colors", colors)
         val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
         if (sidecarSealed(tree, sidecarDocId)) {
             // Item names stay encrypted at rest; a locked folder refuses the write.
@@ -12567,10 +12960,36 @@ class Editor(
             val sidecarId = sidecarDir(tree, parentDocId, create = changes.values.any { it != null })
                 ?: return@runCatching true // nothing stored, nothing to clear
             val map = readSidecarColors(tree, sidecarId).toMutableMap()
-            for ((name, c) in changes) if (c == null) map.remove(name) else map[name] = c
+            for ((raw, c) in changes) {
+                val id = resolveSidecarKey(treeUri, parentDocId, raw)
+                if (id == null) {
+                    if (c == null) map.remove(raw) else map[raw] = c
+                    continue
+                }
+                if (id != raw) map.remove(raw)
+                if (c == null) map.remove(id) else map[id] = c
+            }
             writeSidecarColors(tree, sidecarId, map)
         }.getOrDefault(false)
         // Re-list so the colour index (and the explorer cache) see the edit at once.
+        if (ok) runCatching { browseChildren(treeUri, parentDocId) }
+        return ok
+    }
+
+    /** Resolve a sidecar key that may be a file id already or a current item name. */
+    private fun resolveSidecarKey(treeUri: String, parentDocId: String, raw: String): String? {
+        if (FileIdentity.nameForId(raw) != null || FileIdentity.uriForId(raw) != null) return raw
+        return fileIdForName(treeUri, parentDocId, raw)
+    }
+
+    private fun setItemColorById(treeUri: String, parentDocId: String, fileId: String, color: Rgba?): Boolean {
+        val ok = runCatching {
+            val tree = android.net.Uri.parse(treeUri)
+            val sidecarId = sidecarDir(tree, parentDocId, create = color != null) ?: return@runCatching color == null
+            val map = readSidecarColors(tree, sidecarId).toMutableMap()
+            if (color == null) map.remove(fileId) else map[fileId] = color
+            writeSidecarColors(tree, sidecarId, map)
+        }.getOrDefault(false)
         if (ok) runCatching { browseChildren(treeUri, parentDocId) }
         return ok
     }
@@ -12643,7 +13062,7 @@ class Editor(
             }
             notes.put(name, noteObj)
         }
-        val obj = org.json.JSONObject().put("version", 1).put("notes", notes)
+        val obj = org.json.JSONObject().put("version", 2).put("notes", notes)
         val bytes = obj.toString().toByteArray(Charsets.UTF_8)
         val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, fileId)
         if (sidecarSealed(tree, sidecarDocId)) {
@@ -12669,17 +13088,23 @@ class Editor(
             val sidecarId = sidecarDir(tree, parentDocId, create = clean.values.any { it != null })
                 ?: return@runCatching clean.values.all { it == null }
             val map = readSidecarNoteMeta(tree, sidecarId).toMutableMap()
-            for ((name, meta) in clean) {
-                val old = map[name]
+            for ((raw, meta) in clean) {
+                val id = resolveSidecarKey(treeUri, parentDocId, raw)
+                if (id == null) {
+                    if (meta == null) map.remove(raw) else map[raw] = meta
+                    continue
+                }
+                if (id != raw) map.remove(raw)
+                val old = map[id]
                 if (meta == null) {
                     // Clearing abstract/keywords must keep attached TODO metadata alive.
                     if (old != null && old.todos.isNotEmpty()) {
-                        map[name] = NoteMeta("", emptyList(), old.todos).normalized()
+                        map[id] = NoteMeta("", emptyList(), old.todos).normalized()
                     } else {
-                        map.remove(name)
+                        map.remove(id)
                     }
                 } else {
-                    map[name] = if (meta.todos.isEmpty() && old != null && old.todos.isNotEmpty()) meta.copy(todos = old.todos) else meta
+                    map[id] = if (meta.todos.isEmpty() && old != null && old.todos.isNotEmpty()) meta.copy(todos = old.todos) else meta
                 }
             }
             writeSidecarNoteMeta(tree, sidecarId, map)
@@ -12696,52 +13121,107 @@ class Editor(
 
     private fun taskSidecarTarget(noteId: String): Triple<android.net.Uri, String, String>? {
         val root = browseRoot ?: return null
-        if (!isUnderTree(noteId, root)) return null
+        val uri = FileIdentity.uriForId(noteId) ?: noteId.takeIf { it.contains("://") } ?: return null
+        if (!isUnderTree(uri, root)) return null
         val tree = android.net.Uri.parse(root)
-        val parentId = parentDocIdOf(noteId) ?: return null
-        val name = queryDisplayName(android.net.Uri.parse(noteId)) ?: return null
-        return Triple(tree, parentId, name)
+        val parentId = parentDocIdOf(uri) ?: return null
+        return Triple(tree, parentId, noteId)
     }
 
-    /** True when [noteId] belongs to a locked encrypted folder (metadata must not be read/written). */
-    fun taskNoteLocked(noteId: String): Boolean = runCatching { lockedVaultId(noteId) != null }.getOrDefault(true)
+    /** True when [noteId] (a file id) belongs to a locked encrypted folder (metadata must not be read/written). */
+    fun taskNoteLocked(noteId: String): Boolean = runCatching {
+        val uri = FileIdentity.uriForId(noteId) ?: noteId.takeIf { it.contains("://") } ?: return@runCatching false
+        lockedVaultId(uri) != null
+    }.getOrDefault(true)
 
-    /** True when [noteId] belongs to any encrypted folder (fields must be encrypted in the task DB). */
-    fun taskNoteIsVault(noteId: String): Boolean = runCatching { isVaultUri(noteId) }.getOrDefault(true)
+    /** True when [noteId] (a file id) belongs to any encrypted folder (fields must be encrypted in the task DB). */
+    fun taskNoteIsVault(noteId: String): Boolean = runCatching {
+        val uri = FileIdentity.uriForId(noteId) ?: noteId.takeIf { it.contains("://") } ?: return@runCatching false
+        isVaultUri(uri)
+    }.getOrDefault(true)
 
     /** Reads file-level TODOs attached to [noteId]'s metadata sidecar; null when unavailable/locked. */
     fun readTaskTodos(noteId: String): List<com.xnotes.core.tasks.TaskRecord>? {
         if (taskNoteLocked(noteId)) return null
-        val (tree, parentId, name) = taskSidecarTarget(noteId) ?: return null
+        val (tree, parentId, key) = taskSidecarTarget(noteId) ?: return null
         val sidecarId = sidecarDir(tree, parentId, create = false) ?: return emptyList()
-        return readSidecarNoteMeta(tree, sidecarId)[name]?.todos.orEmpty()
+        val map = readSidecarNoteMeta(tree, sidecarId)
+        map[key]?.todos?.let { return it }
+        val legacyName = FileIdentity.nameForId(noteId)
+            ?: noteId.takeIf { it.contains("://") }?.let { queryDisplayName(android.net.Uri.parse(it)) }
+        return legacyName?.let { map[it]?.todos }.orEmpty()
     }
 
     /** Writes [tasks] into [noteId]'s metadata sidecar, preserving abstract/keywords; false when locked/failed. */
     fun writeTaskTodos(noteId: String, tasks: List<com.xnotes.core.tasks.TaskRecord>): Boolean {
         if (taskNoteLocked(noteId)) return false
-        val (tree, parentId, name) = taskSidecarTarget(noteId) ?: return false
+        val (tree, parentId, key) = taskSidecarTarget(noteId) ?: return false
         val sidecarId = sidecarDir(tree, parentId, create = true) ?: return false
         val map = readSidecarNoteMeta(tree, sidecarId).toMutableMap()
-        val next = (map[name] ?: NoteMeta()).copy(todos = tasks).normalized()
-        if (next.isEmpty) map.remove(name) else map[name] = next
+        FileIdentity.nameForId(key)?.let { legacyName -> if (legacyName != key) map.remove(legacyName) }
+        val next = (map[key] ?: NoteMeta()).copy(todos = tasks).normalized()
+        if (next.isEmpty) map.remove(key) else map[key] = next
         return writeSidecarNoteMeta(tree, sidecarId, map)
     }
 
-    /** Editor-backed note metadata adapter for the task repository. */
+    /** False for files inside an encrypted folder: their identities stay in RAM only. */
+    private fun identityPersistable(treeUri: String, parentDocId: String?): Boolean =
+        parentDocId == null || runCatching { vaultCovering(treeUri, parentDocId) == null }.getOrDefault(false)
+
+    /** Stable file id of the document on screen, or null for a blank pane not yet created. */
+    internal val currentFileId: String?
+        get() = if (canvasOpen) {
+            infiniteOrNull?.document?.fileId?.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: openDocumentUri?.let { FileIdentity.idForUri(it) }
+        } else {
+            state.document.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: currentUri?.let { FileIdentity.idForUri(it) }
+        }
+
+    internal fun fileIdForUri(uri: String): String? = FileIdentity.idForUri(uri)
+
+    internal fun ensureFileId(uri: String): String? {
+        FileIdentity.idForUri(uri)?.let { return it }
+        return runCatching {
+            val name = queryDisplayName(android.net.Uri.parse(uri))
+            if (name != null) bindOpenedDocument(uri, "", name) else null
+        }.getOrNull()
+    }
+
+    internal fun uriForFileId(fileId: String): String? = FileIdentity.uriForId(fileId)
+
+    internal fun displayNameForFileId(fileId: String): String? = FileIdentity.nameForId(fileId)
+
+    /** Editor-backed note metadata adapter for the task repository (keyed by unique file id). */
     val taskMirror: com.xnotes.tasks.TaskNoteMirror get() = object : com.xnotes.tasks.TaskNoteMirror {
         override fun isLocked(noteId: String): Boolean = taskNoteLocked(noteId)
         override fun isVault(noteId: String): Boolean = taskNoteIsVault(noteId)
         override fun read(noteId: String): List<com.xnotes.core.tasks.TaskRecord>? = readTaskTodos(noteId)
         override fun write(noteId: String, tasks: List<com.xnotes.core.tasks.TaskRecord>): Boolean = writeTaskTodos(noteId, tasks)
+        override fun fileIdForLegacyNoteId(legacy: String): String? = runCatching {
+            FileIdentity.idForUri(legacy) ?: run {
+                if (!isUnderTree(legacy, browseRoot ?: return@run null)) return@run null
+                val name = queryDisplayName(android.net.Uri.parse(legacy)) ?: return@run null
+                bindOpenedDocument(legacy, "", name)
+            }
+        }.getOrNull()
+        override fun uriForFileId(fileId: String): String? = FileIdentity.uriForId(fileId)
     }
 
     /** Carries a file's metadata across a rename: moves key [oldName] -> [newName] in [parentDocId]'s sidecar. IO. */
     fun moveItemMetadata(treeUri: String, parentDocId: String, oldName: String, newName: String): Boolean {
+        // Metadata is keyed by the stable file id, so a rename needs no sidecar write. Migrate a
+        // legacy name-keyed entry in place if the folder has not been reconciled yet.
         val tree = android.net.Uri.parse(treeUri)
         val sidecarId = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true) ?: return true
-        val meta = readSidecarNoteMeta(tree, sidecarId)[oldName] ?: return true
-        return setNoteMetadataChanges(treeUri, parentDocId, mapOf(oldName to null, newName to meta))
+        val raw = readSidecarNoteMeta(tree, sidecarId)
+        val legacy = raw[oldName] ?: return true
+        val id = resolveSidecarKey(treeUri, parentDocId, newName)
+        if (id == null) return setNoteMetadataChanges(treeUri, parentDocId, mapOf(oldName to null, newName to legacy))
+        val map = raw.toMutableMap()
+        map.remove(oldName)
+        map[id] = legacy
+        return writeSidecarNoteMeta(tree, sidecarId, map)
     }
 
     /** Doc id of [parentDocId]'s hidden sidecar dir, made on demand when [create]; null when absent or on failure. */
@@ -12902,17 +13382,19 @@ class Editor(
                     val name = c.getString(0) ?: return@use null
                     if (c.getString(1) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR || !com.xnotes.core.util.DocumentKind.isDocument(name)) return@use null
                     val parentId = id.substringBeforeLast('/')
+                    val fid = idForExisting(tree, parentId, name, uri.toString(), false)
                     val colour = synchronized(colours) {
                         colours.getOrPut(parentId) { sidecarDir(tree, parentId, create = false)?.let { readSidecarColors(tree, it) }.orEmpty() }
-                    }[name]
+                    }[fid ?: name]
                     val meta = synchronized(notes) {
                         notes.getOrPut(parentId) { sidecarDir(tree, parentId, create = false)?.let { readSidecarNoteMeta(tree, it) }.orEmpty() }
-                    }[name]
+                    }[fid ?: name]
                     val modified = if (!c.isNull(3)) c.getLong(3) else 0L
                     BrowseEntry(
                         name, uri.toString(), false, if (!c.isNull(2)) c.getLong(2) else 0L, modified,
                         created = createdStore.get(documentKey(uri.toString())) ?: modified, parentDocId = parentId, color = colour,
                         abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
+                        fileId = fid.orEmpty(),
                     )
                 }
             }.getOrNull()
@@ -13078,9 +13560,12 @@ class Editor(
         val ok = runCatching {
             val tree = android.net.Uri.parse(treeUri)
             val sidecarId = findChildDocId(tree, parentDocId, SIDECAR_DIR, dir = true) ?: return@runCatching true
-            val map = readSidecarColors(tree, sidecarId).toMutableMap()
-            val c = map.remove(oldName) ?: return@runCatching true
-            map[newName] = c
+            val raw = readSidecarColors(tree, sidecarId)
+            val c = raw[oldName] ?: return@runCatching true
+            val id = resolveSidecarKey(treeUri, parentDocId, newName) ?: return@runCatching true
+            val map = raw.toMutableMap()
+            map.remove(oldName)
+            map[id] = c
             writeSidecarColors(tree, sidecarId, map)
         }.getOrDefault(false)
         // Re-list so the renamed entry keeps its colour in the index.
@@ -13308,9 +13793,11 @@ class Editor(
                 val wrapperId = android.provider.DocumentsContract.getDocumentId(wrapper)
                 val path = namesTo(treeUri, e.parentDocId).orEmpty()
                 val trashedMeta = NoteMeta(e.abstractText, e.keywords)
+                val stableId = e.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) } ?: FileIdentity.idForUri(e.documentUri)
                 val info = org.json.JSONObject()
                     .put("version", 1)
                     .put("name", e.name)
+                    .apply { if (stableId != null) put("id", stableId) }
                     .put("path", org.json.JSONArray(path))
                     .put("deleted", java.time.Instant.ofEpochMilli(now).toString())
                     .apply { e.color?.let { put("colour", Rgba.toHex(it)) } }
@@ -13346,8 +13833,19 @@ class Editor(
                 failed.add(e)
             } else {
                 trashed.add(item)
-                if (e.color != null) cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
-                if (e.abstractText.isNotBlank() || e.keywords.isNotEmpty()) clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+                val fid = e.fileId.takeIf { it.isNotEmpty() } ?: FileIdentity.idForUri(e.documentUri)
+                if (fid != null) {
+                    runCatching {
+                        val side = findChildDocId(tree, e.parentDocId, SIDECAR_DIR, dir = true) ?: return@runCatching
+                        val colors = readSidecarColors(tree, side).toMutableMap()
+                        if (colors.remove(fid) != null) writeSidecarColors(tree, side, colors)
+                        val meta = readSidecarNoteMeta(tree, side).toMutableMap()
+                        if (meta.remove(fid) != null) writeSidecarNoteMeta(tree, side, meta)
+                    }
+                } else {
+                    if (e.color != null) cleared.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+                    if (e.abstractText.isNotBlank() || e.keywords.isNotEmpty()) clearedMeta.getOrPut(e.parentDocId) { HashMap() }[e.name] = null
+                }
             }
         }
         for ((parent, changes) in cleared) setItemColors(treeUri, parent, changes)
@@ -13380,6 +13878,8 @@ class Editor(
                 ?: wrapperName.substringBefore('-').toLongOrNull() ?: 0L
             val path = info?.optJSONArray("path")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifEmpty { null } } }.orEmpty()
             val trashKeywords = info?.optJSONArray("keywords")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifBlank { null } } }.orEmpty()
+            val trashedId = info?.optString("id")?.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: FileIdentity.idForUri(itemUri)
             val entry = BrowseEntry(
                 name = itemName, documentUri = itemUri, isDir = itemIsDir,
                 size = stamp?.size?.coerceAtLeast(0) ?: 0, modified = stamp?.modified?.coerceAtLeast(0) ?: 0,
@@ -13387,6 +13887,7 @@ class Editor(
                 color = info?.optString("colour")?.let { Rgba.fromHex(it) },
                 abstractText = info?.optString("abstract").orEmpty(),
                 keywords = trashKeywords,
+                fileId = trashedId.orEmpty(),
             )
             out.add(TrashItem(wrapperId, entry, path, deleted))
         }
@@ -13416,14 +13917,18 @@ class Editor(
             name = freeName(name, taken, splitExtension = !item.entry.isDir)
             uri = android.provider.DocumentsContract.renameDocument(resolver, uri, name) ?: return@runCatching false
         }
+        val restoredId = item.entry.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+            ?: item.entry.documentUri.let { FileIdentity.idForUri(it) }
+        if (restoredId != null) FileIdentity.register(item.entry.documentUri, restoredId, item.entry.name, item.entry.isDir, item.wrapperDocId)
         val moved = android.provider.DocumentsContract.moveDocument(
             resolver, uri, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, item.wrapperDocId),
             android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, dest),
         ) ?: return@runCatching false
         onDocumentMoved(item.entry.documentUri, moved.toString(), name.takeIf { it != item.entry.name })
-        item.entry.color?.let { setItemColor(treeUri, dest, name, it) }
+        val key = restoredId ?: name
+        item.entry.color?.let { setItemColor(treeUri, dest, key, it) }
         val restoredMeta = NoteMeta(item.entry.abstractText, item.entry.keywords)
-        if (!restoredMeta.isEmpty) setNoteMetadata(treeUri, dest, name, restoredMeta)
+        if (!restoredMeta.isEmpty) setNoteMetadata(treeUri, dest, key, restoredMeta)
         if (restoredMeta.isEmpty && item.entry.color == null) keywordIndex.invalidateWarm()
         runCatching { android.provider.DocumentsContract.deleteDocument(resolver, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, item.wrapperDocId)) }
         refreshTrashCount(treeUri)
@@ -13610,8 +14115,12 @@ class Editor(
      */
     /** File-level TODOs attached to [uri]'s sidecar metadata (incomplete first, then by due date/priority). */
     fun attachedTodos(uri: String): List<com.xnotes.core.tasks.TaskRecord> {
-        val fromDb = runCatching { com.xnotes.tasks.TaskStore.forNoteBlocking(uri) }.getOrDefault(emptyList())
-        val list = fromDb.ifEmpty { readTaskTodos(uri).orEmpty() }
+        val fid = FileIdentity.idForUri(uri) ?: runCatching {
+            val name = queryDisplayName(android.net.Uri.parse(uri))
+            if (name != null) bindOpenedDocument(uri, "", name) else null
+        }.getOrNull() ?: uri
+        val fromDb = runCatching { com.xnotes.tasks.TaskStore.forNoteBlocking(fid) }.getOrDefault(emptyList())
+        val list = fromDb.ifEmpty { readTaskTodos(fid).orEmpty() }
         return list.sortedWith(
             compareBy<com.xnotes.core.tasks.TaskRecord> { it.completed }
                 .thenBy { it.dueAt ?: Long.MAX_VALUE }
@@ -14906,11 +15415,11 @@ class Editor(
         }
     }
 
-    /** One file the Graph screen can show: its SAF document URI and its label. */
-    data class LinkGraphFile(val uri: String, val name: String)
+    /** One file the Graph screen can show: stable id, current SAF URI and label. */
+    data class LinkGraphFile(val id: String, val uri: String, val name: String)
 
-    /** A note the Graph screen scans: its URI, label and last-modified time. */
-    data class GraphNote(val uri: String, val name: String, val modified: Long)
+    /** A note the Graph screen scans: stable id, URI, label and last-modified time. */
+    data class GraphNote(val id: String, val uri: String, val name: String, val modified: Long)
 
     /** Everything the Graph screen draws: the files, their outgoing links, and whether the scan timed out partway. */
     data class LinkGraph(
@@ -14930,8 +15439,11 @@ class Editor(
         val out = ArrayList<GraphNote>(listed.size)
         for (e in listed) {
             kotlinx.coroutines.yield()
+            val fid = e.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) }
+                ?: bindOpenedDocument(e.documentUri, "", e.name)
             out.add(
                 GraphNote(
+                    fid,
                     e.documentUri,
                     com.xnotes.core.util.DocumentKind.stripSuffix(e.name),
                     e.modified,
@@ -14958,38 +15470,40 @@ class Editor(
                 for ((i, n) in notes.withIndex()) {
                     kotlinx.coroutines.yield()
                     onProgress(i, notes.size)
-                    // Belt and braces: vault notes never enter the on-disk index, even if handed in directly.
                     if (isVaultUri(n.uri)) continue
-                    noteLinkIndex.touchFile(n.uri, n.name)
-                    if (noteLinkIndex.scanMtime(n.uri) == n.modified) continue
+                    noteLinkIndex.touchFile(n.id, n.uri, n.name)
+                    if (noteLinkIndex.scanMtime(n.id) == n.modified) continue
                     val doc = runCatching {
                         openDocumentStream(n.uri)?.use { codec.read(it, null, null) }
                     }.getOrNull()
                     if (doc != null) {
+                        if (doc.fileId.isBlank()) doc.fileId = n.id
                         val links = com.xnotes.core.links.NoteLinkScan.of(doc)
                             .filterNot { runCatching { isVaultUri(it.targetUri) }.getOrDefault(false) }
-                        noteLinkIndex.setLinks(n.uri, n.name, links)
+                            .map { it.copy(targetId = if (it.targetUri.isBlank()) "" else it.targetId.ifBlank { linkTargetId(it) }) }
+                        noteLinkIndex.setLinks(n.id, n.uri, n.name, links)
                     }
-                    noteLinkIndex.setScanMtime(n.uri, n.modified)
+                    noteLinkIndex.setScanMtime(n.id, n.modified)
                 }
                 onProgress(notes.size, notes.size)
-                noteLinkIndex.prune(notes.map { it.uri }.toSet())
-                LinkGraph(notes.map { LinkGraphFile(it.uri, it.name) }, knownEdges(noteLinkIndex, notes.map { it.uri }.toSet()))
+                val knownIds = notes.map { it.id }.toSet()
+                noteLinkIndex.prune(knownIds)
+                LinkGraph(notes.map { LinkGraphFile(it.id, it.uri, it.name) }, knownEdges(noteLinkIndex, knownIds))
             }
         } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
-            val known = notes.map { it.uri }.toSet()
-            LinkGraph(notes.map { LinkGraphFile(it.uri, it.name) }, knownEdges(noteLinkIndex, known), partial = true)
+            val knownIds = notes.map { it.id }.toSet()
+            LinkGraph(notes.map { LinkGraphFile(it.id, it.uri, it.name) }, knownEdges(noteLinkIndex, knownIds), partial = true)
         }
     }
 
-    /** Stored edges with both endpoints in [knownUris]: vault files (pre-existing rows) never reach the UI. */
+    /** Stored edges with both endpoints in [knownIds]. */
     private fun knownEdges(
         index: com.xnotes.platform.NoteLinkIndex,
-        knownUris: Set<String>,
+        knownIds: Set<String>,
     ): Map<String, List<com.xnotes.platform.NoteLinkIndex.Edge>> =
         index.allEdges().mapNotNull { (source, list) ->
-            if (source !in knownUris) null
-            else (source to list.filter { it.targetUri in knownUris }).takeIf { it.second.isNotEmpty() }
+            if (source !in knownIds) null
+            else (source to list.filter { it.targetId.isBlank() || it.targetId in knownIds }).takeIf { it.second.isNotEmpty() }
         }.toMap()
 
 
@@ -15145,7 +15659,7 @@ class Editor(
         controller.resetGestureState() // drop the outgoing note's fling/elastic so it can't bleed in
         clearPageSelection()
         state.document = doc
-        com.xnotes.share.companion.CompanionEditors.track(this, doc.path)
+        com.xnotes.share.companion.CompanionEditors.track(this, doc.fileId.takeIf { com.xnotes.core.util.FileIds.valid(it) })
         rebuildPdfSource()
         adoptOpenPdf(doc) // outgoing note's PDF source is now closed; delete its temp file
         history.clear()
@@ -19064,11 +19578,14 @@ class Editor(
     private fun nowShowing() {
         holding = true
         onShowing?.invoke(this)
-        shownUri?.takeIf { it.isNotBlank() }?.let { uri ->
+        val fid = currentFileId
+        val uri = shownUri
+        if (fid != null) {
             autosaveScope.launch(Dispatchers.IO) {
+                if (uri != null) runCatching { bindOpenedDocument(uri, fid, null) }
                 val m = com.xnotes.tasks.TaskStore.mirror
-                if (m != null && !m.isLocked(uri)) {
-                    runCatching { com.xnotes.tasks.TaskStore.syncNoteFromSidecar(uri) }
+                if (m != null && !m.isLocked(fid)) {
+                    runCatching { com.xnotes.tasks.TaskStore.syncNoteFromSidecar(fid) }
                 }
             }
         }
@@ -19465,11 +19982,13 @@ class Editor(
         val parent = parentDocIdOf(uri) ?: return null
         val tree = android.net.Uri.parse(root)
         val sidecar = findChildDocId(tree, parent, SIDECAR_DIR, dir = true)
-        val color = sidecar?.let { readSidecarColors(tree, it)[name] }
-        val meta = sidecar?.let { readSidecarNoteMeta(tree, it)[name] }
+        val fid = idForExisting(tree, parent, name, uri, isDir)
+        val color = sidecar?.let { readSidecarColors(tree, it)[fid ?: name] }
+        val meta = sidecar?.let { readSidecarNoteMeta(tree, it)[fid ?: name] }
         return BrowseEntry(
             name, uri, isDir, parentDocId = parent, color = color,
             abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
+            fileId = fid.orEmpty(),
         )
     }
 
@@ -19533,6 +20052,18 @@ class Editor(
         override fun keepInTrash(file: java.io.File, name: String, folder: List<String>): Boolean = keepVersionInTrash(file, name, folder)
 
         override fun replaced(uri: String) {
+            // A sync download overwrote the existing file: refresh its fingerprint in ids.json so a
+            // later folder listing keeps the same unique id instead of minting a replacement.
+            runCatching {
+                val root = browseRoot ?: return@runCatching
+                val parent = parentDocIdOf(uri) ?: return@runCatching
+                val tree = android.net.Uri.parse(root)
+                val name = queryDisplayName(android.net.Uri.parse(uri))
+                val id = FileIdentity.idForUri(uri)
+                    ?: name?.let { idForExisting(tree, parent, it, uri, false) }
+                    ?: name?.let { bindOpenedDocument(uri, "", it) }
+                updateRecordedStamp(root, parent, uri, name, id)
+            }
             invalidateThumb(uri)
             keywordIndex.invalidateWarm()
             autosaveScope.launch {

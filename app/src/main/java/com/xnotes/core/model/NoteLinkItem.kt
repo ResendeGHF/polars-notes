@@ -56,6 +56,8 @@ class NoteLinkItem(
     pages: List<Int> = emptyList(),
     var color: Rgba = DEFAULT_COLOR,
     var targetPoint: LinkTarget.Point? = null,
+    /** Stable unique id of the linked file; authoritative across renames and same-name replacements. */
+    var targetId: String = "",
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
@@ -76,7 +78,7 @@ class NoteLinkItem(
         if (rect.w > 0.0 && rect.h > 0.0) rect.w / rect.h else DEFAULT_WIDTH / DEFAULT_HEIGHT
 
     /** True when this links within its own document (tap jumps instead of opening a tab). */
-    val isSelf: Boolean get() = targetUri.isBlank()
+    val isSelf: Boolean get() = targetUri.isBlank() && targetId.isBlank()
 
     init {
         // A spot target always carries its page too, so export/graph page lists stay complete.

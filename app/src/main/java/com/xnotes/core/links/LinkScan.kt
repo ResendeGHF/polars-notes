@@ -16,6 +16,7 @@ data class ParsedLink(
     val targetPages: List<Int>,
     val label: String,
     val colorArgb: Int,
+    val targetId: String = "",
 )
 
 /** Read the note links out of an in-memory document (a save, a scan), in z-order per page. */
@@ -34,6 +35,7 @@ object NoteLinkScan {
                         targetPages = item.pages.toList(),
                         label = item.label(),
                         colorArgb = item.color.toArgb(),
+                        targetId = item.targetId,
                     ),
                 )
             }

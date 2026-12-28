@@ -43,8 +43,9 @@ class TextMarkup(
     val created: Long,
     val modified: Long,
     /**
-     * Link target when [type] is [MarkupType.NOTE_LINK] or [MarkupType.LINK]: a note URI,
-     * a website/mail address, or an internal document-coordinate URI; null otherwise.
+     * Link target when [type] is [MarkupType.NOTE_LINK] or [MarkupType.LINK]: for a note link the
+     * target file's stable unique id (legacy markups may hold a URI), a website/mail address, or an
+     * internal document-coordinate URI; null otherwise.
      */
     val link: String? = null,
 ) {

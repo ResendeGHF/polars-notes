@@ -22,6 +22,7 @@ class XnotesApp : Application() {
         // Only stores application context and preferences: Python stays dormant until used.
         com.xnotes.python.PythonPackageManager.init(this)
         com.xnotes.python.ComputeManager.init(this)
+        runCatching { FileIdentity.init(this) }
         // Task index, alarms and opt-in calendar sync (all background work stays off unless enabled).
         runCatching { com.xnotes.tasks.TaskStore.init(this) }
         // Speech and math inference are on-device only: opt the bundled ONNX Runtime out of its

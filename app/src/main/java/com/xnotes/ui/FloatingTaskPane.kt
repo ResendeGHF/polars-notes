@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -292,7 +294,7 @@ internal fun CurrentContextTodosPanel(
     val context = androidx.compose.ui.platform.LocalContext.current
     val allTasks by TaskStore.tasks.collectAsState()
     val visible = remember(allTasks, editor) { TaskStore.visibleTasks(allTasks) }
-    val currentNoteId = editor.currentUri ?: editor.openDocumentUri
+    val currentNoteId = editor.currentFileId
     val currentNoteTitle = editor.openDocumentTitle
     val zone = ZoneId.systemDefault()
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -319,6 +321,8 @@ internal fun CurrentContextTodosPanel(
     }
     var noteQuick by remember { mutableStateOf("") }
     var todoQuick by remember { mutableStateOf("") }
+    var editingTask by remember { mutableStateOf<TaskRecord?>(null) }
+    var deleteConfirm by remember { mutableStateOf<TaskRecord?>(null) }
 
     Column(modifier.fillMaxSize()) {
         Row(
@@ -391,7 +395,9 @@ internal fun CurrentContextTodosPanel(
                             task = t,
                             now = now,
                             onToggle = { done -> scope.launch { TaskStore.toggleCompleted(t.id, done) } },
-                            onOpenNote = t.noteId?.let { id -> { onClose(); onOpenNote(id) } },
+                            onOpenNote = t.noteId?.let { id -> { onClose(); (editor.uriForFileId(id) ?: id.takeIf { it.contains("://") })?.let(onOpenNote) } },
+                            onEdit = { editingTask = t },
+                            onDelete = { deleteConfirm = t },
                         )
                     }
                 }
@@ -440,7 +446,9 @@ internal fun CurrentContextTodosPanel(
                         task = t,
                         now = now,
                         onToggle = { done -> scope.launch { TaskStore.toggleCompleted(t.id, done) } },
-                        onOpenNote = t.noteId?.let { id -> { onClose(); onOpenNote(id) } },
+                        onOpenNote = t.noteId?.let { id -> { onClose(); (editor.uriForFileId(id) ?: id.takeIf { it.contains("://") })?.let(onOpenNote) } },
+                        onEdit = { editingTask = t },
+                        onDelete = { deleteConfirm = t },
                     )
                 }
             }
@@ -449,5 +457,29 @@ internal fun CurrentContextTodosPanel(
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
             AccentButton(stringResource(R.string.task_context_open_dashboard)) { onOpenDashboard() }
         }
+    }
+    editingTask?.let { task ->
+        TaskQuickEditDialog(
+            task = task,
+            onDismiss = { editingTask = null },
+            onSave = { updated ->
+                editingTask = null
+                scope.launch { TaskStore.upsert(updated, mirrorNote = true, touch = true) }
+            },
+        )
+    }
+    deleteConfirm?.let { task ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirm = null },
+            title = { Text(stringResource(R.string.task_delete)) },
+            text = { Text(stringResource(R.string.task_delete_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteConfirm = null
+                    scope.launch { TaskStore.delete(task.id) }
+                }) { Text(stringResource(R.string.task_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteConfirm = null }) { Text(stringResource(R.string.task_cancel)) } },
+        )
     }
 }

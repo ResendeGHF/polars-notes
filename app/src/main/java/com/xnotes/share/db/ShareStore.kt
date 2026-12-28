@@ -97,6 +97,26 @@ class ShareStore private constructor(
         }
     }
 
+    /** Replace legacy URI-keyed grants with the current stable file ids. */
+    suspend fun migrateGrantsToIds(migrate: (String) -> String?) {
+        for (g in runCatching { dao.allGrants() }.getOrDefault(emptyList())) {
+            val mapped = runCatching { migrate(g.fileId) }.getOrNull() ?: continue
+            if (mapped == g.fileId) continue
+            runCatching {
+                dao.removeGrant(g.deviceFp, g.fileId)
+                dao.addGrant(GrantEntity(g.deviceFp, mapped))
+            }
+        }
+    }
+
+    /** Revoke every grant naming any of [fileIds] (stable ids), across all companions. */
+    suspend fun revokeFileIds(fileIds: Set<String>) {
+        if (fileIds.isEmpty()) return
+        for (g in runCatching { dao.allGrants() }.getOrDefault(emptyList())) {
+            if (g.fileId in fileIds) runCatching { dao.removeGrant(g.deviceFp, g.fileId) }
+        }
+    }
+
     suspend fun rename(fp: String, nickname: String?) {
         dao.rename(fp, nickname?.takeIf { it.isNotBlank() })
     }

@@ -34,6 +34,12 @@ Version code: `109`
 - Layer data is stored in the existing `.pnote`/`.pcanva` manifests as optional `"layers"` / `"active_layer"` keys and an item `"layer"` key only when non-zero; default single-layer files stay byte-identical for older readers. The default single-layer path keeps the constant-time fast path, with no per-frame cost added.
 - Added English and Brazilian Portuguese layer strings and unit tests for the layer stack, codecs and backward compatibility.
 
+### Calendar upgrade and persistent file identities
+
+- Redesigned the **Calendar** screen (renamed from Dashboard & Calendar in the sidebar, header and context-sheet button): compact summary strip, primary New task / New todo list actions, a polished month grid with task chips and quick-add, a selected-day header and task cards, a separate **No due date** section, unscheduled task visibility, and empty-day affordances. Tasks and checklists can be edited and deleted from the Calendar, the current-context sheet, the floating task pane and the note metadata dialog.
+- Added persistent unique file IDs for every file and folder: generated IDs are embedded in `.pnote`/`.pcanva` manifests (`file_id`) and tracked in per-folder `.xnote/ids.json` sidecars that reconcile by name+fingerprint, follow renames/moves, keep folder self IDs, and mint fresh IDs for replacements so a recreated same-name file never inherits tasks, links, graph edges, metadata, colours or shares. A process-wide lookup index is persisted for non-vault files (vault identities stay in RAM only).
+- Moved note links (`target_id`), the link index and graph (schema v3), task links (with legacy URI migration), metadata/colour sidecar keys, text-anchored note links, notification task links and companion sharing grants to unique file IDs; the link/graph UI resolves display names and openable URIs from IDs, and companion sharing policy depends purely on IDs (legacy URI grants migrate automatically). Added tests for reconciliation, codec round-trips and link target IDs.
+
 ### Task manager, dashboard, calendar and reminders
 
 - Added a local-first **Dashboard & Calendar** sidebar screen with day/week agenda views, priority badges/colours, tags, filters (All, Calendar-Synced, Local Rich Tasks, By Priority), date/time selection, voice-enabled quick-add and composer, and an interactive flow/dependency graph linking tasks to dates, notes, files and external links.
