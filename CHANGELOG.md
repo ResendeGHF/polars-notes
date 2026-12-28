@@ -134,6 +134,7 @@ Version code: `108`
 - Improved LLM to Abstract with bounded representative page sampling, visible instructor/author name extraction, book/topic keywords, and interface-language output.
 - Fixed Trace scan AI Tune recipe application, resilient parsing, and background model-role fallback.
 - Fixed hold-to-snap straight-line start points during dwell drag on paged and infinite canvases.
+- Fixed newly committed highlighter strokes vanishing after the live preview until the next zoom: the draw-side highlighter plan now refreshes when items are appended or repaired in place, without discarding in-flight cache builds.
 
 ### Documentation and tooling
 

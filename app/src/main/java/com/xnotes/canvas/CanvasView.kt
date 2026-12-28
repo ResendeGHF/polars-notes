@@ -197,7 +197,7 @@ class CanvasView @JvmOverloads constructor(
         val tapesAfter: List<TapeItem>,
         val stickies: List<StickyNoteItem>,
     )
-    private var hlPlanGen = -1
+    private var hlPlanGen = -1L
     private var hlPlanFade: com.xnotes.core.audio.InkFade? = null
     private val hlPlans = HashMap<Page, List<HlPlanEntry>>()
 

@@ -628,8 +628,18 @@ class CanvasState(
     @Volatile
     private var cacheGen = 0
 
+    /**
+     * Bumped when a page's items change in place without dropping its ink cache ([appendToCache],
+     * [repairRegion]). Unlike [cacheGen] it never discards an in-flight build, but it still tells
+     * draw-side derived plans — the highlighter list cached in [CanvasView] — that they are stale.
+     * Without it a newly committed highlighter stays out of the cached plan (and so off screen)
+     * until a zoom or other cache invalidation refreshes it.
+     */
+    @Volatile
+    private var itemGen = 0
+
     /** Monotonic generation of content/cache edits; draw-side caches key off this. */
-    val viewGeneration: Int get() = cacheGen
+    val viewGeneration: Long get() = (cacheGen.toLong() shl 32) or (itemGen.toLong() and 0xffffffffL)
 
     // --- sharp viewport (past the resolution cap) ---
 
@@ -1930,6 +1940,7 @@ class CanvasState(
 
     /** Append a single just-committed stroke into an existing cache (cheap), else rebuild. */
     fun appendToCache(page: Page, item: CanvasItem) {
+        itemGen++
         if (!document.layers.shows(item)) return
         if (item.isHighlighterInk()) return // composited live over the page, never cached
         // A highlighter kept behind, or anything on a layer below other visible ink, sits under the
@@ -1984,6 +1995,7 @@ class CanvasState(
      * [invalidatePage] for a full rebuild.
      */
     fun repairRegion(page: Page, dirtyRect: Rect): Boolean {
+        itemGen++
         repairSharpInk(page, dirtyRect) // erase from the sharp ink layer in place, no re-render
         if (pendingSharp) pendingSharpEdits.add(page to dirtyRect)
         val entry = caches[page] ?: return false
