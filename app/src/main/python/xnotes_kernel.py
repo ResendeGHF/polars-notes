@@ -133,6 +133,24 @@ def configure(config_dir: str = "", cache_dir: str = "", packages_dir: str = "")
     _collect_allowed_read_prefixes()
 
 
+def _is_session_or_note_data(real: str) -> bool:
+    """True for user notebook sandbox roots or private note data, never bundled Python code."""
+    try:
+        for session in list(_SESSIONS.values()):
+            root = session.get("root")
+            if root:
+                rr = _real_realpath(root)
+                if real == rr or real.startswith(rr + os.sep):
+                    return True
+    except Exception:
+        pass
+    # Notebook sandboxes live under .../python_notes/<hash>/sandbox; the managed package
+    # directory and engine config/cache are explicitly whitelisted below.
+    if "/python_notes/" in real and (real.endswith("/sandbox") or "/sandbox/" in real):
+        return True
+    return False
+
+
 def _collect_allowed_read_prefixes() -> None:
     global _ALLOWED_READ_PREFIXES, _TRUSTED_WRITE_PREFIXES
     roots = set()
@@ -154,8 +172,11 @@ def _collect_allowed_read_prefixes() -> None:
             real = _real_realpath(path)
         except Exception:
             continue
-        # Never whitelist the application's private data or the session sandboxes.
-        if any(tag in real for tag in ("/python_notes", "/app_python")):
+        # Never whitelist the per-note session sandboxes or their private data.
+        # Chaquopy's bundled app Python sources (xnotes_kernel.py itself, bundled modules)
+        # live under .../app_python and must remain readable to the interpreter/library
+        # frames; denying them broke traceback/linecache and imports in Math Studio.
+        if _is_session_or_note_data(real):
             continue
         roots.add(real)
     trusted = set()
