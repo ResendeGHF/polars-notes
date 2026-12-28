@@ -70,11 +70,11 @@ class MathStudioInstanceItem(
         var text = displayLabel() ?: return null
         val maxWidth = LABEL_WIDTH - LABEL_INSET_X * 2.0
         var point = LABEL_POINT_SIZE
-        var font = FontSpec(point, FontFace.SANS)
+        var font = FontSpec(point, FontFace.SANS, bold = true)
         var width = measure(text, font)
         if (width > maxWidth) {
             point = (point * (maxWidth / width) * 0.99).coerceIn(LABEL_MIN_POINT_SIZE, point)
-            font = FontSpec(point, FontFace.SANS)
+            font = FontSpec(point, FontFace.SANS, bold = true)
             width = measure(text, font)
         }
         var guard = 0
@@ -122,22 +122,44 @@ class MathStudioInstanceItem(
             )
         }
 
-        // One clean, minimalist caption under the badge — no halo, shadow or background plate.
+        // A readable caption pill under the badge: bold type on an opaque plate matching the
+        // badge, with a border and quiet shadow so it stays legible on any paper or canvas.
         val layout = labelLayout { text, font -> r.textWidth(text, font) }
         val lb = labelRect()
         if (layout != null && lb != null) {
-            r.drawText(layout.text, lb, layout.font, labelColor(), LABEL_FLAGS)
+            r.fillPolygon(
+                roundedOutline(Rect(lb.x, lb.y + LABEL_SHADOW_DY, lb.w, lb.h), LABEL_RADIUS, 8),
+                labelShadowColor(),
+            )
+            val plate = labelOutline(lb)
+            r.fillPolygon(plate, labelPlateColor())
+            r.strokePolygon(
+                plate,
+                com.xnotes.core.pal.Pen(labelBorderColor(), LABEL_BORDER_WIDTH, cosmetic = false),
+            )
+            val lineHeight = r.textHeight(layout.text, layout.font, lb.w, LABEL_FLAGS).coerceAtLeast(1.0)
+            val textTop = MathStudioInstanceItem.labelTextTop(lb, lineHeight)
+            r.drawText(
+                layout.text,
+                Rect(lb.x, textTop, lb.w, minOf(lineHeight, lb.h)),
+                layout.font,
+                labelColor(),
+                LABEL_FLAGS,
+            )
         }
     }
 
-    /** Soft colour-derived caption ink; the page inversion wrapper/GL inversion flips it on dark pages. */
-    fun labelColor(): Rgba = shade(color, 0.5).withAlpha(LABEL_INK_ALPHA)
+    /** High-contrast caption ink that pairs with the badge's opaque pill plate. */
+    fun labelColor(): Rgba = textColor().withAlpha(LABEL_INK_ALPHA)
+    fun labelPlateColor(): Rgba = paperColor()
+    fun labelBorderColor(): Rgba = borderColor()
+    fun labelShadowColor(): Rgba = Rgba(0, 0, 0, LABEL_SHADOW_ALPHA)
 
     fun paperColor(): Rgba = color.withAlpha(255)
     fun edgeColor(): Rgba = borderColor()
     fun borderColor(): Rgba = shade(color, 0.18)
     fun foldColor(): Rgba = shade(color, 0.18)
-    fun textColor(): Rgba = if (color.luminance() > 0.72) INK_ON_LIGHT else INK_ON_DARK
+    fun textColor(): Rgba = if (color.luminance() > 0.50) INK_ON_LIGHT else INK_ON_DARK
 
     private fun shade(c: Rgba, toBlack: Double): Rgba {
         val f = toBlack.coerceIn(0.0, 1.0)
@@ -216,14 +238,18 @@ class MathStudioInstanceItem(
         const val DISPLAY_ALPHA = 255
         const val KEY_ALPHA = 205
 
-        const val LABEL_POINT_SIZE = 6.5
-        const val LABEL_MIN_POINT_SIZE = 5.2
-        const val LABEL_WIDTH = 124.0
-        const val LABEL_HEIGHT = 12.0
-        const val LABEL_GAP = 3.0
-        const val LABEL_INSET_X = 2.0
-        const val LABEL_MAX_CHARS = 22
-        const val LABEL_INK_ALPHA = 235
+        const val LABEL_POINT_SIZE = 10.0
+        const val LABEL_MIN_POINT_SIZE = 8.0
+        const val LABEL_WIDTH = 184.0
+        const val LABEL_HEIGHT = 26.0
+        const val LABEL_GAP = 5.0
+        const val LABEL_INSET_X = 8.0
+        const val LABEL_MAX_CHARS = 26
+        const val LABEL_RADIUS = 8.0
+        const val LABEL_BORDER_WIDTH = 1.0
+        const val LABEL_SHADOW_DY = 1.0
+        const val LABEL_SHADOW_ALPHA = 42
+        const val LABEL_INK_ALPHA = 255
         val LABEL_FLAGS = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
         val COLOR_NAMES = listOf("blue", "green", "red", "yellow", "purple", "orange")
 
@@ -253,6 +279,13 @@ class MathStudioInstanceItem(
         fun iconOutline(b: Rect): List<Pt> = bodyOutline(b)
 
         fun bodyOutline(b: Rect): List<Pt> = roundedOutline(bodyRect(b), bodyRadius(), 6)
+
+        /** Rounded caption plate outline, shared by paged/PDF paint and infinite-canvas meshing. */
+        fun labelOutline(b: Rect): List<Pt> = roundedOutline(b, LABEL_RADIUS, 8)
+
+        /** Top edge of the single caption line centred vertically inside [labelBox]. */
+        fun labelTextTop(labelBox: Rect, lineHeight: Double): Double =
+            labelBox.top + ((labelBox.h - lineHeight) / 2.0).coerceAtLeast(0.0)
 
         fun displayRect(b: Rect): Rect {
             val body = bodyRect(b)

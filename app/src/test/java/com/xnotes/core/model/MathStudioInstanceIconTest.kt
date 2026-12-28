@@ -56,11 +56,35 @@ class MathStudioInstanceIconTest {
         assertTrue(keys.all { kotlin.math.abs(it.w - MathStudioInstanceItem.KEY_SIZE) < 1e-9 })
     }
 
-    @Test fun glyphContrastChoosesDarkOnlyForLightYellow() {
+    @Test fun glyphContrastChoosesReadableInkForEachPaletteColour() {
         val yellow = MathStudioInstanceItem(box, color = MathStudioInstanceItem.PALETTE[3])
         val blue = MathStudioInstanceItem(box, color = MathStudioInstanceItem.DEFAULT_COLOR)
         assertEquals(MathStudioInstanceItem.INK_ON_LIGHT, yellow.textColor())
         assertEquals(MathStudioInstanceItem.INK_ON_DARK, blue.textColor())
+        // Green and orange are light enough that dark ink is clearer than white.
+        assertEquals(MathStudioInstanceItem.INK_ON_LIGHT, MathStudioInstanceItem(box, color = MathStudioInstanceItem.PALETTE[1]).textColor())
+        assertEquals(MathStudioInstanceItem.INK_ON_LIGHT, MathStudioInstanceItem(box, color = MathStudioInstanceItem.PALETTE[5]).textColor())
+    }
+
+    @Test fun captionUsesLargeBoldInkOnOpaquePlateWithBorder() {
+        assertTrue(MathStudioInstanceItem.LABEL_POINT_SIZE >= 10.0)
+        assertTrue(MathStudioInstanceItem.LABEL_HEIGHT >= 26.0)
+        assertTrue(MathStudioInstanceItem.LABEL_WIDTH >= 180.0)
+        for (color in MathStudioInstanceItem.PALETTE) {
+            val item = MathStudioInstanceItem(box, name = "Projectile Motion", color = color)
+            val layout = item.labelLayout { text, font -> text.length * font.pointSize * 0.6 }!!
+            assertTrue("caption should be bold", layout.font.bold)
+            assertEquals(255, item.labelPlateColor().a)
+            assertEquals(255, item.labelColor().a)
+            assertEquals(item.textColor(), item.labelColor())
+            assertEquals(item.paperColor(), item.labelPlateColor())
+            assertEquals(item.borderColor(), item.labelBorderColor())
+            val label = item.labelRect()!!
+            assertEquals(MathStudioInstanceItem.LABEL_WIDTH, label.w, 1e-9)
+            assertEquals(MathStudioInstanceItem.LABEL_HEIGHT, label.h, 1e-9)
+            val top = MathStudioInstanceItem.labelTextTop(label, 20.0)
+            assertEquals(label.center.y - 10.0, top, 1e-9)
+        }
     }
 
     @Test fun labelBoundsCoverTheFullCaptionAndFollowMoves() {

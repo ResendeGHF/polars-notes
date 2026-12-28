@@ -338,14 +338,44 @@ object ItemMesher {
                 add(chip, fg.withAlpha(MathStudioInstanceItem.KEY_ALPHA))
             }
         }
-        // One clean caption under the icon — meshed for GL so infinite canvas shows it at any zoom.
+        // Readable caption pill under the icon — meshed for GL so infinite canvas shows it at any zoom.
         val labelBox = item.labelRect()
         val labelLayout = item.labelLayout { text, font ->
             labelMeasurer.advances(text, font).sum()
         }
         if (labelBox != null && labelLayout != null) {
+            MeshBuilder().also { shadow ->
+                shadow.polygon(
+                    MathStudioInstanceItem.roundedOutline(
+                        Rect(
+                            labelBox.x,
+                            labelBox.y + MathStudioInstanceItem.LABEL_SHADOW_DY,
+                            labelBox.w,
+                            labelBox.h,
+                        ),
+                        MathStudioInstanceItem.LABEL_RADIUS, 8,
+                    ),
+                )
+                add(shadow, item.labelShadowColor())
+            }
+            val plate = MathStudioInstanceItem.labelOutline(labelBox)
+            MeshBuilder().also { fill ->
+                fill.polygon(plate)
+                add(fill, item.labelPlateColor(), covers = true)
+            }
+            MeshBuilder().also { edge ->
+                edge.polylineRibbon(
+                    plate,
+                    MathStudioInstanceItem.LABEL_BORDER_WIDTH / 2.0,
+                    true,
+                    tolerance,
+                )
+                add(edge, item.labelBorderColor())
+            }
+            val lineHeight = labelMeasurer.lineHeight(labelLayout.font).coerceAtLeast(1.0)
+            val textTop = MathStudioInstanceItem.labelTextTop(labelBox, lineHeight)
             for (line in labelMeasurer.outlineLines(labelLayout.text, labelLayout.font, labelBox.w, MathStudioInstanceItem.LABEL_FLAGS)) {
-                ShapeTessellator.textPart(line.contours, item.labelColor()) { Pt(labelBox.x + line.origin.x + it.x, labelBox.y + line.origin.y + it.y) }?.let { parts.add(it) }
+                ShapeTessellator.textPart(line.contours, item.labelColor()) { Pt(labelBox.x + line.origin.x + it.x, textTop + line.origin.y + it.y) }?.let { parts.add(it) }
             }
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
