@@ -3224,4 +3224,26 @@
     <string name="task_settings_google">Google Agenda</string>
     <string name="task_export_tasks_busy">Exportando…</string>
     <string name="task_import_tasks_busy">Importando…</string>
+
+    <!-- Camadas de tinta -->
+    <string name="layers">Camadas</string>
+    <string name="layer_n">Camada %1$d</string>
+    <string name="add_layer">Adicionar camada</string>
+    <string name="layer_options">Opções da camada</string>
+    <string name="rename_layer">Renomear camada</string>
+    <string name="layer_name">Nome da camada</string>
+    <string name="hide_layer">Ocultar camada</string>
+    <string name="show_layer">Mostrar camada</string>
+    <string name="lock_layer">Bloquear camada</string>
+    <string name="unlock_layer">Desbloquear camada</string>
+    <string name="duplicate_layer">Duplicar camada</string>
+    <string name="merge_with">Mesclar com…</string>
+    <string name="merge_layer_help">Mover tudo em “%1$s” para outra camada e removê-la.</string>
+    <string name="move_layer_up">Mover para cima</string>
+    <string name="move_layer_down">Mover para baixo</string>
+    <string name="move_selection_here">Mover seleção para cá</string>
+    <string name="delete_layer">Excluir camada</string>
+    <string name="delete_layer_confirm">Excluir “%1$s” e tudo desenhado nela? Você pode desfazer.</string>
+    <string name="layer_blocked">Esta camada está oculta ou bloqueada. Mostre, desbloqueie ou escolha outra camada primeiro.</string>
+    <string name="toolbar_layers">Camadas</string>
 </resources>

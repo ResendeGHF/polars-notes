@@ -34,6 +34,7 @@ class ImageItem(
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
+    override var layer: Int = 0
     override val resizable = true
     override var locked = false
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */

@@ -65,6 +65,7 @@ class Stroke(
         private set
 
     override val kind = KIND
+    override var layer: Int = 0
     override val resizable = false
     override var locked = false
     override var link: String? = null

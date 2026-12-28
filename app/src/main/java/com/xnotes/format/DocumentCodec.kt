@@ -16,6 +16,8 @@ import com.xnotes.core.model.FunctionSpec
 import com.xnotes.core.model.ImageCrop
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.Layer
+import com.xnotes.core.model.LayerStack
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
@@ -331,6 +333,7 @@ class DocumentCodec(
         writeMargins(j, doc.margins)
         doc.newPageSize?.let { writeNewPageSize(j, it) }
         doc.mathStudioJson?.takeIf { it.isNotEmpty() }?.let { j.name("math_studio").value(it) }
+        LayerJson.write(j, doc.layers)
         j.endObject()
     }
 
@@ -491,6 +494,7 @@ class DocumentCodec(
         if (s.locked) j.name("locked").value(true)
         s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
+        if (s.layer != 0) j.name("layer").value(s.layer)
         if (s.omittedBy != 0) j.name("omitted_by").value(s.omittedBy)
         j.endObject()
     }
@@ -514,6 +518,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         if (item.paper) j.name("paper").value(true)
         j.endObject()
@@ -531,6 +536,7 @@ class DocumentCodec(
         if (a.audio.peaks.isNotEmpty()) j.name("peaks").value(java.util.Base64.getEncoder().encodeToString(a.audio.peaks))
         if (a.locked) j.name("locked").value(true)
         a.group?.let { j.name("group").value(it) }
+        if (a.layer != 0) j.name("layer").value(a.layer)
         if (a.omittedBy != 0) j.name("omitted_by").value(a.omittedBy)
         j.endObject()
     }
@@ -579,6 +585,7 @@ class DocumentCodec(
         if (t.locked) j.name("locked").value(true)
         t.link?.let { j.name("link").value(it) }
         t.group?.let { j.name("group").value(it) }
+        if (t.layer != 0) j.name("layer").value(t.layer)
         if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         j.endObject()
     }
@@ -669,6 +676,7 @@ class DocumentCodec(
         if (s.locked) j.name("locked").value(true)
         s.link?.let { j.name("link").value(it) }
         s.group?.let { j.name("group").value(it) }
+        if (s.layer != 0) j.name("layer").value(s.layer)
         if (s.omittedBy != 0) j.name("omitted_by").value(s.omittedBy)
         j.endObject()
     }
@@ -702,6 +710,7 @@ class DocumentCodec(
         if (t.uid.isNotEmpty()) j.name("uid").value(t.uid)
         t.link?.let { j.name("link").value(it) }
         t.group?.let { j.name("group").value(it) }
+        if (t.layer != 0) j.name("layer").value(t.layer)
         if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         if (t.cellStyles.isNotEmpty()) {
             j.name("cell_styles").beginArray()
@@ -748,6 +757,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
@@ -770,6 +780,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
         item.sync?.let { writeSync(j, it) }
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
@@ -787,6 +798,7 @@ class DocumentCodec(
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
         item.sync?.let { writeSync(j, it) }
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
@@ -854,6 +866,7 @@ class DocumentCodec(
         if (t.pattern != TapePattern.SOLID) j.name("pattern").value(t.pattern.id)
         if (t.locked) j.name("locked").value(true)
         t.group?.let { j.name("group").value(it) }
+        if (t.layer != 0) j.name("layer").value(t.layer)
         if (t.omittedBy != 0) j.name("omitted_by").value(t.omittedBy)
         j.endObject()
     }
@@ -917,6 +930,7 @@ class DocumentCodec(
         if (c.locked) j.name("locked").value(true)
         c.link?.let { j.name("link").value(it) }
         c.group?.let { j.name("group").value(it) }
+        if (c.layer != 0) j.name("layer").value(c.layer)
         j.endObject()
     }
 
@@ -1104,6 +1118,7 @@ class DocumentCodec(
         doc.margins = m.margins
         doc.newPageSize = m.newPageSize
         doc.mathStudioJson = m.mathStudio
+        doc.layers.restore(LayerStack(m.layers).also { stack -> m.activeLayer?.let { stack.active = it } })
 
         if (m.hasPdf) {
             doc.pdfFile = pdfFile
@@ -1172,6 +1187,14 @@ class DocumentCodec(
             }
             timing?.compactMs = (System.nanoTime() - compactStart) / 1_000_000L
         }
+        for (page in doc.pages) {
+            doc.layers.adopt(page.items)
+            if (!doc.layers.inOrder(page.items)) {
+                val sorted = doc.layers.sorted(page.items)
+                page.items.clear()
+                page.items.addAll(sorted)
+            }
+        }
         return doc
     }
 
@@ -1179,6 +1202,8 @@ class DocumentCodec(
 
     private class ParsedManifest {
         var formatOk = false
+        var layers: List<Layer> = emptyList()
+        var activeLayer: Int? = null
         var writer = 0
         var created: Long? = null
         var dpi = PageSize.DEFAULT_DPI
@@ -1194,7 +1219,9 @@ class DocumentCodec(
     }
 
     /** An item parsed before its asset entry has streamed out of the zip, and the slot it goes back to. */
-    private sealed class Pending(val index: Int, val asset: String)
+    private sealed class Pending(val index: Int, val asset: String) {
+        var layer = 0
+    }
 
     private class PendingImage(
         index: Int,
@@ -1297,6 +1324,8 @@ class DocumentCodec(
                 "new_page_size" -> m.newPageSize = parseNewPageSize(p)
                 "math_studio" -> m.mathStudio = stringOrNull(p)
                 "bookmarks" -> parseBookmarks(p, m.bookmarks)
+                "layers" -> m.layers = LayerJson.read(p)
+                "active_layer" -> m.activeLayer = LayerJson.activeOrNull(p)
                 "pages" -> parsePages(p, m)
                 else -> p.skipValue()
             }
@@ -1399,6 +1428,7 @@ class DocumentCodec(
     /** Union of every kind's fields, so an item parses in one pass whatever its key order. */
     private class ItemScratch {
         var locked = false
+        var layer = 0
         var paper = false
         var link: String? = null
         var group: Int? = null
@@ -1603,6 +1633,7 @@ class DocumentCodec(
                 "color" -> s.linkColor = rgbaOrNull(p)
                 "target_point" -> s.linkPoint = com.xnotes.core.links.DocLink.pointOf(stringOr(p, ""))
                 "locked" -> s.locked = boolOr(p, false)
+                "layer" -> s.layer = intOr(p, 0)
                 "link" -> s.link = stringOr(p, "").ifEmpty { null }
                 "group" -> s.group = intOrNull(p)
                 "uid" -> s.uid = stringOr(p, "").ifEmpty { null }
@@ -1627,6 +1658,7 @@ class DocumentCodec(
         }
         p.endObject()
         val before = items.size
+        val pendingBefore = pending.size
         val sync = s.rec?.let { SyncMark(it, s.recMs) }
         when (s.kind) {
             Stroke.KIND -> items.add(buildStroke(s))
@@ -1678,6 +1710,8 @@ class DocumentCodec(
         if (s.group != null && items.size > before) items[before].group = s.group
         if (sync != null && items.size > before) items[before].sync = sync
         if (items.size > before) items[before].omittedBy = s.omittedBy
+        if (items.size > before) items[before].layer = s.layer
+        if (pending.size > pendingBefore) pending.last().layer = s.layer
     }
 
     /**
@@ -2265,6 +2299,7 @@ class DocumentCodec(
                 it.uid = spec.uid ?: legacyUid("image", it, spec.index)
                 it.omittedBy = spec.omittedBy
                 it.paper = spec.paper
+                it.layer = spec.layer
             }
     }
 
@@ -2276,6 +2311,7 @@ class DocumentCodec(
             .also {
                 it.locked = spec.locked
                 it.group = spec.group
+                it.layer = spec.layer
                 it.uid = spec.uid ?: legacyUid("audio", it, spec.index)
                 it.omittedBy = spec.omittedBy
             }

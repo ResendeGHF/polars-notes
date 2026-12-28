@@ -31,6 +31,7 @@ class MathStudioInstanceItem(
 ) : CanvasItem {
 
     override val kind = KIND
+    override var layer: Int = 0
     override val resizable = false
     override val mirrorable = false
     override var locked = false

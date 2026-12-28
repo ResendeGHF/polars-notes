@@ -66,6 +66,8 @@ import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageData
 import com.xnotes.math.LatexToExpr
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.deepCopyAll
+import com.xnotes.core.model.layerless
 import com.xnotes.core.model.MarkupType
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
@@ -2251,7 +2253,138 @@ class Editor(
         onContextMenu = { vp, content, locked -> contextMenu = ContextMenuTarget(vp.x, vp.y, content, locked) },
         onAddPageAtEnd = { addPageAtEnd() },
         onHaptic = { runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } },
+        onLayerBlocked = { say(appContext.getString(R.string.layer_blocked)) },
     )
+
+    /** The note's layer operations, shared by the toolbar button and side-panel Layers tab. */
+    val layerActions: LayerActions by lazy {
+        object : LayerActions() {
+            override val stack get() = state.document.layers
+            override val paged: Boolean get() = true
+
+            override fun selected(): List<CanvasItem> = controller.selectedItems()
+
+            override fun itemsOn(layer: Int): List<CanvasItem> =
+                state.document.pages.flatMap { page ->
+                    page.items.filter { it.layer == layer && !it.layerless && !(it is ImageItem && it.paper) }
+                }
+
+            override fun relayer(items: List<CanvasItem>, layer: Int): Command =
+                com.xnotes.core.history.SetItemLayer(items, layer).also { it.redo() }
+
+            override fun regroup(onTop: Set<CanvasItem>): List<Command> {
+                val doc = state.document
+                val layers = doc.layers
+                val cmds = ArrayList<Command>()
+                for (page in doc.pages) {
+                    val old = page.items.toList()
+                    val base = if (onTop.isEmpty()) old else old.filter { it !in onTop } + old.filter { it in onTop }
+                    val next = layers.sorted(base)
+                    if (com.xnotes.core.infinite.sameOrder(old, next)) continue
+                    page.items.clear()
+                    page.items.addAll(next)
+                    cmds.add(
+                        com.xnotes.core.history.LayerCommand(
+                            com.xnotes.core.history.ReplacePageItems(page, old, next),
+                        ) {},
+                    )
+                }
+                return cmds
+            }
+
+            override fun removeItemsOn(layer: Int): Command? {
+                val doc = state.document
+                val cmds = ArrayList<Command>()
+                for (page in doc.pages) {
+                    val before = page.items.toList()
+                    if (before.none { it.layer == layer && !it.layerless && !(it is ImageItem && it.paper) }) continue
+                    val after = before.filter { it.layer != layer || it.layerless || it is ImageItem && it.paper }
+                    page.items.clear()
+                    page.items.addAll(after)
+                    cmds.add(com.xnotes.core.history.ReplacePageItems(page, before, after))
+                }
+                return when (cmds.size) {
+                    0 -> null
+                    1 -> cmds[0]
+                    else -> CompositeCommand(cmds)
+                }
+            }
+
+            override fun duplicateItems(layer: Int, newLayer: Int): Command? {
+                val doc = state.document
+                val layers = doc.layers
+                val existing = doc.pages.flatMap { it.items }.toMutableList()
+                val cmds = ArrayList<Command>()
+                for (page in doc.pages) {
+                    val source = page.items.filter { it.layer == layer && !it.layerless && !(it is ImageItem && it.paper) }
+                    if (source.isEmpty()) continue
+                    val before = page.items.toList()
+                    val clones = source.deepCopyAll(textMeasurer)
+                    com.xnotes.core.model.Groups.refresh(clones, existing)
+                    com.xnotes.core.audio.RecordingIds.adopt(clones, existing, moves = false)
+                    for (clone in clones) {
+                        if (!clone.layerless) clone.layer = newLayer
+                        val at = layers.slotFor(page.items, clone)
+                        page.items.add(at, clone)
+                    }
+                    existing.addAll(clones)
+                    val after = page.items.toList()
+                    cmds.add(com.xnotes.core.history.ReplacePageItems(page, before, after))
+                }
+                return when (cmds.size) {
+                    0 -> null
+                    1 -> cmds[0]
+                    else -> CompositeCommand(cmds)
+                }
+            }
+
+            override fun clearSelection() = controller.clearSelection()
+
+            override fun pushCommand(command: Command) { history.push(command) }
+
+            override fun repaint(toggled: Set<Int>) {
+                if (toggled.isEmpty()) {
+                    state.refreshAllInk()
+                } else {
+                    val pages = state.document.pages.filter { page ->
+                        page.items.any { !it.layerless && it.layer in toggled }
+                    }
+                    if (pages.isNotEmpty()) state.refreshInk(pages)
+                }
+                refreshContent()
+                view.requestRender()
+            }
+
+            override fun touched() {
+                state.document.dirty = true
+                refreshContent()
+                view.requestRender()
+            }
+        }
+    }
+
+    /** True, with a word on why, while the active/landing layer is hidden or locked. */
+    private fun layerBlocked(): Boolean {
+        val layers = state.document.layers
+        if (layers.open(layers.landing())) return false
+        say(appContext.getString(R.string.layer_blocked))
+        return true
+    }
+
+    /** Puts a new item on the landing layer at the top of that layer and returns its slot. */
+    private fun addNewPageItem(page: Page, item: CanvasItem, behind: Boolean = false): Int {
+        val layers = state.document.layers
+        val at = when {
+            item.layerless -> page.items.size
+            else -> {
+                item.layer = layers.landing()
+                if (behind) maxOf(PageLayers.underText(page.items), layers.bottomIndex(page.items, item.layer))
+                else layers.slotFor(page.items, item)
+            }
+        }
+        page.items.add(at, item)
+        return at
+    }
 
     init {
         // Only strokes that finished inside a table cell reach this; the host debounces each
@@ -3426,10 +3559,10 @@ class Editor(
         controller.onItemLinkTap = onItemLinkTap@{ pageIndex, pageLocal ->
             val page = state.document.pages.getOrNull(pageIndex) ?: return@onItemLinkTap false
             // A note link wins over everything under the same point: follow it.
-            page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.NoteLinkItem && it.contains(pageLocal) }
+            page.items.lastOrNull { state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.NoteLinkItem && it.contains(pageLocal) }
                 ?.let { (it as com.xnotes.core.model.NoteLinkItem).also { link -> followNoteLink(link) }; return@onItemLinkTap true }
             // A canvas item with a hyperlink wins over everything under the same point (it sits on top).
-            page.items.lastOrNull { it.omittedBy == 0 && it.link != null && it.contains(pageLocal) }
+            page.items.lastOrNull { state.document.layers.open(it) && it.omittedBy == 0 && it.link != null && it.contains(pageLocal) }
                 ?.link?.let { openUrl(it); return@onItemLinkTap true }
             // A hyperlink in the flow text body (under any items, over a PDF's own links).
             val pf = publishedFlow ?: return@onItemLinkTap false
@@ -3702,7 +3835,7 @@ class Editor(
 
     private fun tapMathAnim(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem && it.contains(local) } as? com.xnotes.core.model.ImageItem
+        val item = page.items.lastOrNull { state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem && it.contains(local) } as? com.xnotes.core.model.ImageItem
             ?: return false
         if (!com.xnotes.platform.MathAnimPng.hasSpec(item.image.file.path)) return false
         val pxPerUnit = state.devicePxPerDp * state.zoom
@@ -3716,14 +3849,14 @@ class Editor(
 
     private fun tapAudio(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull { it.omittedBy == 0 && it is com.xnotes.core.model.AudioItem && it.contains(local) } as? com.xnotes.core.model.AudioItem
+        val item = page.items.lastOrNull { state.document.layers.shows(it) && it.omittedBy == 0 && it is com.xnotes.core.model.AudioItem && it.contains(local) } as? com.xnotes.core.model.AudioItem
         if (item != null) {
             AudioPlayback.tap(this, item, local)
             return true
         }
         val s = AudioPlayback.session?.takeIf { it.owner === this } ?: return false
         val reach = INK_TAP_DP * state.devicePxPerDp / state.zoom
-        val ink = page.items.lastOrNull { it.omittedBy == 0 && it.sync?.rid == s.item.rid && (it.contains(local) || it.intersectsCircle(local.x, local.y, reach)) }
+        val ink = page.items.lastOrNull { state.document.layers.shows(it) && it.omittedBy == 0 && it.sync?.rid == s.item.rid && (it.contains(local) || it.intersectsCircle(local.x, local.y, reach)) }
             ?: return false
         AudioPlayback.playFromMoment(ink.sync!!.ms)
         return true
@@ -3862,6 +3995,7 @@ class Editor(
 
     /** The screenshot tool's capture placed beside it as a picture, selected, as one undo step. */
     fun duplicateScreenshot() {
+        if (layerBlocked()) return
         val rect = controller.screenshotRect ?: return
         val bmp = renderRegionBitmap(rect)
         val file = bmp?.let { b ->
@@ -3898,9 +4032,9 @@ class Editor(
             w, h,
         )
         val item = ImageItem(ImageData(file, bmp.width, bmp.height), placed)
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         state.document.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(item))
@@ -4517,10 +4651,12 @@ class Editor(
                     content, local, area, true, controller.inkColor, controller.textPointSize,
                     controller.textFace, textMeasurer,
                 )
-                if (items.isEmpty()) false else {
-                    page.items.addAll(items)
-                    items.forEach { state.appendToCache(page, it) }
-                    history.push(CompositeCommand(items.map { AddItem(page, it) }))
+                if (items.isEmpty() || layerBlocked()) false else {
+                    for (it in items) {
+                        addNewPageItem(page, it)
+                        state.appendToCache(page, it)
+                    }
+                    history.push(CompositeCommand(items.map { AddItem(page, it, doc.layers) }))
                     doc.dirty = true
                     controller.selectPlaced(currentIndex, items)
                     refreshContent()
@@ -4535,6 +4671,11 @@ class Editor(
 
     /** Insert an image, centred on [atContent] (or on the current page when null). */
     fun insertImageAt(bytes: ByteArray, atContent: com.xnotes.core.geometry.Pt?) {
+        if (canvasOpen) {
+            infinite.insertImage(bytes, atContent)
+            return
+        }
+        if (layerBlocked()) return
         val file = runCatching {
             java.io.File.createTempFile("img", null, imageDir).apply { writeBytes(bytes) }
         }.getOrNull()
@@ -4568,9 +4709,9 @@ class Editor(
             Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
         }
         val item = ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn)
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         state.document.dirty = true
         refreshContent()
         view.requestRender()
@@ -4631,9 +4772,9 @@ class Editor(
         // A recording keeps its own id, so the ink written during it stays tied, unless a pill took it meanwhile.
         val taken = rid != null && doc.pages.any { p -> p.items.any { it is com.xnotes.core.model.AudioItem && it.rid == rid } }
         val item = com.xnotes.core.model.AudioItem(audio, rect, name, rid?.takeUnless { taken } ?: freshRecordingId(), textMeasurer)
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         onAudioInserted?.invoke(index, item)
         doc.dirty = true
         refreshContent()
@@ -4648,6 +4789,7 @@ class Editor(
      */
     fun placeMathResult(latex: String): Boolean {
         if (latex.isBlank() || canvasOpen) return false
+        if (layerBlocked()) return false
         val doc = state.document
         if (doc.pages.isEmpty()) return false
         val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4661,9 +4803,9 @@ class Editor(
         val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
         val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
         val box = TextItem(Pt(x, y), w, text = latex, rgba = controller.inkColor, pointSize = controller.textPointSize, face = controller.textFace, measurer = textMeasurer, math = true)
-        page.items.add(box)
+        addNewPageItem(page, box)
         state.appendToCache(page, box)
-        history.push(AddItem(page, box))
+        history.push(AddItem(page, box, state.document.layers))
         state.document.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(box))
@@ -4747,6 +4889,7 @@ class Editor(
      */
     fun placeMatrixResult(value: com.xnotes.math.MatrixEvalValue, fraction: Boolean = false): Boolean {
         if (canvasOpen) return infinite.placeMatrixResult(value, fraction)
+        if (layerBlocked()) return false
         val doc = state.document
         if (doc.pages.isEmpty()) return false
         val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4764,10 +4907,10 @@ class Editor(
         val top = (local.y - layout.height / 2.0).coerceIn(cover.top, (cover.bottom - layout.height).coerceAtLeast(cover.top))
         if (left != 0.0 || top != 0.0) for (item in layout.items) item.translate(left, top)
         for (item in layout.items) {
-            page.items.add(item)
+            addNewPageItem(page, item)
             state.appendToCache(page, item)
         }
-        history.push(if (layout.items.size == 1) AddItem(page, layout.items[0]) else AddItems(page, layout.items))
+        history.push(if (layout.items.size == 1) AddItem(page, layout.items[0], doc.layers) else AddItems(page, layout.items, doc.layers))
         doc.dirty = true
         refreshContent()
         controller.selectPlaced(index, layout.items)
@@ -4782,6 +4925,7 @@ class Editor(
      */
     fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
         if (canvasOpen) return infinite.placePythonOutput(output)
+        if (layerBlocked()) return false
         val doc = state.document
         if (doc.pages.isEmpty()) return false
         val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4813,9 +4957,9 @@ class Editor(
                 (local.x - cw / 2.0).coerceIn(minX, maxX),
                 (local.y - ch / 2.0).coerceIn(minY, maxY),
             )
-            page.items.add(item)
+            addNewPageItem(page, item)
             state.appendToCache(page, item)
-            history.push(AddItem(page, item))
+            history.push(AddItem(page, item, state.document.layers))
             doc.dirty = true
             refreshContent()
             controller.selectPlaced(index, listOf(item))
@@ -4834,9 +4978,9 @@ class Editor(
             val item = TableItem.create(com.xnotes.core.geometry.Rect(x, y, w, h), cols, grid.size, controller.inkColor, 1.6)
             com.xnotes.core.model.TableLook.modern(1.6).applyTo(item)
             item.setCells(grid)
-            page.items.add(item)
+            addNewPageItem(page, item)
             state.appendToCache(page, item)
-            history.push(AddItem(page, item))
+            history.push(AddItem(page, item, state.document.layers))
             doc.dirty = true
             refreshContent()
             controller.selectPlaced(index, listOf(item))
@@ -4857,9 +5001,9 @@ class Editor(
             text = text, rgba = controller.inkColor, pointSize = controller.textPointSize,
             face = controller.textFace, measurer = textMeasurer, math = false,
         )
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         doc.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(item))
@@ -4884,6 +5028,7 @@ class Editor(
         placementPage: Int? = null,
     ): com.xnotes.core.model.NoteLinkItem? {
         if (canvasOpen) return null
+        if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4911,12 +5056,12 @@ class Editor(
         }
         val linkPages = if (spot != null && spot.page !in pages) (pages + spot.page).distinct().sorted() else pages
         val item = com.xnotes.core.model.NoteLinkItem(box, displayName, targetUri, targetName, linkPages, color, spot)
-        page.items.add(item)
+        addNewPageItem(page, item)
         // Index at once, not only on the next save, so the Graph screen sees the
         // link even if the note is closed before an autosave lands.
         state.document.path?.let { indexLinks(it, doc) }
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         doc.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(item))
@@ -4934,6 +5079,7 @@ class Editor(
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.StickyNoteItem.DEFAULT_COLOR,
     ): com.xnotes.core.model.StickyNoteItem? {
         if (canvasOpen) return infinite.insertStickyNote(atContent, color)
+        if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4949,9 +5095,9 @@ class Editor(
             com.xnotes.core.geometry.Rect(x, y, w, h), color, collapsed = false,
             measurer = textMeasurer,
         )
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         doc.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(item))
@@ -4967,6 +5113,7 @@ class Editor(
         avoidOverlap: Boolean = false,
     ): com.xnotes.core.model.MathStudioInstanceItem? {
         if (canvasOpen) return infinite.insertMathInstance(atContent, name, color, studioJson, avoidOverlap)
+        if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -4988,9 +5135,9 @@ class Editor(
             )
         } else base
         val item = com.xnotes.core.model.MathStudioInstanceItem(rect, name, color, studioJson)
-        page.items.add(item)
+        addNewPageItem(page, item)
         state.appendToCache(page, item)
-        history.push(AddItem(page, item))
+        history.push(AddItem(page, item, state.document.layers))
         doc.dirty = true
         refreshContent()
         controller.selectPlaced(index, listOf(item))
@@ -6647,9 +6794,18 @@ class Editor(
      * re-renders on the next [contentVersion] bump.
      */
     private fun itemsSnapshot(page: Page): List<CanvasItem> {
+        val layers = state.document.layers
+        val allShown = layers.isDefault
         repeat(8) {
             try {
-                return ArrayList(page.items)
+                val items = page.items
+                val out = ArrayList<CanvasItem>(items.size)
+                if (allShown) {
+                    out.addAll(items)
+                } else {
+                    for (item in items) if (layers.shows(item)) out.add(item)
+                }
+                return out
             } catch (_: java.util.ConcurrentModificationException) {
                 // a main-thread edit landed mid-copy; retry
             }
@@ -7871,9 +8027,9 @@ class Editor(
             baseWidth = 8.0,
         )
         val stroke = com.xnotes.core.model.Stroke(Tool.PEN, config, samples)
-        page.items.add(stroke)
+        addNewPageItem(page, stroke)
         state.appendToCache(page, stroke)
-        history.push(AddItem(page, stroke))
+        history.push(AddItem(page, stroke, state.document.layers))
         doc.dirty = true
         refreshContent()
         view.requestRender()
@@ -8802,7 +8958,7 @@ class Editor(
         if (size.width <= 0 || size.height <= 0) return null
         val pageH = (pageW * size.height.toDouble() / size.width).coerceIn(pageW * 0.25, pageW * 4.0)
         val page = Page(pageW, pageH)
-        page.items.add(ImageItem(ImageData(imgFile, size.width, size.height), Rect(0.0, 0.0, pageW, pageH)).also { it.paper = true })
+        page.items.add(ImageItem(ImageData(imgFile, size.width, size.height), Rect(0.0, 0.0, pageW, pageH)).also { it.paper = true; it.layer = 0 })
         return page
     }
 
@@ -13218,6 +13374,7 @@ class Editor(
             return
         }
         val loaded = readXnote(srcUri) ?: return
+        for (p in loaded.pages) p.items.removeAll { !loaded.layers.shows(it) }
         val expanded = if (withLinks) expandWithLinks(loaded) else null
         val doc = expanded?.document ?: loaded
         if (includeTodos) {
@@ -14363,6 +14520,7 @@ class Editor(
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) return
         val doc = readXnote(srcUri) ?: return
+        for (p in doc.pages) p.items.removeAll { !doc.layers.shows(it) }
         val expanded = if (withLinks) expandWithLinks(doc) else null
         try {
             val final = expanded?.document ?: doc
@@ -14398,6 +14556,7 @@ class Editor(
         includeTodos: Boolean = false,
     ) {
         val doc = readXnote(srcUri) ?: return
+        for (p in doc.pages) p.items.removeAll { !doc.layers.shows(it) }
         val expanded = if (withLinks) expandWithLinks(doc) else null
         try {
             val todos = if (includeTodos) attachedTodos(srcUri) else emptyList()

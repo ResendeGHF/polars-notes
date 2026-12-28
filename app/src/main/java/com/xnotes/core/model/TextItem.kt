@@ -97,6 +97,7 @@ class TextItem(
     ) : this(pos, width, autoWidth, plainFlow(text, rgba, pointSize, face), measurer, math)
 
     override val kind = KIND
+    override var layer: Int = 0
     override val mirrorable = false
     override val resizable = true
     /** Hidden only while the native Android text editing overlay is active on the infinite canvas. */

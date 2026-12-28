@@ -842,7 +842,7 @@ internal fun toolbarItemCategory(item: ToolbarItem): ToolbarItemCategory = when 
     ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.TABLE, ToolbarItem.SHAPE,
     ToolbarItem.IMAGE, ToolbarItem.MATH, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT,
     ToolbarItem.TAPE -> ToolbarItemCategory.INSERT
-    ToolbarItem.READER, ToolbarItem.RULER, ToolbarItem.STYLES, ToolbarItem.MARGINS,
+    ToolbarItem.READER, ToolbarItem.RULER, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.MARGINS,
     ToolbarItem.VIEW, ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
     ToolbarItem.FULLSCREEN, ToolbarItem.COLORS -> ToolbarItemCategory.VIEW
     ToolbarItem.HOME, ToolbarItem.TITLE, ToolbarItem.SIDEBAR, ToolbarItem.TABS,
@@ -884,6 +884,7 @@ internal fun toolbarItemDescription(item: ToolbarItem): String = when (item) {
     ToolbarItem.SEARCH -> "Search inside the note."
     ToolbarItem.CHAT -> "Open the AI chat side panel."
     ToolbarItem.STYLES -> "Change page colour, template and ruling."
+    ToolbarItem.LAYERS -> "Manage ink layers: add, rename, hide, lock, reorder, duplicate, merge and move a selection."
     ToolbarItem.MARGINS -> "Adjust page margins."
     ToolbarItem.VIEW -> "Change viewing mode, rotation and PDF filters."
     ToolbarItem.SETTINGS -> "Open the note or canvas settings panel."
@@ -936,6 +937,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.SEARCH -> XnotesIcons.search
     ToolbarItem.CHAT -> XnotesIcons.chat
     ToolbarItem.STYLES -> XnotesIcons.sliders
+    ToolbarItem.LAYERS -> XnotesIcons.layers
     ToolbarItem.MARGINS -> XnotesIcons.margins
     ToolbarItem.VIEW -> XnotesIcons.view
     ToolbarItem.SETTINGS -> XnotesIcons.settings

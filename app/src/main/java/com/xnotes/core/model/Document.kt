@@ -58,6 +58,8 @@ class Document(
      * carried by export/import since it lives in the bundle manifest.
      */
     var mathStudioJson: String? = null,
+    /** User layers shared across pages; items name theirs through [CanvasItem.layer]. */
+    val layers: LayerStack = LayerStack(),
 ) {
     /** Transient: set by the codec when legacy ink was compacted at load (debug overlay readout). */
     var compactedOnLoad = false

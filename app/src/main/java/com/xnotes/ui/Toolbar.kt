@@ -365,6 +365,21 @@ private fun ToolbarItemView(
             }
         }
         ToolbarItem.STYLES -> StylesButton(editor, onImportTemplate)
+        ToolbarItem.LAYERS -> {
+            val open = editor.sidebarVisible && editor.sidePanelTab == SidePanelTab.LAYERS
+            val stack = editor.state.document.layers
+            val activeName = stack.byId(stack.active)?.let { layerName(it) } ?: stringResource(R.string.toolbar_layers)
+            val title = if (stack.layers.size > 1) "${stringResource(R.string.toolbar_layers)} · $activeName" else stringResource(R.string.toolbar_layers)
+            val above = stack.active != stack.layers[0].id
+            ToolbarIcon(XnotesIcons.layers, title, active = open || above) {
+                if (open) {
+                    editor.sidebarVisible = false
+                } else {
+                    editor.sidePanelTab = SidePanelTab.LAYERS
+                    editor.sidebarVisible = true
+                }
+            }
+        }
         ToolbarItem.MARGINS -> MarginsButton(editor)
         ToolbarItem.VIEW -> ViewButton(editor, onConfigureToolbars)
         ToolbarItem.SETTINGS -> NoteSettingsButton(editor, fullscreen, onToggleFullscreen, onImportTemplate, tabsVisible, onToggleTabs)

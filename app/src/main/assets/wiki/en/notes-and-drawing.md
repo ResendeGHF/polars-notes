@@ -41,6 +41,13 @@ Both use the same ink, editing, selection, shapes, text flow engine, Math Studio
 - **Stabilization:** a 1-euro/adaptive filter steadies jitter; Strength and Crossover adjust how much and at what drawing speed it applies. Each tool remembers its own settings; the debug HUD can show stabilization telemetry.
 - **Low-latency rendering:** standard devices use predicted/front-buffered wet ink; supported Onyx BOOX hardware uses the vendored Onyx SDK and A2 e-ink waveform. Wet ink is committed into vector strokes; the final file stores samples, tool config, and pressure, never a flattened bitmap.
 
+### Ink layers
+
+- **Layer manager:** add the **Layers** toolbar item (it is in the **Styles** group by default; configure it in **Configure toolbars**). On a paged note it opens the **Layers** side-panel tab; on an infinite canvas it opens a themed sheet. Layers are document-wide, so the same stack and active layer apply to every page of a note or the whole canvas.
+- **Operations:** **Add layer** creates a layer above the active one and activates it. Tap a layer to make it active; use the eye button to show/hide and the lock button to lock/unlock. The three-dot menu offers rename, move up/down, duplicate, merge with another layer (only layers with matching visibility and unlocked state can be merged), move the current selection here, and delete (with confirmation). Every layer change and selection move is undoable and redoable; active-layer changes are immediate.
+- **Drawing and editing:** new ink, shapes, text, images, sticky notes, tables, Math Studio results and pasted/imported content land on the active layer (when it is hidden or locked, on the topmost visible unlocked layer). Hidden layers are skipped by rendering, selection/hit-testing, erasers, text/link taps, low-resolution/sharp ink caches, thumbnails, casts and PDF/`.sdocx` exports. Locked or hidden landing layers refuse new content with a short explanation. Tape and audio recordings always sit above all layers; page paper images always remain at the bottom and visible.
+- **Compatibility and performance:** layers are optional metadata in the native `.pnote`/`.pcanva` manifest (`layers`, `active_layer`, and per-item `layer` only when non-zero). Files that never use layers keep the old bytes and read as a single default layer in older builds; malformed or unknown layer IDs are adopted safely on load. With the default single layer, drawing/culling/caching keep their original constant-time fast paths, and layer filtering only runs once multiple layers exist.
+
 ### Eraser
 
 - **Stroke** removes whole items; **Area** cuts touched strokes/shapes (and splits them into fragments); **Lasso** removes what the drawn loop encloses.

@@ -49,6 +49,8 @@ enum class ToolbarItem(val id: String) {
     /** Opens the side-by-side LLM chatbot panel. */
     CHAT("chat"),
     STYLES("styles"),
+    /** Opens the ink layer manager (canvas popup or the note's LAYERS side-panel tab). */
+    LAYERS("layers"),
     MARGINS("margins"),
     VIEW("view"),
     /** Opens the settings panel: pages, zoom, view toggles and the Styles, Margins and View pages. */
@@ -385,6 +387,7 @@ data class ToolbarLayout(
             ToolbarItem.TABS to ToolbarItem.SIDEBAR,
             ToolbarItem.TEXT_BOX to ToolbarItem.TEXT,
             ToolbarItem.VIEW to ToolbarItem.STYLES,
+            ToolbarItem.LAYERS to ToolbarItem.STYLES,
             ToolbarItem.SETTINGS to ToolbarItem.VIEW,
             ToolbarItem.MARGINS to ToolbarItem.STYLES,
             ToolbarItem.WAND to ToolbarItem.SELECT,
@@ -416,7 +419,7 @@ data class ToolbarLayout(
             ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.WAND,
             ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.TEXT_BOX, ToolbarItem.MATH,
             ToolbarItem.IMAGE, ToolbarItem.COLORS, ToolbarItem.PENCILCASE, ToolbarItem.UNDO, ToolbarItem.REDO,
-            ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
+            ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.SETTINGS, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP,
             ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
             ToolbarItem.SPACER,
         )
@@ -438,7 +441,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
-            listOf(ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.MARGINS, ToolbarItem.VIEW),
+            listOf(ToolbarItem.PAGE_NAV, ToolbarItem.SEARCH, ToolbarItem.CHAT, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.MARGINS, ToolbarItem.VIEW),
             listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK),
             listOf(ToolbarItem.FULLSCREEN, ToolbarItem.SETTINGS),
         )
@@ -455,7 +458,7 @@ data class ToolbarLayout(
             listOf(ToolbarItem.IMAGE),
             listOf(ToolbarItem.COLORS),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),
-            listOf(ToolbarItem.STYLES, ToolbarItem.CHAT, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP),
+            listOf(ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.CHAT, ToolbarItem.WAYPOINTS, ToolbarItem.MINIMAP),
             listOf(ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK, ToolbarItem.SETTINGS),
         )
 

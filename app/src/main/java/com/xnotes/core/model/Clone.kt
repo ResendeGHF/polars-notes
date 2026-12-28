@@ -56,6 +56,7 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
     it.sync = sync
     it.group = group
     it.omittedBy = omittedBy
+    it.layer = layer
 }
 
 /**
@@ -104,6 +105,7 @@ fun Document.deepCopy(measurer: TextMeasurer): Document = Document(
     templatePackages = templatePackages,
     newPageSize = newPageSize,
     mathStudioJson = mathStudioJson,
+    layers = layers.copy(),
 )
 
 /**
@@ -141,4 +143,5 @@ fun Document.snapshot(): Document = Document(
     templatePackages = templatePackages,
     newPageSize = newPageSize,
     mathStudioJson = mathStudioJson,
+    layers = layers.copy(),
 )

@@ -4,6 +4,15 @@
 
 Version code: `109`
 
+### Ink layers
+
+- Added user-controlled ink layers to both paged notes (`.pnote`) and infinite canvases (`.pcanva`): create, rename, activate, show/hide, lock/unlock, reorder, duplicate, merge with another layer (when visibility/lock state matches), delete (with confirmation and undo), and move the current selection to another layer.
+- Layers are document-wide with stable integer IDs; items keep a flat z-ordered list grouped by layer, so existing selection, eraser, export and render caches keep working. Tape and audio recordings stay above every layer; page paper images always remain at the bottom and visible.
+- Hidden layers are skipped in canvas rendering, paged ink caches/live highlighters, hit-testing and selection, erasing, thumbnails, and PDF/`.sdocx` exports. Locked or hidden layers block creating/editing and explain why; opening an unlocked visible layer allows drawing again.
+- Added a **Layers** toolbar item (in the Styles group on the paged bar and the canvas bar): notes open the new **Layers** side-panel tab, while canvases open a themed layer-manager sheet. All layer changes and layer moves are one undoable step.
+- Layer data is stored in the existing `.pnote`/`.pcanva` manifests as optional `"layers"` / `"active_layer"` keys and an item `"layer"` key only when non-zero; default single-layer files stay byte-identical for older readers. The default single-layer path keeps the constant-time fast path, with no per-frame cost added.
+- Added English and Brazilian Portuguese layer strings and unit tests for the layer stack, codecs and backward compatibility.
+
 ### Task manager, dashboard, calendar and reminders
 
 - Added a local-first **Dashboard & Calendar** sidebar screen with day/week agenda views, priority badges/colours, tags, filters (All, Calendar-Synced, Local Rich Tasks, By Priority), date/time selection, voice-enabled quick-add and composer, and an interactive flow/dependency graph linking tasks to dates, notes, files and external links.

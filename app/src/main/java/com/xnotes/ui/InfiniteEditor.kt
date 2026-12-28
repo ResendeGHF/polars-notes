@@ -31,6 +31,7 @@ import com.xnotes.core.history.LockItems
 import com.xnotes.core.history.RefillShapes
 import com.xnotes.core.history.RestyleItems
 import com.xnotes.core.history.RestyleHighlighters
+import com.xnotes.core.history.SetItemLayer
 import com.xnotes.core.infinite.AddCanvasItem
 import com.xnotes.core.infinite.AddCanvasItems
 import com.xnotes.core.infinite.CanvasBackground
@@ -57,6 +58,7 @@ import com.xnotes.core.infinite.textBitmapScale
 import com.xnotes.core.infinite.textRasterZoomTier
 import com.xnotes.core.infinite.shouldRefineTextBitmap
 import com.xnotes.core.infinite.Waypoint
+import com.xnotes.core.infinite.sameOrder
 import com.xnotes.core.model.TableItem
 import com.xnotes.core.model.BoxDefaults
 import com.xnotes.core.model.BoxStyle
@@ -72,6 +74,7 @@ import com.xnotes.core.model.forExport
 import com.xnotes.core.model.deepCopyAll
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Labelled
+import com.xnotes.core.model.layerless
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.ShapeLabel
 import com.xnotes.core.shapes.ShapeKind
@@ -185,6 +188,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         configFor = { configFor(it) },
         onWetStroke = { publishWetStroke(it) },
         onCommitStroke = { commitStroke(it) },
+        layerBlocked = { layerBlocked() },
         onCommitStickyStrokes = { strokes, target -> commitStickyStrokes(strokes, target) },
         onScribbleErase = { stroke, taken -> commitScribbleErase(stroke, taken) },
         onEraseBegin = { EraseSession(document) },
@@ -200,8 +204,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         inkColor = { inkColor },
         detectShapes = { detectShapes },
         selection = { selection },
-        itemsIn = { rect -> document.itemsIn(rect) },
-        itemsInUnsorted = { rect -> document.itemsInUnsorted(rect) },
+        itemsIn = { rect ->
+            val found = document.itemsIn(rect)
+            if (document.layers.isDefault) found else found.filter { document.layers.open(it) }
+        },
+        itemsInUnsorted = { rect ->
+            val found = document.itemsInUnsorted(rect)
+            if (document.layers.isDefault) found else found.filter { document.layers.open(it) }
+        },
         onSelectionChanged = { publishOverlay() },
         onCommitSelection = { commitSelection(it) },
         onLiftSelection = { items, at ->
@@ -746,6 +756,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** Tessellate [item] and hand the triangles to the renderer, or drop it if it draws nothing. */
     private fun pushItem(item: CanvasItem) {
+        // An item on a hidden layer has no triangles; showing the layer again re-pushes it.
+        if (!document.layers.shows(item)) {
+            scene.remove(item)
+            return
+        }
         // Held back while the front buffer is still the only thing showing this stroke. The
         // document and the history already have it; only its triangles wait.
         for (h in heldItems) if (h === item) return
@@ -1392,6 +1407,74 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         selectionMenuRect = null
     }
 
+    /** True, with a word on why, while the active/landing layer is hidden or locked. */
+    private fun layerBlocked(): Boolean {
+        if (document.layers.open(document.layers.landing())) return false
+        onMessage?.invoke(appContext.getString(R.string.layer_blocked), null)
+        return true
+    }
+
+    /** The canvas's layers; each change is one undo step and repaint is limited to what moved or toggled. */
+    val layerActions: LayerActions = object : LayerActions() {
+        override val stack get() = document.layers
+
+        override fun selected(): List<CanvasItem> = selection.items.toList()
+
+        override fun itemsOn(layer: Int): List<CanvasItem> =
+            document.items.filter { it.layer == layer && !it.layerless && !(it is ImageItem && it.paper) }
+
+        override fun relayer(items: List<CanvasItem>, layer: Int): Command = SetItemLayer(items, layer).also { it.redo() }
+
+        override fun regroup(onTop: Set<CanvasItem>): List<Command> {
+            val old = document.items.toList()
+            val base = if (onTop.isEmpty()) old else old.filter { it !in onTop } + old.filter { it in onTop }
+            val next = document.layers.sorted(base)
+            if (sameOrder(old, next)) return emptyList()
+            document.replaceAll(next)
+            return listOf(ReplaceCanvasItems(document, old, next))
+        }
+
+        override fun removeItemsOn(layer: Int): Command? {
+            val gone = itemsOn(layer).takeIf { it.isNotEmpty() } ?: return null
+            val cmd = EraseCanvasItems.capture(document, gone)
+            document.removeAll(gone)
+            return cmd
+        }
+
+        override fun duplicateItems(layer: Int, newLayer: Int): Command? {
+            val source = itemsOn(layer).takeIf { it.isNotEmpty() } ?: return null
+            val clones = source.deepCopyAll(textMeasurer)
+            com.xnotes.core.model.Groups.refresh(clones, document.items)
+            com.xnotes.core.audio.RecordingIds.adopt(clones, document.items, moves = false)
+            for (clone in clones) {
+                if (!clone.layerless) clone.layer = newLayer
+                document.add(clone)
+            }
+            return AddCanvasItems(document, clones)
+        }
+
+        override fun clearSelection() = interaction.clearSelection()
+
+        override fun pushCommand(command: Command) { history.push(command) }
+
+        override fun repaint(toggled: Set<Int>) {
+            scene.batch {
+                for (item in document.items) {
+                    if (!item.layerless && item.layer in toggled) pushItem(item)
+                }
+            }
+            scene.setOrder(document.items)
+            view.contentBounds = document.contentBounds()
+            view.publish()
+        }
+
+        override fun touched() {
+            markDirty()
+            refresh()
+            view.publish()
+        }
+    }
+
     /** Delete whatever is selected, as one undoable edit. */
     override fun deleteSelection() {
         val items = selection.items
@@ -1437,7 +1520,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         com.xnotes.core.model.Groups.refresh(clones, document.items)
         for (clone in clones) clone.translate(DUPLICATE_NUDGE, DUPLICATE_NUDGE)
         com.xnotes.core.audio.RecordingIds.adopt(clones, document.items, moves = false)
-        document.addAll(clones)
+        document.addAllOnLayer(clones, keep = true)
         history.push(AddCanvasItems(document, clones))
         selection.select(clones)
         markDirty()
@@ -1540,6 +1623,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** A finger/pan tap on an item's clickable link: opens a website or mail link, true when one took it. */
     fun tapItemLink(at: Pt): Boolean {
         val item = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0))
+            .filter { document.layers.open(it) }
             .lastOrNull { it.link != null && it.contains(at) } ?: return false
         openLink(item.link)
         return true
@@ -1609,6 +1693,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val clip = ItemClipboard.clip ?: return
         val home = clip.isFrom(document)
         val clones = ItemClipboard.copiesFor(clip, document.dpi, home, textMeasurer)
+        if (clones.any { !it.layerless } && layerBlocked()) return
         var box: Rect? = null
         for (clone in clones) box = box?.union(clone.bounds()) ?: clone.bounds()
         val bounds = box ?: return
@@ -1620,7 +1705,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         for (clone in clones) clone.translate(dx, dy)
         com.xnotes.core.model.Groups.refresh(clones, document.items)
         com.xnotes.core.audio.RecordingIds.adopt(clones, document.items, moves = clip.cut)
-        document.addAll(clones)
+        document.addAllOnLayer(clones, keep = home)
         history.push(AddCanvasItems(document, clones))
         showToast("Inserted")
         if (clip.cut && ItemClipboard.clip === clip) ItemClipboard.clip = null
@@ -1952,6 +2037,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** The canvas Text Box tool draws a box, its text wrapping at that width; a tap creates one at the point. */
     private fun createTextBox(from: Pt, to: Pt) {
+        if (layerBlocked()) return
         val rect = Rect.fromPoints(from, to)
         if (rect.w * viewport.zoom < com.xnotes.canvas.InteractionController.TEXT_DRAG_SLOP) return createTextItem(from)
         val d = boxDefaults()
@@ -1977,7 +2063,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             return com.xnotes.core.infinite.CanvasInsertSpace.fate(lo, hi, if (sideways) from.x else from.y, d, cuttable, split)
         }
         // Glued connectors are left to follow what they are glued to.
-        val items = document.items.filterNot { it is com.xnotes.core.model.ConnectorItem && (it.start.target != null || it.end.target != null) }.toMutableList()
+        val items = document.items.filterNot { !document.layers.shows(it) || it is com.xnotes.core.model.ConnectorItem && (it.start.target != null || it.end.target != null) }.toMutableList()
         val touched = items.filter { item -> axes.any { (sideways, d) -> fate(item, sideways, d) != com.xnotes.core.infinite.CanvasInsertSpace.Fate.STAYS } }
         if (touched.isEmpty()) return
         // Built before anything changes, as it notes where each glued connector started.
@@ -1995,6 +2081,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 com.xnotes.core.infinite.CanvasInsertSpace.Fate.MOVES -> item.translate(dx, dy)
                 com.xnotes.core.infinite.CanvasInsertSpace.Fate.CUT -> {
                     val (near, far) = com.xnotes.core.room.RoomCut.split(item, sideways, if (sideways) from.x else from.y) ?: continue
+                    near.layer = item.layer
+                    far.layer = item.layer
                     pieces += far
                     items += far
                     (if (d > 0) far else near).translate(dx, dy)
@@ -2015,7 +2103,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private fun editTextBoxAt(at: Pt): Boolean {
         val reach = 8.0 / viewport.zoom
         val near = Rect(at.x - reach, at.y - reach, 2 * reach, 2 * reach)
-        val text = document.itemsIn(near).lastOrNull {
+        val text = document.itemsIn(near).filter { document.layers.open(it) }.lastOrNull {
             it is TextItem && !it.locked && it.contains(at)
         } as? TextItem
         if (text != null) {
@@ -2028,7 +2116,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             return true
         }
         // Old canvases stored a dragged text box as an invisible shape host with a label.
-        val shape = document.itemsIn(near).lastOrNull {
+        val shape = document.itemsIn(near).filter { document.layers.open(it) }.lastOrNull {
             it is ShapeItem && !it.locked &&
                 (it.shape == ShapeKind.RECTANGLE || it.shape == ShapeKind.POLYGON) &&
                 it.label != null && it.strokeWidth == 0.0 && it.strokeRgba.a == 0 &&
@@ -2042,7 +2130,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private fun onDoubleTap(vp: com.xnotes.core.geometry.Pt, toolType: Int, selectedBefore: Set<CanvasItem>) {
         if (editingLabel != null || editingTextItem != null) return
         val at = viewport.viewportToContent(vp)
-        val text = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0)).lastOrNull {
+        val text = document.itemsIn(Rect(at.x - 1.0, at.y - 1.0, 2.0, 2.0)).filter { document.layers.open(it) }.lastOrNull {
             it is TextItem && !it.locked && !it.math && it.contains(at)
         } as? TextItem
         if (text != null) {
@@ -2054,6 +2142,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** The Text box tool's tap on empty canvas: a new box hugging its text, its first line there. */
     private fun createTextItem(at: Pt) {
+        if (layerBlocked()) return
         val d = boxDefaults()
         val line = textMeasurer.lineHeight(com.xnotes.core.pal.FontSpec(d.sizePt, d.face))
         val box = TextItem(
@@ -2516,7 +2605,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             val seen = viewport.visibleContentRect()
             val window = seen.outset(maxOf(seen.w, seen.h) * DROP_MARGIN)
             dropWindow = window
-            dropItems = document.itemsIn(window)
+            dropItems = document.itemsIn(window).filter { document.layers.open(it) }
         }
 
         override fun spotAt(view: Pt): DropSpot? {
@@ -3271,19 +3360,31 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         publishOverlay()
     }
 
-    /** Add a finished item and record the edit, the common tail of every creating tool. */
-    private fun commitItem(item: CanvasItem) {
-        // A highlighter kept behind goes under everything already drawn.
+    /** Add a finished item and record the edit, the common tail of every creating tool. False when blocked. */
+    private fun commitItem(item: CanvasItem): Boolean {
+        if (!item.layerless && !document.layers.open(document.layers.landing())) {
+            layerBlocked()
+            return false
+        }
+        val landing = if (item.layerless) document.layers.active else document.layers.landing()
+        if (!item.layerless) item.layer = landing
+        // A highlighter kept behind goes to the bottom of its layer; everything else tops its layer.
         val behind = item.isBehindHighlighter()
+        val at = when {
+            item.layerless -> document.items.size
+            behind -> document.layers.bottomIndex(document.items, item.layer)
+            else -> document.layers.insertIndex(document.items, item.layer)
+        }
         committingWetStroke = true
         try {
-            if (behind) document.add(0, item) else document.add(item)
+            document.add(at, item)
         } finally {
             committingWetStroke = false
         }
-        history.push(if (behind) InsertCanvasItem(document, item, 0) else AddCanvasItem(document, item))
+        history.push(if (at < document.itemCount - 1 || behind) InsertCanvasItem(document, item, at) else AddCanvasItem(document, item))
         markDirty()
         refresh()
+        return true
     }
 
     /** Keep a pending drop tied to the canvas that was open when the user released it. */
@@ -3305,8 +3406,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                         com.xnotes.platform.AndroidTextMeasurer(), textAsLabel = true,
                     )
                 }
-                if (document !== doc || !surfaces.isAttachedToWindow || items.isEmpty()) false else {
-                    document.addAll(items)
+                if (document !== doc || !surfaces.isAttachedToWindow || items.isEmpty()) false else if (layerBlocked()) false else {
+                    document.addAllOnLayer(items)
                     history.push(AddCanvasItems(document, items))
                     selection.select(items)
                     armTool(Tool.SELECT)
@@ -3325,6 +3426,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * holds their pixels: each is decoded when drawn, at the size the screen can show.
      */
     fun insertImage(bytes: ByteArray, atContent: com.xnotes.core.geometry.Pt? = null): Boolean {
+        if (layerBlocked()) return false
         val dir = imageDir ?: return false
         val file = runCatching {
             java.io.File.createTempFile("img", null, dir).apply { writeBytes(bytes) }
@@ -3346,8 +3448,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val h = ih * scale
         val centre = atContent ?: viewport.centerContent
         val rect = Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h)
-        commitItem(ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn))
-        return true
+        val added = commitItem(ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn))
+        if (!added) file.delete()
+        return added
     }
 
     /** Place [audio] as a pill in the middle of the view, sized for this zoom, selected so it can be dragged at once. */
@@ -3370,12 +3473,13 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * so it can be dragged at once. Returns false when there is nothing to place.
      */
     fun placeMathResult(latex: String): Boolean {
-        if (latex.isBlank()) return false
+        if (latex.isBlank() || layerBlocked()) return false
         val probe = TextItem(Pt(0.0, 0.0), TextItem.DEFAULT_WIDTH, text = latex, rgba = inkColor, pointSize = textPointSize, face = textFace, measurer = textMeasurer, math = true)
         val w = probe.mathBox()?.takeIf { it.width > 0 }?.width ?: TextItem.DEFAULT_WIDTH
         val h = probe.mathBox()?.takeIf { it.height > 0 }?.height ?: TextItem.DEFAULT_WIDTH / 4
         val centre = viewport.centerContent
         val box = TextItem(Pt(centre.x - w / 2.0, centre.y - h / 2.0), w, text = latex, rgba = inkColor, pointSize = textPointSize, face = textFace, measurer = textMeasurer, math = true)
+        box.layer = document.layers.landing()
         document.add(box)
         history.push(AddCanvasItem(document, box))
         selection.select(listOf(box))
@@ -3392,7 +3496,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     fun insertStickyNote(
         atContent: com.xnotes.core.geometry.Pt? = null,
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.StickyNoteItem.DEFAULT_COLOR,
-    ): com.xnotes.core.model.StickyNoteItem {
+    ): com.xnotes.core.model.StickyNoteItem? {
         val centre = atContent ?: viewport.centerContent
         // Keep the paper a comfortable size for the current view.
         val w = (com.xnotes.core.model.StickyNoteItem.DEFAULT_WIDTH / viewport.zoom).coerceIn(
@@ -3405,7 +3509,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             com.xnotes.core.geometry.Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h),
             color, collapsed = false, measurer = textMeasurer,
         )
-        commitItem(item)
+        if (!commitItem(item)) return null
         selection.select(listOf(item))
         publishOverlay()
         return item
@@ -3416,6 +3520,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * [TableItem] tables, scalars become editable number boxes, and bundles stack all parts.
      */
     fun placeMatrixResult(value: com.xnotes.math.MatrixEvalValue, fraction: Boolean = false): Boolean {
+        if (layerBlocked()) return false
         val visible = viewport.visibleContentRect()
         val layout = MatrixOutputFormat.build(
             MatrixOutputFormat.parts(value, fraction),
@@ -3426,8 +3531,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val centre = viewport.centerContent
         val left = centre.x - layout.width / 2.0
         val top = centre.y - layout.height / 2.0
+        val landing = document.layers.landing()
         for (item in layout.items) {
             if (left != 0.0 || top != 0.0) item.translate(left, top)
+            if (!item.layerless) item.layer = landing
             document.add(item)
         }
         history.push(AddCanvasItems(document, layout.items))
@@ -3443,7 +3550,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * transcripts; the paged note version lays the same Markdown across new pages instead.
      */
     fun placeMarkdown(markdown: String): Boolean {
-        if (markdown.isBlank()) return false
+        if (markdown.isBlank() || layerBlocked()) return false
         val visible = viewport.visibleContentRect()
         val w = (visible.w * 0.62).coerceAtLeast(TextItem.MIN_TEXT_WIDTH)
         val item = PythonOutputFormat.markdownItem(
@@ -3452,6 +3559,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         )
         val centre = viewport.centerContent
         item.pos = Pt(centre.x - item.content.w / 2.0, centre.y - item.content.h / 2.0)
+        item.layer = document.layers.landing()
         document.add(item)
         history.push(AddCanvasItem(document, item))
         selection.select(listOf(item))
@@ -3467,6 +3575,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * resizable image. Returns false when the result has nothing placeable.
      */
     fun placePythonOutput(output: com.xnotes.python.PythonOutput): Boolean {
+        if (layerBlocked()) return false
         if (output.type == "image") {
             val bytes = runCatching { java.util.Base64.getDecoder().decode(output.imageBase64) }.getOrNull()
             if (bytes == null || bytes.isEmpty()) return false
@@ -3484,6 +3593,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             )
             val centre = viewport.centerContent
             item.pos = Pt(centre.x - item.content.w / 2.0, centre.y - item.content.h / 2.0)
+            item.layer = document.layers.landing()
             document.add(item)
             history.push(AddCanvasItem(document, item))
             selection.select(listOf(item))
@@ -3504,6 +3614,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             )
             com.xnotes.core.model.TableLook.modern(1.6).applyTo(item)
             item.setCells(grid)
+            item.layer = document.layers.landing()
             document.add(item)
             history.push(AddCanvasItem(document, item))
             selection.select(listOf(item))
@@ -3525,6 +3636,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             text = text, rgba = inkColor, pointSize = textPointSize, face = textFace,
             measurer = textMeasurer, math = false,
         )
+        item.layer = document.layers.landing()
         document.add(item)
         history.push(AddCanvasItem(document, item))
         selection.select(listOf(item))
@@ -3591,7 +3703,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_COLOR,
         studioJson: String = "",
         avoidOverlap: Boolean = false,
-    ): com.xnotes.core.model.MathStudioInstanceItem {
+    ): com.xnotes.core.model.MathStudioInstanceItem? {
         val centre = atContent ?: viewport.centerContent
         val size = com.xnotes.core.model.MathStudioInstanceItem.ICON_SIZE / viewport.zoom.coerceAtLeast(0.5)
         val base = com.xnotes.core.geometry.Rect(centre.x - size / 2.0, centre.y - size / 2.0, size, size)
@@ -3605,7 +3717,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             )
         } else base
         val item = com.xnotes.core.model.MathStudioInstanceItem(rect, name, color, studioJson)
-        commitItem(item)
+        if (!commitItem(item)) return null
         selection.select(listOf(item))
         publishOverlay()
         return item
@@ -3845,6 +3957,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * steps, so one undo says "that was not an erase" and gives both back.
      */
     private fun commitScribbleErase(stroke: Stroke, taken: List<CanvasItem>) {
+        if (!stroke.layerless) stroke.layer = document.layers.landing()
         document.add(stroke)
         history.push(AddCanvasItem(document, stroke))
         val erase = EraseCanvasItems.capture(document, taken + stroke)
@@ -4240,7 +4353,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Select everything unlocked on the canvas, which on an unbounded one means most of it. */
     fun selectAll() {
         if (document.isEmpty) return
-        selection.select(document.items.filter { !it.locked })
+        selection.select(document.items.filter { document.layers.editable(it) })
         armTool(Tool.SELECT)
         publishOverlay()
     }

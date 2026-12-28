@@ -93,6 +93,7 @@ fun InfiniteToolbar(
         Tool.INSERT_SPACE to XnotesIcons.insertSpace,
     )
     var stylesOpen by remember { mutableStateOf(false) }
+    var layersOpen by remember { mutableStateOf(false) }
     var eraserOpen by remember { mutableStateOf(false) }
     var shapeOpen by remember { mutableStateOf(false) }
     var waypointsOpen by remember { mutableStateOf(false) }
@@ -222,6 +223,22 @@ fun InfiniteToolbar(
                     ToolbarItem.STYLES -> Box {
                         ToolbarIcon(XnotesIcons.sliders, stringResource(R.string.toolbar_styles), active = stylesOpen) { stylesOpen = true }
                         if (stylesOpen) CanvasStylesPopup(editor, onConfigureToolbars) { stylesOpen = false }
+                    }
+                    ToolbarItem.LAYERS -> {
+                        val stack = editor.document.layers
+                        val activeName = stack.byId(stack.active)?.let { layerName(it) } ?: stringResource(R.string.toolbar_layers)
+                        val label = if (stack.layers.size > 1) "${stringResource(R.string.toolbar_layers)} · $activeName" else stringResource(R.string.toolbar_layers)
+                        val above = stack.active != stack.layers[0].id
+                        ToolbarIcon(XnotesIcons.layers, label, active = layersOpen || above) { layersOpen = true }
+                        if (layersOpen) {
+                            SheetDialog(
+                                title = stringResource(R.string.layers),
+                                onDismiss = { layersOpen = false },
+                                gap = 8.dp,
+                            ) {
+                                LayersPane(editor.layerActions)
+                            }
+                        }
                     }
                     ToolbarItem.WAYPOINTS -> Box {
                         ToolbarIcon(XnotesIcons.bookmark, stringResource(R.string.toolbar_waypoints), active = waypointsOpen) { waypointsOpen = true }

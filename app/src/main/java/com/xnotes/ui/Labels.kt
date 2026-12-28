@@ -159,6 +159,7 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.REDO -> R.string.redo
         ToolbarItem.PAGE_NAV -> R.string.toolbar_page_nav
         ToolbarItem.STYLES -> R.string.toolbar_styles
+        ToolbarItem.LAYERS -> R.string.toolbar_layers
         ToolbarItem.MARGINS -> R.string.toolbar_margins
         ToolbarItem.VIEW -> R.string.toolbar_view
         ToolbarItem.SETTINGS -> R.string.settings

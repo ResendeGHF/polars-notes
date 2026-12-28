@@ -3376,4 +3376,26 @@
     <string name="task_settings_google">Google Calendar</string>
     <string name="task_export_tasks_busy">Exporting…</string>
     <string name="task_import_tasks_busy">Importing…</string>
+
+    <!-- Ink layers -->
+    <string name="layers">Layers</string>
+    <string name="layer_n">Layer %1$d</string>
+    <string name="add_layer">Add layer</string>
+    <string name="layer_options">Layer options</string>
+    <string name="rename_layer">Rename layer</string>
+    <string name="layer_name">Layer name</string>
+    <string name="hide_layer">Hide layer</string>
+    <string name="show_layer">Show layer</string>
+    <string name="lock_layer">Lock layer</string>
+    <string name="unlock_layer">Unlock layer</string>
+    <string name="duplicate_layer">Duplicate layer</string>
+    <string name="merge_with">Merge with…</string>
+    <string name="merge_layer_help">Move everything on “%1$s” into another layer and remove it.</string>
+    <string name="move_layer_up">Move up</string>
+    <string name="move_layer_down">Move down</string>
+    <string name="move_selection_here">Move selection here</string>
+    <string name="delete_layer">Delete layer</string>
+    <string name="delete_layer_confirm">Delete “%1$s” and everything drawn on it? You can undo this.</string>
+    <string name="layer_blocked">This layer is hidden or locked. Show, unlock or pick another layer first.</string>
+    <string name="toolbar_layers">Layers</string>
 </resources>

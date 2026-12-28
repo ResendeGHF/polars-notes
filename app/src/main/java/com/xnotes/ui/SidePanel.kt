@@ -20,6 +20,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -113,11 +115,11 @@ import kotlinx.coroutines.launch
 internal val SIDE_PANEL_WIDTH = 224.dp
 
 /** The side panel's tabs; [SEARCH] is not a tab but the panel taken over by search, from the toolbar. */
-enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, ANNOTATIONS, SEARCH }
+enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, LAYERS, ANNOTATIONS, SEARCH }
 
 /** The tabs along the panel's top: Annotations only on a note with a PDF. */
 private fun shownTabs(editor: Editor): List<SidePanelTab> =
-    listOfNotNull(SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf })
+    listOfNotNull(SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.LAYERS, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf })
 
 /**
  * The side panel. The Pages tab shows page thumbnails with a per-page three-dot menu (add / copy /
@@ -179,6 +181,9 @@ fun SidePanel(
                 SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPages) { pickingCover = true }
                 SidePanelTab.CONTENTS -> ContentsTab(editor)
                 SidePanelTab.BOOKMARKS -> BookmarksTab(editor)
+                SidePanelTab.LAYERS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    LayersPane(editor.layerActions)
+                }
                 SidePanelTab.ANNOTATIONS -> AnnotationsTab(editor)
                 SidePanelTab.SEARCH -> SearchTab(editor)
             }
@@ -245,6 +250,7 @@ private fun PanelTabs(editor: Editor, current: SidePanelTab) {
         PanelTab(editor, SidePanelTab.PAGES, XnotesIcons.thumbnails, stringResource(R.string.pages))
         PanelTab(editor, SidePanelTab.CONTENTS, XnotesIcons.contents, stringResource(R.string.contents))
         PanelTab(editor, SidePanelTab.BOOKMARKS, XnotesIcons.bookmark, stringResource(R.string.bookmarks))
+        PanelTab(editor, SidePanelTab.LAYERS, XnotesIcons.layers, stringResource(R.string.layers))
         if (SidePanelTab.ANNOTATIONS in tabs) PanelTab(editor, SidePanelTab.ANNOTATIONS, XnotesIcons.markup, stringResource(R.string.annotations))
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))

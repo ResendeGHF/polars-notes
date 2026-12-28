@@ -63,7 +63,7 @@ object CanvasPdfExporter {
         // A non-finite item is outside the page by construction (contentBounds skips it too), and
         // drawn anyway it would put a NaN coordinate into the content stream and corrupt the file.
         // Recordings are left out, and the page fits what is left.
-        val items = doc.items.filter { it.paintBounds().isFinite() }.forExport()
+        val items = doc.items.filter { doc.layers.shows(it) && it.paintBounds().isFinite() }.forExport()
         val bounds = if (items.size == doc.itemCount) doc.contentBounds() else items.fold(null as Rect?) { acc, it -> acc?.union(it.paintBounds()) ?: it.paintBounds() }
         val layout = CanvasPdfLayout.of(bounds, doc.dpi)
         // Color inversion exports exactly what the canvas shows: paper, ruling and ink inverted,

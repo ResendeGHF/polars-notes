@@ -101,6 +101,7 @@ class TapeItem(
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
+    override var layer: Int = 0
     override val resizable = true
     override var locked = false
     override var omittedBy: Int = 0

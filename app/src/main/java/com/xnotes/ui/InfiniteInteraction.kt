@@ -105,6 +105,8 @@ class InfiniteInteraction(
     private val onPendingShape: (CanvasItem?) -> Unit = {},
     /** A finished shape or connector: add it to the document and push the undo command. */
     private val onCommitShape: (CanvasItem) -> Unit = {},
+    /** Asked before creating new content; true (having told the user) while the active layer is hidden or locked. */
+    private val layerBlocked: () -> Boolean = { false },
     /** Create a text box from a tap or drag, or edit the box tapped beneath the pointer. */
     private val onCreateTextBox: (Pt, Pt) -> Unit = { _, _ -> },
     private val onEditTextBoxAt: (Pt) -> Boolean = { false },
@@ -1012,6 +1014,7 @@ class InfiniteInteraction(
     // --- drawing ---
 
     private fun beginDraw(vx: Double, vy: Double, drawTool: Tool, e: MotionEvent) {
+        if (!(wandEnabled && drawTool.isStroke) && layerBlocked()) return
         val at = viewport.viewportToContent(Pt(vx, vy))
         if (mathInstanceTapAt(at)) return
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it).
@@ -1901,6 +1904,7 @@ class InfiniteInteraction(
 
     /** A press with the Free polygon chip: the first starts a draft, each one puts down a corner on release. */
     private fun beginPolygonTap(vx: Double, vy: Double) {
+        if (layerBlocked()) return
         cancelLongPress()
         if (polygonDraft == null) polygonDraft = com.xnotes.core.shapes.PolygonDraft()
         mode = CanvasPointerMode.POLYGON
@@ -2021,6 +2025,7 @@ class InfiniteInteraction(
     }
 
     private fun beginShape(vx: Double, vy: Double) {
+        if (layerBlocked()) return
         val cfg = shapeConfig()
         val at = viewport.viewportToContent(Pt(vx, vy))
         pendingShape = cfg.startShape(at, inkColor(), cfg.strokeWidth * InteractionController.SHAPE_PEN_PARITY)
@@ -2258,6 +2263,7 @@ class InfiniteInteraction(
 
     /** A press with a connector chip: the connector sets off, glued to the point under the pen if there is one. */
     private fun beginConnector(vx: Double, vy: Double) {
+        if (layerBlocked()) return
         val cfg = shapeConfig()
         val at = viewport.viewportToContent(Pt(vx, vy))
         val reach = OverlayTessellator.DOT_TOUCH_PX / viewport.zoom

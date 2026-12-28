@@ -6,6 +6,7 @@ import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.layerless
 import com.xnotes.core.util.Paths
 import java.util.IdentityHashMap
 
@@ -64,6 +65,8 @@ class InfiniteDocument(
      * [com.xnotes.core.model.Document.mathStudioJson].
      */
     var mathStudioJson: String? = null,
+    /** The user's layers; items name theirs through [CanvasItem.layer], and [items] stays grouped in their order. */
+    val layers: com.xnotes.core.model.LayerStack = com.xnotes.core.model.LayerStack(),
 ) {
 
     /** Something that must be patched when the item list changes: the GL geometry store. */
@@ -98,6 +101,7 @@ class InfiniteDocument(
 
     private var cachedContentBounds: Rect? = null
     private var contentBoundsValid = false
+    private var boundsLayers: List<com.xnotes.core.model.Layer>? = null
 
     val isEmpty: Boolean get() = backing.isEmpty()
 
@@ -122,17 +126,43 @@ class InfiniteDocument(
     fun snapshotForWrite(): InfiniteDocument {
         val copy = InfiniteDocument(dpi, path, displayName, dirty, background, waypoints.toMutableList(), lastView, created, mathStudioJson)
         copy.backing.addAll(backing)
+        copy.layers.restore(layers)
         return copy
     }
 
     // --- structural mutation ---
 
     fun add(item: CanvasItem) {
-        backing.add(item)
+        val at = layers.slotFor(backing, item)
+        backing.add(at, item)
         index.insert(item)
         invalidateDerived()
         listener?.onItemAdded(item)
         listener?.onOrderChanged()
+    }
+
+    /** Puts [item] on the landing layer, above what that layer already holds. */
+    fun addOnLayer(item: CanvasItem) = addAllOnLayer(listOf(item))
+
+    /** [addOnLayer] for several items, kept in their order; with [keep], each keeps its layer while open. */
+    fun addAllOnLayer(newItems: List<CanvasItem>, keep: Boolean = false) {
+        if (newItems.isEmpty()) return
+        for (item in newItems) {
+            val layer = if (keep && !item.layerless && layers.open(item.layer) && layers.shows(item)) item.layer else layers.landing()
+            if (!item.layerless) item.layer = layer
+            val at = layers.slotFor(backing, item)
+            backing.add(at, item)
+            index.insert(item)
+            listener?.onItemAdded(item)
+        }
+        invalidateDerived()
+        listener?.onOrderChanged()
+    }
+
+    /** Regroup [backing] into layer order, preserving relative order within each layer. */
+    fun sortByLayers() {
+        if (layers.inOrder(backing)) return
+        replaceAll(layers.sorted(backing))
     }
 
     /** Insert at a z position, clamped into range. Used by undo to restore an exact slot. */
@@ -184,6 +214,15 @@ class InfiniteDocument(
      * undo and redo restore exact ordering however many splits happened in one drag.
      */
     fun replaceAll(newItems: List<CanvasItem>) {
+        if (newItems.size == backing.size && newItems.isNotEmpty() && newItems.all(::holds)) {
+            // The same items in another order: nothing to re-file or re-mesh.
+            val next = newItems.toList()
+            backing.clear()
+            backing.addAll(next)
+            invalidateDerived()
+            listener?.onOrderChanged()
+            return
+        }
         backing.clear()
         backing.addAll(newItems)
         index.clear()
@@ -285,9 +324,16 @@ class InfiniteDocument(
         raw.sortBy { pos[it] ?: 0 }
         val out = ArrayList<CanvasItem>(raw.size)
         var last: CanvasItem? = null
-        for (item in raw) {
-            if (item !== last) out.add(item)
-            last = item
+        if (layers.isDefault) {
+            for (item in raw) {
+                if (item !== last) out.add(item)
+                last = item
+            }
+        } else {
+            for (item in raw) {
+                if (item !== last && layers.shows(item)) out.add(item)
+                last = item
+            }
         }
         return out
     }
@@ -297,18 +343,26 @@ class InfiniteDocument(
      * result as an unordered candidate set (eraser, scribble, glue targets, connector routing):
      * skips the order-map build and the sort that [itemsIn] pays on every call.
      */
-    fun itemsInUnsorted(rect: Rect): List<CanvasItem> = index.query(rect)
+    fun itemsInUnsorted(rect: Rect): List<CanvasItem> {
+        val raw = index.query(rect)
+        if (layers.isDefault || layers.layers.size == 1 && layers.layers[0].visible) return raw
+        return raw.filter { layers.shows(it) }
+    }
 
     /** Union of every item's paint bounds, or null on an empty canvas. Cached between edits. */
     fun contentBounds(): Rect? {
-        if (contentBoundsValid) return cachedContentBounds
+        val nowLayers = layers.layers
+        if (contentBoundsValid && boundsLayers == nowLayers) return cachedContentBounds
         var acc: Rect? = null
+        val allShown = layers.isDefault
         for (item in backing) {
+            if (!allShown && !layers.shows(item)) continue
             val b = item.paintBounds()
             if (!b.isFinite()) continue
             acc = acc?.union(b) ?: b
         }
         cachedContentBounds = acc
+        boundsLayers = nowLayers.toList()
         contentBoundsValid = true
         return acc
     }

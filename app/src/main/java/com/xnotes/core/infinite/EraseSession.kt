@@ -104,7 +104,7 @@ class EraseSession(private val doc: InfiniteDocument) {
             val snap = live.toList()
             for (item in snap) {
                 if (gone.containsKey(item)) continue
-                if (!EraseRule.erasable(item, kinds)) continue
+                if (!doc.layers.editable(item) || !EraseRule.erasable(item, kinds)) continue
                 if (!item.paintBounds().intersects(box)) continue
                 if (EraseRule.takesFill(item, p.x, p.y, radius, kinds)) {
                     val shape = item as ShapeItem
@@ -130,6 +130,7 @@ class EraseSession(private val doc: InfiniteDocument) {
                 for (f in fragments) {
                     f.sync = item.sync // pieces were written when the whole was
                     f.group = item.group
+                    f.layer = item.layer
                 }
                 val touched = item.paintBounds()
                 // Coalesce the z-order publish across everything this pass cuts: each splice still
@@ -155,7 +156,7 @@ class EraseSession(private val doc: InfiniteDocument) {
     fun eraseWhole(items: List<CanvasItem>) {
         var removed = false
         for (item in items) {
-            if (item.locked) continue
+            if (!doc.layers.editable(item)) continue
             val at = doc.replaceItem(item, emptyList(), notifyOrder = false)
             if (at < 0) continue
             removed = true

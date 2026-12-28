@@ -668,7 +668,7 @@ object PdfExporter {
         paintRuling(page, r) // page ruling sits behind the ink
         r.endMark()
         val invert = page.resolvedInvertColors(doc)
-        PageLayers.paint(page.items.forExport(), {
+        PageLayers.paint(page.items.filter { doc.layers.shows(it) }.forExport(), {
             flow.paint(page, r, cover, tagged = ctx.tags != null)
             for (link in flow.links(page)) base.addFlowLink(link)
         }) { item ->
@@ -782,7 +782,7 @@ object PdfExporter {
                     MarkupPainter.paint(r, page.markups, doc.dpi / 72.0) // on bare paper, beneath the ruling
                 }
                 paintRuling(page, r) // ruling behind ink
-                PageLayers.paint(page.items.forExport(), { flow.paint(page, r, cover) }) { it.paint(r) }
+                PageLayers.paint(page.items.filter { doc.layers.shows(it) }.forExport(), { flow.paint(page, r, cover) }) { it.paint(r) }
                 pdf.finishPage(pdfPage)
                 PdfItemRaster.releaseInkGeometry(page.items)
                 onProgress(index + 1, total)

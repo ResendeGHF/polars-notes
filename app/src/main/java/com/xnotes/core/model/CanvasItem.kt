@@ -17,6 +17,9 @@ interface CanvasItem {
     /** Short tag used by the file format: "stroke" | "image" | "text" | "shape". */
     val kind: String
 
+    /** Id of the user layer this item belongs to; 0 is the original layer every old file opens on. */
+    var layer: Int
+
     /** Whether the item exposes resize handles (images, text boxes, shapes do). */
     val resizable: Boolean
 

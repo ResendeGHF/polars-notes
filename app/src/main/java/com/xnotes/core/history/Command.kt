@@ -62,10 +62,17 @@ interface Command {
     fun reshaped(): List<Page> = emptyList()
 }
 
-/** Append an item to a page (finishing a stroke, pasting/inserting, new text). */
-class AddItem(private val page: Page, private val item: CanvasItem) : Command {
+/** Append an item to a page (finishing a stroke, pasting/inserting, new text); with [stack], on top of its layer. */
+class AddItem(
+    private val page: Page,
+    private val item: CanvasItem,
+    private val stack: com.xnotes.core.model.LayerStack? = null,
+) : Command {
     override fun redo() {
-        if (!page.items.containsRef(item)) page.items.add(item)
+        if (!page.items.containsRef(item)) {
+            val at = if (stack != null) stack.slotFor(page.items, item) else page.items.size
+            page.items.add(at, item)
+        }
     }
 
     override fun undo() {
@@ -92,10 +99,17 @@ class InsertItem(private val page: Page, private val item: CanvasItem, private v
     override fun added() = listOf(item)
 }
 
-/** Append several items to a page as one edit (paste / duplicate). */
-class AddItems(private val page: Page, private val items: List<CanvasItem>) : Command {
+/** Append several items to a page as one edit (paste / duplicate); with [stack], each on top of its layer. */
+class AddItems(
+    private val page: Page,
+    private val items: List<CanvasItem>,
+    private val stack: com.xnotes.core.model.LayerStack? = null,
+) : Command {
     override fun redo() {
-        for (item in items) if (!page.items.containsRef(item)) page.items.add(item)
+        for (item in items) if (!page.items.containsRef(item)) {
+            val at = if (stack != null) stack.slotFor(page.items, item) else page.items.size
+            page.items.add(at, item)
+        }
     }
 
     override fun undo() {
