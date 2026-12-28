@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.xnotes.R
 import com.xnotes.core.tasks.TaskColors
 import com.xnotes.core.tasks.TaskMarkdown
@@ -88,22 +89,24 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 
 private enum class TaskFilter { ALL, CALENDAR, LOCAL, PRIORITY }
-private enum class TaskViewMode { AGENDA, WEEK, GRAPH }
+private enum class TaskViewMode { CALENDAR, AGENDA, WEEK, GRAPH }
 
 private val DUE_FMT = DateTimeFormatter.ofPattern("MMM d, HH:mm")
 private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 private val DATE_FMT = DateTimeFormatter.ofPattern("MMM d")
 private val FULL_DATE_FMT = DateTimeFormatter.ofPattern("EEEE, MMM d")
 
-private fun newTaskId(): String = "task_" + UUID.randomUUID().toString()
+internal fun newTaskId(): String = "task_" + UUID.randomUUID().toString()
 
-private fun priorityLabel(p: TaskPriority): Int = when (p) {
+internal fun priorityLabel(p: TaskPriority): Int = when (p) {
     TaskPriority.URGENT -> R.string.task_priority_urgent
     TaskPriority.HIGH -> R.string.task_priority_high
     TaskPriority.MEDIUM -> R.string.task_priority_medium
@@ -124,7 +127,7 @@ private fun parseDue(dateRaw: String, timeRaw: String): Result<Long?> {
     }
 }
 
-private fun formatDue(ms: Long?, now: Long = System.currentTimeMillis()): String {
+internal fun formatDue(ms: Long?, now: Long = System.currentTimeMillis()): String {
     if (ms == null) return ""
     val zone = ZoneId.systemDefault()
     val dt = Instant.ofEpochMilli(ms).atZone(zone)
@@ -149,7 +152,7 @@ private fun extractWikiLinks(task: TaskRecord): List<String> =
     Regex("""\[\[([^\]]+)]]""").findAll(task.bodyMarkdown).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
 
 @Composable
-private fun AccentButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun AccentButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(10.dp)
     Box(
@@ -164,7 +167,7 @@ private fun AccentButton(label: String, enabled: Boolean = true, onClick: () -> 
 }
 
 @Composable
-private fun OutlineButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun OutlineButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(10.dp)
     Box(
@@ -198,11 +201,14 @@ internal fun TaskDashboardPane(
             now = System.currentTimeMillis()
         }
     }
-    var viewMode by remember { mutableStateOf(TaskViewMode.AGENDA) }
+    var viewMode by remember { mutableStateOf(TaskViewMode.CALENDAR) }
     var filter by remember { mutableStateOf(TaskFilter.ALL) }
     var showCompleted by remember { mutableStateOf(false) }
     var weekAnchor by remember { mutableStateOf(LocalDate.now()) }
-    var composerOpen by remember { mutableStateOf(true) }
+    var monthAnchor by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1)) }
+    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var composerOpen by remember { mutableStateOf(false) }
+    var composerTodoList by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
     var notePickerOpen by remember { mutableStateOf(false) }
 
@@ -225,7 +231,26 @@ internal fun TaskDashboardPane(
     val zone = ZoneId.systemDefault()
     val today = remember(now) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
 
+    fun resetComposerFields() {
+        editingId = null
+        title = ""
+        body = ""
+        syncCalendar = false
+        dueDate = ""
+        dueTime = ""
+        duration = "60"
+        priority = TaskPriority.MEDIUM
+        tagsText = ""
+        color = TaskColors.DEFAULT
+        linkNoteId = null
+        linkNoteTitle = null
+        checklistDraft = ""
+        composerError = null
+        composerTodoList = false
+    }
+
     fun loadTask(t: TaskRecord) {
+        resetComposerFields()
         editingId = t.id
         title = t.title
         body = t.bodyMarkdown
@@ -243,21 +268,20 @@ internal fun TaskDashboardPane(
         composerOpen = true
     }
 
+    fun beginNew(todoList: Boolean = false, date: LocalDate? = null) {
+        resetComposerFields()
+        composerTodoList = todoList
+        if (todoList) title = context.getString(R.string.task_todo_list_default_title)
+        if (date != null) {
+            dueDate = date.toString()
+            dueTime = "09:00"
+        }
+        composerOpen = true
+    }
+
     fun clearComposer() {
-        editingId = null
-        title = ""
-        body = ""
-        syncCalendar = false
-        dueDate = ""
-        dueTime = ""
-        duration = "60"
-        priority = TaskPriority.MEDIUM
-        tagsText = ""
-        color = TaskColors.DEFAULT
-        linkNoteId = null
-        linkNoteTitle = null
-        checklistDraft = ""
-        composerError = null
+        resetComposerFields()
+        composerOpen = false
     }
 
     fun saveComposer() {
@@ -388,10 +412,17 @@ internal fun TaskDashboardPane(
         }
         list
     }
+    val dayTasks = remember(filtered, selectedDate, zone) {
+        filtered.filter { t ->
+            t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == selectedDate } == true
+        }.sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
+    }
+    val dayLabel = remember(selectedDate) {
+        DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.getDefault()).format(selectedDate)
+    }
 
     Column(Modifier.fillMaxSize()) {
-        // Header
-        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!sidebarOpen) {
                 Tooltip(stringResource(R.string.show_sidebar)) {
                     IconButton(onClick = onShowSidebar) {
@@ -406,7 +437,7 @@ internal fun TaskDashboardPane(
                 fontSize = 21.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(start = if (sidebarOpen) 12.dp else 0.dp),
             )
             if (gsState.connected && prefs.taskCalendarSync) {
                 IconButton(onClick = { scope.launch { withContext(Dispatchers.IO) { com.xnotes.tasks.GoogleCalendarSync.syncNow() } } }, enabled = !gsState.busy) {
@@ -415,12 +446,26 @@ internal fun TaskDashboardPane(
             }
         }
 
-        // Scrollable dashboard body
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(key = "actions") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AccentButton(stringResource(R.string.task_new_task)) { beginNew(false) }
+                    OutlineButton(stringResource(R.string.task_new_todo_list)) { beginNew(true) }
+                }
+            }
+
+            item(key = "summary") {
+                TaskSummaryStrip(visibleTasks, now, today, zone)
+            }
+
             item(key = "quickadd") {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -452,64 +497,6 @@ internal fun TaskDashboardPane(
                     if (syncCalendar) {
                         Text(stringResource(R.string.task_sync_calendar_hint), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlineButton(if (composerOpen) stringResource(R.string.task_composer_collapse) else stringResource(R.string.task_composer_expand)) {
-                            composerOpen = !composerOpen
-                            if (!composerOpen) clearComposer()
-                        }
-                        if (!composerOpen) {
-                            Text(stringResource(R.string.task_quick_add_hint), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, modifier = Modifier.weight(1f))
-                        }
-                    }
-                    if (composerOpen) {
-                        TaskComposer(
-                            editor = editor,
-                            title = title,
-                            onTitle = { title = it },
-                            body = body,
-                            onBody = { body = it },
-                            syncCalendar = syncCalendar,
-                            onSyncCalendar = {
-                                syncCalendar = it
-                                if (it) { linkNoteId = null; linkNoteTitle = null }
-                            },
-                            dueDate = dueDate,
-                            onDueDate = { dueDate = it },
-                            dueTime = dueTime,
-                            onDueTime = { dueTime = it },
-                            duration = duration,
-                            onDuration = { duration = it },
-                            priority = priority,
-                            onPriority = { priority = it },
-                            tagsText = tagsText,
-                            onTags = { tagsText = it },
-                            color = color,
-                            onColor = { color = it },
-                            linkNoteId = linkNoteId,
-                            linkNoteTitle = linkNoteTitle,
-                            onPickNote = { notePickerOpen = true },
-                            onClearNote = { linkNoteId = null; linkNoteTitle = null },
-                            onAttachCurrent = editor.currentUri?.let { cur ->
-                                {
-                                    linkNoteId = cur
-                                    linkNoteTitle = editor.openDocumentTitle
-                                }
-                            },
-                            checklistDraft = checklistDraft,
-                            onChecklistDraft = { checklistDraft = it },
-                            onAddChecklist = {
-                                if (checklistDraft.isNotBlank()) {
-                                    body = TaskMarkdown.appendChecklistItem(body, checklistDraft)
-                                    checklistDraft = ""
-                                }
-                            },
-                            error = composerError,
-                            editing = editingId != null,
-                            canSave = title.isNotBlank(),
-                            onSave = { saveComposer() },
-                            onCancel = { clearComposer() },
-                        )
-                    }
                 }
             }
 
@@ -520,6 +507,7 @@ internal fun TaskDashboardPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        FilterChip(selected = viewMode == TaskViewMode.CALENDAR, onClick = { viewMode = TaskViewMode.CALENDAR }, label = { Text(stringResource(R.string.task_view_calendar), fontSize = 12.sp) })
                         FilterChip(selected = viewMode == TaskViewMode.AGENDA, onClick = { viewMode = TaskViewMode.AGENDA }, label = { Text(stringResource(R.string.task_view_agenda), fontSize = 12.sp) })
                         FilterChip(selected = viewMode == TaskViewMode.WEEK, onClick = { viewMode = TaskViewMode.WEEK }, label = { Text(stringResource(R.string.task_view_week), fontSize = 12.sp) })
                         FilterChip(selected = viewMode == TaskViewMode.GRAPH, onClick = { viewMode = TaskViewMode.GRAPH }, label = { Text(stringResource(R.string.task_view_graph), fontSize = 12.sp) })
@@ -547,6 +535,65 @@ internal fun TaskDashboardPane(
             }
 
             when (viewMode) {
+                TaskViewMode.CALENDAR -> {
+                    item(key = "month") {
+                        MonthCalendar(
+                            tasks = filtered,
+                            monthAnchor = monthAnchor,
+                            selectedDate = selectedDate,
+                            now = now,
+                            zone = zone,
+                            onSelectDate = { selectedDate = it },
+                            onPrevMonth = {
+                                monthAnchor = monthAnchor.minusMonths(1)
+                                selectedDate = monthAnchor.withDayOfMonth(1)
+                            },
+                            onNextMonth = {
+                                monthAnchor = monthAnchor.plusMonths(1)
+                                selectedDate = monthAnchor.withDayOfMonth(1)
+                            },
+                            onToday = {
+                                val d = LocalDate.now()
+                                monthAnchor = d.withDayOfMonth(1)
+                                selectedDate = d
+                            },
+                            onQuickAddAt = { date -> beginNew(false, date) },
+                            onEdit = { loadTask(it) },
+                            onToggle = { task, done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
+                            onOpenNote = { id -> onOpenNote(id) },
+                        )
+                    }
+                    item(key = "dayHeader") {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.task_day_tasks, dayLabel),
+                                color = palette.accent.toComposeColor(),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlineButton(stringResource(R.string.task_add_on_day)) { beginNew(false, selectedDate) }
+                        }
+                    }
+                    if (dayTasks.isEmpty()) {
+                        item(key = "dayEmpty") {
+                            Text(stringResource(R.string.task_empty), color = palette.textDim.toComposeColor(), fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                    } else {
+                        items(dayTasks, key = { it.id }) { task ->
+                            TaskCard(
+                                task = task,
+                                now = now,
+                                onToggle = { done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
+                                onEdit = { loadTask(task) },
+                                onDelete = { scope.launch { TaskStore.delete(task.id) } },
+                                onOpenNote = { task.noteId?.let(onOpenNote) },
+                                onOpenBody = { newBody -> scope.launch { TaskStore.upsert(task.copy(bodyMarkdown = newBody)) } },
+                                onOpenUrl = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } },
+                            )
+                        }
+                    }
+                }
                 TaskViewMode.AGENDA -> {
                     val sections = agendaSectionsBy(filtered, filter, now, today, zone) { resId -> context.getString(resId) }
                     for ((sectionTitle, list) in sections) {
@@ -576,11 +623,7 @@ internal fun TaskDashboardPane(
                         onPrev = { weekAnchor = weekAnchor.minusWeeks(1) },
                         onNext = { weekAnchor = weekAnchor.plusWeeks(1) },
                         onThis = { weekAnchor = LocalDate.now() },
-                        onQuickAddAt = { date ->
-                            dueDate = date.toString()
-                            dueTime = "09:00"
-                            composerOpen = true
-                        },
+                        onQuickAddAt = { date -> beginNew(false, date) },
                         onEdit = { loadTask(it) },
                         onToggle = { task, done -> scope.launch { TaskStore.toggleCompleted(task.id, done) } },
                         onDelete = { task -> scope.launch { TaskStore.delete(task.id) } },
@@ -592,7 +635,7 @@ internal fun TaskDashboardPane(
                 }
             }
 
-            if (filtered.isEmpty() && viewMode != TaskViewMode.GRAPH) {
+            if (filtered.isEmpty() && viewMode == TaskViewMode.AGENDA) {
                 item(key = "empty") {
                     Text(
                         stringResource(R.string.task_empty),
@@ -601,6 +644,87 @@ internal fun TaskDashboardPane(
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
                     )
                 }
+            }
+        }
+    }
+
+    if (composerOpen) {
+        Dialog(onDismissRequest = { clearComposer() }) {
+            Column(
+                Modifier.fillMaxWidth().widthIn(max = 640.dp).heightIn(max = 720.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.menuBg.toComposeColor())
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(
+                            when {
+                                editingId != null -> R.string.task_composer_edit
+                                composerTodoList -> R.string.task_new_todo_list
+                                else -> R.string.task_new_task
+                            }
+                        ),
+                        color = palette.text.toComposeColor(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { clearComposer() }, modifier = Modifier.size(34.dp)) {
+                        Icon(XnotesIcons.close, stringResource(R.string.task_cancel), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
+                    }
+                }
+                TaskComposer(
+                    editor = editor,
+                    title = title,
+                    onTitle = { title = it },
+                    body = body,
+                    onBody = { body = it },
+                    syncCalendar = syncCalendar,
+                    onSyncCalendar = {
+                        syncCalendar = it
+                        if (it) { linkNoteId = null; linkNoteTitle = null }
+                    },
+                    dueDate = dueDate,
+                    onDueDate = { dueDate = it },
+                    dueTime = dueTime,
+                    onDueTime = { dueTime = it },
+                    duration = duration,
+                    onDuration = { duration = it },
+                    priority = priority,
+                    onPriority = { priority = it },
+                    tagsText = tagsText,
+                    onTags = { tagsText = it },
+                    color = color,
+                    onColor = { color = it },
+                    linkNoteId = linkNoteId,
+                    linkNoteTitle = linkNoteTitle,
+                    onPickNote = { notePickerOpen = true },
+                    onClearNote = { linkNoteId = null; linkNoteTitle = null },
+                    onAttachCurrent = editor.currentUri?.let { cur ->
+                        {
+                            linkNoteId = cur
+                            linkNoteTitle = editor.openDocumentTitle
+                        }
+                    },
+                    checklistDraft = checklistDraft,
+                    onChecklistDraft = { checklistDraft = it },
+                    onAddChecklist = {
+                        if (checklistDraft.isNotBlank()) {
+                            body = TaskMarkdown.appendChecklistItem(body, checklistDraft)
+                            checklistDraft = ""
+                        }
+                    },
+                    error = composerError,
+                    editing = editingId != null,
+                    canSave = title.isNotBlank(),
+                    onSave = { saveComposer() },
+                    onCancel = { clearComposer() },
+                    todoListMode = composerTodoList,
+                )
             }
         }
     }
@@ -616,6 +740,224 @@ internal fun TaskDashboardPane(
             },
             onDismiss = { notePickerOpen = false },
         )
+    }
+}
+
+@Composable
+private fun TaskSummaryStrip(
+    tasks: List<TaskRecord>,
+    now: Long,
+    today: LocalDate,
+    zone: ZoneId,
+) {
+    val palette = LocalPalette.current
+    val open = tasks.count { !it.completed }
+    val overdue = tasks.count { t ->
+        if (t.completed) return@count false
+        val due = t.dueAt ?: return@count false
+        Instant.ofEpochMilli(due).atZone(zone).toLocalDate().isBefore(today)
+    }
+    val todayCount = tasks.count { t ->
+        if (t.completed) return@count false
+        t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == today } == true
+    }
+    val upcoming = tasks.count { t ->
+        if (t.completed) return@count false
+        val due = t.dueAt ?: return@count false
+        val d = Instant.ofEpochMilli(due).atZone(zone).toLocalDate()
+        d.isAfter(today) && !d.isAfter(today.plusDays(7))
+    }
+    val items = listOf(
+        Triple(open, R.string.task_summary_open, palette.accent),
+        Triple(overdue, R.string.task_summary_overdue, palette.danger),
+        Triple(todayCount, R.string.task_summary_today, palette.accent),
+        Triple(upcoming, R.string.task_summary_upcoming, palette.text),
+    )
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((count, label, tint) in items) {
+            Column(
+                Modifier.width(118.dp).clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface.toComposeColor())
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text(count.toString(), color = tint.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Text(stringResource(label), color = palette.textDim.toComposeColor(), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCalendar(
+    tasks: List<TaskRecord>,
+    monthAnchor: LocalDate,
+    selectedDate: LocalDate,
+    now: Long,
+    zone: ZoneId,
+    onSelectDate: (LocalDate) -> Unit,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onToday: () -> Unit,
+    onQuickAddAt: (LocalDate) -> Unit,
+    onEdit: (TaskRecord) -> Unit,
+    onToggle: (TaskRecord, Boolean) -> Unit,
+    onOpenNote: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    val today = LocalDate.now()
+    val first = monthAnchor.withDayOfMonth(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val days = remember(monthAnchor) { (0L until 42L).map { first.plusDays(it) } }
+    val tasksByDay = remember(tasks, zone) {
+        tasks.groupBy { t -> t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } }
+    }
+    val monthTitle = remember(monthAnchor) {
+        DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()).format(monthAnchor)
+    }
+    val weekdays = remember {
+        DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(palette.surface.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(14.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlineButton(stringResource(R.string.task_month_prev)) { onPrevMonth() }
+            OutlineButton(stringResource(R.string.task_week_this)) { onToday() }
+            Text(
+                monthTitle,
+                color = palette.text.toComposeColor(),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            OutlineButton(stringResource(R.string.task_month_next)) { onNextMonth() }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            for (label in weekdays) {
+                Text(
+                    label,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                )
+            }
+        }
+        for (week in 0 until 6) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (col in 0 until 7) {
+                    val day = days[week * 7 + col]
+                    val inMonth = day.month == monthAnchor.month && day.year == monthAnchor.year
+                    val selected = day == selectedDate
+                    val isToday = day == today
+                    val dayTasks = tasksByDay[day].orEmpty()
+                    val bg = when {
+                        selected -> palette.accent.withAlpha(34).toComposeColor()
+                        isToday -> palette.accent.withAlpha(16).toComposeColor()
+                        inMonth -> palette.panel.toComposeColor().copy(alpha = 0.55f)
+                        else -> palette.surface.toComposeColor().copy(alpha = 0.35f)
+                    }
+                    Box(
+                        Modifier.weight(1f).height(72.dp).clip(RoundedCornerShape(8.dp))
+                            .background(bg)
+                            .border(
+                                1.dp,
+                                if (selected || isToday) palette.accent.toComposeColor().copy(alpha = if (selected) 0.9f else 0.45f)
+                                else palette.border.toComposeColor().copy(alpha = if (inMonth) 0.7f else 0.35f),
+                                RoundedCornerShape(8.dp),
+                            )
+                            .clickable { onSelectDate(day) },
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    day.dayOfMonth.toString(),
+                                    color = if (inMonth) palette.text.toComposeColor() else palette.textDim.toComposeColor().copy(alpha = 0.65f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isToday || selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    Modifier.size(15.dp).clip(RoundedCornerShape(4.dp))
+                                        .clickable { onQuickAddAt(day) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        XnotesIcons.plus,
+                                        stringResource(R.string.task_add_on_day),
+                                        tint = palette.accent.toComposeColor(),
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                            if (dayTasks.isNotEmpty()) {
+                                val shown = dayTasks.take(2)
+                                for (t in shown) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Box(Modifier.size(5.dp).clip(CircleShape).background(paletteForPriority(t.priority)))
+                                        Text(
+                                            t.title.ifBlank { "Untitled" },
+                                            color = if (t.completed) palette.textDim.toComposeColor() else palette.text.toComposeColor(),
+                                            fontSize = 8.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textDecoration = if (t.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                        )
+                                    }
+                                }
+                                if (dayTasks.size > shown.size) {
+                                    Text("+${dayTasks.size - shown.size}", color = palette.textDim.toComposeColor(), fontSize = 8.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val selectedTasks = tasksByDay[selectedDate].orEmpty()
+        if (selectedTasks.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (task in selectedTasks.take(8)) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(palette.panel.toComposeColor().copy(alpha = 0.6f))
+                            .clickable { onEdit(task) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Checkbox(checked = task.completed, onCheckedChange = { onToggle(task, it) }, modifier = Modifier.size(22.dp))
+                        Text(
+                            task.title.ifBlank { "Untitled" },
+                            color = palette.text.toComposeColor(),
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (task.noteId != null) {
+                            Box(Modifier.size(16.dp).clickable { task.noteId?.let(onOpenNote) }, contentAlignment = Alignment.Center) {
+                                Icon(XnotesIcons.link, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -659,6 +1001,7 @@ private fun TaskComposer(
     canSave: Boolean,
     onSave: () -> Unit,
     onCancel: () -> Unit,
+    todoListMode: Boolean = false,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -677,6 +1020,9 @@ private fun TaskComposer(
             Text(stringResource(R.string.task_sync_calendar), color = palette.text.toComposeColor(), fontSize = 12.5.sp, modifier = Modifier.weight(1f))
             Switch(checked = syncCalendar, onCheckedChange = onSyncCalendar)
         }
+        if (todoListMode) {
+            Text(stringResource(R.string.task_todo_list_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+        }
         if (syncCalendar) {
             Text(stringResource(R.string.task_sync_calendar_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
         } else {
@@ -684,7 +1030,7 @@ private fun TaskComposer(
             OutlinedTextField(
                 value = body,
                 onValueChange = onBody,
-                label = { Text(stringResource(R.string.task_body_hint), fontSize = 11.5.sp) },
+                label = { Text(stringResource(if (todoListMode) R.string.task_checklist_item_hint else R.string.task_body_hint), fontSize = 11.5.sp) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp, max = 220.dp),
                 maxLines = 10,
             )
@@ -785,7 +1131,7 @@ private fun TaskComposer(
     }
 }
 
-private fun paletteForPriority(p: TaskPriority): Color = when (p) {
+internal fun paletteForPriority(p: TaskPriority): Color = when (p) {
     TaskPriority.URGENT -> Color(0xFFEF4444)
     TaskPriority.HIGH -> Color(0xFFF59E0B)
     TaskPriority.MEDIUM -> Color(0xFF3B82F6)
@@ -1381,7 +1727,7 @@ internal fun CurrentContextTodosSheet(
 }
 
 @Composable
-private fun ContextTaskRow(
+internal fun ContextTaskRow(
     task: TaskRecord,
     now: Long,
     onToggle: (Boolean) -> Unit,

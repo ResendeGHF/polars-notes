@@ -100,6 +100,10 @@ class LlmModelTest {
             llmChatHeightFraction = 0.6f,
             llmChatXFraction = 0.25f,
             llmChatYFraction = 0.75f,
+            taskPaneWidthFraction = 0.52f,
+            taskPaneHeightFraction = 0.58f,
+            taskPaneXFraction = 0.4f,
+            taskPaneYFraction = 0.3f,
         )
         val back = Preferences.fromJson(p.toJson())
         assertEquals(false, back.llmUseRag)
@@ -122,6 +126,10 @@ class LlmModelTest {
         assertEquals(0.6f, back.llmChatHeightFraction)
         assertEquals(0.25f, back.llmChatXFraction)
         assertEquals(0.75f, back.llmChatYFraction)
+        assertEquals(0.52f, back.taskPaneWidthFraction)
+        assertEquals(0.58f, back.taskPaneHeightFraction)
+        assertEquals(0.4f, back.taskPaneXFraction)
+        assertEquals(0.3f, back.taskPaneYFraction)
 
         val wild = JSONObject()
             .put("llm_rag_chunk_size", 1)
@@ -134,6 +142,10 @@ class LlmModelTest {
             .put("llm_chat_height_fraction", -1.0)
             .put("llm_chat_x_fraction", 99.0)
             .put("llm_chat_y_fraction", -99.0)
+            .put("task_pane_width_fraction", 99.0)
+            .put("task_pane_height_fraction", -1.0)
+            .put("task_pane_x_fraction", 99.0)
+            .put("task_pane_y_fraction", -99.0)
         val clamped = Preferences.fromJson(wild)
         assertEquals(200, clamped.llmRagChunkSize)
         assertEquals(10, clamped.llmRagTopK)
@@ -145,6 +157,10 @@ class LlmModelTest {
         assertEquals(Preferences.LLM_CHAT_HEIGHT_MIN, clamped.llmChatHeightFraction)
         assertEquals(1f, clamped.llmChatXFraction)
         assertEquals(0f, clamped.llmChatYFraction)
+        assertEquals(Preferences.TASK_PANE_WIDTH_MAX, clamped.taskPaneWidthFraction)
+        assertEquals(Preferences.TASK_PANE_HEIGHT_MIN, clamped.taskPaneHeightFraction)
+        assertEquals(1f, clamped.taskPaneXFraction)
+        assertEquals(0f, clamped.taskPaneYFraction)
     }
 
     @Test fun retiredModelDefaultsUpgradeToCurrentProviderModels() {

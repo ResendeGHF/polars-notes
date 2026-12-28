@@ -2208,6 +2208,11 @@ private fun EditorScreen(
                             val originPage = pane.state.pageIndexAtContent(originAt) ?: pane.state.currentPageIndex()
                             noteLinkRequest = NoteLinkRequest(pane, originAt, originPage)
                         },
+                        onOpenDashboard = {
+                            editor.tray.taskContextOpen = false
+                            backstageView = com.xnotes.ui.BackstageView.DASHBOARD
+                            editor.goHomeAll()
+                        },
                     )
                     // Note-link taps open the target in the other split pane, or switch this tab.
                     editor.onOpenNoteLink = { uri, page -> followNoteLink(editor.active, uri, page) }
@@ -2490,18 +2495,6 @@ private fun EditorScreen(
                     androidx.compose.material3.TextButton(onClick = { proceed(false) }) {
                         androidx.compose.material3.Text(stringResource(R.string.task_share_strip_todos))
                     }
-                },
-            )
-        }
-        if (editor.tray.taskContextOpen) {
-            com.xnotes.ui.CurrentContextTodosSheet(
-                editor = editor,
-                onDismiss = { editor.tray.taskContextOpen = false },
-                onOpenNote = { uri -> guarded(editor) { openTreeFile(uri) } },
-                onOpenDashboard = {
-                    editor.tray.taskContextOpen = false
-                    backstageView = com.xnotes.ui.BackstageView.DASHBOARD
-                    editor.goHomeAll()
                 },
             )
         }
@@ -2838,6 +2831,8 @@ private class PaneActions(
     val onOpenMathStudio: () -> Unit,
     /** Open the note-link dialog for [Editor], placing at [com.xnotes.core.geometry.Pt] when set. */
     val onInsertNoteLink: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
+    /** Leave the note and show the task dashboard/calendar backstage view. */
+    val onOpenDashboard: () -> Unit,
 )
 
 /** Neither pane of a split may be squeezed below this share of the split axis. */
@@ -3667,6 +3662,16 @@ private fun EditorPane(
             editor = editor,
             modifier = Modifier.fillMaxSize(),
             panelModifier = takeFocus,
+        )
+    }
+    if (focused && editor.tray.taskContextOpen) {
+        com.xnotes.ui.FloatingTaskPane(
+            editor = editor,
+            modifier = Modifier.fillMaxSize(),
+            panelModifier = takeFocus,
+            onClose = { editor.tray.taskContextOpen = false },
+            onOpenNote = { uri -> actions.onOpenFile(editor, uri) },
+            onOpenDashboard = actions.onOpenDashboard,
         )
     }
     if (focused && com.xnotes.ui.Dictation.isActive) {

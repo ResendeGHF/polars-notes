@@ -126,6 +126,14 @@ data class Preferences(
     val transcriptXFraction: Float = TRANSCRIPT_X_DEFAULT,
     /** Floating transcript pane vertical travel: 0 is the top edge, 1 the bottom edge. */
     val transcriptYFraction: Float = TRANSCRIPT_Y_DEFAULT,
+    /** Share of the editor pane width used by the floating Current Context TODOs pane. */
+    val taskPaneWidthFraction: Float = TASK_PANE_WIDTH_DEFAULT,
+    /** Share of the editor pane height used by the floating Current Context TODOs pane. */
+    val taskPaneHeightFraction: Float = TASK_PANE_HEIGHT_DEFAULT,
+    /** Floating task pane horizontal travel: 0 is the left edge, 1 the right edge. */
+    val taskPaneXFraction: Float = TASK_PANE_X_DEFAULT,
+    /** Floating task pane vertical travel: 0 is the top edge, 1 the bottom edge. */
+    val taskPaneYFraction: Float = TASK_PANE_Y_DEFAULT,
     /** Tool the stylus side button activates while held; "none" disables it. */
     val penButtonTool: String = "eraser",
     /** Tool a two-button pen's second side button activates while held; "none" disables it. */
@@ -327,6 +335,10 @@ data class Preferences(
         .put("transcript_height_fraction", transcriptHeightFraction.toDouble())
         .put("transcript_x_fraction", transcriptXFraction.toDouble())
         .put("transcript_y_fraction", transcriptYFraction.toDouble())
+        .put("task_pane_width_fraction", taskPaneWidthFraction.toDouble())
+        .put("task_pane_height_fraction", taskPaneHeightFraction.toDouble())
+        .put("task_pane_x_fraction", taskPaneXFraction.toDouble())
+        .put("task_pane_y_fraction", taskPaneYFraction.toDouble())
         .put("pen_button_tool", penButtonTool)
         .put("pen_button_2_tool", penButton2Tool)
         .put("pen_button_hover", penButtonHover)
@@ -502,6 +514,15 @@ data class Preferences(
         /** Default top-left placement so chat (top-right) and transcript can sit side by side. */
         const val TRANSCRIPT_X_DEFAULT = 0.0f
         const val TRANSCRIPT_Y_DEFAULT = 0.0f
+        /** Bounds and default for the floating Current Context TODOs pane. */
+        const val TASK_PANE_WIDTH_MIN = 0.30f
+        const val TASK_PANE_WIDTH_MAX = 1.0f
+        const val TASK_PANE_WIDTH_DEFAULT = 0.44f
+        const val TASK_PANE_HEIGHT_MIN = 0.30f
+        const val TASK_PANE_HEIGHT_MAX = 1.0f
+        const val TASK_PANE_HEIGHT_DEFAULT = 0.62f
+        const val TASK_PANE_X_DEFAULT = 1.0f
+        const val TASK_PANE_Y_DEFAULT = 0.0f
 
         /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
@@ -659,6 +680,18 @@ data class Preferences(
                 transcriptYFraction = o.optDouble("transcript_y_fraction", TRANSCRIPT_Y_DEFAULT.toDouble())
                     .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
                     ?: TRANSCRIPT_Y_DEFAULT,
+                taskPaneWidthFraction = o.optDouble("task_pane_width_fraction", TASK_PANE_WIDTH_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(TASK_PANE_WIDTH_MIN, TASK_PANE_WIDTH_MAX)
+                    ?: TASK_PANE_WIDTH_DEFAULT,
+                taskPaneHeightFraction = o.optDouble("task_pane_height_fraction", TASK_PANE_HEIGHT_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(TASK_PANE_HEIGHT_MIN, TASK_PANE_HEIGHT_MAX)
+                    ?: TASK_PANE_HEIGHT_DEFAULT,
+                taskPaneXFraction = o.optDouble("task_pane_x_fraction", TASK_PANE_X_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: TASK_PANE_X_DEFAULT,
+                taskPaneYFraction = o.optDouble("task_pane_y_fraction", TASK_PANE_Y_DEFAULT.toDouble())
+                    .toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                    ?: TASK_PANE_Y_DEFAULT,
                 penButtonTool = o.optString("pen_button_tool", "eraser").ifEmpty { "eraser" },
                 penButton2Tool = o.optString("pen_button_2_tool", "pan").ifEmpty { "pan" },
                 penButtonHover = o.optBoolean("pen_button_hover", false),
