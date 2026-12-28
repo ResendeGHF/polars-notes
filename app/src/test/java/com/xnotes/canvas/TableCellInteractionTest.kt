@@ -94,6 +94,7 @@ class TableCellInteractionTest {
         assertTrue(field.session > 0L)
         assertEquals("", field.text)
         assertEquals(88.0, field.width, 1e-9)
+        assertEquals(com.xnotes.core.pal.HAlign.RIGHT, field.align)
 
         c.updateEditingText("hello")
         assertEquals("hello", f.table.cell(2, 1))
@@ -157,23 +158,36 @@ class TableCellInteractionTest {
         assertFalse(f.controller.isEditingText)
     }
 
-    @Test fun penTapInCellOpensEditorWithoutInkAndTapOnAnotherCellCommits() {
+    @Test fun stylusTapInCellWritesDotInsteadOfOpeningEditor() {
         val f = setup()
         val c = f.controller
         val at = f.vp(Pt(300.0, 140.0))
         assertTrue(c.tryOnyxPenDown(at.x, at.y, 0.5, 1000L))
         c.onyxPenUp(at.x, at.y, 0.5, 1010L)
-        assertTrue(c.isEditingText)
-        assertEquals(Triple(f.table, 1, 2), c.editingTableTarget())
-        assertEquals("no dot left by the tap", 1, f.state.document.pages[0].items.size)
+        assertFalse("a stylus tap must not enter cell edit mode", c.isEditingText)
+        assertNull(c.editingTableTarget())
+        assertNull(f.table!!.editingCell)
+        // The tap became an ink dot in the cell rather than a keyboard edit.
+        val strokes = f.state.document.pages[0].items.filterIsInstance<Stroke>()
+        assertEquals(1, strokes.size)
+        assertTrue(f.table.rect.contains(strokes.single().bounds().center))
+    }
 
+    @Test fun openingAnotherCellCommitsPreviousThroughControllerUpdate() {
+        val f = setup()
+        val c = f.controller
+        c.startTableCellEditing(c.tableCellAt(0, Pt(300.0, 140.0))!!)
+        // Off-diagonal cell must be the one hidden while editing.
+        assertEquals(2 to 1, f.table!!.editingCell)
         c.updateEditingText("typed")
-        val other = f.vp(Pt(100.0, 80.0))
-        assertTrue(c.tryOnyxPenDown(other.x, other.y, 0.5, 2000L))
-        c.onyxPenUp(other.x, other.y, 0.5, 2010L)
-        assertEquals("typed", f.table!!.cell(2, 1))
+        assertEquals("typed", f.table.cell(2, 1))
+        val other = c.tableCellAt(0, Pt(100.0, 80.0))!!
+        c.startTableCellEditing(other)
+        assertEquals("typed", f.table.cell(2, 1))
         assertEquals(Triple(f.table, 0, 0), c.editingTableTarget())
-        assertEquals(1, f.state.document.pages[0].items.size)
+        assertEquals(0 to 0, f.table.editingCell)
+        assertTrue(f.table.editingCell != (2 to 1))
+        assertTrue(f.history.canUndo)
     }
 
     @Test fun inkStrokeInsideACellReportsThatCellOnly() {

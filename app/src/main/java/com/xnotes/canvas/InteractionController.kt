@@ -562,6 +562,8 @@ class InteractionController(
     // --- Onyx BOOX low-latency stylus (see OnyxPen) ---
     /** True while a stroke fed by the Onyx raw channel (not MotionEvent) is under the pen. */
     private var onyxStroke = false
+    /** True when the current gesture started with a finger (never for stylus/Onyx/eraser pointers). */
+    private var gestureIsFinger = false
     /** True while an erasure fed by the Onyx raw channel is in progress. */
     private var onyxErasing = false
     /** Down point of the Onyx-owned gesture in viewport px, for the tap-vs-drag slop. */
@@ -1014,7 +1016,8 @@ class InteractionController(
         editingTableRow = ref.row
         editingTableCol = ref.col
         editingTableBefore = table.snapshotGeometry()
-        table.editingCell = ref.row to ref.col
+        // TableItem keys editingCell by (column, row), matching its paint loop and cell(c, r).
+        table.editingCell = ref.col to ref.row
         tableEditSession++
         repairTableCell(table, ref.pageIndex, ref.row, ref.col)
         onTextEditStart(editingField())
@@ -1402,6 +1405,7 @@ class InteractionController(
         drawingIsStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS
         drawingIsCalibrated = toolType == MotionEvent.TOOL_TYPE_STYLUS ||
             toolType == MotionEvent.TOOL_TYPE_ERASER
+        gestureIsFinger = toolType == MotionEvent.TOOL_TYPE_FINGER
 
         // Coordinate-link picking: every single-pointer gesture pans (or becomes a tap on lift),
         // never draws or grabs a selection handle; multi-pointer pinches still zoom.
@@ -1457,7 +1461,7 @@ class InteractionController(
             }
             if (editingTableCell != null) {
                 // A finger off the cell pans and leaves the edit live until the tap settles; a
-                // stylus commits at once and proceeds (so a tap on another cell edits that one).
+                // stylus commits at once and proceeds to write ink instead of reopening a cell.
                 if (toolType == MotionEvent.TOOL_TYPE_FINGER) {
                     panMayCommitText = true
                     beginPan(vx, vy)
@@ -2017,6 +2021,7 @@ class InteractionController(
                 val upViewport = up
                 val tap = !downStoppedFling && upViewport.distanceTo(panDownViewport) <= TAP_SLOP
                 val putAway = pointPick == null && tap && onTap?.invoke(upViewport) == true
+                val finger = e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER
                 if (tap && pointPick != null) {
                     pointPick?.invoke(upViewport)
                     mode = PointerMode.IDLE
@@ -2027,7 +2032,7 @@ class InteractionController(
                     panMayCommitText = false
                     when {
                         tap -> {
-                            val nextCell = tableCellAtContent(content)
+                            val nextCell = if (finger) tableCellAtContent(content) else null
                             commitTextEdit(restoreTool = true, select = true)
                             if (nextCell != null && editingTableCell == null && state.overscrollY <= 0.0) {
                                 startTableCellEditing(nextCell)
@@ -2043,10 +2048,10 @@ class InteractionController(
                     if (textCleared) pdfText?.clear()
                     // A finger tap (no drag) that didn't just halt a glide, landing off the current
                     // selection, dismisses it — the finger's counterpart to the stylus's empty-tap clear.
-                    val finger = e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER
                     val cornerHandled = !textCleared && tap && !putAway && finger && state.overscrollY <= 0.0 && tryBookmarkCorner(upViewport)
                     val linkHandled = !textCleared && !cornerHandled && tap && state.overscrollY <= 0.0 && tryLinkTap(content)
-                    val tableTap = if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled &&
+                    // Only a finger opens a table cell for typing; a stylus over a cell writes ink.
+                    val tableTap = if (tap && finger && !putAway && !textCleared && !cornerHandled && !linkHandled &&
                         state.overscrollY <= 0.0 && editingTableCell == null && e.eventTime - e.downTime < LONG_PRESS_MS
                     ) tableCellAtContent(content) else null
                     if (tap && !putAway && !textCleared && !cornerHandled && !linkHandled && tableTap == null && !hasSelection && e.eventTime - e.downTime < LONG_PRESS_MS) onBareTap?.invoke()
@@ -2635,13 +2640,16 @@ class InteractionController(
             // takes the nib's broad face) before the stroke is committed or held for fading.
             stroke.finished = true
             stitchCrossedSpeedWidths(stroke)
-            val tapCell = if (tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS &&
+            val tapCellAt = if (tapCandidate && upTimeMs - tapDownTime < LONG_PRESS_MS &&
                 stickyDrawTarget == null && stroke.tool != Tool.HIGHLIGHTER
             ) tableCellAt(pi, Pt(stroke.xAt(0), stroke.yAt(0))) else null
+            // Only a finger tap opens a cell for typing. A stylus tap is handwriting: keep the dot.
+            val tapCell = tapCellAt?.takeIf { gestureIsFinger }
+            val stylusCellDot = tapCellAt != null && !gestureIsFinger && stroke.tool != Tool.HIGHLIGHTER
             var filedStroke: Pair<Int, Stroke>? = null
             when {
                 // A bare tap whose only job was to dismiss the selection: drop the dot it would leave.
-                strokeDismissedSelection && tapCandidate && tapCell == null -> {
+                strokeDismissedSelection && tapCandidate && tapCell == null && !stylusCellDot -> {
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
@@ -2655,7 +2663,7 @@ class InteractionController(
                     stickyDrawTarget = null
                     stickyDrawBefore = null
                 }
-                // A pen click inside a table cell opens it for typing and leaves no dot.
+                // A finger tap inside a table cell opens it for typing and leaves no dot.
                 tapCell != null -> {
                     frontInk?.wet(null, null)
                     stickyDrawTarget = null
@@ -2790,6 +2798,7 @@ class InteractionController(
             if (!t.isStroke && t != Tool.ERASER) return false
         }
         onyxStroke = true
+        gestureIsFinger = false
         onyxDownViewport = Pt(vx, vy)
         tapCandidate = true
         tapDownViewport = Pt(vx, vy)
@@ -2833,6 +2842,7 @@ class InteractionController(
     fun tryOnyxEraseDown(vx: Double, vy: Double): Boolean {
         if (!canOnyxTakeOver(eraserTip = true)) return false
         clearSelection()
+        gestureIsFinger = false
         erasingWithFinger = false
         val down = calDown(vx, vy, MotionEvent.TOOL_TYPE_ERASER)
         onyxErasing = true
@@ -3734,7 +3744,7 @@ class InteractionController(
         val hit = items.lastOrNull { layers.editable(it) && it.omittedBy == 0 && it.contains(local) }
             ?: items.lastOrNull { layers.editable(it) && it.omittedBy == 0 && it.intersectsCircle(local.x, local.y, slop) }
             ?: return false
-        if (hit is TableItem) {
+        if (hit is TableItem && gestureIsFinger) {
             tableCellAt(pageIndex, local)?.let { ref ->
                 startTableCellEditing(ref)
                 return true
@@ -4057,9 +4067,9 @@ class InteractionController(
             startEditing(lone.item, lone.pageIndex, isNew = false, at = textTapAt)
             return
         }
-        // A tap on a selected table opens its cell; a long-press grab stays a selection so the
-        // table can still be moved, restyled or deleted.
-        if (!moved && longPressPrevTool == null && lone != null && lone.item is TableItem && editingTableCell == null) {
+        // A finger tap on a selected table opens its cell; a stylus tap writes ink instead, and a
+        // long-press grab stays a selection so the table can still be moved, restyled or deleted.
+        if (!moved && gestureIsFinger && longPressPrevTool == null && lone != null && lone.item is TableItem && editingTableCell == null) {
             val hit = tableCellAt(lone.pageIndex, state.toPageSpace(lone.pageIndex, content))
             if (hit != null) {
                 startTableCellEditing(hit)
@@ -5643,6 +5653,9 @@ class InteractionController(
             if (editingTableRow in 0 until table.rows && editingTableCol in 0 until table.cols) {
                 table.setCell(editingTableCol, editingTableRow, text)
             }
+            // Keep the host's EditingField (and any external text sync/dictation) in step with the
+            // cell text; the overlay suppresses re-seeding when the text came from its own IME.
+            onTextEditStart(editingField())
             return
         }
         editingLabel?.let { shape ->
@@ -5694,7 +5707,8 @@ class InteractionController(
                 text = table.cell(editingTableCol, editingTableRow),
                 rotation = state.rotationDeg.toDouble(),
                 bold = table.headerRow && editingTableRow == 0,
-                align = com.xnotes.core.pal.HAlign.LEFT,
+                // Baked table cells are right-aligned; the live field must sit at the same edge.
+                align = com.xnotes.core.pal.HAlign.RIGHT,
                 session = tableEditSession,
                 singleLine = true,
             )

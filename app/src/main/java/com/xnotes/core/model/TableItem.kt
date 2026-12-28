@@ -99,7 +99,10 @@ class TableItem(
     /** Horizontal/vertical padding inside each cell (page pixels). */
     var cellPadding: Double = DEFAULT_CELL_PADDING
 
-    /** While true the cell's baked text is skipped so the live Compose editor is the only text. */
+    /**
+     * Cell whose baked text is skipped while the live Compose editor is the only text, keyed by
+     * **(column, row)** like [cell] and the paint loop; null when no cell is being edited.
+     */
     var editingCell: Pair<Int, Int>? = null
 
     /** Per-cell styles, keyed by (row, column), drawn over the table's own. */

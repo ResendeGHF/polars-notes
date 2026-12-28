@@ -60,6 +60,7 @@ Version code: `109`
 
 ### Tables, OCR, and data workflows
 
+- Fixed inline table-cell editing: the edited cell's baked text is now correctly hidden for every grid position (not only diagonal cells), and the live keyboard field is right-aligned in place, so text is never duplicated to the left. Stylus taps in a cell now write ink (e.g. the dot in `(0.5)`) instead of opening the editor; finger taps still enter cell edit mode.
 - Added solid, theme-derived table styling (`TableVisualLook`) shared by native canvas/page tables and flow tables, with opaque surface/header/band shades and accent frames/separators instead of transparent alternating rows.
 - Unified table-cell presentation: numeric cells right-align consistently, shrink to fit long decimals, and show clean spreadsheet-style `#` overflow marks instead of ellipses or clipped glyphs; table dialogs show a live solid-surface preview.
 - Added inline table-cell editing, row/column add/delete/reorder/resize controls, per-row/column styling, CSV/LaTeX/Markdown copy-out, and Data lab/Matrix hand-off.
