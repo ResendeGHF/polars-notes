@@ -87,6 +87,10 @@ class AndroidRenderer(private val canvas: Canvas) : Renderer {
         return when (blend) {
             BlendMode.MULTIPLY -> android.graphics.BlendMode.MULTIPLY
             BlendMode.SCREEN -> android.graphics.BlendMode.SCREEN
+            BlendMode.OVERLAY -> android.graphics.BlendMode.OVERLAY
+            BlendMode.DARKEN -> android.graphics.BlendMode.DARKEN
+            BlendMode.LIGHTEN -> android.graphics.BlendMode.LIGHTEN
+            BlendMode.ADD -> android.graphics.BlendMode.PLUS
             BlendMode.SRC_OVER -> null
         }
     }

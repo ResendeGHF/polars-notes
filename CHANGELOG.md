@@ -4,6 +4,14 @@
 
 Version code: `109`
 
+### Pixel painting
+
+- Added a pixel-by-pixel painting editor accessible from the explorer's **New Painting** action (screen, 2048×2048 or 4096×4096). Paintings are stored as normal `.pcanva` bundles holding one `paint` item with a white background layer and transparent ink layer; no new `.spkp` container or third-party engine is introduced, and existing `.pnote`/`.pcanva` readers remain compatible.
+- Added brushes (Round Pen, Ink Pen, Soft Round, Marker, Airbrush, Pencil, Charcoal, Chalk, Flat Brush, Dry Brush, Splatter) with size, opacity, stabilization, pressure and live previews, smudge, soft/hard eraser, bucket fill, colour picker, shapes from the existing shape picker, hold-to-snap shape recognition, and rectangle/lasso selection with move, scale and rotate. Shape previews and selection marching-ants overlay draw over the canvas while editing.
+- Added full layer management inside the painting editor: add, rename, show/hide, opacity, blend modes, alpha lock, duplicate, merge down, clear, flip horizontally/vertically, reorder and delete, with thumbnails and complete undo/redo for pixel operations and layer edits.
+- Performance/security: the engine uses sparse 512 px ARGB tiles with copy-on-write tile swaps for undo (O(touched tiles), sparse memory for blank layers), viewport tile culling, compressed full-resolution PNG layer assets streamed through the existing `.pcanva` asset pipeline, capped dimensions/layer count and validated asset names; painting edits autosave 1.2 s after the last change and also save on close.
+- Added English and Brazilian Portuguese strings, `paint` item codec support in both native formats, and unit tests for round-trip layers, metadata, compatibility and malformed input rejection.
+
 ### Ink layers
 
 - Added user-controlled ink layers to both paged notes (`.pnote`) and infinite canvases (`.pcanva`): create, rename, activate, show/hide, lock/unlock, reorder, duplicate, merge with another layer (when visibility/lock state matches), delete (with confirmation and undo), and move the current selection to another layer.

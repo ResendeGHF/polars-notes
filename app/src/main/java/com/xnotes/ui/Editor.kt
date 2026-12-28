@@ -8635,6 +8635,61 @@ class Editor(
         }
     }
 
+    /** Image work dir used by temporary or materialized image and paint-layer files. */
+    internal val paintWorkDir: java.io.File get() = imageDir
+    internal val paintScope: kotlinx.coroutines.CoroutineScope get() = autosaveScope
+
+    /** True when [uri] is a `.pcanva` holding exactly one paint item (a standalone painting). IO. */
+    internal fun looksLikePaintDocument(uri: String): Boolean =
+        runCatching {
+            openDocumentStream(uri)?.use { canvasCodec.looksLikePaint(it) } == true
+        }.getOrDefault(false)
+
+    /** Read a painting's `.pcanva` document with its layer PNGs materialized. IO. */
+    internal fun readPaintDocument(uri: String): com.xnotes.core.infinite.InfiniteDocument? =
+        runCatching {
+            val (_, img) = workDirs(uri)
+            openDocumentStream(uri)?.use { canvasCodec.read(it, img) }
+        }.getOrNull()
+
+    /** Write a painting back to its `.pcanva` bundle safely and refresh its explorer tile. IO. */
+    internal fun savePaintDocument(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean {
+        val ok = writeCanvasSafely(uri, doc)
+        if (ok) invalidateThumb(uri)
+        return ok
+    }
+
+    /**
+     * Creates a new painting stored in our normal `.pcanva` bundle: one [PaintItem] sized to
+     * [width] x [height] pixels with a white background layer and an empty transparent layer.
+     * Returns its URI, or null. IO.
+     */
+    fun createBlankPaintFile(treeUri: String, parentDocId: String, rawName: String, width: Int, height: Int): String? {
+        val w = width.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val h = height.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.CANVAS)
+        val white = runCatching {
+            java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.WHITE)) }
+        }.getOrNull() ?: return null
+        val clear = runCatching {
+            java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.TRANSPARENT)) }
+        }.getOrNull() ?: run { white.delete(); return null }
+        val layers = mutableListOf(
+            com.xnotes.core.model.PaintLayer(1, appContext.getString(R.string.paint_layer_background), true, 1.0, "normal", com.xnotes.core.model.ImageData(white, 1, 1)),
+            com.xnotes.core.model.PaintLayer(2, appContext.getString(R.string.layer_n, 1), true, 1.0, "normal", com.xnotes.core.model.ImageData(clear, 1, 1)),
+        )
+        val item = com.xnotes.core.model.PaintItem(
+            com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()), w, h, layers,
+        ).also { it.uid = java.util.UUID.randomUUID().toString() }
+        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis())
+        doc.background = doc.background.copy(
+            pattern = com.xnotes.core.model.PagePattern.NONE,
+            paperColor = com.xnotes.core.model.Rgba(255, 255, 255, 255),
+        )
+        doc.add(item)
+        return createNoteFile(treeUri, parentDocId, name) { canvasCodec.write(doc, it) }
+    }
+
     /** Creates a blank `.pcanva` under [parentDocId]; returns its URI, or null. IO — call off-thread. */
     fun createBlankCanvasFile(treeUri: String, parentDocId: String, rawName: String): String? {
         val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.CANVAS)

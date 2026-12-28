@@ -632,6 +632,9 @@ private fun EditorScreen(
             HashMap<Editor, androidx.compose.runtime.snapshots.SnapshotStateList<com.xnotes.ui.ReaderFile>>()
         }
         val readerStack = readerStacks.getOrPut(editor) { androidx.compose.runtime.mutableStateListOf() }
+        // A standalone pixel painting (a `.pcanva` holding one paint item) opens in the paint editor
+        // over the explorer, never as a normal canvas tab that could autosave over it.
+        var painting by remember { mutableStateOf<com.xnotes.ui.ReaderFile?>(null) }
         // The full-screen maths workspace, opened from either bar. Kept per document so a tab
         // change does not leave it over another note.
         var mathStudioOpen by remember(editor) { mutableStateOf(false) }
@@ -1320,6 +1323,15 @@ private fun EditorScreen(
 
         /** Read [uriStr] into [target] and remember it as a tab only if that document is now open. */
         suspend fun openTab(target: Editor, uriStr: String): String? {
+            val fileName = displayNameOf(resolver, Uri.parse(uriStr)).orEmpty().ifEmpty {
+                Uri.parse(uriStr).lastPathSegment?.substringAfterLast('/').orEmpty()
+            }
+            if (com.xnotes.core.util.DocumentKind.ofName(fileName) == com.xnotes.core.util.DocumentKind.CANVAS &&
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { editor.looksLikePaintDocument(uriStr) }
+            ) {
+                painting = com.xnotes.ui.ReaderFile(uriStr, fileName)
+                return null
+            }
             val opened = openInto(context, target, uriStr) { u, n -> readerStack.add(com.xnotes.ui.ReaderFile(u, n)) }
                 ?: return null
             noteTabs = noteTabs.open(opened, target.openDocumentTitle, target.pane == com.xnotes.ui.Pane.SECONDARY)
@@ -1931,7 +1943,7 @@ private fun EditorScreen(
             guardedAll { editor.goHomeAll() }
         }
         // Preferences and reader overlays are not the note: keep the last cast frame while they cover it.
-        SideEffect { editor.tray.cast.covered = editor.tray.preferencesOpen || readerStack.isNotEmpty() }
+        SideEffect { editor.tray.cast.covered = editor.tray.preferencesOpen || readerStack.isNotEmpty() || painting != null }
         Scaffold(
             modifier = Modifier.onFocusChanged { editor.focusHeld = it.hasFocus },
             snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(contentInsets))) },
@@ -1983,6 +1995,7 @@ private fun EditorScreen(
                         onImportPdf = { importPdfLauncher.launch(importPickerTypes) },
                         onTraceScan = { traceScanLauncher.launch(arrayOf("image/*", "application/pdf")) },
                         onTraceCamera = { launchTraceCamera() },
+                        onOpenPainting = { uri, name -> painting = com.xnotes.ui.ReaderFile(uri, name) },
                         onOpenFile = { uri ->
                             val parsed = Uri.parse(uri)
                             // Guest-cache files are plain file:// URIs with no
@@ -2293,6 +2306,17 @@ private fun EditorScreen(
                                     if (ok) target.say(context.getString(R.string.math_result_inserted))
                                     else target.say(context.getString(R.string.matrix_place_failed))
                                 },
+                            )
+                        }
+                    }
+
+                    painting?.let { file ->
+                        androidx.compose.runtime.key(file.uri) {
+                            BackHandler { painting = null }
+                            com.xnotes.ui.PaintScreen(
+                                editor = editor,
+                                file = file,
+                                onClose = { painting = null },
                             )
                         }
                     }

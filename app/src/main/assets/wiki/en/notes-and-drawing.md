@@ -41,6 +41,13 @@ Both use the same ink, editing, selection, shapes, text flow engine, Math Studio
 - **Stabilization:** a 1-euro/adaptive filter steadies jitter; Strength and Crossover adjust how much and at what drawing speed it applies. Each tool remembers its own settings; the debug HUD can show stabilization telemetry.
 - **Low-latency rendering:** standard devices use predicted/front-buffered wet ink; supported Onyx BOOX hardware uses the vendored Onyx SDK and A2 e-ink waveform. Wet ink is committed into vector strokes; the final file stores samples, tool config, and pressure, never a flattened bitmap.
 
+### Pixel painting
+
+- **New Painting:** from the explorer's create menu choose **New Painting**, name it, and pick the screen, 2048×2048 or 4096×4096 canvas. The painting is stored in a normal `.pcanva` file containing one native `paint` item with a white background layer and a transparent ink layer; opening it routes to the paint editor, and its explorer tile renders the painting.
+- **Tools:** the top bar switches between brush, smudge, eraser, bucket fill, colour picker, shapes and selection. Brush presets are grouped into Basic, Sketch and Paint sets with preview strokes; size (1–400), opacity (1–100%) and stabilization (0–100%) are adjustable. Pen pressure scales brush size and opacity. Shapes reuse the shape picker and its fill/outline settings, with a live outline preview; hold a brush stroke still with *Snap held strokes to shapes* enabled to convert it into the recognized shape. Selection supports rectangle and lasso outlines, **Move** (one finger translates, two fingers scale and rotate), **Clear** and **Deselect**.
+- **Layers:** the Layers popup has thumbnails and supports add, rename, show/hide, opacity, blend modes (normal, multiply, screen, overlay, darken, lighten, add), alpha lock, duplicate, merge down, clear, flip horizontally/vertically, move up/down and delete. Every pixel operation and layer change is undoable/redoable.
+- **Saving and compatibility:** edits autosave 1.2 s after the last change and save when closing. Layers are stored as PNG assets inside the existing `.pcanva` assets (`assets/image-NNN.png`) with optional per-layer metadata in the manifest; default `.pnote`/`.pcanva` files remain byte-identical. Dimensions are capped at 8192, layers at 64, and asset names are validated on load.
+
 ### Ink layers
 
 - **Layer manager:** add the **Layers** toolbar item (it is in the **Styles** group by default; configure it in **Configure toolbars**). On a paged note it opens the **Layers** side-panel tab; on an infinite canvas it opens a themed sheet. Layers are document-wide, so the same stack and active layer apply to every page of a note or the whole canvas.

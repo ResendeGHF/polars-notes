@@ -3987,6 +3987,7 @@ class InteractionController(
         val local = state.toPageSpace(resizePageIndex, content)
         when (item) {
             is ImageItem -> item.setGeometry(RectHandle(ResizeMath.resizeImage(item.rect, handle, local)))
+            is com.xnotes.core.model.PaintItem -> item.setGeometry(RectHandle(ResizeMath.resizeImage(item.rect, handle, local)))
             is NoteLinkItem -> {
                 // Note-link cards scale uniformly so their proportion (and text layout) never changes.
                 val r = ResizeMath.resizeImage(

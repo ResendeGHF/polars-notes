@@ -40,7 +40,7 @@ enum class SelectKind(val id: String) {
         fun of(item: com.xnotes.core.model.CanvasItem): SelectKind = when (item) {
             is com.xnotes.core.model.Stroke -> if (item.tool == Tool.HIGHLIGHTER) HIGHLIGHTER else INK
             is com.xnotes.core.model.TextItem -> TEXT
-            is com.xnotes.core.model.ImageItem -> IMAGES
+            is com.xnotes.core.model.ImageItem, is com.xnotes.core.model.PaintItem -> IMAGES
             is com.xnotes.core.model.TableItem -> TABLES
             is TapeItem -> TAPE
             is com.xnotes.core.model.AudioItem -> AUDIO

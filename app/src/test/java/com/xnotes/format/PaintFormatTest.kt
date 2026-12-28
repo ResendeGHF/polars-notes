@@ -1,0 +1,158 @@
+package com.xnotes.format
+
+import com.xnotes.core.FakeImageCodec
+import com.xnotes.core.FakeTextMeasurer
+import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.model.Document
+import com.xnotes.core.model.ImageData
+import com.xnotes.core.model.Page
+import com.xnotes.core.model.PaintItem
+import com.xnotes.core.model.PaintLayer
+import com.xnotes.paint.PaintEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** Painting pixels travel inside our normal `.pnote` / `.pcanva` bundles, never a separate format. */
+class PaintFormatTest {
+    private val imageCodec = FakeImageCodec()
+    private val canvasCodec = CanvasCodec(imageCodec, FakeTextMeasurer())
+    private val noteCodec = DocumentCodec(imageCodec, FakeTextMeasurer())
+
+    private fun png(vararg bytes: Byte): File =
+        File.createTempFile("paintlayer", ".png").apply { writeBytes(bytes.toList().toByteArray()); deleteOnExit() }
+
+    private fun item(vararg layers: PaintLayer): PaintItem =
+        PaintItem(Rect(10.0, 20.0, 320.0, 480.0), 320, 480, layers.toMutableList(), angle = 0.25).also {
+            it.uid = "paint-uid"
+            it.layer = 2
+            it.locked = true
+            it.link = "https://example.org"
+        }
+
+    private fun canvasBytes(doc: InfiniteDocument): ByteArray =
+        ByteArrayOutputStream().also { canvasCodec.write(doc, it) }.toByteArray()
+
+    private fun noteBytes(doc: Document): ByteArray =
+        ByteArrayOutputStream().also { noteCodec.write(doc, it) }.toByteArray()
+
+    private fun manifest(bytes: ByteArray): String {
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                if (e.name == "manifest.json") return zis.readBytes().decodeToString()
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+        return ""
+    }
+
+    @Test fun canvasRoundTripsLayeredPaintingInsidePcanva() {
+        val doc = InfiniteDocument().apply {
+            layers.layers.clear()
+            layers.layers.addAll(listOf(com.xnotes.core.model.Layer(0, "Base"), com.xnotes.core.model.Layer(1, "Mid"), com.xnotes.core.model.Layer(2, "Top")))
+            layers.active = 2
+            add(
+                item(
+                    PaintLayer(1, "Background", visible = true, opacity = 1.0, blend = "normal", image = ImageData(png(1, 2, 3), 64, 48)),
+                    PaintLayer(7, "Ink", visible = false, opacity = 0.5, blend = "multiply", image = ImageData(png(9, 8, 7), 64, 48), alphaLock = true, clipped = true),
+                ),
+            )
+        }
+        val bytes = canvasBytes(doc)
+        val text = manifest(bytes)
+        assertTrue(text.contains("\"format\":\"pcanva\""))
+        assertTrue(text.contains("\"kind\":\"paint\""))
+        assertTrue(text.contains("\"paint_w\":320"))
+        assertTrue(text.contains("\"blend\":\"multiply\""))
+        assertTrue(text.contains("\"alpha_lock\":true"))
+        assertTrue(canvasCodec.looksLikePaint(ByteArrayInputStream(bytes)))
+
+        val dir = Files.createTempDirectory("paint-canvas").toFile()
+        val back = canvasCodec.read(ByteArrayInputStream(bytes), imageDir = dir)
+        val paint = back.items.single() as PaintItem
+        assertEquals(320, paint.width)
+        assertEquals(480, paint.height)
+        assertEquals(Rect(10.0, 20.0, 320.0, 480.0), paint.rect)
+        assertEquals(0.25, paint.angle, 0.0)
+        assertEquals(2, paint.layer)
+        assertTrue(paint.locked)
+        assertEquals("paint-uid", paint.uid)
+        assertEquals("https://example.org", paint.link)
+        assertEquals(2, paint.layers.size)
+        assertEquals(7, paint.layers[1].id)
+        assertEquals("Ink", paint.layers[1].name)
+        assertFalse(paint.layers[1].visible)
+        assertEquals(0.5, paint.layers[1].opacity, 0.0)
+        assertEquals("multiply", paint.layers[1].blend)
+        assertTrue(paint.layers[1].alphaLock)
+        assertTrue(paint.layers[1].clipped)
+        assertTrue(paint.layers[1].image.file.exists())
+    }
+
+    @Test fun noteRoundTripsPaintingInsidePnote() {
+        val page = Page(400.0, 600.0).apply {
+            items.add(item(PaintLayer(1, "Base", image = ImageData(png(4, 5), 64, 48))))
+        }
+        val doc = Document(pages = mutableListOf(page))
+        doc.layers.layers.clear()
+        doc.layers.layers.addAll(listOf(com.xnotes.core.model.Layer(0, "Base"), com.xnotes.core.model.Layer(1, "Mid"), com.xnotes.core.model.Layer(2, "Top")))
+        val bytes = noteBytes(doc)
+        assertTrue(manifest(bytes).contains("\"kind\":\"paint\""))
+        val dir = Files.createTempDirectory("paint-note").toFile()
+        val back = noteCodec.read(ByteArrayInputStream(bytes), imageDir = dir)
+        val paint = back.pages.single().items.single() as PaintItem
+        assertEquals(320, paint.width)
+        assertEquals("Base", paint.layers.single().name)
+        assertEquals("paint-uid", paint.uid)
+    }
+
+    @Test fun normalNotesAndCanvasesStayUntouchedAndAreNotPaintDocuments() {
+        val canvas = InfiniteDocument()
+        val bytes = canvasBytes(canvas)
+        assertFalse(canvasCodec.looksLikePaint(ByteArrayInputStream(bytes)))
+        assertFalse(manifest(bytes).contains("paint"))
+        val note = Document(pages = mutableListOf(Page(400.0, 600.0)))
+        assertFalse(manifest(noteBytes(note)).contains("paint"))
+    }
+
+    @Test fun rejectsHugePaintCanvasAndSkipsMalformedLayerAssets() {
+        val huge = """{"format":"pcanva","version":1,"items":[{"kind":"paint","rect":[0,0,10,10],"paint_w":9000,"paint_h":10,"layers":[{"id":1,"asset":"assets/image-000.png"}]}]}"""
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json").apply { method = ZipEntry.DEFLATED })
+            zos.write(huge.toByteArray())
+            zos.closeEntry()
+        }
+        val back = canvasCodec.read(ByteArrayInputStream(out.toByteArray()))
+        assertTrue(back.items.isEmpty())
+
+        val missing = """{"format":"pcanva","version":1,"items":[{"kind":"paint","rect":[0,0,10,10],"paint_w":16,"paint_h":16,"layers":[{"id":1,"asset":"assets/image-000.png"},{"id":2,"asset":"../evil.png"}]}]}"""
+        val out2 = ByteArrayOutputStream()
+        ZipOutputStream(out2).use { zos ->
+            zos.putNextEntry(ZipEntry("manifest.json").apply { method = ZipEntry.DEFLATED })
+            zos.write(missing.toByteArray())
+            zos.closeEntry()
+        }
+        val back2 = canvasCodec.read(ByteArrayInputStream(out2.toByteArray()))
+        assertTrue(back2.items.isEmpty())
+    }
+
+    @Test fun brushLibraryHasStableUniquePresets() {
+        val all = com.xnotes.paint.PaintBrushes.ALL
+        assertTrue(all.size >= 8)
+        assertEquals(all.size, all.map { it.name }.toSet().size)
+        assertTrue(all.all { it.name.isNotBlank() && it.spacing > 0f })
+    }
+}

@@ -3246,4 +3246,36 @@
     <string name="delete_layer_confirm">Excluir “%1$s” e tudo desenhado nela? Você pode desfazer.</string>
     <string name="layer_blocked">Esta camada está oculta ou bloqueada. Mostre, desbloqueie ou escolha outra camada primeiro.</string>
     <string name="toolbar_layers">Camadas</string>
+    <!-- Pinturas em pixels -->
+    <string name="new_painting_menu">Nova pintura</string>
+    <string name="new_painting">Nova pintura</string>
+    <string name="err_create_painting">Não foi possível criar a pintura.</string>
+    <string name="paint_size_screen">Tela</string>
+    <string name="paint_layer_background">Fundo</string>
+    <string name="paint_open_failed">Não foi possível abrir a pintura.</string>
+    <string name="paint_layers">Camadas</string>
+    <string name="paint_add_layer">Adicionar camada</string>
+    <string name="paint_brush">Pincel</string>
+    <string name="paint_smudge">Esmagar</string>
+    <string name="paint_eraser">Borracha</string>
+    <string name="paint_fill">Preencher</string>
+    <string name="paint_pick">Escolher cor</string>
+    <string name="paint_size">Tamanho</string>
+    <string name="paint_opacity">Opacidade</string>
+    <string name="paint_visible">Mostrar ou ocultar</string>
+    <string name="paint_move_up">Mover para cima</string>
+    <string name="paint_move_down">Mover para baixo</string>
+    <string name="paint_brushes">Pincéis</string>
+    <string name="paint_rename_layer">Renomear camada</string>
+    <string name="paint_merge_down">Mesclar para baixo</string>
+    <string name="paint_clear_layer">Limpar camada</string>
+    <string name="paint_flip_h">Inverter horizontalmente</string>
+    <string name="paint_flip_v">Inverter verticalmente</string>
+    <string name="paint_alpha_lock">Bloquear transparência</string>
+    <string name="paint_clipping">Máscara de recorte</string>
+    <string name="paint_blend">Mistura</string>
+    <string name="paint_select_rect">Retângulo</string>
+    <string name="paint_select_lasso">Laço</string>
+    <string name="paint_transform">Mover</string>
+    <string name="paint_deselect">Desselecionar</string>
 </resources>

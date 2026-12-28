@@ -116,6 +116,9 @@ internal class PdfBoxRenderer(
         val pdfBlend = when (blend) {
             PalBlend.MULTIPLY -> BlendMode.MULTIPLY
             PalBlend.SCREEN -> BlendMode.SCREEN
+            PalBlend.OVERLAY -> BlendMode.OVERLAY
+            PalBlend.DARKEN -> BlendMode.DARKEN
+            PalBlend.LIGHTEN, PalBlend.ADD -> BlendMode.LIGHTEN
             PalBlend.SRC_OVER -> null
         }
         layerAlpha *= alpha.coerceIn(0.0, 1.0)

@@ -1,0 +1,1218 @@
+package com.xnotes.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.xnotes.R
+import com.xnotes.canvas.ResizeMath
+import com.xnotes.core.geometry.Pt
+import com.xnotes.core.geometry.Rect
+import com.xnotes.core.infinite.InfiniteDocument
+import com.xnotes.core.model.PAINT_BLENDS
+import com.xnotes.core.model.PaintItem
+import com.xnotes.core.model.Rgba
+import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.shapes.PathRole
+import com.xnotes.core.stroke.ShapeRecognizer
+import com.xnotes.core.tools.ShapeConfig
+import com.xnotes.core.vector.PathFlattener
+import com.xnotes.paint.PaintBrushes
+import com.xnotes.paint.PaintEngine
+import com.xnotes.paint.PaintLayerInfo
+import com.xnotes.paint.PaintStrokeKind
+import com.xnotes.ui.icons.XnotesIcons
+import com.xnotes.ui.theme.LocalPalette
+import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import android.graphics.BitmapFactory
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+private enum class PaintTool { BRUSH, SMUDGE, ERASER, FILL, PICK, SHAPE, SELECT }
+private enum class PaintMenu { TOOL, COLOR, LAYERS, SHAPE, SELECT }
+
+internal fun screenPaintSize(context: Context): Pair<Int, Int> {
+    val m = context.resources.displayMetrics
+    return minOf(m.widthPixels, m.heightPixels).coerceIn(256, 4096) to maxOf(m.widthPixels, m.heightPixels).coerceIn(256, 4096)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PaintSizeChips(size: Pair<Int, Int>, onPick: (Pair<Int, Int>) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val options = listOf(
+        stringResource(R.string.paint_size_screen) to screenPaintSize(context),
+        "2048 x 2048" to (2048 to 2048),
+        "4096 x 4096" to (4096 to 4096),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+        for ((label, value) in options) ModeChip(label, size == value) { onPick(value) }
+    }
+}
+
+private fun ByteArray.paintImage(): ImageBitmap? = runCatching { BitmapFactory.decodeByteArray(this, 0, size)?.asImageBitmap() }.getOrNull()
+
+private class PaintFileHolder(
+    var doc: InfiniteDocument,
+    var item: PaintItem,
+    val engine: PaintEngine,
+)
+
+private class PaintUi {
+    var view = FloatArray(3) // panX, panY, zoom
+    var viewTick by mutableIntStateOf(0)
+    var selectionActive by mutableStateOf(false)
+    var selectionPath: Path? = null
+    var selectionBounds: RectF? = null
+    var outline: FloatArray? = null
+    var moving by mutableStateOf(false)
+    var movedTick by mutableIntStateOf(0)
+    var lifted: Bitmap? = null
+    var liftedMatrix: Matrix? = null
+    var shape by mutableStateOf<ShapeItem?>(null)
+    var shapeTick by mutableIntStateOf(0)
+}
+
+/** A `.pcanva` containing one [PaintItem], edited with the tiled paint engine and saved back to the same bundle. */
+@Composable
+internal fun PaintScreen(editor: Editor, file: ReaderFile, onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val palette = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("paint_tools", Context.MODE_PRIVATE) }
+    val ui = remember { PaintUi() }
+    val saveLock = remember { Mutex() }
+
+    var holder by remember { mutableStateOf<PaintFileHolder?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+    var tool by remember { mutableStateOf(PaintTool.BRUSH) }
+    var menu by remember { mutableStateOf<PaintMenu?>(null) }
+    var color by remember { mutableStateOf(Rgba(0, 0, 0, 255)) }
+    var brush by remember { mutableStateOf(prefs.getString("brush", null) ?: "Round Pen") }
+    var brushSize by remember { mutableFloatStateOf(prefs.getFloat("size", 12f).coerceIn(1f, 400f)) }
+    var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 1f).coerceIn(0.01f, 1f)) }
+    var stabilization by remember { mutableFloatStateOf(prefs.getFloat("stabilization", 0f).coerceIn(0f, 1f)) }
+    var lasso by remember { mutableStateOf(prefs.getBoolean("lasso", false)) }
+    var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
+    var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
+    val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
+
+    suspend fun saveNow(h: PaintFileHolder): Boolean = saveLock.withLock {
+        val engine = h.engine
+        if (!engine.isDirty() || engine.busy) return@withLock false
+        val snap = withContext(Dispatchers.Main) { engine.snapshot() }
+        val layers = withContext(Dispatchers.IO) { engine.encodeSnapshot(snap, editor.paintWorkDir) } ?: return@withLock false
+        val old: List<com.xnotes.core.model.PaintLayer>? = withContext(Dispatchers.Main) {
+            if (engine.revision != snap.revision) {
+                null
+            } else {
+                val previous = h.item.layers.toList()
+                h.item.layers.clear()
+                h.item.layers.addAll(layers)
+                previous
+            }
+        }
+        if (old == null) {
+            layers.forEach { runCatching { it.image.file.delete() } }
+            return@withLock false
+        }
+        val written = withContext(Dispatchers.IO) { editor.savePaintDocument(file.uri, h.doc) }
+        withContext(Dispatchers.Main) {
+            if (written) {
+                engine.markSaved(snap)
+                tick++
+            } else {
+                h.item.layers.clear()
+                h.item.layers.addAll(old)
+                layers.forEach { runCatching { it.image.file.delete() } }
+            }
+        }
+        written
+    }
+
+    LaunchedEffect(file.uri) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val doc = editor.readPaintDocument(file.uri) ?: return@runCatching null
+                val item = doc.items.singleOrNull() as? PaintItem ?: return@runCatching null
+                val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
+                PaintFileHolder(doc, item, engine)
+            }.getOrNull()
+        }
+        if (loaded == null) {
+            failed = true
+            return@LaunchedEffect
+        }
+        val eng = loaded.engine
+        eng.onChange = { tick++ }
+        eng.onDirty = { l, t, r, b, full -> viewRef?.dirtyCanvas(l, t, r, b, full) }
+        holder = loaded
+        tick++
+    }
+
+    LaunchedEffect(holder, tick) {
+        val h = holder ?: return@LaunchedEffect
+        if (tick == 0 || !h.engine.isDirty()) {
+            if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+            return@LaunchedEffect
+        }
+        delay(1200)
+        withContext(NonCancellable) { saveNow(h) }
+        if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+    }
+
+    LaunchedEffect(menu, tick) {
+        val h = holder ?: return@LaunchedEffect
+        if (menu == PaintMenu.LAYERS) layerThumbs = h.engine.layerThumbnails(96)
+    }
+
+    DisposableEffect(holder) {
+        val h = holder
+        onDispose {
+            viewRef?.abortPending()
+            if (h != null) {
+                editor.paintScope.launch {
+                    runCatching { saveNow(h) }
+                    h.engine.close()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, lasso) {
+        prefs.edit()
+            .putString("brush", brush)
+            .putFloat("size", brushSize)
+            .putFloat("opacity", opacity)
+            .putFloat("stabilization", stabilization)
+            .putBoolean("lasso", lasso)
+            .apply()
+    }
+
+    fun endMove(commit: Boolean) {
+        val v = viewRef ?: return
+        v.endMove(commit)
+        tick++
+    }
+
+    fun clearSelection() {
+        viewRef?.clearSelection()
+        tick++
+    }
+
+    fun deselect() {
+        viewRef?.deselect()
+        tick++
+    }
+
+    Column(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
+        val h = holder
+        CompositionLocalProvider(
+            LocalToolbarLook provides LocalToolbarLook.current.copy(
+                position = com.xnotes.settings.ToolbarPosition.TOP,
+                floating = false,
+            ),
+        ) {
+            ToolbarFrame(
+                armed = tool,
+                layout = remember { com.xnotes.core.tools.ToolbarLayout(listOf(com.xnotes.core.tools.ToolbarSection(emptyList()))) },
+                trailing = {
+                    val engine = h?.engine
+                    ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = engine?.canUndo == true && !ui.moving) {
+                        engine?.undo(); tick++
+                    }
+                    ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = engine?.canRedo == true && !ui.moving) {
+                        engine?.redo(); tick++
+                    }
+                    Box {
+                        ToolbarIcon(XnotesIcons.layers, stringResource(R.string.paint_layers), active = menu == PaintMenu.LAYERS) {
+                            menu = if (menu == PaintMenu.LAYERS) null else PaintMenu.LAYERS
+                        }
+                        if (menu == PaintMenu.LAYERS && engine != null) {
+                            LayersMenu(engine, tick, layerThumbs, onDismiss = { menu = null }) {
+                                tick++
+                            }
+                        }
+                    }
+                    Box(Modifier.widthIn(min = 1.dp).padding(start = 4.dp))
+                },
+            ) {
+                ToolbarIcon(XnotesIcons.close, stringResource(R.string.close), onClick = {
+                    viewRef?.abortPending()
+                    onClose()
+                })
+                Label(com.xnotes.core.util.DocumentKind.stripSuffix(file.name), Modifier.widthIn(max = 150.dp))
+                Separator()
+
+                @Composable
+                fun ToolButton(t: PaintTool, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, popupMenu: PaintMenu?, popup: (@Composable () -> Unit)? = null) {
+                    val armed = tool == t
+                    Box {
+                        ToolbarIcon(icon, label, active = armed) {
+                            if (armed && popup != null) {
+                                menu = if (menu == popupMenu) null else popupMenu
+                            } else {
+                                tool = t
+                                menu = null
+                                viewRef?.onToolChanged()
+                            }
+                        }
+                        if (armed && menu == popupMenu && popup != null) popup()
+                    }
+                }
+
+                val brushLabel = stringResource(R.string.paint_brush)
+                val smudgeLabel = stringResource(R.string.paint_smudge)
+                val eraserLabel = stringResource(R.string.paint_eraser)
+                ToolButton(PaintTool.BRUSH, XnotesIcons.brush, brushLabel, PaintMenu.TOOL) {
+                    BrushMenu(brushLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
+                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
+                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
+                    )
+                }
+                ToolButton(PaintTool.SMUDGE, XnotesIcons.smudge, smudgeLabel, PaintMenu.TOOL) {
+                    BrushMenu(smudgeLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
+                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
+                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
+                    )
+                }
+                ToolButton(PaintTool.ERASER, XnotesIcons.eraser, eraserLabel, PaintMenu.TOOL) {
+                    BrushMenu(eraserLabel, h?.engine, brush, color, brushSize, opacity, stabilization, previews,
+                        onBrush = { brush = it }, onSize = { brushSize = it }, onOpacity = { opacity = it },
+                        onStabilization = { stabilization = it }, onDismiss = { menu = null },
+                    )
+                }
+                ToolButton(PaintTool.FILL, XnotesIcons.bucket, stringResource(R.string.paint_fill), null)
+                ToolButton(PaintTool.PICK, XnotesIcons.eyedropper, stringResource(R.string.paint_pick), null)
+                ToolButton(PaintTool.SHAPE, XnotesIcons.shape, stringResource(R.string.tool_shape), PaintMenu.SHAPE) {
+                    ShapeConfigPopup(editor) { menu = null }
+                }
+                ToolButton(
+                    PaintTool.SELECT,
+                    if (lasso) XnotesIcons.lasso else XnotesIcons.select,
+                    stringResource(R.string.tool_select),
+                    PaintMenu.SELECT,
+                ) {
+                    ToolMenu(stringResource(R.string.tool_select), onDismiss = { menu = null }) {
+                        MenuCard(listOf<MenuGroup>({
+                            Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ModeChip(stringResource(R.string.paint_select_rect), !lasso) { lasso = false }
+                                ModeChip(stringResource(R.string.paint_select_lasso), lasso) { lasso = true }
+                            }
+                        }))
+                    }
+                }
+                Separator()
+                Box {
+                    Swatch(color.toComposeColor(), active = menu == PaintMenu.COLOR) {
+                        menu = if (menu == PaintMenu.COLOR) null else PaintMenu.COLOR
+                    }
+                    if (menu == PaintMenu.COLOR) {
+                        ColorPickerPopup(color, emptyList(), onDismiss = { menu = null }) { color = it; menu = null }
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                failed -> Text(
+                    stringResource(R.string.paint_open_failed),
+                    color = palette.text.toComposeColor(),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                h != null -> {
+                    AndroidView(
+                        factory = { ctx ->
+                            PaintCanvasView(
+                                ctx, h.engine, ui,
+                                toolOf = { tool },
+                                brushOf = { brush },
+                                colorOf = { color },
+                                sizeOf = { brushSize },
+                                opacityOf = { opacity },
+                                stabilizationOf = { stabilization },
+                                lassoOf = { lasso },
+                                shapeOf = { editor.hostShapeConfig },
+                                snapOf = { editor.snapHeldToShapes },
+                                onPicked = { color = it },
+                                onEdit = { tick++ },
+                            ).also { viewRef = it }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (ui.selectionActive || ui.moving) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+                                .clip(MaterialTheme.shapes.large)
+                                .background(palette.panel.toComposeColor())
+                                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.large)
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (ui.moving) {
+                                ToolbarIcon(XnotesIcons.close, stringResource(R.string.cancel)) { endMove(false) }
+                                ToolbarIcon(XnotesIcons.check, stringResource(R.string.apply)) { endMove(true) }
+                            } else {
+                                ToolbarIcon(XnotesIcons.pan, stringResource(R.string.paint_transform)) {
+                                    viewRef?.beginMove(); tick++
+                                }
+                                ToolbarIcon(XnotesIcons.trash, stringResource(R.string.clear)) { clearSelection() }
+                                ToolbarIcon(XnotesIcons.close, stringResource(R.string.paint_deselect)) { deselect() }
+                            }
+                        }
+                    }
+                }
+                else -> Text(
+                    stringResource(R.string.paint_open_failed),
+                    color = palette.textDim.toComposeColor(),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrushMenu(
+    title: String,
+    engine: PaintEngine?,
+    brush: String,
+    color: Rgba,
+    size: Float,
+    opacity: Float,
+    stabilization: Float,
+    previews: MutableMap<String, ImageBitmap>,
+    onBrush: (String) -> Unit,
+    onSize: (Float) -> Unit,
+    onOpacity: (Float) -> Unit,
+    onStabilization: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    var set by remember { mutableStateOf(PaintBrushes.SETS.firstOrNull { brush in it.second }?.first ?: "Basic") }
+    ToolMenu("$title · $brush", onDismiss = onDismiss, width = 320.dp) {
+        var current by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(engine, brush, color) {
+            current = runCatching { engine?.brushPreview(brush, color, 600, 112) }.getOrNull()?.asImageBitmap()
+        }
+        BrushPreviewBox(current, Modifier.fillMaxWidth().height(54.dp))
+        MenuCard(listOf<MenuGroup>({
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, top = 10.dp, end = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for ((name, _) in PaintBrushes.SETS) ModeChip(name, name == set) { set = name }
+            }
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                Modifier.padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                maxItemsInEachRow = 3,
+            ) {
+                val ink = palette.text
+                val names = PaintBrushes.SETS.firstOrNull { it.first == set }?.second.orEmpty()
+                for (name in names) {
+                    LaunchedEffect(engine, name) {
+                        if (name !in previews) {
+                            runCatching { engine?.brushPreview(name, ink, 280, 84) }.getOrNull()?.let { previews[name] = it.asImageBitmap() }
+                        }
+                    }
+                    val on = name == brush
+                    Column(
+                        Modifier.weight(1f).clip(MaterialTheme.shapes.small)
+                            .background(if (on) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)
+                            .then(if (on) Modifier.border(1.5.dp, palette.accent.toComposeColor(), MaterialTheme.shapes.small) else Modifier)
+                            .clickable { onBrush(name) }
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BrushPreviewBox(previews[name], Modifier.fillMaxWidth().height(28.dp), framed = false)
+                        Text(
+                            name,
+                            color = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }))
+        MenuCard(listOf<MenuGroup>(
+            { MenuSlider(stringResource(R.string.paint_size), size, 1f..400f) { onSize(it) } },
+            { MenuSlider(stringResource(R.string.paint_opacity), opacity * 100f, 1f..100f) { onOpacity(it / 100f) } },
+            { MenuSlider(stringResource(R.string.caption_stabilization), stabilization * 100f, 0f..100f) { onStabilization(it / 100f) } },
+        ))
+    }
+}
+
+@Composable
+private fun BrushPreviewBox(image: ImageBitmap?, modifier: Modifier, framed: Boolean = true) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.small
+    Box(
+        modifier
+            .then(
+                if (framed) Modifier.clip(shape).background(androidx.compose.ui.graphics.Color.White)
+                    .border(1.dp, palette.border.toComposeColor(), shape)
+                else Modifier,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (image != null) Image(image, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun LayersMenu(
+    engine: PaintEngine,
+    tick: Int,
+    thumbs: Map<Int, Bitmap>,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    tick
+    val layers = engine.layerInfos()
+    val active = engine.activeLayer
+    val newName = stringResource(R.string.layer_n, layers.size)
+    var renaming by remember { mutableStateOf<PaintLayerInfo?>(null) }
+    ToolMenu(
+        stringResource(R.string.paint_layers),
+        onDismiss = onDismiss,
+        width = 320.dp,
+        action = {
+            ToolbarIcon(XnotesIcons.plus, stringResource(R.string.paint_add_layer)) {
+                engine.addLayer(newName)
+                onChanged()
+            }
+        },
+    ) {
+        val top = layers.asReversed()
+        MenuCard(top.mapIndexed<PaintLayerInfo, MenuGroup> { i, l ->
+            {
+                PaintLayerRow(
+                    l,
+                    thumbs[l.id]?.asImageBitmap(),
+                    selected = l.id == active?.id,
+                    canMergeDown = i < top.size - 1,
+                    canDelete = layers.size > 1,
+                    engine = engine,
+                    onRename = { renaming = l },
+                    onChanged = onChanged,
+                )
+            }
+        })
+    }
+    renaming?.let { l ->
+        PaintRenameDialog(
+            initial = l.name,
+            title = stringResource(R.string.paint_rename_layer),
+            onConfirm = { name ->
+                renaming = null
+                if (engine.renameLayer(l.id, name)) onChanged()
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+}
+
+@Composable
+private fun PaintRenameDialog(initial: String, title: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(80) },
+                singleLine = true,
+                label = { Text(stringResource(R.string.layer_name)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text) }, enabled = text.isNotBlank()) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun PaintLayerRow(
+    l: PaintLayerInfo,
+    thumb: ImageBitmap?,
+    selected: Boolean,
+    canMergeDown: Boolean,
+    canDelete: Boolean,
+    engine: PaintEngine,
+    onRename: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    var opacity by remember(l.id, l.opacity) { mutableFloatStateOf(l.opacity) }
+    Column(Modifier.background(if (selected) palette.selectionBackground.toComposeColor() else androidx.compose.ui.graphics.Color.Transparent)) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp)
+                .clickable { if (engine.selectLayer(l.id)) onChanged() }
+                .padding(start = 10.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val shape = MaterialTheme.shapes.extraSmall
+            Box(Modifier.size(40.dp).clip(shape).background(androidx.compose.ui.graphics.Color.White).border(1.dp, palette.border.toComposeColor(), shape)) {
+                if (thumb != null) Image(thumb, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(
+                    l.name.ifBlank { stringResource(R.string.layer_n, l.id) },
+                    color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val tags = listOfNotNull(
+                    l.blend.takeIf { it != "normal" }?.replaceFirstChar { it.uppercase() },
+                    stringResource(R.string.paint_alpha_lock).takeIf { l.alphaLock },
+                    stringResource(R.string.paint_clipping).takeIf { l.clipped },
+                )
+                if (tags.isNotEmpty()) Text(tags.joinToString(", "), color = palette.textDim.toComposeColor(), fontSize = 11.sp, maxLines = 1)
+            }
+            ToolbarIcon(if (l.visible) XnotesIcons.eye else XnotesIcons.eyeOff, stringResource(R.string.paint_visible)) {
+                if (engine.setLayerVisible(l.id, !l.visible)) onChanged()
+            }
+            PaintLayerActions(l, canMergeDown, canDelete, engine, onRename, onChanged)
+        }
+        if (selected) {
+            MenuSlider(
+                stringResource(R.string.paint_opacity), opacity * 100f, 0f..100f, child = true,
+                onChangeFinished = { if (engine.setLayerOpacity(l.id, opacity)) onChanged() },
+            ) { opacity = it / 100f }
+        }
+    }
+}
+
+@Composable
+private fun PaintLayerActions(
+    l: PaintLayerInfo,
+    canMergeDown: Boolean,
+    canDelete: Boolean,
+    engine: PaintEngine,
+    onRename: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var blends by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIcon(XnotesIcons.more, stringResource(R.string.more)) { open = true; blends = false }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            fun act(block: () -> Boolean) {
+                open = false
+                if (block()) onChanged()
+            }
+            if (blends) {
+                MenuBack(stringResource(R.string.paint_blend)) { blends = false }
+                MenuDivider()
+                for (b in PAINT_BLENDS) {
+                    ChoiceMenuItem(selected = b == l.blend, onClick = { act { engine.setLayerBlend(l.id, b) } }) { fg ->
+                        Text(b.replaceFirstChar { it.uppercase() }, color = fg)
+                    }
+                }
+            } else {
+                MenuItem(stringResource(R.string.rename), XnotesIcons.rename) { open = false; onRename() }
+                MenuItem(stringResource(R.string.duplicate), XnotesIcons.duplicate) { act { engine.duplicateLayer(l.id) != null } }
+                MenuItem(stringResource(R.string.paint_merge_down), XnotesIcons.arrowDown, enabled = canMergeDown) { act { engine.mergeDown(l.id) } }
+                MenuItem(stringResource(R.string.paint_clear_layer), XnotesIcons.eraser) { act { engine.clearLayer(l.id) } }
+                MenuDivider()
+                MenuItem(stringResource(R.string.paint_flip_h), XnotesIcons.flipHorizontal) { act { engine.flipLayer(l.id, true) } }
+                MenuItem(stringResource(R.string.paint_flip_v), XnotesIcons.flipVertical) { act { engine.flipLayer(l.id, false) } }
+                MenuDivider()
+                MenuItem(stringResource(R.string.paint_blend), XnotesIcons.contrast, more = true) { blends = true }
+                MenuItem(stringResource(R.string.paint_alpha_lock), if (l.alphaLock) XnotesIcons.check else XnotesIcons.lock) {
+                    act { engine.setLayerAlphaLock(l.id, !l.alphaLock) }
+                }
+                MenuDivider()
+                MenuItem(stringResource(R.string.paint_move_up), XnotesIcons.arrowUp) { act { engine.moveLayer(l.id, 1) } }
+                MenuItem(stringResource(R.string.paint_move_down), XnotesIcons.arrowDown) { act { engine.moveLayer(l.id, -1) } }
+                if (canDelete) {
+                    MenuDivider()
+                    MenuItem(stringResource(R.string.delete), XnotesIcons.trash, danger = true) { act { engine.deleteLayer(l.id) } }
+                }
+            }
+        }
+    }
+}
+
+/** The painting canvas view: draws tiles and overlays, handles brushes, shapes, selection and pan/zoom. */
+private class PaintCanvasView(
+    context: Context,
+    private val engine: PaintEngine,
+    private val ui: PaintUi,
+    private val toolOf: () -> PaintTool,
+    private val brushOf: () -> String,
+    private val colorOf: () -> Rgba,
+    private val sizeOf: () -> Float,
+    private val opacityOf: () -> Float,
+    private val stabilizationOf: () -> Float,
+    private val lassoOf: () -> Boolean,
+    private val shapeOf: () -> ShapeConfig,
+    private val snapOf: () -> Boolean,
+    private val onPicked: (Rgba) -> Unit,
+    private val onEdit: () -> Unit,
+) : View(context) {
+    private var fitted = false
+    private var stroking = false
+    private var pinch: FloatArray? = null
+    private var anchor = Pt.ZERO
+    private var drag: FloatArray? = null
+    private val draft = ArrayList<Float>()
+    private val strokePoints = ArrayList<Pt>()
+    private val slop = 4 * resources.displayMetrics.density
+    private var strokeMoveX = 0f
+    private var strokeMoveY = 0f
+
+    private val dwell: Runnable = object : Runnable {
+        override fun run() {
+            if (stroking && snapOf() && strokePoints.size >= 8) {
+                val rec = ShapeRecognizer.recognizePoints(strokePoints.toList())
+                if (rec != null) {
+                    engine.cancelStroke()
+                    stroking = false
+                    val fill = shapeOf().fillFor(rec.kind, colorOf())
+                    val shape = rec.toShape(colorOf(), sizeOf().toDouble(), fill, false, 0.0, false, 0.0, 0.0)
+                    drawShape(shape)
+                    strokePoints.clear()
+                    onEdit()
+                    invalidate()
+                    return
+                }
+            }
+            if (stroking) postDelayed(this, SNAP_DWELL_MS)
+        }
+    }
+
+    init { isClickable = true }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!fitted && w > 0 && h > 0) {
+            val zoom = 0.92f * min(w / engine.width.toFloat(), h / engine.height.toFloat())
+            ui.view[0] = (w - engine.width * zoom) / 2f
+            ui.view[1] = (h - engine.height * zoom) / 2f
+            ui.view[2] = zoom.coerceIn(0.01f, 64f)
+            fitted = true
+            ui.viewTick++
+        }
+    }
+
+    private fun cancelLiftIfMoving() {
+        val bmp = ui.lifted
+        if (bmp != null) {
+            if (ui.moving) engine.cancelLift(bmp) else if (!bmp.isRecycled) bmp.recycle()
+        }
+        ui.lifted = null
+        ui.liftedMatrix = null
+        ui.moving = false
+    }
+
+    fun onToolChanged() {
+        if (stroking) endStroke()
+        removeCallbacks(dwell)
+        ui.shape = null
+        ui.outline = null
+        ui.selectionActive = false
+        ui.selectionPath = null
+        ui.selectionBounds = null
+        cancelLiftIfMoving()
+        invalidate()
+    }
+
+    fun abortPending() {
+        removeCallbacks(dwell)
+        if (stroking) {
+            engine.cancelStroke()
+            stroking = false
+        }
+        cancelLiftIfMoving()
+        ui.selectionActive = false
+        ui.selectionPath = null
+        ui.selectionBounds = null
+        ui.outline = null
+    }
+
+    fun dirtyCanvas(l: Int, t: Int, r: Int, b: Int, full: Boolean) {
+        if (full) { postInvalidate(); return }
+        val z = ui.view[2]
+        val px = ui.view[0]; val py = ui.view[1]
+        val left = floor(l * z + px).toInt() - 2
+        val top = floor(t * z + py).toInt() - 2
+        val right = ceil(r * z + px).toInt() + 2
+        val bottom = ceil(b * z + py).toInt() + 2
+        postInvalidate(left, top, right, bottom)
+    }
+
+    private fun cx(x: Float) = (x - ui.view[0]) / ui.view[2]
+    private fun cy(y: Float) = (y - ui.view[1]) / ui.view[2]
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val (px, py, z) = Triple(ui.view[0], ui.view[1], ui.view[2])
+        val cw = engine.width.toFloat()
+        val ch = engine.height.toFloat()
+        // Checkerboard under the painting so transparent pixels are visible. Only the visible
+        // screen region is tiled, so zooming far in never walks millions of off-screen squares.
+        val viewL = max(0f, px)
+        val viewT = max(0f, py)
+        val viewR = min(width.toFloat(), px + cw * z)
+        val viewB = min(height.toFloat(), py + ch * z)
+        if (viewR > viewL && viewB > viewT) {
+            canvas.save()
+            canvas.clipRect(viewL, viewT, viewR, viewB)
+            val sq = 24f
+            val i0 = floor((viewL - px) / sq).toInt()
+            val i1 = ceil((viewR - px) / sq).toInt()
+            val j0 = floor((viewT - py) / sq).toInt()
+            val j1 = ceil((viewB - py) / sq).toInt()
+            val light = Color.rgb(245, 245, 245)
+            val dark = Color.rgb(225, 225, 225)
+            val bg = Paint()
+            for (j in j0 until j1) for (i in i0 until i1) {
+                bg.color = if ((i + j) and 1 == 0) light else dark
+                val l = px + i * sq; val t = py + j * sq
+                canvas.drawRect(l, t, l + sq, t + sq, bg)
+            }
+            canvas.restore()
+        }
+        canvas.save()
+        canvas.translate(px, py)
+        canvas.scale(z, z)
+        val clipL = floor(-px / z).coerceAtLeast(0f)
+        val clipT = floor(-py / z).coerceAtLeast(0f)
+        val clipR = ceil((width - px) / z).coerceAtMost(cw)
+        val clipB = ceil((height - py) / z).coerceAtMost(ch)
+        canvas.clipRect(0f, 0f, cw, ch)
+        if (clipR > clipL && clipB > clipT) engine.drawLayers(canvas, RectF(clipL, clipT, clipR, clipB))
+        // Lifted selection bitmap being moved/scaled.
+        val lifted = ui.lifted
+        val liftM = ui.liftedMatrix
+        if (lifted != null && !lifted.isRecycled && liftM != null) {
+            canvas.drawBitmap(lifted, liftM, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        canvas.restore()
+
+        // Shape preview and selection outline in screen space.
+        val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2 * resources.displayMetrics.density
+            color = android.graphics.Color.argb(255, 0, 140, 200)
+        }
+        ui.shape?.let { shape ->
+            for (p in shape.paths()) for (c in p.contours) {
+                val pts = PathFlattener.flatten(c, 0.5 / z)
+                val path = Path()
+                pts.forEachIndexed { i, pt ->
+                    val sx = (pt.x * z + px).toFloat(); val sy = (pt.y * z + py).toFloat()
+                    if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                }
+                if (c.closed) path.close()
+                canvas.drawPath(path, accent)
+            }
+        }
+        val outline = ui.outline
+        if (outline != null && outline.size >= 6) {
+            val pts = outline.copyOf()
+            ui.liftedMatrix?.takeIf { ui.moving }?.mapPoints(pts)
+            val path = Path()
+            for (i in pts.indices step 2) {
+                val sx = (pts[i] * z + px).toFloat(); val sy = (pts[i + 1] * z + py).toFloat()
+                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            }
+            path.close()
+            val dash = android.graphics.DashPathEffect(floatArrayOf(6 * resources.displayMetrics.density, 4 * resources.displayMetrics.density), 0f)
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2 * resources.displayMetrics.density; color = Color.WHITE
+            })
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.2f * resources.displayMetrics.density
+                color = Color.BLACK; pathEffect = dash
+            })
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (ui.moving) return moveSelection(e)
+        if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
+            if (stroking) endStroke()
+            ui.shape = null
+            draft.clear()
+            gesture(e)
+            invalidate()
+            return true
+        }
+        pinch = null
+        val pen = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        when (toolOf()) {
+            PaintTool.BRUSH, PaintTool.SMUDGE, PaintTool.ERASER -> paint(e, pen)
+            PaintTool.SHAPE -> shapeTouch(e)
+            PaintTool.SELECT -> selectTouch(e)
+            PaintTool.FILL -> if (e.actionMasked == MotionEvent.ACTION_UP) {
+                if (engine.fill(cx(e.x), cy(e.y), colorOf())) onEdit()
+            }
+            PaintTool.PICK -> if (e.actionMasked == MotionEvent.ACTION_UP) {
+                engine.pick(cx(e.x), cy(e.y))?.let { onPicked(it.copy(a = 255)) }
+            }
+        }
+        return true
+    }
+
+    private fun pressureK(e: MotionEvent, index: Int, pen: Boolean): Float =
+        if (pen) e.getPressure(index).coerceIn(0.05f, 1f) else 1f
+
+    private fun paint(e: MotionEvent, pen: Boolean) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val kind = when (toolOf()) {
+                    PaintTool.ERASER -> PaintStrokeKind.ERASER
+                    PaintTool.SMUDGE -> PaintStrokeKind.SMUDGE
+                    else -> PaintStrokeKind.BRUSH
+                }
+                if (engine.beginStroke(kind, brushOf(), colorOf(), sizeOf(), opacityOf(), stabilizationOf())) {
+                    stroking = true
+                    strokePoints.clear()
+                    strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
+                    strokeMoveX = e.x; strokeMoveY = e.y
+                    engine.strokeBegin(cx(e.x), cy(e.y), pressureK(e, 0, pen))
+                    removeCallbacks(dwell)
+                    if (kind == PaintStrokeKind.BRUSH && snapOf()) postDelayed(dwell, SNAP_DWELL_MS)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (stroking) {
+                val n = e.historySize
+                for (i in 0 until n) {
+                    val x = e.getHistoricalX(0, i); val y = e.getHistoricalY(0, i)
+                    val p = pressureK(e, 0, pen)
+                    val cxp = cx(x); val cyp = cy(y)
+                    engine.strokeMove(cxp, cyp, if (pen) e.getHistoricalPressure(0, i).coerceIn(0.05f, 1f) else 1f)
+                    strokePoints.add(Pt(cxp.toDouble(), cyp.toDouble()))
+                }
+                val p = pressureK(e, 0, pen)
+                engine.strokeMove(cx(e.x), cy(e.y), p)
+                strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
+                if (hypot(e.x - strokeMoveX, e.y - strokeMoveY) > slop) {
+                    strokeMoveX = e.x; strokeMoveY = e.y
+                    if (toolOf() == PaintTool.BRUSH && snapOf()) {
+                        removeCallbacks(dwell)
+                        postDelayed(dwell, SNAP_DWELL_MS)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (stroking) endStroke()
+        }
+    }
+
+    private fun endStroke() {
+        removeCallbacks(dwell)
+        stroking = false
+        engine.strokeEnd()
+        strokePoints.clear()
+        onEdit()
+        invalidate()
+    }
+
+    private fun drawShape(shape: ShapeItem) {
+        val path = Path()
+        var bounds: RectF? = null
+        val fills = ArrayList<Pair<FloatArray, Int>>()
+        val strokes = ArrayList<FloatArray>()
+        val outline = shape.strokeRgba.toArgb()
+        for (p in shape.paths()) for (c in p.contours) {
+            val pts = PathFlattener.flatten(c, 0.5).let { if (c.closed && it.size > 2) it + it.first() else it }
+            if (pts.size < 2) continue
+            val xy = FloatArray(pts.size * 2) { i -> (if (i % 2 == 0) pts[i / 2].x else pts[i / 2].y).toFloat() }
+            val fill = if (p.role == PathRole.HEAD_FILLED) outline else shape.fillRgba?.toArgb()
+            if (p.role.fills && fill != null && c.closed) fills += xy to fill
+            if (p.role.strokes) strokes += xy
+            val flat = PathFlattener.flatten(c, 0.5)
+            flat.forEachIndexed { i, pt ->
+                if (i == 0) path.moveTo(pt.x.toFloat(), pt.y.toFloat()) else path.lineTo(pt.x.toFloat(), pt.y.toFloat())
+            }
+            if (c.closed) path.close()
+            for (pt in flat) {
+                val r = bounds
+                bounds = if (r == null) RectF(pt.x.toFloat(), pt.y.toFloat(), pt.x.toFloat(), pt.y.toFloat())
+                else RectF(min(r.left, pt.x.toFloat()), min(r.top, pt.y.toFloat()), max(r.right, pt.x.toFloat()), max(r.bottom, pt.y.toFloat()))
+            }
+        }
+        val b = bounds ?: return
+        val fillRgba = shape.fillRgba
+        val shapeOk = engine.drawShape(path, b, fillRgba, shape.strokeRgba, shape.strokeWidth.toFloat().coerceAtLeast(1f))
+        if (shapeOk) onEdit()
+    }
+
+    private fun shapeTouch(e: MotionEvent) {
+        val at = Pt(cx(e.x).toDouble(), cy(e.y).toDouble())
+        val cfg = shapeOf()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                anchor = at
+                ui.shape = cfg.startShape(at, colorOf(), sizeOf().toDouble())
+                ui.shapeTick++
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> ui.shape?.let { s ->
+                val (start, end) = ResizeMath.drawnFrame(s, anchor, at, cfg.perfect, cfg.fromCentre)
+                s.start = start
+                s.end = end
+                cfg.followDrag(s)
+                ui.shapeTick++
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                val s = ui.shape ?: return
+                ui.shape = null
+                if (s.start.distanceTo(s.end) * ui.view[2] < slop) { invalidate(); return }
+                drawShape(s)
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> { ui.shape = null; invalidate() }
+        }
+    }
+
+    private fun selectTouch(e: MotionEvent) {
+        val x = cx(e.x); val y = cy(e.y)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                draft.clear()
+                draft += x; draft += y
+                anchor = Pt(x.toDouble(), y.toDouble())
+                ui.outline = null
+                ui.selectionActive = false
+                ui.selectionPath = null
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (lassoOf()) {
+                    draft += x; draft += y
+                    ui.outline = draft.toFloatArray()
+                } else {
+                    val ax = anchor.x.toFloat(); val ay = anchor.y.toFloat()
+                    ui.outline = floatArrayOf(ax, ay, x, ay, x, y, ax, y)
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                val outline = ui.outline
+                val tap = !lassoOf() && hypot(x - anchor.x.toFloat(), y - anchor.y.toFloat()) * ui.view[2] < slop
+                if (outline == null || outline.size < 6 || tap) {
+                    ui.outline = null
+                    ui.selectionActive = false
+                    ui.selectionPath = null
+                } else {
+                    val path = Path()
+                    if (lassoOf()) {
+                        path.moveTo(outline[0], outline[1])
+                        for (i in 2 until outline.size step 2) path.lineTo(outline[i], outline[i + 1])
+                    } else {
+                        val xs = outline.filterIndexed { i, _ -> i % 2 == 0 }
+                        val ys = outline.filterIndexed { i, _ -> i % 2 == 1 }
+                        path.addRect(xs.min(), ys.min(), xs.max(), ys.max(), Path.Direction.CW)
+                    }
+                    path.close()
+                    val b = RectF()
+                    path.computeBounds(b, true)
+                    ui.selectionPath = path
+                    ui.selectionBounds = b
+                    ui.selectionActive = true
+                }
+                draft.clear()
+                invalidate()
+            }
+        }
+    }
+
+    fun beginMove(): Boolean {
+        val path = ui.selectionPath ?: return false
+        val bounds = ui.selectionBounds ?: return false
+        pinch = null
+        drag = null
+        val bmp = engine.liftSelection(path, bounds) ?: return false
+        ui.lifted = bmp
+        ui.liftedMatrix = Matrix()
+        ui.moving = true
+        ui.outline = polygonOf(path, bounds)
+        ui.movedTick++
+        invalidate()
+        return true
+    }
+
+    private fun polygonOf(path: Path, bounds: RectF): FloatArray {
+        // Draw the selection outline as its bounds for rectangle-like paths and the recorded loop otherwise.
+        val old = ui.outline
+        if (old != null && old.size >= 6) return old
+        return floatArrayOf(bounds.left, bounds.top, bounds.right, bounds.top, bounds.right, bounds.bottom, bounds.left, bounds.bottom)
+    }
+
+    fun endMove(commit: Boolean) {
+        val bmp = ui.lifted ?: return
+        val m = ui.liftedMatrix
+        if (commit && m != null) {
+            engine.finishLift(bmp, m)
+            ui.lifted = null
+            ui.liftedMatrix = null
+            ui.moving = false
+            ui.selectionActive = false
+            ui.selectionPath = null
+            ui.selectionBounds = null
+            ui.outline = null
+            onEdit()
+        } else {
+            engine.cancelLift(bmp)
+            ui.lifted = null
+            ui.liftedMatrix = null
+            ui.moving = false
+        }
+        invalidate()
+    }
+
+    fun clearSelection() {
+        val path = ui.selectionPath ?: return
+        val bounds = ui.selectionBounds ?: return
+        if (engine.clearSelection(path, bounds)) onEdit()
+        deselect()
+    }
+
+    fun deselect() {
+        ui.selectionActive = false
+        ui.selectionPath = null
+        ui.selectionBounds = null
+        ui.outline = null
+        invalidate()
+    }
+
+    private fun moveSelection(e: MotionEvent): Boolean {
+        val m = ui.liftedMatrix ?: return true
+        val delta = Matrix()
+        if (e.pointerCount >= 2) {
+            drag = null
+            val now = floatArrayOf(cx(e.getX(0)), cy(e.getY(0)), cx(e.getX(1)), cy(e.getY(1)))
+            val last = pinch
+            if (last != null && e.actionMasked == MotionEvent.ACTION_MOVE) {
+                val lmx = (last[0] + last[2]) / 2; val lmy = (last[1] + last[3]) / 2
+                val mx = (now[0] + now[2]) / 2; val my = (now[1] + now[3]) / 2
+                val scale = hypot(now[2] - now[0], now[3] - now[1]) / hypot(last[2] - last[0], last[3] - last[1]).coerceAtLeast(1e-3f)
+                val turn = atan2(now[3] - now[1], now[2] - now[0]) - atan2(last[3] - last[1], last[2] - last[0])
+                delta.postTranslate(-lmx, -lmy)
+                delta.postScale(scale, scale)
+                delta.postRotate(Math.toDegrees(turn.toDouble()).toFloat())
+                delta.postTranslate(mx, my)
+            }
+            pinch = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) null else now
+        } else {
+            pinch = null
+            val now = floatArrayOf(cx(e.x), cy(e.y))
+            val last = drag
+            if (last != null && e.actionMasked == MotionEvent.ACTION_MOVE) delta.postTranslate(now[0] - last[0], now[1] - last[1])
+            drag = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) null else now
+        }
+        if (!delta.isIdentity) {
+            m.postConcat(delta)
+            ui.movedTick++
+            invalidate()
+        }
+        return true
+    }
+
+    private fun gesture(e: MotionEvent) {
+        val mx = (e.getX(0) + e.getX(1)) / 2
+        val my = (e.getY(0) + e.getY(1)) / 2
+        val d = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+        val last = pinch
+        if (last != null && e.actionMasked == MotionEvent.ACTION_MOVE) {
+            val lmx = (last[0] + last[2]) / 2
+            val lmy = (last[1] + last[3]) / 2
+            val ld = hypot(last[0] - last[2], last[1] - last[3])
+            val scale = (d / ld.coerceAtLeast(1f)).coerceIn(0.5f, 2f)
+            val zoom = (ui.view[2] * scale).coerceIn(0.02f, 64f)
+            val k = zoom / ui.view[2]
+            ui.view[0] = mx - (lmx - ui.view[0]) * k
+            ui.view[1] = my - (lmy - ui.view[1]) * k
+            ui.view[2] = zoom
+            ui.viewTick++
+        }
+        pinch = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) null else floatArrayOf(e.getX(0), e.getY(0), e.getX(1), e.getY(1))
+    }
+
+    private companion object {
+        const val SNAP_DWELL_MS = 500L
+    }
+}

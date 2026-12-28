@@ -21,6 +21,8 @@ import com.xnotes.core.model.LayerStack
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.PaintItem
+import com.xnotes.core.model.PaintLayer
 import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageTemplates
 import com.xnotes.core.model.PageSize
@@ -281,11 +283,16 @@ class DocumentCodec(
         val out = ArrayList<Pair<String, File>>()
         for (page in doc.pages) {
             for (item in page.items) {
-                if (item !is ImageItem) continue
-                // Readers match assets by manifest name (any extension); .svg keeps the bundle
-                // honest and older readers skip the item they can't decode.
-                val ext = if (Svg.isSvgFile(item.image.file)) "svg" else "png"
-                out.add("assets/image-%03d.%s".format(out.size, ext) to item.image.file)
+                if (item is ImageItem) {
+                    // Readers match assets by manifest name (any extension); .svg keeps the bundle
+                    // honest and older readers skip the item they can't decode.
+                    val ext = if (Svg.isSvgFile(item.image.file)) "svg" else "png"
+                    out.add("assets/image-%03d.%s".format(out.size, ext) to item.image.file)
+                } else if (item is PaintItem) {
+                    for (layer in item.layers.take(PaintItem.MAX_LAYERS)) {
+                        out.add("assets/image-%03d.png".format(out.size) to layer.image.file)
+                    }
+                }
             }
         }
         return out
@@ -363,6 +370,12 @@ class DocumentCodec(
                     // from there keeps the entry and the manifest agreeing by construction.
                     val name = assets.getOrNull(nextAsset[0]++)?.first ?: continue
                     writeImage(j, item, name, ids[item])
+                }
+                is PaintItem -> {
+                    val first = nextAsset[0]
+                    val count = minOf(item.layers.size, PaintItem.MAX_LAYERS)
+                    if (assets.size < first + count) continue
+                    writePaint(j, item, assets, nextAsset, ids[item])
                 }
                 is AudioItem -> {
                     val name = audio.getOrNull(nextAudio[0]++)?.first ?: continue
@@ -521,6 +534,31 @@ class DocumentCodec(
         if (item.layer != 0) j.name("layer").value(item.layer)
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         if (item.paper) j.name("paper").value(true)
+        j.endObject()
+    }
+
+    private fun writePaint(
+        j: JsonWrite,
+        item: PaintItem,
+        assets: List<Pair<String, java.io.File>>,
+        nextAsset: IntArray,
+        id: Int?,
+    ) {
+        j.beginObject()
+        j.name("kind").value(PaintItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("paint_w").value(item.width)
+        j.name("paint_h").value(item.height)
+        if (item.angle != 0.0) j.name("angle").value(item.angle)
+        PaintJson.writeLayers(j, item, assets, nextAsset)
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
+        item.sync?.let { writeSync(j, it) }
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
 
@@ -1144,13 +1182,15 @@ class DocumentCodec(
             for (spec in specs) {
                 val item = when (spec) {
                     is PendingImage -> materializeImage(spec, imageFiles)
+                    is PendingPaint -> materializePaint(spec, imageFiles)
                     is PendingAudio -> materializeAudio(spec, audioFiles, m.dpi)
                 }
                 if (item == null) {
                     dropped++
                 } else {
                     page.items.add(spec.index - dropped, item)
-                    if (spec is PendingImage) glue.named(item, spec.id)
+                    val glueId = (spec as? PendingImage)?.id ?: (spec as? PendingPaint)?.id
+                    if (glueId != null) glue.named(item, glueId)
                 }
             }
             // Notes from before the paper flag: an image imported as the page sits under any colour, filling it exactly.
@@ -1241,6 +1281,23 @@ class DocumentCodec(
         val uid: String? = null,
         val omittedBy: Int = 0,
         val paper: Boolean = false,
+    ) : Pending(index, asset)
+
+    private class PendingPaint(
+        index: Int,
+        asset: String,
+        val rect: Rect?,
+        val width: Int,
+        val height: Int,
+        val angle: Double,
+        val layers: List<PaintLayerSpec>,
+        val locked: Boolean,
+        val id: Int?,
+        val link: String?,
+        val sync: SyncMark?,
+        val group: Int?,
+        val uid: String?,
+        val omittedBy: Int,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1523,6 +1580,9 @@ class DocumentCodec(
         var omittedBy = 0
         var cuts: List<CutEdge> = emptyList()
         var part: Rect? = null
+        var paintW = 0
+        var paintH = 0
+        var paintLayers: List<PaintLayerSpec> = emptyList()
     }
 
     /** Stroke config fields as written; null = absent, so defaults resolve exactly as before. */
@@ -1653,6 +1713,9 @@ class DocumentCodec(
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "omitted_by" -> s.omittedBy = intOr(p, 0)
                 "paper" -> s.paper = boolOr(p, false)
+                "paint_w" -> s.paintW = intOr(p, 0)
+                "paint_h" -> s.paintH = intOr(p, 0)
+                "layers" -> s.paintLayers = PaintJson.readLayers(p)
                 else -> p.skipValue()
             }
         }
@@ -1670,6 +1733,17 @@ class DocumentCodec(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
                             s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, s.link, sync, s.group, s.part, s.uid,
                             s.omittedBy, s.paper,
+                        ),
+                    )
+                }
+            }
+            PaintItem.KIND -> {
+                val layers = s.paintLayers
+                if (layers.isNotEmpty() && s.paintW in 1..PaintItem.MAX_SIDE && s.paintH in 1..PaintItem.MAX_SIDE) {
+                    pending.add(
+                        PendingPaint(
+                            items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
+                            s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid, s.omittedBy,
                         ),
                     )
                 }
@@ -2301,6 +2375,28 @@ class DocumentCodec(
                 it.paper = spec.paper
                 it.layer = spec.layer
             }
+    }
+
+    private fun materializePaint(spec: PendingPaint, imageFiles: Map<String, File>): PaintItem? {
+        val layers = ArrayList<PaintLayer>(spec.layers.size)
+        for (l in spec.layers) {
+            val file = imageFiles[l.asset] ?: continue
+            val size = imageCodec.probeFile(file.path) ?: continue
+            if (size.width <= 0 || size.height <= 0) continue
+            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped))
+        }
+        if (layers.isEmpty()) return null
+        val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
+            ?: Rect(0.0, 0.0, spec.width.toDouble(), spec.height.toDouble())
+        return PaintItem(rect, spec.width, spec.height, layers, spec.angle).also {
+            it.uid = spec.uid ?: legacyUid("paint", it, spec.index)
+            it.locked = spec.locked
+            it.link = spec.link
+            it.sync = spec.sync
+            it.group = spec.group
+            it.omittedBy = spec.omittedBy
+            it.layer = spec.layer
+        }
     }
 
     private fun materializeAudio(spec: PendingAudio, audioFiles: Map<String, File>, dpi: Int): AudioItem? {

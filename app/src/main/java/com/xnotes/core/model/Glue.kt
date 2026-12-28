@@ -24,6 +24,7 @@ object Glue {
             is ShapeItem -> if (item.shape == ShapeKind.GLYPHS || item.isFill) emptyList() else item.connectionPoints()
             is TextItem -> box(item.bounds(), 0.0)
             is ImageItem -> box(item.rect, item.angle)
+            is PaintItem -> box(item.rect, item.angle)
             is NoteLinkItem -> box(item.rect, 0.0)
             is StickyNoteItem -> box(item.bounds(), 0.0)
             is ConnectorItem -> item.connectionPoints()
@@ -36,7 +37,7 @@ object Glue {
 
     /** Whether a connector can glue to [item] at all. */
     fun accepts(item: CanvasItem): Boolean = when (item) {
-        is TextItem, is ImageItem, is ConnectorItem, is NoteLinkItem, is StickyNoteItem -> true
+        is TextItem, is ImageItem, is PaintItem, is ConnectorItem, is NoteLinkItem, is StickyNoteItem -> true
         is ShapeItem -> points(item).isNotEmpty()
         else -> false
     }

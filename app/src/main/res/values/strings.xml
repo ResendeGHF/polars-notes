@@ -3398,4 +3398,36 @@
     <string name="delete_layer_confirm">Delete “%1$s” and everything drawn on it? You can undo this.</string>
     <string name="layer_blocked">This layer is hidden or locked. Show, unlock or pick another layer first.</string>
     <string name="toolbar_layers">Layers</string>
+    <!-- Pixel paintings -->
+    <string name="new_painting_menu">New Painting</string>
+    <string name="new_painting">New painting</string>
+    <string name="err_create_painting">Couldn’t create the painting.</string>
+    <string name="paint_size_screen">Screen</string>
+    <string name="paint_layer_background">Background</string>
+    <string name="paint_open_failed">Couldn’t open the painting.</string>
+    <string name="paint_layers">Layers</string>
+    <string name="paint_add_layer">Add layer</string>
+    <string name="paint_brush">Brush</string>
+    <string name="paint_smudge">Smudge</string>
+    <string name="paint_eraser">Eraser</string>
+    <string name="paint_fill">Fill</string>
+    <string name="paint_pick">Pick colour</string>
+    <string name="paint_size">Size</string>
+    <string name="paint_opacity">Opacity</string>
+    <string name="paint_visible">Show or hide</string>
+    <string name="paint_move_up">Move up</string>
+    <string name="paint_move_down">Move down</string>
+    <string name="paint_brushes">Brushes</string>
+    <string name="paint_rename_layer">Rename layer</string>
+    <string name="paint_merge_down">Merge down</string>
+    <string name="paint_clear_layer">Clear layer</string>
+    <string name="paint_flip_h">Flip horizontally</string>
+    <string name="paint_flip_v">Flip vertically</string>
+    <string name="paint_alpha_lock">Alpha lock</string>
+    <string name="paint_clipping">Clipping mask</string>
+    <string name="paint_blend">Blend</string>
+    <string name="paint_select_rect">Rectangle</string>
+    <string name="paint_select_lasso">Lasso</string>
+    <string name="paint_transform">Move</string>
+    <string name="paint_deselect">Deselect</string>
 </resources>

@@ -22,7 +22,7 @@ enum class FillRule { NONZERO, EVEN_ODD }
  * text stays legible). `SCREEN` is its mirror image, lightening instead, which is what
  * highlights a dark page. A renderer without real separable blends falls back to `SRC_OVER`.
  */
-enum class BlendMode { SRC_OVER, MULTIPLY, SCREEN }
+enum class BlendMode { SRC_OVER, MULTIPLY, SCREEN, OVERLAY, DARKEN, LIGHTEN, ADD }
 
 /**
  * An outline pen. When [cosmetic] is true the [width] is in *device* pixels and

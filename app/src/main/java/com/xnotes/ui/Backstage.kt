@@ -203,7 +203,7 @@ import kotlin.math.roundToInt
 enum class BackstageView { HOME, GRAPH, COMPANION, DASHBOARD, PREFERENCES, TOOLBARS, ABOUT, TRASH, SYNC }
 
 /** Whether the Home explorer is awaiting a new file/folder name. */
-private enum class CreateMode { NONE, FILE, CANVAS, TEMPLATE, FOLDER, ENCRYPTED_FOLDER }
+private enum class CreateMode { NONE, FILE, CANVAS, PAINT, TEMPLATE, FOLDER, ENCRYPTED_FOLDER }
 
 /** Entries copied or cut in the explorer; each remembers the folder it was listed in. */
 private data class ClipItem(val entries: List<BrowseEntry>, val isCut: Boolean)
@@ -256,6 +256,8 @@ fun Backstage(
     onTraceScan: () -> Unit = {},
     /** The explorer asked to shoot a photo to scan and optionally trace. */
     onTraceCamera: () -> Unit = {},
+    /** The explorer created or opened a standalone pixel painting. */
+    onOpenPainting: (String, String) -> Unit = { _, _ -> },
     /** Close tabs at or under these document URIs before the files are deleted/trashed. */
     onCloseTabsForDeletion: (List<String>) -> Unit = {},
 ) {
@@ -281,6 +283,7 @@ fun Backstage(
         templateFromImage = onTemplateFromImage,
         traceScan = { if (editor.browseRoot != null) onTraceScan() else onPickRoot() },
         traceCamera = { if (editor.browseRoot != null) onTraceCamera() else onPickRoot() },
+        openPainting = onOpenPainting,
         closeTabsForDeletion = onCloseTabsForDeletion,
     )
     // The backstage is the root of the stack — ordinary base content, not a dialog. The activity
@@ -1187,6 +1190,7 @@ private fun NewItemMenuItems(
     )
     item(XnotesIcons.edit, stringResource(R.string.new_note_menu)) { onCreateMode(CreateMode.FILE) }
     item(XnotesIcons.canvas, stringResource(R.string.new_canvas_menu)) { onCreateMode(CreateMode.CANVAS) }
+    item(XnotesIcons.brush, stringResource(R.string.new_painting_menu)) { onCreateMode(CreateMode.PAINT) }
     item(XnotesIcons.pages, stringResource(R.string.use_template)) { onCreateMode(CreateMode.TEMPLATE) }
     item(XnotesIcons.importDoc, stringResource(R.string.import_file)) { onImportPdf() }
     item(XnotesIcons.traceScan, stringResource(R.string.trace_scan_menu)) { onTraceScan() }
@@ -1223,6 +1227,8 @@ private class ExplorerCalls(
     val traceScan: () -> Unit = {},
     /** Shoots a photo to scan (corners + filters) and optionally trace. */
     val traceCamera: () -> Unit = {},
+    /** Opens a created/opened painting in the standalone pixel editor. */
+    val openPainting: (String, String) -> Unit = { _, _ -> },
     /** Close tabs at or under these document URIs before the files are deleted/trashed. */
     val closeTabsForDeletion: (List<String>) -> Unit = {},
 )
@@ -2785,14 +2791,15 @@ private fun ExplorerSection(
     // Name entry for a new canvas, new folder, or a pending PDF import. Hidden while an import is
     // actually being written, so only the "Importing…" dialog shows. Also hidden in a locked
     // folder: nothing can be created there until it is unlocked.
-    if (vaultResolved && !vaultLocked && (createMode == CreateMode.CANVAS || createMode == CreateMode.FOLDER || pendingImport != null) && !editor.importing) {
+    if (vaultResolved && !vaultLocked && (createMode == CreateMode.CANVAS || createMode == CreateMode.PAINT || createMode == CreateMode.FOLDER || pendingImport != null) && !editor.importing) {
         val isFolder = pendingImport == null && createMode == CreateMode.FOLDER
         // A PDF coming in is asked whether it stays a PDF unless Preferences already says; text only ever becomes a note.
         val pdfIn = pendingImport != null && !pendingImport.markdown
         val keepPdf = pdfIn && prefs.importPdfAs == "pdf"
+        var paintSize by remember { mutableStateOf(screenPaintSize(context)) }
         val default = when {
             pendingImport != null -> pendingImport.defaultName // import names default to the source file
-            createMode == CreateMode.FILE || createMode == CreateMode.CANVAS ->
+            createMode == CreateMode.FILE || createMode == CreateMode.CANVAS || createMode == CreateMode.PAINT ->
                 nextUntitled(editor, editor.cachedChildren(root, createDocId))
             else -> "" // new folder
         }
@@ -2801,6 +2808,7 @@ private fun ExplorerSection(
                 pendingImport != null -> pendingImport.title ?: stringResource(R.string.import_title)
                 isFolder -> stringResource(R.string.new_folder)
                 createMode == CreateMode.CANVAS -> stringResource(R.string.new_canvas)
+                createMode == CreateMode.PAINT -> stringResource(R.string.new_painting)
                 else -> stringResource(R.string.new_note)
             },
             initial = default,
@@ -2825,6 +2833,9 @@ private fun ExplorerSection(
             placeholder = if (isFolder) stringResource(R.string.folder_name) else null,
             allowEmpty = !isFolder, // a folder needs a name; a blank note name becomes "untitled_N"
             error = fieldError,
+            extra = if (pendingImport == null && createMode == CreateMode.PAINT) {
+                { PaintSizeChips(paintSize) { paintSize = it } }
+            } else null,
             onConfirm = { n ->
                 when {
                     pendingImport != null -> scope.launch {
@@ -2846,6 +2857,21 @@ private fun ExplorerSection(
                     createMode == CreateMode.CANVAS -> scope.launch {
                         val uri = withContext(Dispatchers.IO) { editor.createBlankCanvasFile(root, createDocId, n) }
                         if (uri != null) { onCreateMode(CreateMode.NONE); refreshKey++; calls.openFile(uri) } else fieldError = context.getString(R.string.err_create_canvas)
+                    }
+                    createMode == CreateMode.PAINT -> scope.launch {
+                        val (w, h) = paintSize
+                        val uri = withContext(Dispatchers.IO) { editor.createBlankPaintFile(root, createDocId, n, w, h) }
+                        if (uri != null) {
+                            onCreateMode(CreateMode.NONE)
+                            refreshKey++
+                            val display = com.xnotes.core.util.DocumentKind.withSuffix(
+                                if (n.isBlank()) nextUntitled(editor, editor.cachedChildren(root, createDocId)) else n,
+                                com.xnotes.core.util.DocumentKind.CANVAS,
+                            )
+                            calls.openPainting(uri, display)
+                        } else {
+                            fieldError = context.getString(R.string.err_create_painting)
+                        }
                     }
                 }
             },
@@ -3620,6 +3646,8 @@ internal fun NameDialog(
     /** A second way to confirm, beside [confirmLabel], for a name that can be put to two uses. */
     secondLabel: String? = null,
     onSecond: (String) -> Unit = {},
+    /** Optional extra controls under the name field (e.g. painting size chips). */
+    extra: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     var text by remember { mutableStateOf(TextFieldValue(initial, selection = TextRange(0, initial.length))) }
@@ -3634,26 +3662,29 @@ internal fun NameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                isError = error != null,
-                placeholder = placeholder?.let { { Text(it) } },
-                supportingText = error?.let { { Text(it) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { confirm() }),
-                modifier = Modifier
-                    .focusRequester(focus)
-                    .onPreviewKeyEvent { ev ->
-                        when {
-                            ev.type != KeyEventType.KeyDown -> false
-                            ev.key == Key.Enter || ev.key == Key.NumPadEnter -> { confirm(); true }
-                            ev.key == Key.Escape -> { onDismiss(); true }
-                            else -> false
-                        }
-                    },
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    isError = error != null,
+                    placeholder = placeholder?.let { { Text(it) } },
+                    supportingText = error?.let { { Text(it) } },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { confirm() }),
+                    modifier = Modifier
+                        .focusRequester(focus)
+                        .onPreviewKeyEvent { ev ->
+                            when {
+                                ev.type != KeyEventType.KeyDown -> false
+                                ev.key == Key.Enter || ev.key == Key.NumPadEnter -> { confirm(); true }
+                                ev.key == Key.Escape -> { onDismiss(); true }
+                                else -> false
+                            }
+                        },
+                )
+                extra?.invoke()
+            }
         },
         confirmButton = {
             val ready = allowEmpty || text.text.isNotBlank()

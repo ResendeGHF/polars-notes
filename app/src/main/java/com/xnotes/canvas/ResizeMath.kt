@@ -42,6 +42,7 @@ object ResizeMath {
     /** Handle positions in content space for [item] on a page at [pageTopLeft]. */
     fun handles(item: CanvasItem, pageTopLeft: Pt): List<ResizeHandle> = when (item) {
         is ImageItem -> rectCorners(item.rect, pageTopLeft)
+        is com.xnotes.core.model.PaintItem -> rectCorners(item.rect, pageTopLeft)
         is TextItem -> {
             val b = item.bounds()
             val l = b.left + pageTopLeft.x

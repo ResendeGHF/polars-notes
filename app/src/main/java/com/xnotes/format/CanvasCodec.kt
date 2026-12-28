@@ -23,6 +23,8 @@ import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageStyle
+import com.xnotes.core.model.PaintItem
+import com.xnotes.core.model.PaintLayer
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.Routing
 import com.xnotes.core.model.ShapeItem
@@ -122,11 +124,16 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
     private fun imageAssets(doc: InfiniteDocument): List<Pair<String, File>> {
         val out = ArrayList<Pair<String, File>>()
         for (item in doc.items) {
-            if (item !is ImageItem) continue
-            // Readers match assets by manifest name (any extension); .svg keeps the bundle honest
-            // and older readers skip the item they can't decode.
-            val ext = if (Svg.isSvgFile(item.image.file)) "svg" else "png"
-            out.add("assets/image-%03d.%s".format(out.size, ext) to item.image.file)
+            if (item is ImageItem) {
+                // Readers match assets by manifest name (any extension); .svg keeps the bundle honest
+                // and older readers skip the item they can't decode.
+                val ext = if (Svg.isSvgFile(item.image.file)) "svg" else "png"
+                out.add("assets/image-%03d.%s".format(out.size, ext) to item.image.file)
+            } else if (item is PaintItem) {
+                for (layer in item.layers.take(PaintItem.MAX_LAYERS)) {
+                    out.add("assets/image-%03d.png".format(out.size) to layer.image.file)
+                }
+            }
         }
         return out
     }
@@ -185,6 +192,11 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 // The name was decided by [imageAssets]' walk of these same items; taking it from
                 // there keeps the entry and the manifest agreeing by construction.
                 assets.getOrNull(nextAsset[0]++)?.let { writeImage(j, item, it.first, ids[item]) }
+            }
+            is PaintItem -> {
+                val first = nextAsset[0]
+                val count = minOf(item.layers.size, PaintItem.MAX_LAYERS)
+                if (assets.size >= first + count) writePaint(j, item, assets, nextAsset, ids[item])
             }
             is AudioItem -> audio.getOrNull(nextAudio[0]++)?.let { writeAudio(j, item, it.first) }
             is ShapeItem -> writeShape(j, item, ids[item])
@@ -357,6 +369,30 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (item.angle != 0.0) j.name("angle").value(item.angle)
         if (item.flip != Flip.NONE) j.name("flip").value(item.flip.id)
         item.part?.let { j.name("part").beginArray().value(it.x).value(it.y).value(it.w).value(it.h).endArray() }
+        item.sync?.let { writeSync(j, it) }
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
+        j.endObject()
+    }
+
+    private fun writePaint(
+        j: JsonWrite,
+        item: PaintItem,
+        assets: List<Pair<String, java.io.File>>,
+        nextAsset: IntArray,
+        id: Int?,
+    ) {
+        j.beginObject()
+        j.name("kind").value(PaintItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("paint_w").value(item.width)
+        j.name("paint_h").value(item.height)
+        if (item.angle != 0.0) j.name("angle").value(item.angle)
+        PaintJson.writeLayers(j, item, assets, nextAsset)
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
@@ -743,13 +779,15 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         for (spec in m.images) {
             val item = when (spec) {
                 is PendingImage -> materializeImage(spec, imageFiles)
+                is PendingPaint -> materializePaint(spec, imageFiles)
                 is PendingAudio -> materializeAudio(spec, audioFiles, m.dpi)
             }
             if (item == null) {
                 dropped++
             } else {
                 items.add(spec.index - dropped, item)
-                if (spec is PendingImage) m.glue.named(item, spec.id)
+                val glueId = (spec as? PendingImage)?.id ?: (spec as? PendingPaint)?.id
+                if (glueId != null) m.glue.named(item, glueId)
             }
         }
         // A recording whose item did not survive leaves its file behind; nothing else will delete it.
@@ -762,6 +800,54 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         doc.addAll(if (doc.layers.inOrder(items)) items else doc.layers.sorted(items))
         return doc
     }
+
+    /**
+     * True when this stream is a paint document in our `.pcanva` container: a canvas bundle whose
+     * top-level item list holds exactly one `paint` item. Reads only the manifest (never assets) and
+     * is forgiving of malformed JSON, so explorer open can route the file to the paint editor.
+     */
+    fun looksLikePaint(input: InputStream): Boolean = runCatching {
+        ZipInputStream(input).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name == "manifest.json") {
+                    val p = JsonPull(InputStreamReader(zis, Charsets.UTF_8))
+                    var formatOk = false
+                    var items = 0
+                    var firstKind = ""
+                    p.beginObject()
+                    while (p.hasNext()) {
+                        when (p.nextName()) {
+                            "format" -> formatOk = stringOr(p, "") in CANVAS_FORMATS
+                            "items" -> {
+                                if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
+                                p.beginArray()
+                                while (p.hasNext()) {
+                                    if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+                                    var kind = ""
+                                    p.beginObject()
+                                    while (p.hasNext()) {
+                                        if (p.nextName() == "kind") kind = stringOr(p, "") else p.skipValue()
+                                    }
+                                    p.endObject()
+                                    items++
+                                    if (items == 1) firstKind = kind
+                                }
+                                p.endArray()
+                                if (items > 1) break
+                            }
+                            else -> p.skipValue()
+                        }
+                    }
+                    p.endObject()
+                    return@use formatOk && items == 1 && firstKind == PaintItem.KIND
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+            false
+        }
+    }.getOrDefault(false)
 
     /**
      * A canvas's created time, read from [ch] through the zip's central directory straight to the head of
@@ -839,6 +925,22 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val group: Int? = null,
         val part: Rect? = null,
         val link: String? = null,
+    ) : Pending(index, asset)
+
+    private class PendingPaint(
+        index: Int,
+        asset: String,
+        val rect: Rect?,
+        val width: Int,
+        val height: Int,
+        val angle: Double,
+        val layers: List<PaintLayerSpec>,
+        val locked: Boolean,
+        val id: Int?,
+        val link: String?,
+        val sync: SyncMark?,
+        val group: Int?,
+        val uid: String? = null,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1035,6 +1137,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var mathInstanceJson: String? = null
         var cuts: List<CutEdge> = emptyList()
         var part: Rect? = null
+        var paintW = 0
+        var paintH = 0
+        var paintLayers: List<PaintLayerSpec> = emptyList()
     }
 
     /** Stroke config fields as written; null = absent, so defaults resolve exactly as before. */
@@ -1152,6 +1257,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "math_name" -> s.mathInstanceName = stringOr(p, "")
                 "cuts" -> s.cuts = parseCuts(p)
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
+                "paint_w" -> s.paintW = intOr(p, 0)
+                "paint_h" -> s.paintH = intOr(p, 0)
+                "layers" -> s.paintLayers = PaintJson.readLayers(p)
                 else -> p.skipValue()
             }
         }
@@ -1168,6 +1276,17 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         PendingImage(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
                             s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, sync, s.group, s.part, s.link,
+                        ),
+                    )
+                }
+            }
+            PaintItem.KIND -> {
+                val layers = s.paintLayers
+                if (layers.isNotEmpty() && s.paintW in 1..PaintItem.MAX_SIDE && s.paintH in 1..PaintItem.MAX_SIDE) {
+                    pending.add(
+                        PendingPaint(
+                            items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
+                            s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid,
                         ),
                     )
                 }
@@ -1667,6 +1786,27 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 it.group = spec.group
                 it.layer = spec.layer
             }
+    }
+
+    private fun materializePaint(spec: PendingPaint, imageFiles: Map<String, File>): PaintItem? {
+        val layers = ArrayList<PaintLayer>(spec.layers.size)
+        for (l in spec.layers) {
+            val file = imageFiles[l.asset] ?: continue
+            val size = imageCodec.probeFile(file.path) ?: continue
+            if (size.width <= 0 || size.height <= 0) continue
+            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped))
+        }
+        if (layers.isEmpty()) return null
+        val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
+            ?: Rect(0.0, 0.0, spec.width.toDouble(), spec.height.toDouble())
+        return PaintItem(rect, spec.width, spec.height, layers, spec.angle).also {
+            it.locked = spec.locked
+            it.link = spec.link
+            it.sync = spec.sync
+            it.group = spec.group
+            it.layer = spec.layer
+            it.uid = spec.uid.orEmpty()
+        }
     }
 
     private fun materializeAudio(spec: PendingAudio, audioFiles: Map<String, File>, dpi: Int): AudioItem? {
