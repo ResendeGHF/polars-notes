@@ -128,12 +128,12 @@ internal fun UnifiedPenDetails(
     var circle by remember(tool) { mutableStateOf(host.toolConfig(Tool.LASSO).circleLasso) }
     // A pane with a glass menu layer already scrolls the sheet; only the canvas popup needs its own.
     val sheetScrolls = com.xnotes.ui.glass.reachableMenus() != null
-    val modalWidth = (LocalConfiguration.current.screenWidthDp - 24).coerceIn(320, 600).dp
-    // All six writing tools fit without horizontal scrolling: six across on large windows,
-    // a balanced 3×2 grid on phones and narrow split panes. Avoid BoxWithConstraints here:
-    // glass menu sheets measure content with IntrinsicSize.Max, and subcompose layouts do
-    // not support intrinsic measurement.
-    val columns = if (modalWidth >= 520.dp) 6 else 3
+    val modalWidth = (LocalConfiguration.current.screenWidthDp - 24).coerceIn(280, 340).dp
+    // Keep the pen group compact and tall: three columns always give all six writing tools in
+    // two rows at once, even on wide windows. Avoid BoxWithConstraints here: glass menu sheets
+    // measure content with IntrinsicSize.Max, and subcompose layouts do not support intrinsic
+    // measurement.
+    val columns = 3
 
     DropdownMenu(
         expanded = true,
@@ -146,7 +146,7 @@ internal fun UnifiedPenDetails(
             Column(
                 Modifier
                     .width(modalWidth)
-                    .then(if (sheetScrolls) Modifier else Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState()))
+                    .then(if (sheetScrolls) Modifier else Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()))
                     .padding(horizontal = 10.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -179,7 +179,7 @@ internal fun UnifiedPenDetails(
                                     Column(
                                         Modifier
                                             .weight(1f)
-                                            .height(74.dp)
+                                            .height(104.dp)
                                             .clip(shape)
                                             .background(
                                                 if (active) palette.selectionBackground.toComposeColor()
@@ -191,11 +191,11 @@ internal fun UnifiedPenDetails(
                                                 shape,
                                             )
                                             .clickable(role = Role.Button) { onChoose(item) }
-                                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                                            .padding(horizontal = 4.dp, vertical = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        PenSilhouette(item, ink, Modifier.size(width = 20.dp, height = 28.dp))
+                                        PenSilhouette(item, ink, Modifier.size(width = 24.dp, height = 36.dp))
                                         Text(
                                             stringResource(item.labelRes),
                                             style = MaterialTheme.typography.labelSmall,

@@ -4,6 +4,10 @@
 
 Version code: `109`
 
+### Pen group panel layout
+
+- Narrowed the pen group settings panel to a compact maximum width of 340 dp and always arranged the six writing tools in a two-row, three-column grid with taller 104 dp tiles and larger pen silhouettes, giving a slimmer, taller panel on wide screens and phones alike.
+
 ### Pixel paint reference images
 
 - Added **floating reference image** support in the pixel-paint editor: choose **Reference images → Open floating reference image…** from the paint toolbar to place a picked image in a floating window over the canvas. Drag its header to move it anywhere, drag the bottom-right corner to resize it while preserving aspect ratio, and close it from its header or hide/show/replace/remove it from the Reference images menu. The image, window position and size persist in paint preferences/app storage across sessions, and touches on the window never draw on the artwork.
