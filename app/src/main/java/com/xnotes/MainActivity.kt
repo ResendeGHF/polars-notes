@@ -2340,7 +2340,6 @@ private fun EditorScreen(
 
                     painting?.let { request ->
                         androidx.compose.runtime.key(request.target.key) {
-                            BackHandler { painting = null }
                             com.xnotes.ui.PaintScreen(
                                 editor = request.host,
                                 target = request.target,

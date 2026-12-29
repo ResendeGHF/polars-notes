@@ -4,6 +4,14 @@
 
 Version code: `109`
 
+### Reliable, instant-saving high-DPI paintings
+
+- Fixed high-DPI painting edits disappearing when an autosave raced a newer stroke: cleanup of superseded layer files now deletes only files created by that save, never live source PNGs reused by unchanged layers. Reopening a painting now waits for any background save to finish first.
+- Closing a standalone painting now returns to Browse immediately while the full bundle write finishes on the background paint scope; the explorer tile is refreshed instantly from the engine’s sampled previews instead of re-decoding full-resolution layers.
+- Undo/redo now marks only the layers whose pixels changed dirty, instead of forcing every layer to be re-encoded on the next save.
+- Layer temp files referenced by undo/redo history are preserved across saves, and transient canvas/note thumbnails and exports now delete paint-layer extracts (no more multi-megabyte temp leaks per Browse refresh).
+- Large-layer materialization avoids a second full-size bitmap copy on very large canvases, and autosave/close surfaces a save error instead of failing silently.
+
 ### Faster Home, Browse and Templates
 
 - Home, Browse and Recent now paint immediately: Recent and pinned shelves are seeded synchronously from the persisted recent/pin lists (no `Loading…` frame), then enriched in the background with fewer SAF queries (one combined query per recent, sidecar data cached once per parent folder). Pinned notes no longer block the folder listing.

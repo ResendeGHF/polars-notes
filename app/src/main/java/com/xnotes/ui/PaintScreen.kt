@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -267,6 +268,15 @@ private class PaintFileHolder(
     val engine: PaintEngine,
     val target: PaintTarget,
 )
+
+/** Delete only files created by a save that raced a newer edit, never reusable prior layer files. */
+internal fun deleteNewPaintFiles(layers: List<com.xnotes.core.model.PaintLayer>, previous: List<com.xnotes.core.model.PaintLayer>) {
+    val old = previous.mapTo(HashSet()) { it.image.file }
+    for (layer in layers) {
+        val file = layer.image.file
+        if (file !in old) runCatching { file.delete() }
+    }
+}
 
 private class PaintUi {
     var view = FloatArray(3) // panX, panY, zoom
@@ -617,7 +627,7 @@ internal fun PaintScreen(
                 }
             }
             if (old == null) {
-                layers.forEach { runCatching { it.image.file.delete() } }
+                deleteNewPaintFiles(layers, previousLayers)
                 return@withLock false
             }
             withContext(Dispatchers.Main) {
@@ -638,7 +648,7 @@ internal fun PaintScreen(
             }
         }
         if (old == null) {
-            layers.forEach { runCatching { it.image.file.delete() } }
+            deleteNewPaintFiles(layers, previousLayers)
             return@withLock false
         }
         val targetFile = (h.target as? PaintTarget.File)?.file
@@ -656,19 +666,23 @@ internal fun PaintScreen(
             }
         }
         if (written) {
-            // Remove superseded layer temp files that are no longer referenced by the saved doc.
+            if (targetFile != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { editor.cachePaintThumbnails(targetFile.uri, engine, doc) }
+                }
+            }
+            // Remove superseded layer temp files unless a live lazy layer or an undo/redo layer
+            // still points at them (deleting a still-referenced source broke later tile loads).
             val keep = layers.map { it.image.file }.toSet()
+            val retained = engine.retainedSourceFiles()
             withContext(Dispatchers.IO) {
                 for (p in old) {
                     val f = p.image.file
-                    if (f !in keep) runCatching { f.delete() }
+                    if (f !in keep && f !in retained) runCatching { f.delete() }
                 }
             }
         } else {
-            val previousFiles = old.map { it.image.file }.toSet()
-            withContext(Dispatchers.IO) {
-                layers.forEach { if (it.image.file !in previousFiles) runCatching { it.image.file.delete() } }
-            }
+            deleteNewPaintFiles(layers, old)
         }
         written
     }
@@ -683,6 +697,7 @@ internal fun PaintScreen(
             runCatching {
                 when (target) {
                     is PaintTarget.File -> {
+                        editor.awaitPendingPaintSave(target.file.uri)
                         val doc = editor.readPaintDocument(target.file.uri) ?: return@runCatching null
                         val item = doc.items.singleOrNull() as? PaintItem ?: return@runCatching null
                         mainHandler.post { loadingTotal = item.layers.size.coerceAtMost(PaintItem.MAX_LAYERS) }
@@ -742,13 +757,55 @@ internal fun PaintScreen(
         onDispose {
             viewRef?.abortPending()
             if (h != null) {
-                editor.paintScope.launch {
-                    runCatching { saveNow(h) }
-                    h.engine.close()
+                val uri = (h.target as? PaintTarget.File)?.file?.uri
+                val doc = h.doc
+                val job = editor.paintScope.launch {
+                    try {
+                        // Publish the current preview first (fast) so Browse shows the new picture
+                        // immediately, then persist the full bundle in the background.
+                        if (uri != null && doc != null) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { editor.cachePaintThumbnails(uri, h.engine, doc) }
+                            }
+                            withContext(Dispatchers.Main) { editor.notifyExplorerThumbnails() }
+                        }
+                        val saved = runCatching { saveNow(h) }.getOrDefault(false)
+                        if (!saved && h.engine.isDirty()) {
+                            withContext(Dispatchers.Main) {
+                                editor.say(context.getString(R.string.paint_save_failed))
+                            }
+                        }
+                    } finally {
+                        h.engine.close()
+                    }
                 }
+                if (uri != null) editor.trackPendingPaintSave(uri, job)
             }
         }
     }
+
+    fun requestClose() {
+        viewRef?.abortPending()
+        val h = holder
+        if (h == null || h.doc == null) {
+            // Embedded paintings have no standalone file/thumbnail; finish the flush before
+            // returning so the host note never races the swapped layer list.
+            if (h == null) {
+                onClose()
+            } else {
+                scope.launch {
+                    val saved = withContext(NonCancellable) { runCatching { saveNow(h) }.getOrDefault(false) }
+                    if (!saved && h.engine.isDirty()) editor.say(context.getString(R.string.paint_save_failed))
+                    onClose()
+                }
+            }
+        } else {
+            // The file save and explorer preview continue on the long-lived paint scope.
+            onClose()
+        }
+    }
+
+    BackHandler { requestClose() }
 
     LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso, palmRejection, selectionMode) {
         prefs.edit()
@@ -1062,18 +1119,7 @@ internal fun PaintScreen(
                     Box(Modifier.widthIn(min = 1.dp).padding(start = 4.dp))
                 },
             ) {
-                ToolbarIcon(XnotesIcons.close, stringResource(R.string.close), onClick = {
-                    viewRef?.abortPending()
-                    val h = holder
-                    if (h == null) {
-                        onClose()
-                    } else {
-                        scope.launch {
-                            withContext(NonCancellable) { runCatching { saveNow(h) } }
-                            onClose()
-                        }
-                    }
-                })
+                ToolbarIcon(XnotesIcons.close, stringResource(R.string.close), onClick = { requestClose() })
                 Label(
                     when (val t = target) {
                         is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)

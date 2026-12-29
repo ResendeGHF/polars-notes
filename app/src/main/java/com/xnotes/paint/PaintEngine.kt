@@ -476,6 +476,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             swap()
             for (b in bases) layerById(b.layerId)?.baseColor = b.after
         }
+        override fun pixelLayers(out: MutableSet<Int>) {
+            for (s in swaps) out.add(s.layerId)
+            for (b in bases) out.add(b.layerId)
+        }
     }
     private inner class InsertLayerCmd(val layer: PLayer, val index: Int) : Cmd {
         override val bytes: Long get() = layerMemory(layer)
@@ -517,11 +521,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val bytes: Long
         fun undo()
         fun redo()
+        /** Layers whose pixels this command restores/changes, so their cached PNG must be refreshed. */
+        fun pixelLayers(out: MutableSet<Int>) {}
     }
     private inner class CompositeCmd(val commands: List<Cmd>) : Cmd {
         override val bytes: Long get() = commands.sumOf { it.bytes }
         override fun undo() { for (c in commands.asReversed()) c.undo() }
         override fun redo() { for (c in commands) c.redo() }
+        override fun pixelLayers(out: MutableSet<Int>) { for (c in commands) c.pixelLayers(out) }
     }
 
     private val undoStack = ArrayList<Cmd>()
@@ -549,7 +556,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val cmd = undoStack.removeLastOrNull() ?: return false
         cmd.undo()
         redoStack.add(cmd)
-        bumpAllTouchedRevisions()
+        bumpTouchedRevisions(cmd)
         revision++
         onDirty?.invoke(0, 0, width, height, true)
         onChange?.invoke()
@@ -561,15 +568,36 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val cmd = redoStack.removeLastOrNull() ?: return false
         cmd.redo()
         undoStack.add(cmd)
-        bumpAllTouchedRevisions()
+        bumpTouchedRevisions(cmd)
         revision++
         onDirty?.invoke(0, 0, width, height, true)
         onChange?.invoke()
         return true
     }
 
-    private fun bumpAllTouchedRevisions() {
-        for (l in layers) l.revision++
+    private fun bumpTouchedRevisions(cmd: Cmd) {
+        val touched = HashSet<Int>()
+        cmd.pixelLayers(touched)
+        if (touched.isEmpty()) return
+        for (l in layers) if (l.id in touched) l.revision++
+    }
+
+    /** Source files (live or in undo/redo layers) whose temp files must survive a save cleanup. */
+    @Synchronized
+    fun retainedSourceFiles(): Set<File> {
+        val out = HashSet<File>()
+        for (l in layers) l.sourceFile?.let { out.add(it) }
+        fun walk(cmd: Cmd) {
+            when (cmd) {
+                is InsertLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
+                is DeleteLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
+                is CompositeCmd -> for (c in cmd.commands) walk(c)
+                else -> Unit
+            }
+        }
+        for (c in undoStack) walk(c)
+        for (c in redoStack) walk(c)
+        return out
     }
 
     // --- layer loading ---
@@ -757,7 +785,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 closeDecoder(layer)
                 return
             }
-            val full = runCatching {
+            // A full-canvas ARGB decode plus a same-size slice doubles peak memory on an 8K
+            // painting (hundreds of MB). Region-decode tiles directly once the canvas is large.
+            val huge = width.toLong() * height.toLong() > 16L * 1024 * 1024
+            val full = if (huge) null else runCatching {
                 BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 })
@@ -2691,6 +2722,37 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             canvas.scale(outW.toFloat() / width.toFloat(), outH.toFloat() / height.toFloat())
             drawLayers(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()), includeReference = false)
             canvas.restore()
+            bmp
+        }.getOrElse {
+            bmp.recycle()
+            null
+        }
+    }
+
+    /**
+     * Fast small composite for explorer tiles: uses the cached sampled previews and already
+     * loaded tiles instead of decoding full-resolution layers. Call off the main thread.
+     */
+    @Synchronized
+    fun renderPreviewBitmap(wPx: Int, hPx: Int, paperColor: Rgba): Bitmap? {
+        val w = wPx.coerceAtLeast(1)
+        val h = hPx.coerceAtLeast(1)
+        val bmp = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+        return runCatching {
+            val c = Canvas(bmp)
+            c.drawColor(android.graphics.Color.argb(paperColor.a, paperColor.r, paperColor.g, paperColor.b))
+            val margin = minOf(w, h) * 0.06
+            val scale = minOf((w - 2 * margin) / width.toDouble(), (h - 2 * margin) / height.toDouble()).coerceAtMost(1.0)
+            c.save()
+            c.translate(
+                (margin + (w - 2 * margin - width * scale) / 2.0).toFloat(),
+                (margin + (h - 2 * margin - height * scale) / 2.0).toFloat(),
+            )
+            c.scale(scale.toFloat(), scale.toFloat())
+            // Explicitly prefer sampled previews (and loaded tiles for new layers); a thumbnail
+            // must never materialize or request full-resolution tiles.
+            drawLayers(c, RectF(0f, 0f, width.toFloat(), height.toFloat()), includeReference = false, scale = 0f)
+            c.restore()
             bmp
         }.getOrElse {
             bmp.recycle()

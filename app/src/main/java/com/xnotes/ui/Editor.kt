@@ -1081,6 +1081,33 @@ class Editor(
 
     /** The note autosave's debounce timer. Cancelled freely: nothing has been written yet. */
     private var noteDebounceJob: kotlinx.coroutines.Job? = null
+    /** Standalone painting saves still finishing after the paint screen closed, keyed by document URI. */
+    private val pendingPaintLock = Any()
+    private val pendingPaintSaves = HashMap<String, MutableList<kotlinx.coroutines.Job>>()
+
+    /** Track a background painting save so reopening that painting waits for the fresh file. */
+    internal fun trackPendingPaintSave(uri: String, job: kotlinx.coroutines.Job) {
+        if (job.isCompleted) return
+        synchronized(pendingPaintLock) {
+            pendingPaintSaves.getOrPut(uri) { ArrayList(1) }.add(job)
+        }
+        job.invokeOnCompletion {
+            synchronized(pendingPaintLock) {
+                val list = pendingPaintSaves[uri] ?: return@invokeOnCompletion
+                list.remove(job)
+                if (list.isEmpty()) pendingPaintSaves.remove(uri)
+            }
+        }
+    }
+
+    /** Suspend until any background save for [uri] has written its file. */
+    internal suspend fun awaitPendingPaintSave(uri: String) {
+        while (true) {
+            val jobs = synchronized(pendingPaintLock) { pendingPaintSaves[uri]?.toList().orEmpty() }
+            if (jobs.isEmpty()) return
+            for (job in jobs) job.join()
+        }
+    }
 
     /**
      * The note write itself, from snapshot to bookkeeping. Never cancelled. The write blocks with
@@ -8011,6 +8038,9 @@ class Editor(
         for (page in doc.pages) for (item in page.items) {
             if (item is ImageItem) runCatching { discardWorkFile(item.image.file) }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
+            if (item is com.xnotes.core.model.PaintItem) {
+                for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
+            }
         }
         for (file in doc.templatePackages.values) runCatching { discardWorkFile(file) }
     }
@@ -8020,6 +8050,9 @@ class Editor(
         for (item in doc.items) {
             if (item is ImageItem) runCatching { discardWorkFile(item.image.file) }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
+            if (item is com.xnotes.core.model.PaintItem) {
+                for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
+            }
         }
     }
 
@@ -9204,12 +9237,39 @@ class Editor(
         }.getOrNull()
     }
 
-    /** Write a painting back to its `.pcanva` bundle safely and refresh its explorer tile. IO. */
-    internal fun savePaintDocument(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean {
-        val ok = writeCanvasSafely(uri, doc)
-        if (ok) invalidateThumb(uri)
-        return ok
+    /** Write a painting back to its `.pcanva` bundle safely. IO. */
+    internal fun savePaintDocument(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean =
+        writeCanvasSafely(uri, doc)
+
+    /**
+     * Refresh the explorer thumbnails of a painting straight from its in-memory sampled previews
+     * (no full-resolution decode), writing them to memory/disk before the next Browse open.
+     * Call [notifyExplorerThumbnails] on the main thread to make visible tiles reload them.
+     */
+    internal fun cachePaintThumbnails(
+        uri: String,
+        engine: com.xnotes.paint.PaintEngine,
+        doc: com.xnotes.core.infinite.InfiniteDocument,
+    ) {
+        val generation = thumbnailGeneration
+        val epoch = tileEpoch
+        if (!isCurrentThumbnail(generation)) return
+        val paper = doc.background.paperColor ?: state.palette.paper
+        val shownPaper = if (doc.background.invertColors) paper.inverted() else paper
+        val square = engine.renderPreviewBitmap(tilePx, tilePx, shownPaper) ?: return
+        val pageW = (pageThumbPx * 1.414f).toInt().coerceAtLeast(1)
+        val page = engine.renderPreviewBitmap(pageW, pageThumbPx, shownPaper)
+        val disk = sealDiskThumb(uri)
+        if (disk) {
+            thumbCache.store(uri, square, generation)
+            page?.let { thumbCache.store(pageThumbKey(uri), it, generation) }
+        }
+        publishThumbnail(uri, square, generation, epoch)
+        if (page != null) publishThumbnail(pageThumbKey(uri), page, generation, epoch)
     }
+
+    /** Reload visible explorer tiles from the just-updated memory/disk thumbnails. Main thread. */
+    internal fun notifyExplorerThumbnails() { thumbnailVersion++ }
 
     /** What the New Painting screen chose: size, DPI, colour profile, background and reference. */
     class NewPaintingSetup(
