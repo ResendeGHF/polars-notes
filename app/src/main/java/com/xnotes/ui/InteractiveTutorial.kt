@@ -147,7 +147,6 @@ internal enum class TutorialAnchor {
     PREFS_OCR_LLM,
     PREFS_VLM_POLICIES,
     PREFS_SECURITY_OPENPGP,
-    PREFS_SECURITY_PORT,
     PREFS_DEVICE_MEMORY,
     PREFS_DEVICE_BACKUP,
     PREFS_DEVICE_RESET,
@@ -328,7 +327,7 @@ internal enum class TutorialStep {
         PREFS_TEXT -> listOf(TutorialAnchor.PREFS_TEXT_MARKDOWN, TutorialAnchor.PREFS_TEXT_CODE)
         PREFS_HOME -> listOf(TutorialAnchor.PREFS_HOME_OPEN, TutorialAnchor.PREFS_HOME_LAYOUT)
         PREFS_SYNC -> listOf(TutorialAnchor.PREFS_SYNC_ACCOUNT, TutorialAnchor.PREFS_SYNC_DOWNLOAD)
-        PREFS_SECURITY -> listOf(TutorialAnchor.PREFS_SECURITY_OPENPGP, TutorialAnchor.PREFS_SECURITY_PORT)
+        PREFS_SECURITY -> listOf(TutorialAnchor.PREFS_SECURITY_OPENPGP)
         PREFS_OCR -> listOf(TutorialAnchor.PREFS_OCR_LANGUAGE, TutorialAnchor.PREFS_OCR_MATH)
         PREFS_LLM_PROVIDER -> listOf(TutorialAnchor.PREFS_OCR_AI)
         PREFS_LLM_OPTIONS -> listOf(TutorialAnchor.PREFS_OCR_LLM)

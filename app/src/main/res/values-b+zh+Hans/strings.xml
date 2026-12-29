@@ -455,20 +455,6 @@
     <string name="delete_confirm_title">删除？</string>
     <string name="search_notes">搜索笔记</string>
     <string name="search_settings">搜索设置</string>
-    <string name="search_keywords_port">迁移 旧笔记 形状 坐标轴 数轴 曲线 函数 图像 升级 检查</string>
-    <string name="pref_port">迁移旧笔记</string>
-    <string name="pref_port_help">notes 早期版本把坐标轴、数轴、平滑曲线和函数图像画成自己的形状。打开笔记时它们会显示为现在的形状，但文件里仍是旧形状，直到再次保存。扫描会找出这些笔记，迁移会重写它们。每个文件写入后都会检查，旧副本会先保存；检查不通过或期间被修改的文件会保持原样。正在编辑器中打开的笔记会被跳过。</string>
-    <string name="port_scan">扫描</string>
-    <string name="port_run">迁移</string>
-    <string name="port_scanning">正在扫描...</string>
-    <string name="port_no_root">请先选择笔记文件夹。</string>
-    <string name="port_none">没有需要迁移的笔记。</string>
-    <string name="port_found">%1$d 个笔记含有 %2$d 个旧形状。</string>
-    <string name="port_progress">正在迁移第 %1$d 个，共 %2$d 个...</string>
-    <string name="port_done">已迁移 %1$d 个，失败 %2$d 个，跳过 %3$d 个已打开的。</string>
-    <string name="port_failed_list">未迁移，保持原样：%1$s</string>
-    <string name="port_skipped_list">已在编辑器中打开，请关闭后重新扫描：%1$s</string>
-    <string name="port_backups">旧副本保存在 %1$s</string>
     <string name="insert_from_file">从文件插入...</string>
     <string name="add_image_page">添加图片页...</string>
     <string name="add_photo_page">拍照作为新页</string>
@@ -1224,7 +1210,7 @@
     <string name="pref_status">状态</string>
     <string name="pref_sync_page">同步页面</string>
 
-    <string name="pref_security_summary">PGP 加密、旧版笔记</string>
+    <string name="pref_security_summary">PGP 加密</string>
     <string name="pref_snap_rotation">旋转吸附</string>
     <string name="caption_snap_rotation">旋转吸附</string>
     <string name="caption_snap_step">步长</string>
@@ -1342,7 +1328,7 @@
     <string name="tutorial_prefs_search_title">设置：查找任意选项</string>
     <string name="tutorial_prefs_search_body">可以从侧边栏或托盘中的设置按钮打开设置。高亮的搜索框可按名称或说明查找任意设置。更改会立即生效并自动保存。</string>
     <string name="tutorial_prefs_categories_title">设置：分类</string>
-    <string name="tutorial_prefs_categories_body">分类包括外观、工具栏、触控笔、触控与按键、笔记、新笔记、文本与代码、首页与文件、同步、OCR（手写识别、AI 模型、LLM 节省）、VLM 策略（LLM 可调用的每个 Math Studio 工具都单独设置允许/询问/拒绝）、安全（OpenPGP 密钥和旧笔记修复）以及设备（内存、备份、重置）。每个页面都会立即应用更改，底部有“重置此页”；设备页还有“全部重置”。导览会逐一打开每个页面。</string>
+    <string name="tutorial_prefs_categories_body">分类包括外观、工具栏、触控笔、触控与按键、笔记、新笔记、文本与代码、首页与文件、同步、OCR（手写识别、AI 模型、LLM 节省）、VLM 策略（LLM 可调用的每个 Math Studio 工具都单独设置允许/询问/拒绝）、安全（OpenPGP 密钥）以及设备（内存、备份、重置）。每个页面都会立即应用更改，底部有“重置此页”；设备页还有“全部重置”。导览会逐一打开每个页面。</string>
     <string name="tutorial_prefs_appearance_title">设置：外观</string>
     <string name="tutorial_prefs_appearance_body">主题、Material 或壁纸配色、强调色和表面色、Material 风格、对比度、圆角以及液态玻璃（Android 12 及以上）。更改会立即生效；底部有“重置此页”。</string>
     <string name="tutorial_prefs_toolbar_title">设置：工具栏与工作区</string>
@@ -1362,7 +1348,7 @@
     <string name="tutorial_prefs_sync_title">设置：云同步</string>
     <string name="tutorial_prefs_sync_body">选择 Google Drive、Nextcloud、Filen、Dropbox 或 WebDAV 并登录。Google Drive 使用 drive.file 范围；其他提供方使用你配置的账号或服务器，自建服务默认仅使用 https。可选择打开时或自动下载新笔记、检查间隔以及仅使用 Wi-Fi。同步页面显示状态，发生冲突时会询问保留哪个版本后再覆盖。</string>
     <string name="tutorial_prefs_security_title">设置：安全与 OpenPGP</string>
-    <string name="tutorial_prefs_security_body">OpenPGP 密钥：新密钥（姓名、邮箱、至少 8 个字符且从不保存的密码）、导入/导出公钥，以及导出受保护的私钥备份。在笔记的 ⋮ 菜单中选“导出加密”，用你的密钥签名并加密给收件人的公钥；首页 + 菜单中有“导入加密笔记”；原笔记保持不变。“修复旧笔记”会扫描并重写旧形状格式，同时保留备份并校验写入。</string>
+    <string name="tutorial_prefs_security_body">OpenPGP 密钥：新密钥（姓名、邮箱、至少 8 个字符且从不保存的密码）、导入/导出公钥，以及导出受保护的私钥备份。在笔记的 ⋮ 菜单中选“导出加密”，用你的密钥签名并加密给收件人的公钥；首页 + 菜单中有“导入加密笔记”；原笔记保持不变。</string>
     <string name="tutorial_prefs_ocr_title">设置：OCR、手写识别与数学</string>
     <string name="tutorial_prefs_ocr_body">手写识别语言决定“转换为文本”使用哪种语言；每种语言模型首次使用时下载，也可删除。可选的 Math OCR 模型可把手写数学转为 LaTeX；没有它也能进行结构化转换。此页面还包含命名 LLM 提供商配置、浅色/推理默认角色，以及上下文、图像和输出节省选项。下载需要一次网络，之后可离线使用。VLM 工具权限位于单独的 VLM 策略分类。</string>
     <string name="tutorial_prefs_llm_provider_title">设置：LLM 提供商与配置</string>
@@ -1652,4 +1638,5 @@
     <string name="vlm_action_policy_hint">LLM/VLM 想要执行此 Math Studio 操作。请选择拒绝或允许以继续；点击外部或按返回键均无法关闭此提示。</string>
     <string name="vlm_arguments">参数</string>
     <string name="vlm_code_to_run">要运行的代码</string>
+    <string name="pick_notes_folder_first">请先选择笔记文件夹。</string>
 </resources>

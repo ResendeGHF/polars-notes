@@ -462,7 +462,7 @@
     <string name="pref_appearance">Aparência</string>
     <string name="pref_ocr">OCR</string>
     <string name="pref_export_import">Exportar e importar</string>
-    <string name="pref_general_summary">Tela, migrar notas antigas</string>
+    <string name="pref_general_summary">Tela</string>
     <string name="pref_appearance_summary">Tema, Destaque de código, Fontes</string>
     <string name="pref_input_summary">Toque, Caneta, Gestos</string>
     <string name="pref_ocr_summary">Escrita à mão, Matemática, LaTeX AI</string>
@@ -736,20 +736,6 @@
     <string name="delete_confirm_title">Excluir?</string>
     <string name="search_notes">Pesquisar notas</string>
     <string name="search_settings">Pesquisar configurações</string>
-    <string name="search_keywords_port">Portar notas antigas formas eixos reta numérica curva função gráfico atualizar verificar</string>
-    <string name="pref_port">Portar notas antigas</string>
-    <string name="pref_port_help">Versões anteriores do app desenhavam os eixos X-Y, a reta numérica, a curva suave e os gráficos de funções como formas próprias. As notas abrem com essas formas convertidas nas atuais, mas os arquivos guardam as antigas até serem salvos novamente. O Scan as encontra e o Port as reescreve. Cada arquivo é verificado depois de escrito, e uma cópia antiga é guardada antes. Um arquivo que não passe na verificação, ou que mude nesse meio-tempo, é deixado como estava. Notas abertas em um editor são ignoradas.</string>
-    <string name="port_scan">Verificar</string>
-    <string name="port_run">Portar</string>
-    <string name="port_scanning">Verificando...</string>
-    <string name="port_no_root">Escolha uma pasta de notas primeiro.</string>
-    <string name="port_none">Nenhuma nota precisa ser portada.</string>
-    <string name="port_found">%1$d notas contêm %2$d formas antigas.</string>
-    <string name="port_progress">Portando %1$d de %2$d...</string>
-    <string name="port_done">Portadas %1$d, com falha %2$d, %3$d abertas ignoradas.</string>
-    <string name="port_failed_list">Não portadas, mantidas como estavam: %1$s</string>
-    <string name="port_skipped_list">Abertas em um editor, feche e verifique de novo: %1$s</string>
-    <string name="port_backups">As cópias antigas ficam em %1$s</string>
     <string name="insert_from_file">Inserir de arquivo...</string>
     <string name="add_image_page">Adicionar página de imagem...</string>
     <string name="add_photo_page">Foto como nova página</string>
@@ -1257,10 +1243,9 @@
     <string name="tutorial_pref_ocr_bullet_3">Modelos de IA: adicione perfis Gemini, compatível com OpenAI, Claude ou endpoint personalizado com nome, modelo, URL base opcional e chave de API. Escolha um Padrão leve para tarefas rápidas de fundo e um Padrão de raciocínio para conversão e chat.</string>
     <string name="tutorial_pref_ocr_bullet_4">Economia de contexto: ative recuperação RAG, ajuste tamanho e quantidade de blocos, gere embeddings ao salvar, use ferramentas de nota sob demanda que leem só o necessário, envie apenas a seleção ativa, defina a janela de histórico do chat e resuma mensagens antigas.</string>
     <string name="tutorial_pref_ocr_bullet_5">Economia de imagem e saída: extraia imagens para texto uma vez, remova imagens antigas do histórico, limite o maior lado e o modo de baixo detalhe, ative cache de prompt, reduza formatação, escolha o papel do modelo de fundo, defina o máximo de tokens de saída e ajuste a largura do chat.</string>
-    <string name="tutorial_pref_security_summary">Gerencia chaves OpenPGP para troca de notas criptografadas e uma ferramenta de reparo para notas muito antigas.</string>
+    <string name="tutorial_pref_security_summary">Gerencia chaves OpenPGP para troca de notas criptografadas.</string>
     <string name="tutorial_pref_security_bullet_1">Chaves OpenPGP: gere ou importe chaves, exporte chaves públicas para compartilhar e exporte chaves privadas protegidas para backup. Chaves privadas continuam protegidas pela frase secreta.</string>
     <string name="tutorial_pref_security_bullet_2">Arquivos de nota criptografados: use Exportar criptografado para criar uma cópia OpenPGP assinada e criptografada, e Importar nota criptografada para abrir uma de outra pessoa. A nota original não é alterada.</string>
-    <string name="tutorial_pref_security_bullet_3">Portar notas antigas: procura formas de versões antigas do xnotes, guarda um backup de cada arquivo antigo, reescreve para o formato atual de formas e verifica cada gravação. Notas abertas em um editor são ignoradas.</string>
     <string name="tutorial_pref_device_summary">Ajusta memória e renderização do dispositivo e reúne backups e redefinições de configurações. Os padrões servem para a maioria dos dispositivos.</string>
     <string name="tutorial_pref_device_bullet_1">Memória e cache: Memória do cache controla o cache de imagens de página; Memória das abas controla quantas abas de fundo ficam prontas; Resolução máxima do cache define o maior lado das imagens de página em cache. Automático dimensiona para o seu dispositivo.</string>
     <string name="tutorial_pref_device_bullet_2">Desenho: Desativar buffering frontal envia a tinta pelo caminho comum do canvas; use só se um dispositivo piscar ou atrasar atrás da ponta. Dividir configurações em categorias liga ou desliga a lista de categorias de Configurações.</string>
@@ -1269,7 +1254,7 @@
 
 
     <string name="tutorial_practice_canvas_badge">Tela de prática — não salva</string>
-    <string name="tutorial_prefs_categories_body">As categorias listam Aparência, Barra de ferramentas, Caneta e stylus, Toque e teclas, Notas, Novas notas, Texto e código, Início e arquivos, Sincronização, OCR (caligrafia, modelos de IA, economia do LLM), Políticas VLM (Permitir/Perguntar/Negar para cada ferramenta do Math Studio que o LLM pode chamar), Segurança (chaves OpenPGP e reparo de notas antigas) e Dispositivo (memória, backup, redefinições). Cada página aplica na hora e termina com Redefinir esta página; Dispositivo também tem Redefinir tudo. O tour abre cada página para você.</string>
+    <string name="tutorial_prefs_categories_body">As categorias listam Aparência, Barra de ferramentas, Caneta e stylus, Toque e teclas, Notas, Novas notas, Texto e código, Início e arquivos, Sincronização, OCR (caligrafia, modelos de IA, economia do LLM), Políticas VLM (Permitir/Perguntar/Negar para cada ferramenta do Math Studio que o LLM pode chamar), Segurança (chaves OpenPGP) e Dispositivo (memória, backup, redefinições). Cada página aplica na hora e termina com Redefinir esta página; Dispositivo também tem Redefinir tudo. O tour abre cada página para você.</string>
     <string name="tutorial_home_encrypted_folder_title">Crie uma pasta criptografada</string>
     <string name="tutorial_home_encrypted_share_title">Compartilhe notas com OpenPGP</string>
     <string name="tutorial_home_encrypted_share_body_empty">Ainda não há notas aqui, então o + está destacado. Primeiro adicione chaves OpenPGP em Configurações → Segurança (Nova chave gera seu par; Importar chave pública adiciona um destinatário). Depois abra o menu ⋮ de qualquer bloco de nota e escolha Exportar criptografado para criar uma cópia assinada e criptografada para esse destinatário; a original não muda. O menu + do Início também tem Importar nota criptografada para arquivos que outras pessoas enviarem.</string>
@@ -1338,7 +1323,7 @@
     <string name="tutorial_prefs_sync_title">Configurações: Sincronização na nuvem</string>
     <string name="tutorial_prefs_sync_body">Escolha Google Drive, Nextcloud, Filen, Dropbox ou WebDAV e faça login. O Google Drive usa o escopo drive.file; os outros provedores usam a conta ou o servidor configurado, e serviços próprios usam https por padrão. Baixe notas novas ao abrir ou automaticamente, defina o intervalo de verificação e use só Wi-Fi. A página Sincronizar mostra o status e conflitos perguntam qual versão manter antes de sobrescrever.</string>
     <string name="tutorial_prefs_security_title">Configurações: Segurança e OpenPGP</string>
-    <string name="tutorial_prefs_security_body">Chaves OpenPGP: Nova chave (nome, email, senha com pelo menos 8 caracteres, nunca armazenada), Importar/Exportar chaves públicas e Exportar chave privada protegida para backup. Use Exportar criptografado no menu ⋮ de uma nota para assinar com sua chave e criptografar para a chave pública do destinatário; Importar nota criptografada fica no menu + do Início; a original não muda. Portar notas antigas examina e reescreve o formato antigo de formas com backups e gravações verificadas.</string>
+    <string name="tutorial_prefs_security_body">Chaves OpenPGP: Nova chave (nome, email, senha com pelo menos 8 caracteres, nunca armazenada), Importar/Exportar chaves públicas e Exportar chave privada protegida para backup. Use Exportar criptografado no menu ⋮ de uma nota para assinar com sua chave e criptografar para a chave pública do destinatário; Importar nota criptografada fica no menu + do Início; a original não muda.</string>
     <string name="tutorial_prefs_ocr_title">Configurações: OCR, caligrafia e matemática</string>
     <string name="tutorial_prefs_ocr_body">Idioma de reconhecimento de caligrafia controla o que Converter em texto espera; cada modelo de idioma baixa no primeiro uso e pode ser excluído. Matemática manuscrita pode usar TexTeller 3.0 (padrão), pix2text-mfr 1.5, PP-FormulaNet-L 1.0 ou uma API de LLM personalizada compatível com OpenAI; a conversão estrutural funciona sem um modelo configurado. Esta página também contém perfis nomeados de provedores LLM, padrões Claro/Raciocínio e opções de economia de contexto, imagem e saída. Downloads exigem rede uma vez e depois funcionam offline; a API de LLM personalizada envia a imagem da caligrafia ao endpoint escolhido. Permissões de ferramentas VLM ficam na categoria separada Políticas VLM.</string>
     <string name="tutorial_prefs_llm_provider_title">Configurações: Provedores e perfis de LLM</string>
@@ -2112,6 +2097,7 @@
     <string name="graph_fit">Ajustar à tela</string>
     <string name="graph_root">Raiz: %1$s</string>
     <string name="graph_no_folder">Escolha uma pasta para ver o grafo de links.</string>
+    <string name="pick_notes_folder_first">Escolha uma pasta de notas primeiro.</string>
     <string name="graph_no_notes">Não há notas para mostrar.</string>
     <string name="graph_scanning">Escaneando %1$d / %2$d…</string>
     <string name="graph_rescanning">Atualizando links…</string>
@@ -2553,7 +2539,7 @@
     <string name="pref_wifi_only_desc">Aguarda enquanto usa dados móveis ou outra rede limitada.</string>
     <string name="pref_status">Status</string>
     <string name="pref_sync_page">Página Sincronizar</string>
-    <string name="pref_security_summary">Criptografia PGP, notas antigas</string>
+    <string name="pref_security_summary">Chaves OpenPGP e criptografia</string>
     <string name="pref_snap_rotation">Ajustar rotação</string>
     <string name="caption_snap_rotation">Ajustar rotação</string>
     <string name="caption_snap_step">Passo</string>

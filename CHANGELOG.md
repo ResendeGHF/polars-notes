@@ -6,6 +6,7 @@ Version code: `109`
 
 ### Faster opening, paint loading screen and versioned bundles
 
+- Removed the **Port old notes** tool from Preferences → Encryption; legacy fork shapes still load and convert to current shapes automatically when notes open.
 - Made opening every file faster: seekable `.pnote`/`.pcanva` files now read the ZIP central directory directly, parse the manifest from the end without scanning stored assets, and copy stored assets straight to their work files with channel transfers; cloud pipes and encrypted folders use a 128 KiB read-ahead buffer and larger copy buffers. The explorer's `.pcanva` paint check and `CanvasCodec`/`DocumentCodec` peeks now read only the manifest.
 - Reworked the paint engine to open with small sampled previews instead of decoding every full-resolution layer tile up front. Full 512 px tiles load lazily on demand while zooming or editing in the background, previews are patched in place after edits, untouched layers still reuse their original PNG bytes on save, and edited lazy layers merge their tiles over the source PNG so no pixels are lost. Very large paintings open in a fraction of the previous time and use far less memory at fit view.
 - Added a full-screen loading screen to the paint editor with the painting title, an indeterminate spinner and layer preparation progress; the “Couldn’t open the painting” screen now appears only after a real failure (with Close/Back), never while a heavy file is still loading. Added English, Brazilian Portuguese and Simplified Chinese strings.

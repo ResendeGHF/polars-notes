@@ -111,7 +111,6 @@ Uma página dedicada (`PrefCategory.VLM_POLICIES`) agrupa toda ferramenta de `Ma
 - **Pastas criptografadas:** crie em Início `+` → **Nova pasta criptografada**; informe nome/senha/confirmação (≥8 caracteres, sem recuperação), memória/iterações/lanes do Argon2 ou predefinições Rápido/Padrão/Forte. Cofres começam bloqueados; bloquear zera chave/arquivos de trabalho. Formato 2 criptografa nomes e conteúdos; formato 1 legado legível.
 - **Chaves OpenPGP:** liste chaves; **Nova chave** (nome, email, frase secreta ≥8 caracteres) gera Ed25519 + Curve25519/X25519; importe chaves públicas/privadas; exporte chave pública; exporte chave privada envolvida para backup; exclua chaves. Chaves privadas armazenadas envolvidas por frase secreta em `filesDir/pgp/`.
 - **Troca de nota criptografada:** **Exportar criptografada** no menu ⋮ da nota assina com sua chave e criptografa para uma chave pública destinatária; **Importar nota criptografada** em Início `+` abre arquivos `.pgp`; original/outras notas permanecem inalterados.
-- **Portar notas antigas:** procura formatos antigos de formas de fork, grava backups verificados, reescreve para as formas atuais, pula arquivos abertos e verifica cada gravação.
 - **Opções de bloqueio do app/biometria** conforme disponíveis no dispositivo usam autenticação Android; segredos permanecem privados do app.
 
 ## Dispositivo

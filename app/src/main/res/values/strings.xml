@@ -476,7 +476,7 @@
     <string name="pref_appearance">Appearance</string>
     <string name="pref_ocr">OCR</string>
     <string name="pref_export_import">Export &amp; import</string>
-    <string name="pref_general_summary">Screen, Port older notes</string>
+    <string name="pref_general_summary">Screen</string>
     <string name="pref_appearance_summary">Theme, Code highlighting, Fonts</string>
     <string name="pref_input_summary">Touch, Stylus, Gestures</string>
     <string name="pref_ocr_summary">Handwriting, Math, LaTeX AI</string>
@@ -752,20 +752,6 @@
     <string name="delete_confirm_title">Delete?</string>
     <string name="search_notes">Search notes</string>
     <string name="search_settings">Search settings</string>
-    <string name="search_keywords_port">Port old notes shapes axes number line curve function graph upgrade check</string>
-    <string name="pref_port">Port old notes</string>
-    <string name="pref_port_help">Earlier notes versions drew the X-Y axes, the number line, the smooth curve and function graphs as shapes of their own. Notes open with these turned into today\'s shapes, but the files keep the old ones until they are saved again. Scan finds them and Port rewrites them. Each file is checked after it is written, and its old copy is kept first. A file that does not check out, or that changes meanwhile, is left as it was. Notes open in an editor are skipped.</string>
-    <string name="port_scan">Scan</string>
-    <string name="port_run">Port</string>
-    <string name="port_scanning">Scanning...</string>
-    <string name="port_no_root">Pick a notes folder first.</string>
-    <string name="port_none">No notes need porting.</string>
-    <string name="port_found">%1$d notes hold %2$d old shapes.</string>
-    <string name="port_progress">Porting %1$d of %2$d...</string>
-    <string name="port_done">Ported %1$d, failed %2$d, skipped %3$d open.</string>
-    <string name="port_failed_list">Not ported, left as they were: %1$s</string>
-    <string name="port_skipped_list">Open in an editor, close and scan again: %1$s</string>
-    <string name="port_backups">Old copies are kept in %1$s</string>
     <string name="insert_from_file">Insert from file...</string>
     <string name="add_image_page">Add image page...</string>
     <string name="add_photo_page">Photo as new page</string>
@@ -1341,10 +1327,9 @@
     <string name="tutorial_pref_ocr_bullet_3">AI models: add Gemini, OpenAI-compatible, Claude, or custom endpoint profiles with a name, model, optional base URL, and API key. Choose a Light default for quick background tasks and a Reasoning default for conversion and chat.</string>
     <string name="tutorial_pref_ocr_bullet_4">Context savings: toggle RAG retrieval, adjust chunk size and top chunks, embed notes when saved, use lazy note tools that read only what is needed, send only the active selection, set the chat history window, and roll older messages into a summary.</string>
     <string name="tutorial_pref_ocr_bullet_5">Image and output savings: extract images to text once, strip old images from chat history, cap image edge size and low-detail mode, enable prompt caching, trim formatting, choose the background model role, set maximum output tokens, and adjust chat width.</string>
-    <string name="tutorial_pref_security_summary">Manages OpenPGP keys for encrypted note exchange and a repair tool for very old notes.</string>
+    <string name="tutorial_pref_security_summary">Manages OpenPGP keys for encrypted note exchange.</string>
     <string name="tutorial_pref_security_bullet_1">OpenPGP keys: generate or import keys, export public keys to share, and export wrapped private keys for backup. Private keys stay protected by their passphrase.</string>
     <string name="tutorial_pref_security_bullet_2">Encrypted note files: use Export encrypted to create an OpenPGP signed and encrypted copy, and Import encrypted note to open one from someone else. The original note stays unchanged.</string>
-    <string name="tutorial_pref_security_bullet_3">Port old notes: scans for shapes from older xnotes versions, keeps a backup of each old file, rewrites it to the current shape format, and checks each write. Notes open in an editor are skipped.</string>
     <string name="tutorial_pref_device_summary">Tunes device memory and rendering, and holds settings backups and resets. The defaults suit most devices.</string>
     <string name="tutorial_pref_device_bullet_1">Memory and cache: Cache memory controls the page image cache; Tab memory controls how many background tabs stay ready; Max cache resolution sets the largest edge for cached page images. Automatic sizes these to your device.</string>
     <string name="tutorial_pref_device_bullet_2">Drawing: Disable front buffering sends ink through the ordinary canvas path; use it only if a device flickers or lags behind the nib. Split settings into categories turns the Preferences category list on or off.</string>
@@ -1353,7 +1338,7 @@
 
 
     <string name="tutorial_practice_canvas_badge">Practice canvas — not saved</string>
-    <string name="tutorial_prefs_categories_body">Categories list Appearance, Toolbar, Pen and stylus, Touch and keys, Notes, New notes, Text and code, Home and files, Sync, OCR (handwriting, AI models, LLM savings), VLM policies (Allow/Ask/Deny for every Math Studio tool the LLM may call), Security (OpenPGP keys and old-note repair), and Device (memory, backup, resets). Each page applies changes live and ends with Reset this page; Device also has Reset everything. The tour opens each page for you.</string>
+    <string name="tutorial_prefs_categories_body">Categories list Appearance, Toolbar, Pen and stylus, Touch and keys, Notes, New notes, Text and code, Home and files, Sync, OCR (handwriting, AI models, LLM savings), VLM policies (Allow/Ask/Deny for every Math Studio tool the LLM may call), Security (OpenPGP keys), and Device (memory, backup, resets). Each page applies changes live and ends with Reset this page; Device also has Reset everything. The tour opens each page for you.</string>
     <string name="tutorial_home_encrypted_folder_title">Create an encrypted folder</string>
     <string name="tutorial_home_encrypted_share_title">Share notes with OpenPGP</string>
     <string name="tutorial_home_encrypted_share_body_empty">No notes are here yet, so + is highlighted. First add OpenPGP keys in Preferences → Security (New key generates your pair; Import public key adds a recipient). Then open any note tile\'s ⋮ menu and choose Export encrypted to make a signed, encrypted copy for that recipient; the original stays unchanged. The Home + menu also has Import encrypted note for files others send you.</string>
@@ -1422,7 +1407,7 @@
     <string name="tutorial_prefs_sync_title">Preferences: Cloud sync</string>
     <string name="tutorial_prefs_sync_body">Choose Google Drive, Nextcloud, Filen, Dropbox, or WebDAV and sign in. Google Drive uses the drive.file scope; other providers use the account or server you configure, and self-hosted services default to https only. Download new notes when opened or automatically, set the check interval, and use Wi-Fi only. The Sync page shows status and conflicts ask which version to keep before overwriting.</string>
     <string name="tutorial_prefs_security_title">Preferences: Security and OpenPGP</string>
-    <string name="tutorial_prefs_security_body">OpenPGP keys: New key (name, email, passphrase of at least 8 characters, never stored), Import/Export public keys, and Export private wrapped for backup. Use Export encrypted on a note\'s ⋮ menu to sign with your key and encrypt to a recipient\'s public key; Import encrypted note is in the Home + menu; the original stays unchanged. Port old notes scans and rewrites the old shape format with backups and checked writes.</string>
+    <string name="tutorial_prefs_security_body">OpenPGP keys: New key (name, email, passphrase of at least 8 characters, never stored), Import/Export public keys, and Export private wrapped for backup. Use Export encrypted on a note\'s ⋮ menu to sign with your key and encrypt to a recipient\'s public key; Import encrypted note is in the Home + menu; the original stays unchanged.</string>
     <string name="tutorial_prefs_ocr_title">Preferences: OCR, handwriting, and math</string>
     <string name="tutorial_prefs_ocr_body">Handwriting recognition language controls what Convert to text expects; each language model downloads on first use and can be deleted. Handwritten math can use TexTeller 3.0 (default), pix2text-mfr 1.5, PP-FormulaNet-L 1.0, or a custom OpenAI-compatible LLM API; structural conversion works without a configured model. This page also holds named LLM provider profiles, Light/Reasoning defaults, and token-saving context, image, and output options. Downloads need network once, then run offline; the custom LLM API sends the handwriting image to your chosen endpoint. VLM tool permissions live in the separate VLM policies category.</string>
     <string name="tutorial_prefs_llm_provider_title">Preferences: LLM providers and profiles</string>
@@ -2300,6 +2285,7 @@
     <string name="graph_fit">Fit to screen</string>
     <string name="graph_root">Root: %1$s</string>
     <string name="graph_no_folder">Pick a folder to see the link graph.</string>
+    <string name="pick_notes_folder_first">Pick a notes folder first.</string>
     <string name="graph_no_notes">No notes to show.</string>
     <string name="graph_scanning">Scanning %1$d / %2$d…</string>
     <string name="graph_rescanning">Refreshing links…</string>
@@ -2775,7 +2761,7 @@
     <string name="pref_status">Status</string>
     <string name="pref_sync_page">Sync page</string>
 
-    <string name="pref_security_summary">PGP encryption, older notes</string>
+    <string name="pref_security_summary">OpenPGP keys and encryption</string>
     <string name="pref_snap_rotation">Snap rotation</string>
     <string name="caption_snap_rotation">Snap rotation</string>
     <string name="caption_snap_step">Step</string>

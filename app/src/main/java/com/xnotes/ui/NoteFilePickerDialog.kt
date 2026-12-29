@@ -68,7 +68,7 @@ fun NoteFilePickerDialog(
         text = {
             if (root == null) {
                 Text(
-                    stringResource(if (paintOnly) R.string.port_no_root else R.string.graph_no_folder),
+                    stringResource(if (paintOnly) R.string.pick_notes_folder_first else R.string.graph_no_folder),
                     color = palette.textDim.toComposeColor(),
                 )
             } else {

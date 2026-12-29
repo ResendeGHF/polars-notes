@@ -111,7 +111,6 @@ A dedicated page (`PrefCategory.VLM_POLICIES`) groups every tool in `MathStudioC
 - **Encrypted folders:** create from Home `+` → **New encrypted folder**; enter name/password/confirm (≥8 chars, no recovery), Argon2 memory/iterations/lanes or Quick/Default/Strong presets. Vaults start locked; lock zeroes key/working files. Format-2 encrypts names and contents; legacy format-1 readable.
 - **OpenPGP keys:** list keys; **New key** (name, email, passphrase ≥8 chars) generates Ed25519 + Curve25519/X25519; import public/private keys; export public key; export wrapped private key for backup; delete keys. Private keys stored passphrase-wrapped in `filesDir/pgp/`.
 - **Encrypted note exchange:** **Export encrypted** from note ⋮ menu signs with your key and encrypts to a recipient public key; **Import encrypted note** in Home `+` opens `.pgp` files; original/other notes stay unchanged.
-- **Port old notes:** scans for old fork shape formats, writes verified backups, rewrites to current shapes, skips open files and checks each write.
 - **App lock/biometric options** as available on the device use Android authentication; secrets remain app-private.
 
 ## Device

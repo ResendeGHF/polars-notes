@@ -395,7 +395,6 @@ These are Polars-original implementations built for this fork rather than stock 
 - **Automatic `.sdocx` import (opt-in):** **Preferences → Home → Trash and imports → Automatically import .sdocx files** scans the notes tree recursively when the app opens, when the folder changes, or when enabled, converts each `.sdocx` to a `.pnote` beside it, and permanently deletes each original only after the new note is written. Existing same-stem notes are left untouched and their `.sdocx` source is skipped; failed parses/writes keep the source for a later retry. Disabled by default; manual conversion from the explorer remains available when off.
 - **Import into existing note / merge notes / add pages** from images/photos and other supported files.
 - **Configurable PDF conversion:** PDF imports can remain PDF-backed notes or be converted to editable notes; import choice can be asked per import. Reader files are converted via print-to-PDF for fidelity before becoming notes.
-- **Old-note porting:** detects legacy fork shapes (axes, number line, smooth curve, function graphs) and rewrites them into current shapes. Each file gets a verified backup before replacement; open files are skipped and failed checks leave the original untouched.
 
 ### Mathematics, OCR, and data-analysis tools
 
