@@ -210,6 +210,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
     // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
     val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
     val range = ToolConversions.widthRange(tool, expanded = wide)
+    val followsThickness = editor.hostFollowThickness && tool in editor.hostFollowThicknessTools
 
     ToolMenu(stringResource(tool.labelRes), onDismiss) {
         // The stroke itself: how it comes out, its colour and its width.
@@ -235,7 +236,7 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                 }
             }
             add {
-                if (editor.hostFollowThickness && tool in editor.hostFollowThicknessTools) {
+                if (followsThickness) {
                     // A tool that follows the toolbar's thickness preset takes no width of its own.
                     MenuRow(stringResource(R.string.caption_thickness)) {
                         Text(stringResource(R.string.thickness_following), color = LocalPalette.current.textDim.toComposeColor(), fontSize = 14.sp, maxLines = 1)
@@ -251,13 +252,13 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
                             emit()
                         },
                     ) { width = it; emit() }
-                    if (tool in Tool.PENS || tool == Tool.HIGHLIGHTER) add {
-                        MenuSwitch(stringResource(R.string.expand_range), wide) {
-                            wide = it
-                            if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
-                            emit()
-                        }
-                    }
+                }
+            }
+            if (!followsThickness && (tool in Tool.PENS || tool == Tool.HIGHLIGHTER)) add {
+                MenuSwitch(stringResource(R.string.expand_range), wide) {
+                    wide = it
+                    if (!it) width = ToolConversions.narrowWidth(tool, width.toDouble()).toFloat()
+                    emit()
                 }
             }
             if (tool == Tool.HIGHLIGHTER) add { MenuSlider(stringResource(R.string.caption_intensity), intensity, 10f..100f) { intensity = it; emit() } }

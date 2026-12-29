@@ -4,6 +4,10 @@
 
 Version code: `109`
 
+### Stroke tool settings popup crash fix
+
+- Fixed the crash when opening the settings popup for a pen, dashed pen, calligraphy pen, speed pen, taper pen or highlighter. The Expand range switch was accidentally added to the already-frozen menu group list from inside a group lambda, throwing `UnsupportedOperationException` during composition; it is now added as a proper sibling menu group, so all six stroke tool popups open and edit width normally.
+
 ### Pixel paint colour palette presets
 
 - Added **colour palettes** to the pixel-paint toolbar: the active palette's colours appear inline as a row of one-tap swatches beside the palette button, with the selected colour ringed, so multiple colours are available without reopening the picker.
