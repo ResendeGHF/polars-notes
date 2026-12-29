@@ -213,6 +213,7 @@ Version code: `108`
 - Disabled default colour inversion in dark mode.
 - Improved LLM to Abstract with bounded representative page sampling, visible instructor/author name extraction, book/topic keywords, and interface-language output.
 - Fixed Trace scan AI Tune recipe application, resilient parsing, and background model-role fallback.
+- Made the Trace scan into strokes preview update live while dragging margin, rotation and filter sliders (and the scan page preview update live while dragging corners or brightness/contrast) by removing the debounce from the visible preview and coalescing rapid changes; only the heavier stroke-count estimate waits briefly after dragging stops.
 - Fixed hold-to-snap straight-line start points during dwell drag on paged and infinite canvases.
 - Fixed newly committed highlighter strokes vanishing after the live preview until the next zoom: the draw-side highlighter plan now refreshes when items are appended or repaired in place, without discarding in-flight cache builds.
 

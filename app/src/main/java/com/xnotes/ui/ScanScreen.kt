@@ -68,9 +68,11 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -357,13 +359,20 @@ fun ScanSessionDialog(session: ScanSession, onClose: () -> Unit) {
 
     // --- selected page: edit-size photo, auto corners on first sight ---
     var editBmp by remember { mutableStateOf<Bitmap?>(null) }
+    val editRef = remember { AtomicReference<Bitmap?>(null) }
     val editRetire = remember { com.xnotes.scan.BitmapRetire<Bitmap>(2) { it.recycle() } }
+    // [previewMutex] keeps bitmap replacement from racing the live preview and
+    // conflates rapid corner/filter slider drags to one CPU pass at a time.
+    val previewMutex = remember { Mutex() }
     LaunchedEffect(selected?.file) {
         val page = selected
         if (page == null) {
-            val old = editBmp
-            editBmp = null
-            editRetire.retire(old)
+            previewMutex.withLock {
+                val old = editRef.get()
+                editBmp = null
+                editRef.set(null)
+                editRetire.retire(old)
+            }
             return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.IO) { TracePreprocess.decodeBounded(page.file, SCAN_PAGE_EDIT_SIDE) }
@@ -375,13 +384,16 @@ fun ScanSessionDialog(session: ScanSession, onClose: () -> Unit) {
             }
         }
         if (bmp == null) error = context.getString(R.string.err_read_image)
-        val old = editBmp
-        editBmp = bmp
-        editRetire.retire(old)
+        previewMutex.withLock {
+            val old = editRef.get()
+            editBmp = bmp
+            editRef.set(bmp)
+            editRetire.retire(old)
+        }
         cropping = false
     }
 
-    // --- debounced result preview for the selected page ---
+    // --- live result preview for the selected page (no debounce) ---
     var resultBmp by remember { mutableStateOf<Bitmap?>(null) }
     val resultRetire = remember { com.xnotes.scan.BitmapRetire<Bitmap>(2) { it.recycle() } }
     val selQuad = selected?.quadF
@@ -391,32 +403,44 @@ fun ScanSessionDialog(session: ScanSession, onClose: () -> Unit) {
     val selRotation = selected?.rotation ?: 0
     LaunchedEffect(editBmp, selected?.id, selQuad, selFilter, selBright, selContrast, selRotation) {
         val bmp = editBmp ?: return@LaunchedEffect
-        delay(200)
         val out = try {
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val q = selQuad?.let { DocScan.Quad.fromFractions(it, bmp.width, bmp.height).toPixels(bmp.width, bmp.height) }
-                        ?: floatArrayOf(
-                            0f, 0f, bmp.width.toFloat(), 0f,
-                            bmp.width.toFloat(), bmp.height.toFloat(), 0f, bmp.height.toFloat(),
-                        )
-                    val side = maxOf(bmp.width, bmp.height)
-                    val (ow, oh) = DocScan.quadOutputSize(q, side)
-                    val warped = DocScan.warpPerspective(bmp, q, ow, oh) ?: return@runCatching null
-                    developWarped(warped, selFilter, selBright, selContrast, selRotation)
-                }.getOrNull()
+            previewMutex.withLock {
+                if (editRef.get() !== bmp) {
+                    null
+                } else {
+                    withContext(Dispatchers.Default) {
+                        try {
+                            val q = selQuad?.let { DocScan.Quad.fromFractions(it, bmp.width, bmp.height).toPixels(bmp.width, bmp.height) }
+                                ?: floatArrayOf(
+                                    0f, 0f, bmp.width.toFloat(), 0f,
+                                    bmp.width.toFloat(), bmp.height.toFloat(), 0f, bmp.height.toFloat(),
+                                )
+                            val side = maxOf(bmp.width, bmp.height)
+                            val (ow, oh) = DocScan.quadOutputSize(q, side)
+                            val warped = DocScan.warpPerspective(bmp, q, ow, oh) ?: return@withContext null
+                            developWarped(warped, selFilter, selBright, selContrast, selRotation)
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                }
             }
         } catch (e: OutOfMemoryError) {
             error = context.getString(R.string.trace_too_big)
             null
         }
-        val old = resultBmp
-        resultBmp = out
-        resultRetire.retire(old)
+        if (editRef.get() === bmp) {
+            val old = resultBmp
+            resultBmp = out
+            resultRetire.retire(old)
+        } else {
+            out?.recycle()
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            editRef.set(null)
             editRetire.clear()
             resultRetire.clear()
             editBmp?.recycle()

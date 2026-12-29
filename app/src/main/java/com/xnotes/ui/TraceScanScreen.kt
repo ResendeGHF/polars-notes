@@ -57,6 +57,7 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,6 +120,7 @@ fun TraceScanDialog(
 
     // --- derived work ---
     var sourceBmp by remember { mutableStateOf<Bitmap?>(null) }
+    val sourceRef = remember { AtomicReference<Bitmap?>(null) }
     var binaryBmp by remember { mutableStateOf<Bitmap?>(null) }
     var estimate by remember { mutableStateOf<TraceDocument.TracedPage?>(null) }
     var usedLevel by remember { mutableIntStateOf(128) }
@@ -135,9 +137,13 @@ fun TraceScanDialog(
     // switching the page to custom), so each PDF page can be tuned alone.
     val pageCustom = remember { mutableStateMapOf<Int, EffectiveTraceParams>() }
 
-    // Serializes the preview pipeline against source-bitmap replacement, so a
-    // trace never reads a bitmap the page flip just recycled.
-    val traceMutex = remember { Mutex() }
+    // [sourceMutex] serializes source-bitmap replacement against geometry copies
+    // so a trace never reads a bitmap the page flip just recycled. [previewMutex]
+    // conflates rapid slider drags to one live mask preview at a time, and
+    // [estimateMutex] does the same for the heavier stroke count.
+    val sourceMutex = remember { Mutex() }
+    val previewMutex = remember { Mutex() }
+    val estimateMutex = remember { Mutex() }
     // Bitmaps leave composition a couple of generations late: the render thread
     // can still be mid-draw when a replacement lands, and recycling immediately
     // is a native crash. Retired generations are freed once no frame can hold them.
@@ -423,71 +429,115 @@ fun TraceScanDialog(
                 }
             }.getOrNull()
         }
-        traceMutex.withLock {
-            val old = sourceBmp
+        sourceMutex.withLock {
+            val old = sourceRef.get()
             sourceBmp = bmp
+            sourceRef.set(bmp)
             sourceRetire.retire(old)
         }
         if (bmp == null) loadError = context.getString(R.string.err_read_image)
         working = false
     }
 
-    // Debounced re-trace of the preview page on any param change. The page's
-    // stored AI recipe wins over the dialog sliders (see [effectiveFor]), so
-    // every PDF page previews exactly what the conversion will trace for it.
+    // Live re-trace of the preview page on any param change. The page's stored AI
+    // recipe wins over the dialog sliders (see [effectiveFor]), so every PDF page
+    // previews exactly what the conversion will trace for it. The edges preview is
+    // updated immediately on every drag frame (no debounce); only the heavier
+    // skeleton count waits briefly so the visible preview stays responsive.
     LaunchedEffect(
         sourceBmp, pageIndex, quarterTurns, fineDegrees, cropL, cropT, cropR, cropB,
         brightness, contrast, enhance, autoThreshold, threshold, invert, denoise, removeLines, printedText,
         pageCustom[pageIndex],
     ) {
         val src = sourceBmp ?: return@LaunchedEffect
-        delay(250)
+        val cropNow = crop()
+        val eff = effectiveFor(pageIndex)
+        val pageFine = fineDegrees
         working = true
         outOfMemory = false
-        val eff = effectiveFor(pageIndex)
-        val result = traceMutex.withLock {
+        var preparedLum: IntArray? = null
+        var preparedW = 0
+        var preparedH = 0
+        var preparedOpts: InkVectorizer.TraceOptions? = null
+        var preparedLevel = -1
+        val preview = previewMutex.withLock {
             try {
                 withContext(Dispatchers.Default) {
-                    runCatching {
-                        val geo = TracePreprocess.adjustGeometry(src, crop(), eff.quarterTurns, fineDegrees)
-                        val photo = TracePreprocess.adjustPhoto(geo, eff.brightness, eff.contrast)
-                        if (photo !== geo) geo.recycle()
-                        val raw = TracePreprocess.toLuminance(photo)
-                        val lum = if (eff.enhance) InkVectorizer.autoEnhance(raw, photo.width, photo.height) else raw
-                        val opts = InkVectorizer.TraceOptions(
-                            threshold = if (eff.autoThreshold) null else eff.threshold,
-                            adaptive = eff.autoThreshold && !eff.invert,
-                            invert = eff.invert,
-                            denoisePx = eff.denoise,
-                            removeRulings = eff.removeLines,
-                            printedText = eff.printedText,
-                        )
-                        val paths = InkVectorizer.vectorize(lum, photo.width, photo.height, opts)
-                        // The cleaned mask (denoise + ruling removal + gap closing),
-                        // so the preview is exactly what the tracer skeletonizes.
-                        val mask = InkVectorizer.inkMask(lum, photo.width, photo.height, opts)
-                        val preview = TracePreprocess.maskPreview(mask, photo.width, photo.height)
-                        photo.recycle()
-                        // The level the auto mode settled on (-1 for local Sauvola).
-                        val shown = if (!eff.autoThreshold) eff.threshold else if (eff.invert) InkVectorizer.otsuThreshold(lum) else -1
-                        Triple(TraceDocument.TracedPage(paths, photo.width, photo.height), preview, shown)
-                    }.getOrNull()
+                    val geo = sourceMutex.withLock {
+                        val cur = sourceRef.get()
+                        if (cur === src) TracePreprocess.adjustGeometry(cur, cropNow, eff.quarterTurns, pageFine) else null
+                    }
+                    if (geo == null) {
+                        null
+                    } else {
+                        try {
+                            val photo = TracePreprocess.adjustPhoto(geo, eff.brightness, eff.contrast)
+                            if (photo !== geo) geo.recycle()
+                            try {
+                                val raw = TracePreprocess.toLuminance(photo)
+                                val enhanced = if (eff.enhance) InkVectorizer.autoEnhance(raw, photo.width, photo.height) else raw
+                                val opts = InkVectorizer.TraceOptions(
+                                    threshold = if (eff.autoThreshold) null else eff.threshold,
+                                    adaptive = eff.autoThreshold && !eff.invert,
+                                    invert = eff.invert,
+                                    denoisePx = eff.denoise,
+                                    removeRulings = eff.removeLines,
+                                    printedText = eff.printedText,
+                                )
+                                // The cleaned mask (denoise + ruling removal + gap closing),
+                                // so the preview is exactly what the tracer skeletonizes.
+                                val mask = InkVectorizer.inkMask(enhanced, photo.width, photo.height, opts)
+                                val previewBmp = TracePreprocess.maskPreview(mask, photo.width, photo.height)
+                                preparedLum = enhanced
+                                preparedW = photo.width
+                                preparedH = photo.height
+                                preparedOpts = opts
+                                // The level the auto mode settled on (-1 for local Sauvola).
+                                preparedLevel = if (!eff.autoThreshold) eff.threshold else if (eff.invert) InkVectorizer.otsuThreshold(enhanced) else -1
+                                previewBmp
+                            } finally {
+                                photo.recycle()
+                            }
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
                 }
             } catch (e: OutOfMemoryError) {
                 outOfMemory = true
                 null
             }
         }
-        // Publish on the main thread; the previous preview retires a generation late.
-        val old = binaryBmp
-        if (result != null) {
-            estimate = result.first
-            binaryBmp = result.second
-            usedLevel = result.third
+        if (preview != null) {
+            // Publish on the main thread; the previous preview retires a generation late.
+            val old = binaryBmp
+            binaryBmp = preview
+            usedLevel = preparedLevel
+            binaryRetire.retire(old)
         } else {
             estimate = null
         }
-        binaryRetire.retire(old)
+        val lum = preparedLum
+        val opts = preparedOpts
+        if (preview != null && lum != null && opts != null) {
+            // Only the stroke count is debounced; the preview above updates live.
+            delay(150)
+            val paths = estimateMutex.withLock {
+                try {
+                    withContext(Dispatchers.Default) {
+                        try {
+                            InkVectorizer.vectorize(lum, preparedW, preparedH, opts)
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                } catch (e: OutOfMemoryError) {
+                    outOfMemory = true
+                    null
+                }
+            }
+            estimate = if (paths != null) TraceDocument.TracedPage(paths, preparedW, preparedH) else null
+        }
         working = false
     }
 
@@ -496,6 +546,7 @@ fun TraceScanDialog(
     // Displayed bitmaps are safe to free outright: the composition is gone too.
     DisposableEffect(Unit) {
         onDispose {
+            sourceRef.set(null)
             sourceRetire.clear()
             binaryRetire.clear()
             sourceBmp?.recycle()
