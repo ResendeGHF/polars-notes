@@ -1590,7 +1590,7 @@ private fun TaskComposer(
                 lines = 4,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DialogField(
                     value = checklistDraft,
                     onValueChange = onChecklistDraft,
@@ -1600,7 +1600,7 @@ private fun TaskComposer(
                     onDone = { if (checklistDraft.isNotBlank()) onAddChecklist() },
                 )
                 Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                    Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))
                         .background(if (checklistDraft.isNotBlank()) palette.accent.toComposeColor() else panelColors().raised)
                         .clickable(enabled = checklistDraft.isNotBlank(), role = androidx.compose.ui.semantics.Role.Button, onClick = onAddChecklist),
                     contentAlignment = Alignment.Center,
