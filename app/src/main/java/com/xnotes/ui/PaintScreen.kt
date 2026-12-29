@@ -108,7 +108,6 @@ import com.xnotes.paint.PaintLayerInfo
 import com.xnotes.paint.PaintReferences
 import com.xnotes.paint.PaintSignature
 import com.xnotes.paint.PaintStrokeKind
-import com.xnotes.paint.PaintTextureKind
 import com.xnotes.paint.RefWeight
 import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.paint.SignaturePosition
@@ -345,7 +344,6 @@ internal fun PaintScreen(
     var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
     var insertMenu by remember { mutableStateOf(false) }
     var insertBusy by remember { mutableStateOf(false) }
-    var textureOpen by remember { mutableStateOf(false) }
     var referenceVisible by remember { mutableStateOf(true) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
@@ -713,11 +711,6 @@ internal fun PaintScreen(
                             viewRef?.onInputModeChanged()
                         }
                         ToolbarIcon(
-                            XnotesIcons.texture,
-                            stringResource(R.string.paint_texture),
-                            enabled = !ui.moving && !insertBusy,
-                        ) { textureOpen = true }
-                        ToolbarIcon(
                             XnotesIcons.share,
                             stringResource(R.string.paint_share_as),
                             enabled = !ui.moving && !insertBusy,
@@ -1059,16 +1052,6 @@ internal fun PaintScreen(
             },
             onSave = { req -> startExport(req, save = true) },
             onShare = { req -> startExport(req, save = false) },
-        )
-    }
-    if (textureOpen && holder != null) {
-        PaintTextureDialog(
-            color = color,
-            onDismiss = { textureOpen = false },
-            onAdd = { kind, scale, opacity, blend, name ->
-                if (viewRef?.addTexture(kind, color, scale, opacity, blend, name) == true) tick++
-                textureOpen = false
-            },
         )
     }
     if (signatureOpen) {
@@ -2523,18 +2506,6 @@ private class PaintCanvasView(
             invalidate()
         }
         return ok
-    }
-
-    fun addTexture(kind: PaintTextureKind, color: Rgba, scale: Float, opacity: Float, blend: String, name: String): Boolean {
-        val path = if (ui.selectionActive) ui.selectionPath else null
-        val bounds = if (ui.selectionActive) ui.selectionBounds else null
-        val id = engine.addTextureLayer(kind, color, scale, opacity, blend, name, path, bounds)
-        if (id != null) {
-            onEdit()
-            invalidate()
-            return true
-        }
-        return false
     }
 
     fun beginMove(): Boolean {
