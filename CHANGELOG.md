@@ -4,6 +4,10 @@
 
 Version code: `109`
 
+### Floating action bar styling
+
+- Restyled the floating **Go Back / Forget** link-history bar and the floating **Cancel / Apply** crop bar to match the app's dialog sheet and `SheetButton` theme from the New encrypted folder dialog: panel sheet surface with rounded large corners and hairline border, 44 dp rounded buttons with 14 sp medium labels and leading icons, accent-filled primary actions and plain card secondary actions.
+
 ### Pen group panel layout
 
 - Narrowed the pen group settings panel to a compact maximum width of 340 dp and always arranged the six writing tools in a two-row, three-column grid with taller 104 dp tiles and larger pen silhouettes, giving a slimmer, taller panel on wide screens and phones alike.

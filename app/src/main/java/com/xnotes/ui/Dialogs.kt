@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -179,6 +180,7 @@ internal fun SheetButton(
     modifier: Modifier = Modifier,
     kind: ButtonKind = ButtonKind.PLAIN,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -200,8 +202,30 @@ internal fun SheetButton(
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (icon != null) Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+            Text(label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+/** A floating action bar styled like a dialog sheet and its [SheetButton]s. */
+@Composable
+internal fun FloatingSheetBar(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val shape = MaterialTheme.shapes.large
+    Row(
+        modifier
+            .clip(shape)
+            .background(panelColors().sheet)
+            .border(1.dp, LocalPalette.current.border.toComposeColor(), shape)
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
 /** A row of a dialog's buttons, each as wide as the others. */
@@ -213,7 +237,7 @@ internal fun DialogButtons(content: @Composable RowScope.() -> Unit) {
 /** One button of [DialogButtons]. */
 @Composable
 internal fun RowScope.DialogButton(label: String, kind: ButtonKind = ButtonKind.PLAIN, enabled: Boolean = true, onClick: () -> Unit) {
-    SheetButton(label, Modifier.weight(1f), kind, enabled, onClick)
+    SheetButton(label, Modifier.weight(1f), kind, enabled, onClick = onClick)
 }
 
 /** The usual foot: Cancel beside the button that goes ahead. */

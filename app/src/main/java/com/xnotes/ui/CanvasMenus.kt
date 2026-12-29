@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -1218,24 +1219,28 @@ private fun StepDot(glyph: String, label: String, enabled: Boolean, onClick: () 
 @Composable
 fun CropMenu(editor: Editor) {
     val rect = editor.cropMenu ?: return
-    val palette = LocalPalette.current
     val density = LocalDensity.current
-    val barHeightPx = with(density) { 44.dp.toPx() }
-    val barWidthPx = with(density) { 150.dp.toPx() }
     val gap = with(density) { 10.dp.toPx() }
+    var bar by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val centerX = ((rect.left + rect.right) / 2.0).toFloat()
-    val xPx = (centerX - barWidthPx / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
-    val yPx = if (rect.top.toFloat() - barHeightPx - gap > 0f) rect.top.toFloat() - barHeightPx - gap
+    val xPx = (centerX - bar.width / 2f).coerceAtLeast(with(density) { 8.dp.toPx() })
+    val yPx = if (rect.top.toFloat() - bar.height - gap > 0f) rect.top.toFloat() - bar.height - gap
     else rect.bottom.toFloat() + gap
-    Row(
-        modifier = Modifier
+    FloatingSheetBar(
+        Modifier
             .offset(with(density) { xPx.toDp() }, with(density) { yPx.toDp() })
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.menuBg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp)),
+            .onSizeChanged { bar = it },
     ) {
-        ActionIcon(XnotesIcons.close, "Cancel crop") { editor.cancelCrop() }
-        ActionIcon(XnotesIcons.check, "Apply crop") { editor.applyActiveCrop() }
+        SheetButton(
+            stringResource(R.string.cancel),
+            kind = ButtonKind.PLAIN,
+            icon = XnotesIcons.close,
+        ) { editor.cancelCrop() }
+        SheetButton(
+            stringResource(R.string.apply),
+            kind = ButtonKind.CONFIRM,
+            icon = XnotesIcons.check,
+        ) { editor.applyActiveCrop() }
     }
 }
 

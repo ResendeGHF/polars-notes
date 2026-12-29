@@ -128,16 +128,21 @@ fun CropOverlay(host: CropHost) {
         var bar by remember { mutableStateOf(IntSize.Zero) }
         val below = frame.centerY + halfH + gap
         val y = if (below + bar.height <= roomH) below else frame.centerY - halfH - gap - bar.height
-        Row(
+        FloatingSheetBar(
             Modifier
                 .offset { IntOffset((frame.centerX - bar.width / 2f).roundToInt(), y.roundToInt().coerceAtLeast(0)) }
-                .onSizeChanged { bar = it }
-                .clip(MaterialTheme.shapes.medium)
-                .background(palette.menuBg.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.medium),
+                .onSizeChanged { bar = it },
         ) {
-            TextButton(onClick = { host.finishCrop(null) }) { Text(stringResource(R.string.cancel)) }
-            TextButton(onClick = { host.finishCrop(part) }) { Text(stringResource(R.string.done)) }
+            SheetButton(
+                stringResource(R.string.cancel),
+                kind = ButtonKind.PLAIN,
+                icon = com.xnotes.ui.icons.XnotesIcons.close,
+            ) { host.finishCrop(null) }
+            SheetButton(
+                stringResource(R.string.done),
+                kind = ButtonKind.CONFIRM,
+                icon = com.xnotes.ui.icons.XnotesIcons.check,
+            ) { host.finishCrop(part) }
         }
     }
 }
