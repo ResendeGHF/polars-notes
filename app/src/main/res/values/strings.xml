@@ -3470,6 +3470,8 @@
     <string name="paint_reference_semilog">Semi-log paper</string>
     <string name="paint_reference_loglog">Log-log paper</string>
     <string name="paint_reference_thirds">Rule of thirds</string>
+    <string name="paint_palm_rejection_on">Palm rejection: on (stylus only)</string>
+    <string name="paint_palm_rejection_off">Palm rejection: off (stylus and fingers)</string>
     <string name="paint_share_as">Share as</string>
     <string name="paint_export_format">Format</string>
     <string name="paint_format_png">PNG</string>

@@ -4,6 +4,10 @@
 
 Version code: `109`
 
+### Pixel paint palm rejection toggle
+
+- Added a **palm rejection toggle** to the pixel-paint toolbar: with it off, both stylus and fingers draw; with it on, only the stylus/eraser pen draws and finger/palm touches are rejected, while two-finger pan/zoom remains available. The stylus pointer is tracked independently of palm/finger contacts, so a resting palm touching first can no longer block or interrupt a stylus stroke. Preference persists in paint settings, with English and Brazilian Portuguese labels.
+
 ### Painting Share as, embedded metadata and ink signatures
 
 - Added a **Share as** button to the pixel-paint toolbar opening an export sheet with eight formats: **PNG, JPEG, WebP lossless, WebP lossy, PDF, TIFF, SVG and BMP**. Each can be sent through Android's share sheet (Save/Share actions); files are written to the FileProvider-backed share cache with format-appropriate extensions and MIME types.

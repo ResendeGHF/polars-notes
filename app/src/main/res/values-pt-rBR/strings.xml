@@ -3318,6 +3318,8 @@
     <string name="paint_reference_semilog">Papel semilog</string>
     <string name="paint_reference_loglog">Papel log-log</string>
     <string name="paint_reference_thirds">Regra dos terços</string>
+    <string name="paint_palm_rejection_on">Rejeição de palma: ativada (apenas caneta stylus)</string>
+    <string name="paint_palm_rejection_off">Rejeição de palma: desativada (caneta e dedos)</string>
     <string name="paint_share_as">Compartilhar como</string>
     <string name="paint_export_format">Formato</string>
     <string name="paint_format_png">PNG</string>

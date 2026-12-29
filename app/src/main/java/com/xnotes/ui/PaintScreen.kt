@@ -307,6 +307,7 @@ internal fun PaintScreen(
     var mirrorX by remember { mutableStateOf(prefs.getBoolean("mirror_x", false)) }
     var mirrorY by remember { mutableStateOf(prefs.getBoolean("mirror_y", false)) }
     var lasso by remember { mutableStateOf(prefs.getBoolean("lasso", false)) }
+    var palmRejection by remember { mutableStateOf(prefs.getBoolean("palm_rejection", false)) }
     var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
     var insertMenu by remember { mutableStateOf(false) }
     var insertBusy by remember { mutableStateOf(false) }
@@ -564,7 +565,7 @@ internal fun PaintScreen(
         }
     }
 
-    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso) {
+    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso, palmRejection) {
         prefs.edit()
             .putString("brush", brush)
             .putFloat("size", brushSize)
@@ -576,6 +577,7 @@ internal fun PaintScreen(
             .putBoolean("mirror_x", mirrorX)
             .putBoolean("mirror_y", mirrorY)
             .putBoolean("lasso", lasso)
+            .putBoolean("palm_rejection", palmRejection)
             .apply()
     }
 
@@ -664,6 +666,16 @@ internal fun PaintScreen(
                 trailing = {
                     val engine = h?.engine
                     if (h != null) {
+                        ToolbarIcon(
+                            if (palmRejection) XnotesIcons.stylus else XnotesIcons.touch,
+                            stringResource(if (palmRejection) R.string.paint_palm_rejection_on else R.string.paint_palm_rejection_off),
+                            active = palmRejection,
+                            enabled = !ui.moving,
+                        ) {
+                            palmRejection = !palmRejection
+                            prefs.edit().putBoolean("palm_rejection", palmRejection).apply()
+                            viewRef?.onInputModeChanged()
+                        }
                         ToolbarIcon(
                             XnotesIcons.share,
                             stringResource(R.string.paint_share_as),
@@ -860,6 +872,7 @@ internal fun PaintScreen(
                                 snapOf = { editor.snapHeldToShapes },
                                 referenceOf = { h.item.reference },
                                 showReferenceOf = { referenceVisible },
+                                palmRejectionOf = { palmRejection },
                                 onPicked = { color = it },
                                 onEdit = { tick++ },
                             ).also { viewRef = it }
@@ -1540,6 +1553,7 @@ private class PaintCanvasView(
     private val snapOf: () -> Boolean,
     private val referenceOf: () -> String?,
     private val showReferenceOf: () -> Boolean,
+    private val palmRejectionOf: () -> Boolean,
     private val onPicked: (Rgba) -> Unit,
     private val onEdit: () -> Unit,
 ) : View(context) {
@@ -1735,6 +1749,22 @@ private class PaintCanvasView(
         ui.outline = null
     }
 
+    /** Input mode toggled (palm rejection on/off): drop any in-flight single-pointer gesture cleanly. */
+    fun onInputModeChanged() {
+        removeCallbacks(dwell)
+        if (stroking) {
+            engine.cancelStroke()
+            stroking = false
+            strokePoints.clear()
+        }
+        pinch = null
+        drag = null
+        panning = false
+        ui.shape = null
+        hideSizePreview()
+        invalidate()
+    }
+
     fun dirtyCanvas(l: Int, t: Int, r: Int, b: Int, full: Boolean) {
         if (full) { postInvalidate(); return }
         val z = ui.view[2]
@@ -1879,10 +1909,70 @@ private class PaintCanvasView(
         }
     }
 
+    private fun isStylusPointer(e: MotionEvent, idx: Int): Boolean {
+        val t = e.getToolType(idx)
+        return t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
+    }
+
+    private fun stylusPointerIndex(e: MotionEvent): Int {
+        for (i in 0 until e.pointerCount) if (isStylusPointer(e, i)) return i
+        return -1
+    }
+
+    /**
+     * The single-pointer [action] this pointer is responsible for. A finger going down/up beside a
+     * stylus must not start or finish the stylus stroke, so other pointers map to -1.
+     */
+    private fun effectiveAction(e: MotionEvent, idx: Int): Int = when (e.actionMasked) {
+        MotionEvent.ACTION_DOWN -> if (idx == 0) MotionEvent.ACTION_DOWN else -1
+        MotionEvent.ACTION_POINTER_DOWN -> if (e.actionIndex == idx) MotionEvent.ACTION_DOWN else -1
+        MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
+        MotionEvent.ACTION_POINTER_UP -> if (e.actionIndex == idx) MotionEvent.ACTION_UP else -1
+        MotionEvent.ACTION_UP -> if (idx == 0) MotionEvent.ACTION_UP else -1
+        MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_CANCEL
+        else -> -1
+    }
+
+    private fun handleToolTouch(e: MotionEvent, idx: Int, pen: Boolean): Boolean {
+        if (ui.moving) return moveSelection(e, idx, allowPinch = false)
+        pinch = null
+        val action = effectiveAction(e, idx)
+        when (toolOf()) {
+            PaintTool.BRUSH, PaintTool.SMUDGE, PaintTool.ERASER -> paint(e, pen, idx)
+            PaintTool.PAN -> panTouch(e, idx)
+            PaintTool.SHAPE -> shapeTouch(e, idx)
+            PaintTool.SELECT -> selectTouch(e, idx)
+            PaintTool.FILL -> if (action == MotionEvent.ACTION_UP) {
+                if (engine.fill(cx(e.getX(idx)), cy(e.getY(idx)), colorOf())) onEdit()
+            }
+            PaintTool.PICK -> if (action == MotionEvent.ACTION_UP) {
+                engine.pick(cx(e.getX(idx)), cy(e.getY(idx)))?.let { onPicked(it.copy(a = 255)) }
+            }
+        }
+        return true
+    }
+
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         PaintPenButton.onMotion(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) hideSizePreview()
+        val palmRejection = palmRejectionOf()
+        if (palmRejection) {
+            val stylusIdx = stylusPointerIndex(e)
+            if (stylusIdx >= 0) return handleToolTouch(e, stylusIdx, pen = true)
+            if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
+                if (ui.moving) return true
+                if (stroking) endStroke()
+                panning = false
+                ui.shape = null
+                draft.clear()
+                gesture(e)
+                invalidate()
+                return true
+            }
+            // Palm rejection: a finger or palm alone never draws; only the stylus pen draws.
+            return true
+        }
         if (ui.moving) return moveSelection(e)
         if (e.pointerCount >= 2 && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
             if (stroking) endStroke()
@@ -1893,41 +1983,30 @@ private class PaintCanvasView(
             invalidate()
             return true
         }
-        pinch = null
         val pen = e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER
-        when (toolOf()) {
-            PaintTool.BRUSH, PaintTool.SMUDGE, PaintTool.ERASER -> paint(e, pen)
-            PaintTool.PAN -> panTouch(e)
-            PaintTool.SHAPE -> shapeTouch(e)
-            PaintTool.SELECT -> selectTouch(e)
-            PaintTool.FILL -> if (e.actionMasked == MotionEvent.ACTION_UP) {
-                if (engine.fill(cx(e.x), cy(e.y), colorOf())) onEdit()
-            }
-            PaintTool.PICK -> if (e.actionMasked == MotionEvent.ACTION_UP) {
-                engine.pick(cx(e.x), cy(e.y))?.let { onPicked(it.copy(a = 255)) }
-            }
-        }
-        return true
+        return handleToolTouch(e, 0, pen)
     }
 
-    /** Dedicated pan tool: one-finger drag moves the canvas and never lays down ink. */
-    private fun panTouch(e: MotionEvent) {
-        when (e.actionMasked) {
+    /** Dedicated pan tool: one-pointer drag moves the canvas and never lays down ink. */
+    private fun panTouch(e: MotionEvent, idx: Int = 0) {
+        val action = effectiveAction(e, idx)
+        val x = e.getX(idx)
+        val y = e.getY(idx)
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 panning = true
-                panLastX = e.x
-                panLastY = e.y
+                panLastX = x
+                panLastY = y
             }
             MotionEvent.ACTION_MOVE -> if (panning) {
-                ui.view[0] += e.x - panLastX
-                ui.view[1] += e.y - panLastY
-                panLastX = e.x
-                panLastY = e.y
+                ui.view[0] += x - panLastX
+                ui.view[1] += y - panLastY
+                panLastX = x
+                panLastY = y
                 ui.viewTick++
                 invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> panning = false
-            MotionEvent.ACTION_POINTER_DOWN -> panning = false
         }
     }
 
@@ -1947,14 +2026,18 @@ private class PaintCanvasView(
         return super.onGenericMotionEvent(e)
     }
 
-    private fun pressureK(e: MotionEvent, pen: Boolean): Float =
-        if (pen) e.getPressure(0).coerceIn(0.05f, 1f) else 1f
+    private fun pressureK(e: MotionEvent, idx: Int, pen: Boolean): Float =
+        if (pen) e.getPressure(idx).coerceIn(0.05f, 1f) else 1f
 
-    private fun historicalPressure(e: MotionEvent, index: Int, pen: Boolean): Float =
-        if (pen) e.getHistoricalPressure(0, index).coerceIn(0.05f, 1f) else 1f
+    private fun historicalPressure(e: MotionEvent, idx: Int, historyIndex: Int, pen: Boolean): Float =
+        if (pen) e.getHistoricalPressure(idx, historyIndex).coerceIn(0.05f, 1f) else 1f
 
-    private fun paint(e: MotionEvent, pen: Boolean) {
-        when (e.actionMasked) {
+    private fun paint(e: MotionEvent, pen: Boolean, idx: Int = 0) {
+        val action = effectiveAction(e, idx)
+        if (action < 0) return
+        val x = e.getX(idx)
+        val y = e.getY(idx)
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 val kind = when (toolOf()) {
                     PaintTool.ERASER -> PaintStrokeKind.ERASER
@@ -1969,9 +2052,9 @@ private class PaintCanvasView(
                 ) {
                     stroking = true
                     strokePoints.clear()
-                    strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
-                    strokeMoveX = e.x; strokeMoveY = e.y
-                    engine.strokeBegin(cx(e.x), cy(e.y), pressureK(e, pen))
+                    strokePoints.add(Pt(cx(x).toDouble(), cy(y).toDouble()))
+                    strokeMoveX = x; strokeMoveY = y
+                    engine.strokeBegin(cx(x), cy(y), pressureK(e, idx, pen))
                     removeCallbacks(dwell)
                     if (kind == PaintStrokeKind.BRUSH && snapOf()) postDelayed(dwell, SNAP_DWELL_MS)
                 }
@@ -1979,15 +2062,15 @@ private class PaintCanvasView(
             MotionEvent.ACTION_MOVE -> if (stroking) {
                 val n = e.historySize
                 for (i in 0 until n) {
-                    val x = e.getHistoricalX(0, i); val y = e.getHistoricalY(0, i)
-                    val cxp = cx(x); val cyp = cy(y)
-                    engine.strokeMove(cxp, cyp, historicalPressure(e, i, pen))
+                    val hx = e.getHistoricalX(idx, i); val hy = e.getHistoricalY(idx, i)
+                    val cxp = cx(hx); val cyp = cy(hy)
+                    engine.strokeMove(cxp, cyp, historicalPressure(e, idx, i, pen))
                     strokePoints.add(Pt(cxp.toDouble(), cyp.toDouble()))
                 }
-                engine.strokeMove(cx(e.x), cy(e.y), pressureK(e, pen))
-                strokePoints.add(Pt(cx(e.x).toDouble(), cy(e.y).toDouble()))
-                if (hypot(e.x - strokeMoveX, e.y - strokeMoveY) > slop) {
-                    strokeMoveX = e.x; strokeMoveY = e.y
+                engine.strokeMove(cx(x), cy(y), pressureK(e, idx, pen))
+                strokePoints.add(Pt(cx(x).toDouble(), cy(y).toDouble()))
+                if (hypot(x - strokeMoveX, y - strokeMoveY) > slop) {
+                    strokeMoveX = x; strokeMoveY = y
                     if (toolOf() == PaintTool.BRUSH && snapOf()) {
                         removeCallbacks(dwell)
                         postDelayed(dwell, SNAP_DWELL_MS)
@@ -2037,10 +2120,12 @@ private class PaintCanvasView(
         if (shapeOk) onEdit()
     }
 
-    private fun shapeTouch(e: MotionEvent) {
-        val at = Pt(cx(e.x).toDouble(), cy(e.y).toDouble())
+    private fun shapeTouch(e: MotionEvent, idx: Int = 0) {
+        val action = effectiveAction(e, idx)
+        if (action < 0) return
+        val at = Pt(cx(e.getX(idx)).toDouble(), cy(e.getY(idx)).toDouble())
         val cfg = shapeOf()
-        when (e.actionMasked) {
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 anchor = at
                 ui.shape = cfg.startShape(at, colorOf(), sizeOf().toDouble())
@@ -2066,9 +2151,11 @@ private class PaintCanvasView(
         }
     }
 
-    private fun selectTouch(e: MotionEvent) {
-        val x = cx(e.x); val y = cy(e.y)
-        when (e.actionMasked) {
+    private fun selectTouch(e: MotionEvent, idx: Int = 0) {
+        val action = effectiveAction(e, idx)
+        if (action < 0) return
+        val x = cx(e.getX(idx)); val y = cy(e.getY(idx))
+        when (action) {
             MotionEvent.ACTION_DOWN -> {
                 draft.clear()
                 draft += x; draft += y
@@ -2177,10 +2264,11 @@ private class PaintCanvasView(
         invalidate()
     }
 
-    private fun moveSelection(e: MotionEvent): Boolean {
+    private fun moveSelection(e: MotionEvent, idx: Int = 0, allowPinch: Boolean = true): Boolean {
         val m = ui.liftedMatrix ?: return true
         val delta = Matrix()
-        if (e.pointerCount >= 2) {
+        val action = effectiveAction(e, idx)
+        if (allowPinch && e.pointerCount >= 2) {
             drag = null
             val now = floatArrayOf(cx(e.getX(0)), cy(e.getY(0)), cx(e.getX(1)), cy(e.getY(1)))
             val last = pinch
@@ -2197,10 +2285,11 @@ private class PaintCanvasView(
             pinch = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) null else now
         } else {
             pinch = null
-            val now = floatArrayOf(cx(e.x), cy(e.y))
+            if (action < 0) return true
+            val now = floatArrayOf(cx(e.getX(idx)), cy(e.getY(idx)))
             val last = drag
-            if (last != null && e.actionMasked == MotionEvent.ACTION_MOVE) delta.postTranslate(now[0] - last[0], now[1] - last[1])
-            drag = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) null else now
+            if (last != null && action == MotionEvent.ACTION_MOVE) delta.postTranslate(now[0] - last[0], now[1] - last[1])
+            drag = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) null else now
         }
         if (!delta.isIdentity) {
             m.postConcat(delta)
