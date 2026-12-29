@@ -84,6 +84,19 @@ class WhisperCodecTest {
     }
 
     @Test
+    fun repeatedChunksAndDecodeLoopsAreFiltered() {
+        val loop = List(12) { "Thank you for watching. " }.joinToString("")
+        assertTrue(WhisperText.compressionRatio(loop) > 2.4)
+        assertTrue(WhisperText.looksUnreliable(loop, -0.2f))
+        assertTrue(WhisperText.looksUnreliable("hello there", -1.4f))
+        assertFalse(WhisperText.looksUnreliable("This is a normal transcript of a lecture about mathematics and physics.", -0.4f))
+        assertEquals(
+            "First sentence. Second sentence.",
+            WhisperText.joinChunks(listOf("First sentence.", "Second sentence.", "SECOND SENTENCE.")),
+        )
+    }
+
+    @Test
     fun suppressionMaskBlocksSpecialAndTimestampTokensButNotEot() {
         val mask = WhisperSpec.suppressedMask()
         assertFalse(mask[WhisperSpec.EOT])

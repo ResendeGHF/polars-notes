@@ -578,6 +578,7 @@ class DocumentCodec(
         j.name("duration_ms").value(a.audio.durationMs)
         if (a.uid.isNotEmpty()) j.name("uid").value(a.uid)
         if (a.audio.peaks.isNotEmpty()) j.name("peaks").value(java.util.Base64.getEncoder().encodeToString(a.audio.peaks))
+        a.transcript?.let { j.name("transcript").value(it) }
         if (a.locked) j.name("locked").value(true)
         a.group?.let { j.name("group").value(it) }
         if (a.layer != 0) j.name("layer").value(a.layer)
@@ -1463,6 +1464,7 @@ class DocumentCodec(
         val group: Int? = null,
         val uid: String? = null,
         val omittedBy: Int = 0,
+        val transcript: String? = null,
     ) : Pending(index, asset)
 
     /**
@@ -1727,6 +1729,7 @@ class DocumentCodec(
         var name = ""
         var durationMs = 0
         var peaks: ByteArray? = null
+        var transcript: String? = null
         var rec: Int? = null
         var recMs = 0
         var mode: String? = null
@@ -1866,6 +1869,7 @@ class DocumentCodec(
                 "name" -> s.name = stringOr(p, "")
                 "duration_ms" -> s.durationMs = intOr(p, 0)
                 "peaks" -> s.peaks = stringOrNull(p)?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+                "transcript" -> s.transcript = stringOrNull(p)
                 "rec" -> s.rec = intOrNull(p)
                 "rec_ms" -> s.recMs = intOr(p, 0)
                 "mode" -> s.mode = stringOrNull(p)
@@ -1921,7 +1925,13 @@ class DocumentCodec(
             AudioItem.KIND -> {
                 val asset = s.asset
                 if (!asset.isNullOrEmpty()) {
-                    pending.add(PendingAudio(items.size + pending.size, asset, s.rect, s.rid, s.name, s.durationMs, s.peaks ?: ByteArray(0), s.locked, s.group, s.uid, s.omittedBy))
+                    pending.add(
+                        PendingAudio(
+                            items.size + pending.size, asset, s.rect, s.rid, s.name, s.durationMs,
+                            s.peaks ?: ByteArray(0), s.locked, s.group, s.uid, s.omittedBy,
+                            transcript = s.transcript,
+                        ),
+                    )
                 }
             }
             TextItem.KIND -> items.add(
@@ -2594,6 +2604,7 @@ class DocumentCodec(
                 it.layer = spec.layer
                 it.uid = spec.uid ?: legacyUid("audio", it, spec.index)
                 it.omittedBy = spec.omittedBy
+                it.transcript = spec.transcript
             }
     }
 

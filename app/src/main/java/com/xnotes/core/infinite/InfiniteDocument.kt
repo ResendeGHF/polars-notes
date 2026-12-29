@@ -70,7 +70,7 @@ class InfiniteDocument(
     /** Stable unique file identity, persisted in the bundle manifest once assigned. */
     var fileId: String = "",
     /** Schema version read from the bundle manifest (or the current version for a new canvas). */
-    var formatVersion: Int = 2,
+    var formatVersion: Int = 3,
 ) {
 
     /** Something that must be patched when the item list changes: the GL geometry store. */

@@ -1262,7 +1262,7 @@ class DocumentCodecTest {
         val doc = Document(dpi = 150)
         val page = Page(1240.0, 1754.0)
         page.items.add(Stroke(Tool.PEN, ToolConfig(), mutableListOf(Sample(1.0, 1.0, 1.0))))
-        page.items.add(recording(ext = "mp3", rid = 7).apply { locked = true })
+        page.items.add(recording(ext = "mp3", rid = 7).apply { locked = true; transcript = "Stored transcript\nline two" })
         page.items.add(TextItem(Pt(5.0, 5.0), text = "top", measurer = FakeTextMeasurer()))
         doc.pages.add(page)
 
@@ -1291,6 +1291,7 @@ class DocumentCodecTest {
         assertEquals("22 Oct, 14:05", back.name)
         assertEquals(7, back.rid)
         assertTrue(back.locked)
+        assertEquals("Stored transcript\nline two", back.transcript)
         assertEquals(-1, back.playhead)
     }
 

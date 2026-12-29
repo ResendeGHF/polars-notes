@@ -3234,6 +3234,8 @@
     <string name="transcript_place_failed">Could not place the transcript</string>
     <string name="transcript_place_hint">Adds as many new pages as needed.</string>
     <string name="transcript_empty">No speech was recognized.</string>
+    <string name="transcript_progress">Transcribing on device… %1$d%%</string>
+    <string name="transcript_saved_note">Saved in this note — opens instantly without transcribing again.</string>
 
     <!-- Tasks, calendar, alarms and backups -->
     <string name="task_channel_name">Task reminders</string>

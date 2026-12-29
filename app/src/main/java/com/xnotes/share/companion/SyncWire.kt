@@ -463,6 +463,7 @@ object SyncWire {
             .put("w", item.rect.w).put("h", item.rect.h)
             .put("name", item.name).put("rid", item.rid)
             .put("ext", item.audio.ext).put("duration_ms", item.audio.durationMs)
+            .apply { item.transcript?.let { put("transcript", it) } }
 
     /** Wire form of page margins. */
     fun toWireMargins(m: com.xnotes.core.model.PageMargins): JSONObject {

@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Stored audio transcripts and steadier long-recording transcription
+
+- Completed audio transcripts are now saved on the audio item inside the note/canvas manifest (`transcript`, schema v3) and autosaved, so reopening a transcript pane or the note shows the stored text immediately without running speech recognition again. **Transcribe again** overwrites it from the preserved audio; an empty stored transcript records “no speech” instead of retrying on every open. The transcript pane shows a saved indicator, and companion wire sync carries the transcript with the audio item.
+- Improved on-device transcription of long recordings for the optional Whisper Tiny model while leaving live dictation behavior unchanged: long audio chunks are trimmed to speech, near-silent chunks are skipped, decoder confidence (average log-probability), no-speech probability, compression-ratio loop checks and duplicate-chunk filtering reject hallucinated text, and the transcript pane displays percentage progress. No-speech and low-confidence retries use mild sampling fallback; clean speech is kept as before.
+- Updated the manifest schema to version 3 with a 2→3 migration step, codec round-trip tests, speech filter tests, and privacy/wiki documentation for stored transcripts.
+
 ### Faster opening, paint loading screen and versioned bundles
 
 - Removed the **Port old notes** tool from Preferences → Encryption; legacy fork shapes still load and convert to current shapes automatically when notes open.

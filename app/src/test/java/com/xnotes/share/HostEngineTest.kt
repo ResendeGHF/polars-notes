@@ -765,7 +765,7 @@ class HostEngineTest {
         val item = com.xnotes.core.model.AudioItem(
             com.xnotes.core.model.AudioData(wav, "m4a", 3000, ByteArray(8) { 9 }),
             com.xnotes.core.geometry.Rect(5.0, 5.0, 120.0, 40.0), "rec", 4, fakeMeasurer,
-        ).also { it.uid = "au1" }
+        ).also { it.uid = "au1"; it.transcript = "shared text" }
         fa.engine.submitLocalAudio("u1", 0, "aud-au1", item, "au1")
         // audio_data + audio_peaks + op all fan out; deliver in order.
         for (m in fa.host.sent.filter { it.optString("t") == "audio_data" || it.optString("t") == "audio_peaks" || it.optString("t") == "op" }) {
@@ -775,6 +775,7 @@ class HostEngineTest {
         assertEquals(1, got.size)
         assertEquals("rec", got.single().name)
         assertEquals(4, got.single().rid)
+        assertEquals("shared text", got.single().transcript)
         fa.engine.submitLocalAudioRemove("u1", 0, listOf("au1"), "au2")
         fb.engine.onMessage(fa.host.lastOfType("op"))
         assertTrue(docB.pages[0].items.filterIsInstance<com.xnotes.core.model.AudioItem>().isEmpty())

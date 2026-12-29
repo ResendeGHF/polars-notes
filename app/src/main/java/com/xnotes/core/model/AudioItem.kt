@@ -32,6 +32,12 @@ class AudioItem(
     override var omittedBy: Int = 0
     /** Stable sync id, persisted; assigned at creation, derived on read for legacy items. */
     var uid: String = ""
+    /**
+     * Cached transcript stored in the note manifest, or null when this recording has not been
+     * transcribed yet. An empty string records a completed transcription with no speech, so it is
+     * not re-transcribed on every open; "Transcribe again" replaces it.
+     */
+    var transcript: String? = null
     override var group: Int? = null
 
     /** Where the open player stands on this recording, in ms, or -1 while none is open on it. Never saved. */

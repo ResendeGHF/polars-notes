@@ -14,7 +14,7 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
     is ImageItem -> ImageItem(image, rect, orientation, angle, flip, part).also { it.paper = paper }
     is PaintItem -> PaintItem(rect, width, height, layers.mapTo(mutableListOf()) { it.copyForPaint() }, angle, reference, referenceVisible, dpi, colorProfile).also { it.uid = uid }
     is NoteLinkItem -> NoteLinkItem(rect, displayName, targetUri, targetName, pages.toList(), color, targetPoint, targetId)
-    is AudioItem -> AudioItem(audio, rect, name, rid, measurer)
+    is AudioItem -> AudioItem(audio, rect, name, rid, measurer).also { it.transcript = transcript }
     // The shape is immutable, so the copy can share it; a copy starts covered.
     is TapeItem -> TapeItem(shape, rgba, pattern)
     is TextItem -> copy()

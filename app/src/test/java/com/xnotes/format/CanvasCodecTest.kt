@@ -1073,7 +1073,7 @@ class CanvasCodecTest {
             AudioItem(
                 AudioData(imageFile(byteArrayOf(5, 5, 5)), "ogg", 90_000, byteArrayOf(1, 2, 3)),
                 Rect(-500.0, 9000.0, 120.0, 26.0), "Kickoff", 2, FakeTextMeasurer(),
-            ),
+            ).apply { transcript = "Kickoff transcript" },
         )
         doc.add(ShapeItem(ShapeKind.RECTANGLE, Pt(0.0, 0.0), Pt(5.0, 5.0), Rgba(1, 2, 3, 255)))
 
@@ -1088,6 +1088,7 @@ class CanvasCodecTest {
         assertEquals(Rect(-500.0, 9000.0, 120.0, 26.0), audio.rect)
         assertEquals("Kickoff", audio.name)
         assertEquals(2, audio.rid)
+        assertEquals("Kickoff transcript", audio.transcript)
         assertNull(back.items[2].sync)
         assertTrue(manifestText(back).contains("\"rec\":2,\"rec_ms\":61000"))
     }

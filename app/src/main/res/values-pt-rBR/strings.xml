@@ -3082,6 +3082,8 @@
     <string name="transcript_place_failed">Não foi possível colocar a transcrição</string>
     <string name="transcript_place_hint">Adiciona quantas páginas novas forem necessárias.</string>
     <string name="transcript_empty">Nenhuma fala foi reconhecida.</string>
+    <string name="transcript_progress">Transcrevendo no dispositivo… %1$d%%</string>
+    <string name="transcript_saved_note">Salva nesta nota — abre na hora sem transcrever novamente.</string>
 
     <!-- Tarefas, calendário, alarmes e backups -->
     <string name="task_channel_name">Lembretes de tarefas</string>

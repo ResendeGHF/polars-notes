@@ -29,6 +29,7 @@ object WhisperSpec {
     const val LANG_START = 50_259
     const val LANG_END = 50_357
     const val TRANSCRIBE = 50_359
+    const val NOSPEECH = 50_362
     const val NO_TIMESTAMPS = 50_363
     const val TIMESTAMP_START = 50_364
     const val MAX_GENERATED_TOKENS = 440
@@ -314,12 +315,52 @@ object WhisperText {
         return if (start > 0) tokens.copyOfRange(0, start) else if (start == 0) IntArray(0) else tokens
     }
 
-    /** Join per-chunk transcripts with single spaces, dropping empty and annotation-only pieces. */
+    /**
+     * LZ/zlib compression ratio of [text], the same statistic Whisper uses to spot a decoder that
+     * has fallen into a repeating hallucination loop. Normal prose sits well below ~2.4.
+     */
+    fun compressionRatio(text: String): Double {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty()) return 1.0
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION)
+        try {
+            deflater.setInput(bytes)
+            deflater.finish()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+            return bytes.size.toDouble() / out.size().coerceAtLeast(1).toDouble()
+        } finally {
+            deflater.end()
+        }
+    }
+
+    /**
+     * True when a decoded chunk looks untrustworthy: low model confidence or a repetitive loop.
+     * Dropping such a chunk prevents Whisper Tiny from injecting hallucinated text into long
+     * recordings, especially across silent or noisy stretches.
+     */
+    fun looksUnreliable(text: String, avgLogProb: Float): Boolean {
+        if (avgLogProb < -1.0f) return true
+        return compressionRatio(text) > 2.4
+    }
+
+    /** Join per-chunk transcripts with single spaces, dropping empty, annotation-only and exact duplicate chunks. */
     fun joinChunks(chunks: List<String>): String {
         val out = StringBuilder()
+        val recent = ArrayDeque<String>()
         for (raw in chunks) {
             val piece = raw.trim()
             if (piece.isEmpty() || isAnnotation(piece)) continue
+            val key = piece.lowercase().replace(Regex("\\s+"), " ")
+            // Silence/noise often makes Tiny emit the same stock phrase again on neighbouring chunks.
+            if (key.length >= 8 && recent.any { it == key }) continue
+            recent.addLast(key)
+            if (recent.size > 4) recent.removeFirst()
             if (out.isEmpty()) out.append(piece)
             else {
                 val last = out.last()

@@ -21,6 +21,8 @@ import java.nio.ByteBuffer
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.Random
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sqrt
 
@@ -32,8 +34,10 @@ import kotlin.math.sqrt
  * stays bounded.
  */
 object LocalWhisper {
-    private const val SILENCE_RMS = 0.0008f
+    private const val SILENCE_RMS = 0.0010f
+    private const val MIN_PEAK = 0.003f
     private const val MIN_CHUNK_SAMPLES = 1_600 // 0.1 s
+    private const val FRAME_SAMPLES = 320 // 20 ms at 16 kHz
 
     private class Loaded(
         val env: OrtEnvironment,
@@ -222,11 +226,13 @@ object LocalWhisper {
         context: Context,
         file: File,
         languageTag: String? = null,
+        durationMs: Int = 0,
+        onProgress: (doneMs: Int, totalMs: Int) -> Unit = { _, _ -> },
         cancelled: () -> Boolean = { false },
     ): String = synchronized(lock) {
         val l = load(context)
         try {
-            val collector = Collector(l, cancelled, languageTag)
+            val collector = Collector(l, cancelled, languageTag, durationMs, onProgress, strict = true)
             SpeechAudio.decodeTo16kMono(file, cancelled) { samples, n -> collector.feed(samples, n) }
             collector.finish()
         } finally {
@@ -248,6 +254,9 @@ object LocalWhisper {
         private val l: Loaded,
         private val cancelled: () -> Boolean,
         languageTag: String? = null,
+        private val durationMs: Int = 0,
+        private val onProgress: (Int, Int) -> Unit = { _, _ -> },
+        private val strict: Boolean = false,
     ) {
         private val buffer = FloatArray(WhisperSpec.CHUNK_SAMPLES + 32_768)
         private var count = 0
@@ -255,6 +264,18 @@ object LocalWhisper {
         private var language: Int? = SpeechLanguages.whisperToken(languageTag)
         private val languageVotes = FloatArray(WhisperSpec.LANG_END - WhisperSpec.LANG_START + 1)
         private var voicedChunks = 0
+        private var consumedSamples = 0L
+        private var lastReportedSecond = -1
+
+        private fun reportProgress(force: Boolean = false) {
+            val doneMs = (consumedSamples * 1000L / WhisperSpec.SAMPLE_RATE).toInt()
+            val totalMs = if (durationMs > 0) durationMs else doneMs
+            val sec = doneMs / 1000
+            if (force || sec != lastReportedSecond) {
+                lastReportedSecond = sec
+                if (totalMs > 0) onProgress(doneMs, totalMs)
+            }
+        }
 
         fun feed(samples: FloatArray, n: Int) {
             if (n <= 0 || cancelled()) return
@@ -273,8 +294,10 @@ object LocalWhisper {
             if (count >= MIN_CHUNK_SAMPLES && !cancelled()) {
                 val chunk = buffer.copyOf(count)
                 transcribeInto(chunk)
+                consumedSamples += chunk.size
                 count = 0
             }
+            reportProgress(force = true)
             return WhisperText.joinChunks(texts)
         }
 
@@ -285,6 +308,8 @@ object LocalWhisper {
             if (remain > 0) buffer.copyInto(buffer, 0, split, count)
             count = remain
             transcribeInto(chunk)
+            consumedSamples += chunk.size
+            reportProgress()
         }
 
         /** Prefer a quiet 100 ms window in the last few seconds of the 30 s window to avoid cutting speech. */
@@ -310,13 +335,66 @@ object LocalWhisper {
             return bestEnd.coerceIn(minSplit, maxLen)
         }
 
+        /**
+         * Trim leading/trailing silence, skip near-silent or very quiet chunks, and return null when
+         * less than ~0.1 s of speech-like energy remains. Padding a full 30 s window with silence
+         * is what makes Whisper Tiny hallucinate on long recordings.
+         */
+        private fun trimToSpeech(samples: FloatArray): FloatArray? {
+            if (samples.size < MIN_CHUNK_SAMPLES) return null
+            var peak = 0f
+            for (s in samples) {
+                val a = abs(s)
+                if (a > peak) peak = a
+            }
+            if (peak < MIN_PEAK) return null
+            val frames = samples.size / FRAME_SAMPLES
+            if (frames <= 0) return null
+            val rms = FloatArray(frames)
+            var maxRms = 0f
+            var minRms = Float.MAX_VALUE
+            for (f in 0 until frames) {
+                val base = f * FRAME_SAMPLES
+                var sum = 0.0
+                for (i in base until base + FRAME_SAMPLES) sum += samples[i] * samples[i]
+                val r = sqrt(sum / FRAME_SAMPLES).toFloat()
+                rms[f] = r
+                if (r > maxRms) maxRms = r
+                if (r < minRms) minRms = r
+            }
+            if (maxRms < SILENCE_RMS) return null
+            // Use a relative floor when there are quiet gaps, but never demand more than a
+            // fraction of the loudest frame so continuous quiet speech survives.
+            val floor = maxOf(SILENCE_RMS, maxRms * 0.08f, if (minRms < maxRms * 0.25f) minRms * 2.2f else 0f)
+            var first = -1
+            var last = -1
+            var active = 0
+            for (f in 0 until frames) {
+                if (rms[f] >= floor) {
+                    if (first < 0) first = f
+                    last = f
+                    active++
+                }
+            }
+            if (active < 5 || first < 0) return null
+            val from = maxOf(0, (first - 3) * FRAME_SAMPLES)
+            val to = minOf(samples.size, (last + 4) * FRAME_SAMPLES)
+            if (to - from < MIN_CHUNK_SAMPLES) return null
+            return samples.copyOfRange(from, to)
+        }
+
         private fun transcribeInto(chunk: FloatArray) {
             if (cancelled() || chunk.size < MIN_CHUNK_SAMPLES) return
-            var sum = 0.0
-            for (s in chunk) sum += s * s
-            val rms = sqrt(sum / chunk.size).toFloat()
-            if (rms < SILENCE_RMS) return
-            val text = transcribeChunk(l, chunk, language, cancelled)
+            val speech = if (strict) {
+                trimToSpeech(chunk) ?: return
+            } else {
+                var sum = 0.0
+                for (s in chunk) sum += s * s
+                val rms = sqrt(sum / chunk.size).toFloat()
+                if (rms < 0.0008f) return
+                chunk
+            }
+            val text = transcribeChunk(l, speech, language, cancelled)
             if (text.isNotBlank() && !WhisperText.isAnnotation(text)) {
                 texts.add(text)
                 if (language == null) {
@@ -432,20 +510,38 @@ object LocalWhisper {
             }
         }
 
+        private class Decoded(
+            val tokens: IntArray,
+            val degenerate: Boolean,
+            val avgLogProb: Float,
+            val noSpeechProb: Float,
+        )
+
         private fun decode(l: Loaded, hidden: OnnxTensor, prompt: LongArray, cancelled: () -> Boolean): String {
             var fallback = IntArray(0)
             for (attempt in 0 until 2) {
                 if (cancelled()) break
                 val temperature = if (attempt == 0) 0f else 0.4f
                 val rng = Random(0x5EEDL + attempt * 7919L)
-                val (generated, degenerate) = decodeOnce(l, hidden, prompt, temperature, rng, cancelled)
-                val trimmed = WhisperText.trimDegenerate(generated)
-                if (!degenerate) return WhisperText.decode(trimmed, l.vocab)
-                if (trimmed.size > fallback.size) fallback = trimmed
-                // Retry a looping decode once with mild temperature sampling before giving up.
+                val result = decodeOnce(l, hidden, prompt, temperature, rng, cancelled)
+                val trimmed = WhisperText.trimDegenerate(result.tokens)
+                val text = WhisperText.decode(trimmed, l.vocab)
+                if (strict) {
+                    if (text.isBlank() || WhisperText.isAnnotation(text)) return ""
+                    val unreliable = result.degenerate || result.noSpeechProb > 0.8f ||
+                        WhisperText.looksUnreliable(text, result.avgLogProb)
+                    if (!unreliable) return text
+                    // Retry a looping/low-confidence decode once with mild temperature sampling;
+                    // if it still looks unreliable, return nothing rather than inject a hallucination.
+                } else {
+                    if (!result.degenerate) return text
+                    if (trimmed.size > fallback.size) fallback = trimmed
+                }
             }
-            return WhisperText.decode(fallback, l.vocab)
+            return if (strict) "" else WhisperText.decode(fallback, l.vocab)
         }
+
+        private var selectedLogProb = 0f
 
         private fun decodeOnce(
             l: Loaded,
@@ -454,7 +550,7 @@ object LocalWhisper {
             temperature: Float,
             rng: Random,
             cancelled: () -> Boolean,
-        ): Pair<IntArray, Boolean> {
+        ): Decoded {
             val env = l.env
             val promptTensor = OnnxTensor.createTensor(
                 env,
@@ -463,6 +559,9 @@ object LocalWhisper {
             )
             val generated = ArrayList<Int>(64)
             var degenerate = false
+            var sumLogProb = 0.0
+            var tokenCount = 0
+            var noSpeechProb = 0f
             promptTensor.use { ids ->
                 val inputs = HashMap<String, OnnxTensor>()
                 inputs["input_ids"] = ids
@@ -471,12 +570,15 @@ object LocalWhisper {
                 inputs.putAll(l.emptyPast)
                 l.decoder.run(inputs, firstOutputs).use { first ->
                     if (cancelled()) return@use
+                    noSpeechProb = if (strict) noSpeechProbability(first) else 0f
                     var next = sampleToken(first, firstToken = generated.isEmpty(), temperature = temperature, rng = rng)
                     var prev: OrtSession.Result? = null
                     try {
                         while (next != WhisperSpec.EOT && generated.size < WhisperSpec.MAX_GENERATED_TOKENS) {
                             if (cancelled()) break
                             generated.add(next)
+                            sumLogProb += selectedLogProb
+                            tokenCount++
                             if (generated.size >= 12 && WhisperText.hasDegenerateTail(generated.toIntArray())) {
                                 degenerate = true
                                 break
@@ -513,7 +615,29 @@ object LocalWhisper {
                     }
                 }
             }
-            return generated.toIntArray() to degenerate
+            val avgLogProb = if (tokenCount > 0) (sumLogProb / tokenCount).toFloat() else 0f
+            return Decoded(generated.toIntArray(), degenerate, avgLogProb, noSpeechProb)
+        }
+
+        /** Probability of Whisper's no-speech token from the first decoder step. */
+        private fun noSpeechProbability(result: OrtSession.Result): Float {
+            val logits = result.get("logits").orElseThrow { IllegalStateException("missing logits") } as OnnxTensor
+            val row = readLastLogits(logits)
+            if (WhisperSpec.NOSPEECH !in row.indices) return 0f
+            var maxV = Float.NEGATIVE_INFINITY
+            var sumExp = 0.0
+            for (v in row) {
+                if (!v.isFinite()) continue
+                if (v > maxV) {
+                    sumExp = sumExp * exp((maxV - v).toDouble()) + 1.0
+                    maxV = v
+                } else {
+                    sumExp += exp((v - maxV).toDouble())
+                }
+            }
+            if (!maxV.isFinite() || sumExp <= 0.0) return 0f
+            val logZ = maxV + ln(sumExp).toFloat()
+            return exp((row[WhisperSpec.NOSPEECH] - logZ).toDouble()).toFloat().coerceIn(0f, 1f)
         }
 
         private fun sampleToken(result: OrtSession.Result, firstToken: Boolean, temperature: Float, rng: Random): Int {
@@ -521,10 +645,20 @@ object LocalWhisper {
             val row = readLastLogits(logits)
             var best = -1
             var bestScore = Float.NEGATIVE_INFINITY
+            var maxLogit = Float.NEGATIVE_INFINITY
+            var sumExp = 0.0
             for (t in 0 until WhisperSpec.VOCAB_SIZE) {
                 if (suppressedMask[t]) continue
                 if (firstToken && beginSuppressedMask[t]) continue
                 val v = row[t]
+                if (strict && v.isFinite()) {
+                    if (v > maxLogit) {
+                        sumExp = sumExp * exp((maxLogit - v).toDouble()) + 1.0
+                        maxLogit = v
+                    } else {
+                        sumExp += exp((v - maxLogit).toDouble())
+                    }
+                }
                 val score = if (temperature <= 0f) {
                     v
                 } else {
@@ -538,6 +672,10 @@ object LocalWhisper {
                     best = t
                 }
             }
+            selectedLogProb = if (strict && best >= 0 && maxLogit.isFinite()) {
+                val logZ = maxLogit + ln(sumExp).toFloat()
+                row[best] - logZ
+            } else 0f
             return if (best >= 0) best else WhisperSpec.EOT
         }
 

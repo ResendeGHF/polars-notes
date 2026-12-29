@@ -1639,4 +1639,6 @@
     <string name="vlm_arguments">参数</string>
     <string name="vlm_code_to_run">要运行的代码</string>
     <string name="pick_notes_folder_first">请先选择笔记文件夹。</string>
+    <string name="transcript_progress">正在设备上转写… %1$d%%</string>
+    <string name="transcript_saved_note">已保存在此笔记中 — 再次打开无需重新转写。</string>
 </resources>

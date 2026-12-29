@@ -16,8 +16,8 @@ import com.xnotes.core.stroke.StrokeSimplify
  * supported version remain forgiving as before.
  */
 internal object BundleMigrations {
-    const val NOTE_VERSION = 2
-    const val CANVAS_VERSION = 2
+    const val NOTE_VERSION = 3
+    const val CANVAS_VERSION = 3
 
     /** Writers at/after this versionCode reduce ink samples at pen-up; older ink is compacted once at load. */
     const val SIMPLIFIED_SINCE = 43
@@ -77,6 +77,10 @@ internal object BundleMigrations {
                     // a painting no longer probes every asset; v1 files resolve those dimensions by
                     // probe during materialisation in DocumentCodec/CanvasCodec.
                 }
+                2 -> {
+                    // v3 adds an optional serialized audio transcript per audio item; v2 items
+                    // simply open with no cached transcript until transcribed.
+                }
             }
             version++
         }
@@ -92,6 +96,9 @@ internal object BundleMigrations {
                 1 -> {
                     // v2 records each paint layer PNG's pixel size in the layer metadata; v1
                     // canvases probe the extracted asset while materialising the paint item.
+                }
+                2 -> {
+                    // v3 adds the optional serialized audio transcript field.
                 }
             }
             version++

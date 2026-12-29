@@ -1858,6 +1858,7 @@ class HostEngine(
             textMeasurer,
         )
         item.uid = uid
+        if (audio.has("transcript")) item.transcript = audio.optString("transcript")
         host.openDocument(file)?.let { doc ->
             val pg = doc.pages.getOrNull(page) ?: run {
                 dest.delete()

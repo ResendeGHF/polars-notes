@@ -480,19 +480,34 @@ private fun TranscriptPanel(
                 }
             }
             TranscriptStatus.TRANSCRIBING -> {
+                val progress = editor.transcriptProgress
                 Column(
                     Modifier.fillMaxSize().padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                        color = palette.accent.toComposeColor(),
-                    )
+                    if (progress > 0f) {
+                        CircularProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.5.dp,
+                            color = palette.accent.toComposeColor(),
+                            trackColor = palette.border.toComposeColor(),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            strokeWidth = 2.5.dp,
+                            color = palette.accent.toComposeColor(),
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        stringResource(R.string.transcript_transcribing),
+                        if (progress > 0f) {
+                            stringResource(R.string.transcript_progress, (progress * 100f).toInt().coerceIn(0, 100))
+                        } else {
+                            stringResource(R.string.transcript_transcribing)
+                        },
                         color = palette.text.toComposeColor(),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
@@ -574,6 +589,14 @@ private fun TranscriptPanel(
                             fontSize = 11.sp,
                             modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
                         )
+                        if (item?.transcript != null) {
+                            Text(
+                                stringResource(R.string.transcript_saved_note),
+                                color = palette.accent.toComposeColor(),
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                            )
+                        }
                     }
                     HorizontalDivider(color = palette.border.toComposeColor())
                     if (text.isBlank()) {

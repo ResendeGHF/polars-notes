@@ -782,8 +782,9 @@ class Editor(
     private val chatBooks = HashMap<String, LlmChatBook>()
     /**
      * Audio-transcript session state: the pane, the recording it belongs to, its local transcript
-     * and an in-session cache so reopening the same recording does not re-run inference. Kept in
-     * memory only; the audio itself is always preserved in the note and can be re-transcribed.
+     * and an in-session cache. Completed transcripts are persisted on the AudioItem itself so
+     * reopening a note or the transcript pane never re-runs inference; the audio is always kept
+     * intact and "Transcribe again" replaces the stored text.
      */
     private val transcriptScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var transcriptJob: kotlinx.coroutines.Job? = null
@@ -795,6 +796,8 @@ class Editor(
     var transcriptText by mutableStateOf("")
         private set
     var transcriptStatus by mutableStateOf(TranscriptStatus.NEEDS_MODEL)
+        private set
+    var transcriptProgress by mutableStateOf(0f)
         private set
     var transcriptError by mutableStateOf<String?>(null)
         private set
@@ -3742,17 +3745,47 @@ class Editor(
         selectedAudio()?.let { openAudioTranscript(it) }
     }
 
-    /** Open the floating transcript pane for [item]; reuse a cached transcript or start local inference. */
+    /**
+     * Save [text] on the audio item and mark its document dirty so autosave writes it into the
+     * note/canvas manifest. Called on the main thread when transcription finishes.
+     */
+    private fun storeAudioTranscript(item: com.xnotes.core.model.AudioItem, text: String) {
+        if (item.transcript == text) return
+        item.transcript = text
+        val canvas = infiniteOrNull
+        if (canvas != null && canvas.document.holds(item)) {
+            canvas.audioChanged(item)
+            return
+        }
+        val page = pageOfAudio(item)
+        if (page != null) {
+            state.invalidatePage(page)
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+        }
+    }
+
+    /** Open the floating transcript pane for [item]; reuse a stored/cached transcript or start local inference. */
     fun openAudioTranscript(item: com.xnotes.core.model.AudioItem) {
         transcriptJob?.cancel()
         transcriptJob = null
         transcriptItem = item
         transcriptOpen = true
         transcriptError = null
+        transcriptProgress = 1f
+        val stored = item.transcript
+        if (stored != null) {
+            transcriptText = stored
+            transcriptStatus = TranscriptStatus.READY
+            transcriptCache[transcriptKey(item)] = stored
+            return
+        }
         val cached = transcriptCache[transcriptKey(item)]
         if (cached != null) {
             transcriptText = cached
             transcriptStatus = TranscriptStatus.READY
+            storeAudioTranscript(item, cached)
             return
         }
         transcriptText = ""
@@ -3771,6 +3804,7 @@ class Editor(
         transcriptItem = item
         transcriptText = ""
         transcriptError = null
+        transcriptProgress = 0f
         transcriptStatus = TranscriptStatus.TRANSCRIBING
         lateinit var launched: kotlinx.coroutines.Job
         launched = transcriptScope.launch {
@@ -3778,18 +3812,30 @@ class Editor(
             try {
                 val text = withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.xnotes.platform.LocalWhisper.transcribeAudioFile(
-                        appContext, file, languageTag = preferences.speechLanguage,
+                        appContext, file,
+                        languageTag = preferences.speechLanguage,
+                        durationMs = item.audio.durationMs,
+                        onProgress = { doneMs, totalMs ->
+                            val fraction = if (totalMs > 0) (doneMs.toFloat() / totalMs).coerceIn(0f, 1f) else 0f
+                            transcriptScope.launch {
+                                if (transcriptItem === item && transcriptStatus == TranscriptStatus.TRANSCRIBING) {
+                                    transcriptProgress = fraction
+                                }
+                            }
+                        },
                     ) { self?.isActive != true }
                 }
                 if (transcriptItem === item) {
                     transcriptText = text
                     transcriptStatus = TranscriptStatus.READY
                     transcriptError = null
+                    transcriptProgress = 1f
                     transcriptCache[transcriptKey(item)] = text
                     if (transcriptCache.size > 16) {
                         val oldest = transcriptCache.keys.firstOrNull()
                         if (oldest != null) transcriptCache.remove(oldest)
                     }
+                    storeAudioTranscript(item, text)
                 }
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -3814,6 +3860,7 @@ class Editor(
         val item = transcriptItem ?: return
         transcriptCache.remove(transcriptKey(item))
         transcriptError = null
+        transcriptProgress = 0f
         com.xnotes.platform.SpeechModel.refresh(appContext)
         if (!com.xnotes.platform.SpeechModel.installed(appContext)) {
             transcriptStatus = TranscriptStatus.NEEDS_MODEL
@@ -3838,6 +3885,7 @@ class Editor(
             transcriptItem = null
             transcriptText = ""
             transcriptError = null
+            transcriptProgress = 0f
             transcriptStatus = TranscriptStatus.NEEDS_MODEL
         }
     }
