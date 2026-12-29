@@ -19,8 +19,10 @@ class PaintLayer(
     var image: ImageData,
     var alphaLock: Boolean = false,
     var clipped: Boolean = false,
+    /** Editor-only background reference image: visible while painting, excluded from renders/exports. */
+    var reference: Boolean = false,
 ) {
-    fun copyForPaint(): PaintLayer = PaintLayer(id, name, visible, opacity, blend, image, alphaLock, clipped)
+    fun copyForPaint(): PaintLayer = PaintLayer(id, name, visible, opacity, blend, image, alphaLock, clipped, reference)
 }
 
 /** Blend names recognised by [PaintItem] and the paint editor. */
@@ -81,7 +83,7 @@ class PaintItem(
     override fun paint(r: Renderer) {
         if (rect.w <= 0.0 || rect.h <= 0.0) return
         for (layer in layers) {
-            if (!layer.visible) continue
+            if (!layer.visible || layer.reference) continue
             val alpha = layer.opacity.coerceIn(0.0, 1.0)
             if (alpha <= 0.0) continue
             val blend = paintBlendMode(layer.blend)

@@ -2431,7 +2431,7 @@ class DocumentCodec(
             val file = imageFiles[l.asset] ?: continue
             val size = imageCodec.probeFile(file.path) ?: continue
             if (size.width <= 0 || size.height <= 0) continue
-            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped))
+            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped, l.reference))
         }
         if (layers.isEmpty()) return null
         val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }

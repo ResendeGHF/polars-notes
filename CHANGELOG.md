@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Pixel paint reference images
+
+- Added **floating reference image** support in the pixel-paint editor: choose **Reference images → Open floating reference image…** from the paint toolbar to place a picked image in a floating window over the canvas. Drag its header to move it anywhere, drag the bottom-right corner to resize it while preserving aspect ratio, and close it from its header or hide/show/replace/remove it from the Reference images menu. The image, window position and size persist in paint preferences/app storage across sessions, and touches on the window never draw on the artwork.
+- Added **background reference image** support: choose **Reference images → Add background reference image…** to fit and centre a picked image as a dedicated bottom reference layer above any solid paper background. The layer is tagged **Reference** in the layer list (so it can be hidden, faded or deleted), is undoable, is saved inside `.pnote`/`.pcanva` paint layers with an additive `reference` flag, and is excluded from exports, share files, thumbnails, note/canvas rendering and read-only previews.
+- Added image decoding with EXIF rotation and safe downsampling, English and Brazilian Portuguese strings, and layer-codec round-trip coverage for the reference flag.
+
 ### Pixel paint clipping mask and crop fixes
 
 - Added the missing **Clipping mask** action to each paint layer's menu: it clips the layer to the alpha of the nearest unclipped layer below, shows a check when active and a "Clipping mask" tag on the row, and is disabled for the bottom layer with no layer beneath to clip to.

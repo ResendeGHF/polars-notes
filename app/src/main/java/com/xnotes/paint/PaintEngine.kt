@@ -172,6 +172,7 @@ data class PaintLayerInfo(
     val blend: String,
     val alphaLock: Boolean,
     val clipped: Boolean,
+    val reference: Boolean = false,
 )
 
 enum class PaintStrokeKind { BRUSH, ERASER, SMUDGE }
@@ -185,6 +186,7 @@ class PaintLayerSnapshot internal constructor(
     internal val blend: String,
     internal val alphaLock: Boolean,
     internal val clipped: Boolean,
+    internal val reference: Boolean,
     internal val width: Int,
     internal val height: Int,
     internal val baseColor: Int,
@@ -245,6 +247,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         var baseColor: Int,
         var revision: Long = 0L,
         var savedRevision: Long = 0L,
+        var reference: Boolean = false,
     ) {
         val tiles = HashMap<Int, Bitmap>()
     }
@@ -429,6 +432,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             layer.id, layer.name, layer.visible, layer.opacity.toFloat().coerceIn(0f, 1f),
             if (layer.blend in PAINT_BLENDS) layer.blend else "normal",
             layer.alphaLock, layer.clipped, 0,
+            reference = layer.reference,
         )
         if (w == 1 && h == 1) {
             val one = BitmapFactory.decodeFile(layer.image.file.path) ?: return false
@@ -482,11 +486,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     // --- queries ---
     fun layerInfos(): List<PaintLayerInfo> = layers.map {
-        PaintLayerInfo(it.id, it.name, it.visible, it.opacity, it.blend, it.alphaLock, it.clipped)
+        PaintLayerInfo(it.id, it.name, it.visible, it.opacity, it.blend, it.alphaLock, it.clipped, it.reference)
     }
 
     val activeLayer: PaintLayerInfo? get() = layerById(activeId)?.let {
-        PaintLayerInfo(it.id, it.name, it.visible, it.opacity, it.blend, it.alphaLock, it.clipped)
+        PaintLayerInfo(it.id, it.name, it.visible, it.opacity, it.blend, it.alphaLock, it.clipped, it.reference)
     }
 
     fun activeLayerName(): String = layerById(activeId)?.name ?: ""
@@ -587,12 +591,88 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         return true
     }
 
+    /**
+     * Put [bitmap] fitted and centred as the bottom reference layer, replacing any previous
+     * background reference. The layer stays visible in the editor only and is excluded from
+     * renders, thumbnails and exports. The active drawing layer is left selected.
+     */
+    fun setBackgroundReferenceImage(bitmap: Bitmap, name: String): Int? {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return null
+        val old = layers.firstOrNull { it.reference }
+        if (old == null && layers.size >= PaintItem.MAX_LAYERS) return null
+        val scale = min(width.toDouble() / bitmap.width, height.toDouble() / bitmap.height)
+        if (!scale.isFinite() || scale <= 0.0) return null
+        val dw = bitmap.width * scale
+        val dh = bitmap.height * scale
+        val left = ((width - dw) / 2.0).toFloat()
+        val top = ((height - dh) / 2.0).toFloat()
+        val dest = RectF(left, top, (left + dw).toFloat(), (top + dh).toFloat())
+        val layer = PLayer(nextLayerId(), name, true, 1f, "normal", false, false, 0, reference = true)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val tx0 = floor(dest.left / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((dest.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(dest.top / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((dest.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tileLeft = tx * TILE
+            val tileTop = ty * TILE
+            if (tileLeft >= dest.right || tileLeft + TILE <= dest.left || tileTop >= dest.bottom || tileTop + TILE <= dest.top) continue
+            val tile = runCatching { Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
+            val c = Canvas(tile)
+            c.save()
+            c.translate(-tileLeft.toFloat(), -tileTop.toFloat())
+            c.drawBitmap(bitmap, null, dest, paint)
+            c.restore()
+            layer.tiles[ty * tilesX + tx] = tile
+        }
+        if (layer.tiles.isEmpty()) return null
+        val commands = ArrayList<Cmd>()
+        if (old != null) {
+            val del = DeleteLayerCmd(old, layers.indexOf(old))
+            del.redo()
+            if (activeId == old.id) activeId = layers.lastOrNull { !it.reference }?.id ?: layers.lastOrNull()?.id ?: activeId
+            commands.add(del)
+        }
+        // Keep the reference above an untouched solid paper background, below the artwork layers.
+        var at = 0
+        while (at < layers.size) {
+            val below = layers[at]
+            if (below.reference || below.tiles.isNotEmpty() || below.baseColor == 0) break
+            at++
+        }
+        val ins = InsertLayerCmd(layer, at)
+        ins.redo()
+        commands.add(ins)
+        push(if (commands.size == 1) commands[0] else CompositeCmd(commands))
+        onDirty?.invoke(0, 0, width, height, true)
+        return layer.id
+    }
+
+    /** Remove every background reference layer as one undoable edit, keeping the artwork layers. */
+    fun removeBackgroundReference(): Boolean {
+        val refs = layers.filter { it.reference }
+        if (refs.isEmpty() || layers.size - refs.size < 1) return false
+        val commands = ArrayList<Cmd>()
+        for (ref in refs) {
+            val index = layers.indexOf(ref)
+            if (index < 0) continue
+            val del = DeleteLayerCmd(ref, index)
+            del.redo()
+            if (activeId == ref.id) activeId = layers.lastOrNull { !it.reference }?.id ?: layers.lastOrNull()?.id ?: activeId
+            commands.add(del)
+        }
+        if (commands.isEmpty()) return false
+        push(if (commands.size == 1) commands[0] else CompositeCmd(commands))
+        onDirty?.invoke(0, 0, width, height, true)
+        return true
+    }
+
     fun duplicateLayer(id: Int): Int? {
         if (layers.size >= PaintItem.MAX_LAYERS) return null
         val source = layerById(id) ?: return null
         val copy = PLayer(
             nextLayerId(), source.name, source.visible, source.opacity, source.blend, source.alphaLock, source.clipped, source.baseColor,
-            revision = revision + 1,
+            revision = revision + 1, reference = source.reference,
         )
         for ((key, bmp) in source.tiles) copy.tiles[key] = bmp.copy(Bitmap.Config.ARGB_8888, true)
         val at = layers.indexOfFirst { it.id == id } + 1
@@ -780,7 +860,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
      * transform to [canvas]. Only tiles whose rectangle meets the clip are visited.
      */
     @Synchronized
-    fun drawLayers(canvas: Canvas, clip: RectF) {
+    fun drawLayers(canvas: Canvas, clip: RectF, includeReference: Boolean = true) {
         val tx0 = floor(clip.left / TILE).toInt().coerceIn(0, tilesX - 1)
         val tx1 = floor((clip.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
         val ty0 = floor(clip.top / TILE).toInt().coerceIn(0, tilesY - 1)
@@ -788,9 +868,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         for (index in layers.indices) {
             val layer = layers[index]
             if (!layer.visible || layer.opacity <= 0f) continue
+            if (!includeReference && layer.reference) continue
             if (layer.clipped) {
                 // A clipping mask uses the alpha of the nearest layer below that is itself unclipped.
-                val base = layers.subList(0, index).lastOrNull { !it.clipped }
+                val base = layers.subList(0, index).lastOrNull { !it.clipped && (includeReference || !it.reference) }
                 if (base == null || !base.visible || base.opacity <= 0f) continue
                 clipOuterPaint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
                 clipOuterPaint.xfermode = blendXfer(layer.blend)
@@ -1986,7 +2067,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         for (l in layers) {
             out.add(
                 PaintLayerSnapshot(
-                    l.id, l.name, l.visible, l.opacity, l.blend, l.alphaLock, l.clipped,
+                    l.id, l.name, l.visible, l.opacity, l.blend, l.alphaLock, l.clipped, l.reference,
                     width, height, l.baseColor, TILE, tilesX, HashMap(l.tiles), l.revision,
                     l.revision != l.savedRevision,
                 ),
@@ -2011,7 +2092,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                         PaintLayer(
                             l.id, l.name, l.visible, l.opacity.toDouble(), l.blend,
                             prev.image,
-                            l.alphaLock, l.clipped,
+                            l.alphaLock, l.clipped, l.reference,
                         ),
                     )
                     continue
@@ -2028,7 +2109,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                     PaintLayer(
                         l.id, l.name, l.visible, l.opacity.toDouble(), l.blend,
                         ImageData(file, if (l.tileMap.isEmpty()) 1 else l.width, if (l.tileMap.isEmpty()) 1 else l.height),
-                        l.alphaLock, l.clipped,
+                        l.alphaLock, l.clipped, l.reference,
                     ),
                 )
             }
@@ -2065,8 +2146,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     }
 
     /**
-     * Flatten all visible layers over [paperColor] for sharing/export, capped to [maxSide] on the
-     * longer edge. Drawing references are an editor-only overlay and are never part of this bitmap.
+     * Flatten all visible artwork layers over [paperColor] for sharing/export, capped to [maxSide] on the
+     * longer edge. Drawing references and background reference images are editor-only and never
+     * part of this bitmap.
      * Call off the main thread when the painting is large.
      */
     @Synchronized
@@ -2082,7 +2164,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             canvas.drawColor(paperColor)
             canvas.save()
             canvas.scale(outW.toFloat() / width.toFloat(), outH.toFloat() / height.toFloat())
-            drawLayers(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
+            drawLayers(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()), includeReference = false)
             canvas.restore()
             bmp
         }.getOrElse {

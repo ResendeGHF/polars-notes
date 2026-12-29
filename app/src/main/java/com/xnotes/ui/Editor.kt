@@ -8873,7 +8873,7 @@ class Editor(
                     com.xnotes.core.model.PaintLayer(
                         l.id, l.name, l.visible, l.opacity, l.blend,
                         com.xnotes.core.model.ImageData(dst, l.image.width, l.image.height),
-                        l.alphaLock, l.clipped,
+                        l.alphaLock, l.clipped, l.reference,
                     ),
                 )
             }

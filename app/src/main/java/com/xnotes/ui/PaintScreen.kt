@@ -72,10 +72,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -113,6 +116,7 @@ import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.paint.SignaturePosition
 import com.xnotes.paint.SignatureSize
 import com.xnotes.platform.PaintExporter
+import com.xnotes.platform.PaintReferenceStore
 import com.xnotes.platform.PaintPaletteStore
 import com.xnotes.platform.PaintSignatureStore
 import com.xnotes.ui.icons.XnotesIcons
@@ -141,6 +145,7 @@ private enum class InsertMode { CURRENT, NEW_NOTE, NEW_CANVAS }
 private enum class SelectionMode(val id: String) { REPLACE("replace"), ADD("add"), SUBTRACT("subtract"), INTERSECT("intersect") }
 private enum class PaintTransformOp { ROTATE_LEFT, ROTATE_RIGHT, ROTATE_180, FLIP_H, FLIP_V, SCALE_UP, SCALE_DOWN }
 private enum class PaintAlign { LEFT, CENTER_H, RIGHT, TOP, CENTER_V, BOTTOM }
+private enum class ReferencePickMode { FLOATING, BACKGROUND }
 
 /** What the paint editor is editing: a standalone `.pcanva` file or a frame embedded in a note/canvas. */
 internal sealed class PaintTarget {
@@ -345,6 +350,17 @@ internal fun PaintScreen(
     var insertMenu by remember { mutableStateOf(false) }
     var insertBusy by remember { mutableStateOf(false) }
     var referenceVisible by remember { mutableStateOf(true) }
+    var referenceMenuOpen by remember { mutableStateOf(false) }
+    var pendingReferencePick by remember { mutableStateOf<ReferencePickMode?>(null) }
+    var floatingReference by remember { mutableStateOf<Bitmap?>(null) }
+    var floatingReferenceAvailable by remember { mutableStateOf(false) }
+    var floatingReferenceShowing by remember { mutableStateOf(false) }
+    var floatingReferenceX by remember { mutableFloatStateOf(prefs.getFloat("floating_ref_x", 24f)) }
+    var floatingReferenceY by remember { mutableFloatStateOf(prefs.getFloat("floating_ref_y", 24f)) }
+    var floatingReferenceW by remember { mutableFloatStateOf(prefs.getFloat("floating_ref_w", 0f)) }
+    var floatingReferenceH by remember { mutableFloatStateOf(prefs.getFloat("floating_ref_h", 0f)) }
+    var canvasAreaSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
     var shareOpen by remember { mutableStateOf(false) }
@@ -375,6 +391,119 @@ internal fun PaintScreen(
         runCatching { temp?.delete() }
     }
     LaunchedEffect(context) { shareSignature = PaintSignatureStore.load(context) }
+
+    fun fitFloatingReferenceSize(bitmap: Bitmap) {
+        if (floatingReferenceW <= 0f || floatingReferenceH <= 0f) {
+            val aspect = bitmap.width.coerceAtLeast(1).toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
+            val w = 220f
+            val h = (w / aspect).coerceIn(100f, 360f)
+            floatingReferenceW = w
+            floatingReferenceH = h
+        }
+    }
+
+    fun persistFloatingReferenceGeometry() {
+        prefs.edit()
+            .putFloat("floating_ref_x", floatingReferenceX)
+            .putFloat("floating_ref_y", floatingReferenceY)
+            .putFloat("floating_ref_w", floatingReferenceW)
+            .putFloat("floating_ref_h", floatingReferenceH)
+            .apply()
+    }
+
+    fun showFloatingReference() {
+        if (floatingReferenceShowing) return
+        scope.launch {
+            val bmp = floatingReference ?: withContext(Dispatchers.IO) {
+                PaintReferenceStore.loadFloating(context.applicationContext)
+            }
+            if (bmp == null) {
+                floatingReferenceAvailable = false
+                editor.say(context.getString(R.string.paint_reference_failed))
+                return@launch
+            }
+            floatingReference = bmp
+            floatingReferenceAvailable = true
+            floatingReferenceShowing = true
+            fitFloatingReferenceSize(bmp)
+            prefs.edit().putBoolean("floating_ref_showing", true).apply()
+        }
+    }
+
+    val referenceImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val mode = pendingReferencePick
+        pendingReferencePick = null
+        if (uri == null || mode == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                PaintReferenceStore.decodeImage(context.applicationContext, uri)
+            }
+            if (bmp == null) {
+                editor.say(context.getString(R.string.paint_reference_failed))
+                return@launch
+            }
+            when (mode) {
+                ReferencePickMode.FLOATING -> {
+                    val saved = withContext(Dispatchers.IO) {
+                        PaintReferenceStore.saveFloating(context.applicationContext, bmp)
+                    }
+                    if (!saved) {
+                        bmp.recycle()
+                        editor.say(context.getString(R.string.paint_reference_failed))
+                        return@launch
+                    }
+                    floatingReference = bmp
+                    floatingReferenceAvailable = true
+                    floatingReferenceShowing = true
+                    fitFloatingReferenceSize(bmp)
+                    persistFloatingReferenceGeometry()
+                    prefs.edit().putBoolean("floating_ref_showing", true).apply()
+                }
+                ReferencePickMode.BACKGROUND -> {
+                    val h = holder
+                    val name = context.getString(R.string.paint_reference_layer_name)
+                    val added = if (h == null) false else withContext(Dispatchers.Main) {
+                        h.engine.setBackgroundReferenceImage(bmp, name) != null
+                    }
+                    if (!added) {
+                        editor.say(context.getString(R.string.paint_reference_failed))
+                    } else {
+                        referenceMenuOpen = false
+                        tick++
+                    }
+                    bmp.recycle()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val available = withContext(Dispatchers.IO) { PaintReferenceStore.hasFloating(context.applicationContext) }
+        floatingReferenceAvailable = available
+        if (available && prefs.getBoolean("floating_ref_showing", true)) {
+            val bmp = withContext(Dispatchers.IO) { PaintReferenceStore.loadFloating(context.applicationContext) }
+            if (bmp != null) {
+                floatingReference = bmp
+                floatingReferenceShowing = true
+                fitFloatingReferenceSize(bmp)
+            } else {
+                floatingReferenceAvailable = false
+                floatingReferenceShowing = false
+            }
+        }
+    }
+
+    LaunchedEffect(canvasAreaSize, floatingReferenceShowing, floatingReferenceAvailable) {
+        if (canvasAreaSize.width <= 0 || canvasAreaSize.height <= 0) return@LaunchedEffect
+        if (floatingReferenceW <= 0f || floatingReferenceH <= 0f) return@LaunchedEffect
+        val parentW = with(density) { canvasAreaSize.width.toDp().value }
+        val parentH = with(density) { canvasAreaSize.height.toDp().value }
+        if (floatingReferenceW > parentW) floatingReferenceW = parentW.coerceAtLeast(80f)
+        if (floatingReferenceH > parentH) floatingReferenceH = parentH.coerceAtLeast(80f)
+        floatingReferenceX = floatingReferenceX.coerceIn(0f, (parentW - floatingReferenceW).coerceAtLeast(0f))
+        floatingReferenceY = floatingReferenceY.coerceIn(0f, (parentH - floatingReferenceH).coerceAtLeast(0f))
+        persistFloatingReferenceGeometry()
+    }
 
     fun startExport(req: PaintShareRequest, save: Boolean) {
         val h = holder ?: return
@@ -715,6 +844,78 @@ internal fun PaintScreen(
                             stringResource(R.string.paint_share_as),
                             enabled = !ui.moving && !insertBusy,
                         ) { shareOpen = true }
+                        val backgroundRef = remember(tick, h) { engine?.layerInfos()?.firstOrNull { it.reference } }
+                        Box {
+                            ToolbarIcon(
+                                XnotesIcons.image,
+                                stringResource(R.string.paint_reference_images),
+                                active = referenceMenuOpen || floatingReferenceShowing || backgroundRef != null,
+                                enabled = !ui.moving,
+                            ) { referenceMenuOpen = !referenceMenuOpen }
+                            DropdownMenu(expanded = referenceMenuOpen, onDismissRequest = { referenceMenuOpen = false }) {
+                                MenuItem(
+                                    stringResource(
+                                        if (floatingReferenceAvailable) R.string.paint_reference_floating_replace
+                                        else R.string.paint_reference_floating_open,
+                                    ),
+                                    XnotesIcons.image,
+                                ) {
+                                    referenceMenuOpen = false
+                                    pendingReferencePick = ReferencePickMode.FLOATING
+                                    referenceImageLauncher.launch(arrayOf("image/*"))
+                                }
+                                if (floatingReferenceAvailable) {
+                                    if (floatingReferenceShowing) {
+                                        MenuItem(stringResource(R.string.paint_reference_floating_hide), XnotesIcons.eyeOff) {
+                                            referenceMenuOpen = false
+                                            floatingReferenceShowing = false
+                                            prefs.edit().putBoolean("floating_ref_showing", false).apply()
+                                        }
+                                    } else {
+                                        MenuItem(stringResource(R.string.paint_reference_floating_show), XnotesIcons.eye) {
+                                            referenceMenuOpen = false
+                                            showFloatingReference()
+                                        }
+                                    }
+                                    MenuItem(stringResource(R.string.paint_reference_floating_remove), XnotesIcons.trash, danger = true) {
+                                        referenceMenuOpen = false
+                                        floatingReferenceShowing = false
+                                        floatingReference = null
+                                        floatingReferenceAvailable = false
+                                        PaintReferenceStore.clearFloating(context.applicationContext)
+                                        prefs.edit().putBoolean("floating_ref_showing", false).apply()
+                                    }
+                                }
+                                MenuDivider()
+                                MenuItem(
+                                    stringResource(
+                                        if (backgroundRef != null) R.string.paint_reference_background_replace
+                                        else R.string.paint_reference_background_add,
+                                    ),
+                                    XnotesIcons.gallery,
+                                ) {
+                                    referenceMenuOpen = false
+                                    pendingReferencePick = ReferencePickMode.BACKGROUND
+                                    referenceImageLauncher.launch(arrayOf("image/*"))
+                                }
+                                if (backgroundRef != null) {
+                                    MenuItem(
+                                        stringResource(
+                                            if (backgroundRef.visible) R.string.paint_reference_background_hide
+                                            else R.string.paint_reference_background_show,
+                                        ),
+                                        if (backgroundRef.visible) XnotesIcons.eyeOff else XnotesIcons.eye,
+                                    ) {
+                                        referenceMenuOpen = false
+                                        if (engine?.setLayerVisible(backgroundRef.id, !backgroundRef.visible) == true) tick++
+                                    }
+                                    MenuItem(stringResource(R.string.paint_reference_background_remove), XnotesIcons.trash, danger = true) {
+                                        referenceMenuOpen = false
+                                        if (engine?.removeBackgroundReference() == true) tick++
+                                    }
+                                }
+                            }
+                        }
                         val hasReference = h.item.reference != null
                         if (hasReference) {
                             ToolbarIcon(
@@ -898,7 +1099,7 @@ internal fun PaintScreen(
                 PaintPaletteStrip(activePalette, color, onPick = { color = it })
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { canvasAreaSize = it }) {
             when {
                 failed -> Text(
                     stringResource(R.string.paint_open_failed),
@@ -934,6 +1135,46 @@ internal fun PaintScreen(
                         },
                         modifier = Modifier.fillMaxSize().clipToBounds(),
                     )
+                    val refBitmap = floatingReference
+                    if (floatingReferenceShowing && refBitmap != null && !refBitmap.isRecycled) {
+                        FloatingReferenceWindow(
+                            bitmap = refBitmap,
+                            xDp = floatingReferenceX,
+                            yDp = floatingReferenceY,
+                            widthDp = floatingReferenceW,
+                            heightDp = floatingReferenceH,
+                            parentSize = canvasAreaSize,
+                            onDrag = { dx, dy ->
+                                val parentW = with(density) { canvasAreaSize.width.toDp().value }
+                                val parentH = with(density) { canvasAreaSize.height.toDp().value }
+                                val w = floatingReferenceW.coerceIn(80f, parentW.coerceAtLeast(80f))
+                                val h = floatingReferenceH.coerceIn(80f, parentH.coerceAtLeast(80f))
+                                floatingReferenceX = (floatingReferenceX + dx).coerceIn(0f, (parentW - w).coerceAtLeast(0f))
+                                floatingReferenceY = (floatingReferenceY + dy).coerceIn(0f, (parentH - h).coerceAtLeast(0f))
+                                persistFloatingReferenceGeometry()
+                            },
+                            onResizeDrag = { dx, dy ->
+                                val aspect = refBitmap.width.coerceAtLeast(1).toFloat() / refBitmap.height.coerceAtLeast(1).toFloat()
+                                val parentW = with(density) { canvasAreaSize.width.toDp().value }
+                                val parentH = with(density) { canvasAreaSize.height.toDp().value }
+                                val maxWByParent = (parentW - floatingReferenceX).coerceAtLeast(1f)
+                                val maxHByParent = (parentH - floatingReferenceY).coerceAtLeast(1f)
+                                val maxW = minOf(maxWByParent, maxHByParent * aspect).coerceAtLeast(1f)
+                                val minW = minOf(100f, maxW)
+                                val byWidth = floatingReferenceW + dx
+                                val byHeight = (floatingReferenceH + dy) * aspect
+                                val wanted = if (abs(dx) >= abs(dy * aspect)) byWidth else byHeight
+                                val nextW = wanted.coerceIn(minW, maxW)
+                                floatingReferenceW = nextW
+                                floatingReferenceH = (nextW / aspect).coerceAtLeast(40f)
+                                persistFloatingReferenceGeometry()
+                            },
+                            onClose = {
+                                floatingReferenceShowing = false
+                                prefs.edit().putBoolean("floating_ref_showing", false).apply()
+                            },
+                        )
+                    }
                     if (ui.selectionActive || ui.moving) {
                         Box(
                             Modifier.align(Alignment.BottomCenter)
@@ -1585,6 +1826,7 @@ private fun PaintLayerRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val tags = listOfNotNull(
+                    stringResource(R.string.paint_reference_layer_tag).takeIf { l.reference },
                     l.blend.takeIf { it != "normal" }?.replaceFirstChar { it.uppercase() },
                     stringResource(R.string.paint_alpha_lock).takeIf { l.alphaLock },
                     stringResource(R.string.paint_clipping).takeIf { l.clipped },

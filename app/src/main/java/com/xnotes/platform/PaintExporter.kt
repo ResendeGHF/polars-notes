@@ -27,7 +27,7 @@ import java.util.TimeZone
 import kotlin.math.max
 
 /**
- * Renders a finished pixel painting (visible layers only, never the reference grid) into the
+ * Renders a finished pixel painting (visible artwork layers only, never grid or image references) into the
  * chosen image/PDF/SVG format, optionally drawing a stored ink signature and writing standard
  * metadata into the file. Share copies are written alone into cache/share for FileProvider.
  */

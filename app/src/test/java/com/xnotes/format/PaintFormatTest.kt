@@ -72,7 +72,7 @@ class PaintFormatTest {
             layers.active = 2
             add(
                 item(
-                    PaintLayer(1, "Background", visible = true, opacity = 1.0, blend = "normal", image = ImageData(png(1, 2, 3), 64, 48)),
+                    PaintLayer(1, "Background", visible = true, opacity = 1.0, blend = "normal", image = ImageData(png(1, 2, 3), 64, 48), reference = true),
                     PaintLayer(7, "Ink", visible = false, opacity = 0.5, blend = "multiply", image = ImageData(png(9, 8, 7), 64, 48), alphaLock = true, clipped = true),
                 ),
             )
@@ -90,6 +90,7 @@ class PaintFormatTest {
         assertEquals(2, Regex("image-[0-9]+\\.png").findAll(text).count())
         assertTrue(text.contains("\"blend\":\"multiply\""))
         assertTrue(text.contains("\"alpha_lock\":true"))
+        assertTrue(text.contains("\"reference\":true"))
         assertTrue(canvasCodec.looksLikePaint(ByteArrayInputStream(bytes)))
 
         val dir = Files.createTempDirectory("paint-canvas").toFile()
@@ -115,6 +116,8 @@ class PaintFormatTest {
         assertEquals("multiply", paint.layers[1].blend)
         assertTrue(paint.layers[1].alphaLock)
         assertTrue(paint.layers[1].clipped)
+        assertTrue(paint.layers[0].reference)
+        assertFalse(paint.layers[1].reference)
         assertTrue(paint.layers[1].image.file.exists())
     }
 

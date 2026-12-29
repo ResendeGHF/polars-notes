@@ -13,6 +13,7 @@ internal data class PaintLayerSpec(
     val asset: String,
     val alphaLock: Boolean,
     val clipped: Boolean,
+    val reference: Boolean = false,
 )
 
 /** Shared manifest reader/writer for paint item layers, used by both `.pnote` and `.pcanva`. */
@@ -30,6 +31,7 @@ internal object PaintJson {
             j.name("asset").value(asset)
             if (layer.alphaLock) j.name("alpha_lock").value(true)
             if (layer.clipped) j.name("clipped").value(true)
+            if (layer.reference) j.name("reference").value(true)
             j.endObject()
         }
         j.endArray()
@@ -55,6 +57,7 @@ internal object PaintJson {
             var asset = ""
             var alphaLock = false
             var clipped = false
+            var reference = false
             p.beginObject()
             while (p.hasNext()) {
                 when (p.nextName()) {
@@ -66,13 +69,14 @@ internal object PaintJson {
                     "asset" -> asset = if (p.peek() == JsonPull.Token.STRING) p.nextString() else { p.skipValue(); "" }
                     "alpha_lock" -> alphaLock = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
                     "clipped" -> clipped = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
+                    "reference" -> reference = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
                     else -> p.skipValue()
                 }
             }
             p.endObject()
             if (id >= 0 && out.none { it.id == id } && isSafeAsset(asset)) {
                 val safeBlend = if (blend in PAINT_BLENDS) blend else "normal"
-                out.add(PaintLayerSpec(id, name, visible, opacity.coerceIn(0.0, 1.0), safeBlend, asset, alphaLock, clipped))
+                out.add(PaintLayerSpec(id, name, visible, opacity.coerceIn(0.0, 1.0), safeBlend, asset, alphaLock, clipped, reference))
             }
         }
         while (p.hasNext()) p.skipValue()
