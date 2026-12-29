@@ -224,6 +224,14 @@ class PaintShareTest {
         assertEquals(1f, p.x, 0f); assertEquals(0f, p.y, 0f); assertEquals(1f, p.pressure, 0f)
     }
 
+    @Test fun texturePresetsHaveStableIdsAndRoundTrip() {
+        assertEquals(9, PaintTextureKind.entries.size)
+        assertEquals(PaintTextureKind.PAPER, PaintTextureKind.fromId("paper"))
+        assertEquals(PaintTextureKind.CROSSHATCH, PaintTextureKind.fromId("crosshatch"))
+        assertEquals(PaintTextureKind.PAPER, PaintTextureKind.fromId("missing"))
+        assertEquals(PaintTextureKind.entries.size, PaintTextureKind.entries.map { it.id }.toSet().size)
+    }
+
     @Test fun signatureBoxesKeepInkInsideTheCanvasForEveryPlacement() {
         val sig = PaintSignature(
             strokes = listOf(SignatureStroke(listOf(SignaturePoint(0.1f, 0.2f, 0.5f), SignaturePoint(0.9f, 0.8f, 1f)))),

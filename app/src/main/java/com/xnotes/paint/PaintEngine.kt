@@ -274,7 +274,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private val stampDst = RectF()
     private val layerPaintScratch = Paint(Paint.FILTER_BITMAP_FLAG)
     private val layerBasePaintScratch = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val layerRawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val clipOuterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val clipMaskPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val clipMaskBasePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val xferDstOut by lazy { PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val xferDstIn by lazy { PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val xferSrcAtop by lazy { PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP) }
     private val blendXferCache = HashMap<String, PorterDuffXfermode>()
 
@@ -773,26 +778,70 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val tx1 = floor((clip.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
         val ty0 = floor(clip.top / TILE).toInt().coerceIn(0, tilesY - 1)
         val ty1 = floor((clip.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
-        for (layer in layers) {
+        for (index in layers.indices) {
+            val layer = layers[index]
             if (!layer.visible || layer.opacity <= 0f) continue
-            val paint = layerPaintScratch
+            if (layer.clipped) {
+                // A clipping mask uses the alpha of the nearest layer below that is itself unclipped.
+                val base = layers.subList(0, index).lastOrNull { !it.clipped }
+                if (base == null || !base.visible || base.opacity <= 0f) continue
+                clipOuterPaint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
+                clipOuterPaint.xfermode = blendXfer(layer.blend)
+                val saved = canvas.saveLayer(clip, clipOuterPaint)
+                drawLayerContent(canvas, layer, clip, tx0, tx1, ty0, ty1, raw = true)
+                // DST_IN keeps only the pixels where the base layer is opaque.
+                clipMaskPaint.alpha = 255
+                clipMaskPaint.xfermode = xferDstIn
+                if (base.baseColor != 0) {
+                    clipMaskBasePaint.alpha = 255
+                    clipMaskBasePaint.xfermode = xferDstIn
+                    clipMaskBasePaint.color = base.baseColor
+                    canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, clipMaskBasePaint)
+                }
+                for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                    val tile = base.tiles[ty * tilesX + tx] ?: continue
+                    if (tile.isRecycled) continue
+                    canvas.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), clipMaskPaint)
+                }
+                canvas.restoreToCount(saved)
+            } else {
+                drawLayerContent(canvas, layer, clip, tx0, tx1, ty0, ty1, raw = false)
+            }
+        }
+    }
+
+    private fun drawLayerContent(
+        canvas: Canvas,
+        layer: PLayer,
+        clip: RectF,
+        tx0: Int,
+        tx1: Int,
+        ty0: Int,
+        ty1: Int,
+        raw: Boolean,
+    ) {
+        val paint = if (raw) layerRawPaint else layerPaintScratch
+        if (raw) {
+            paint.alpha = 255
+            paint.xfermode = null
+        } else {
             paint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
             paint.xfermode = blendXfer(layer.blend)
-            if (layer.baseColor != 0) {
-                val basePaint = layerBasePaintScratch
-                basePaint.alpha = paint.alpha
-                basePaint.xfermode = paint.xfermode
-                basePaint.color = layer.baseColor
-                // alpha for flat colour is carried in its alpha channel & paint alpha
-                canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, basePaint)
-            }
-            for (ty in ty0..ty1) for (tx in tx0..tx1) {
-                val tile = layer.tiles[ty * tilesX + tx] ?: continue
-                if (tile.isRecycled) continue
-                val left = (tx * TILE).toFloat()
-                val top = (ty * TILE).toFloat()
-                canvas.drawBitmap(tile, left, top, paint)
-            }
+        }
+        if (layer.baseColor != 0) {
+            val basePaint = layerBasePaintScratch
+            basePaint.alpha = paint.alpha
+            basePaint.xfermode = paint.xfermode
+            basePaint.color = layer.baseColor
+            // alpha for flat colour is carried in its alpha channel & paint alpha
+            canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, basePaint)
+        }
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tile = layer.tiles[ty * tilesX + tx] ?: continue
+            if (tile.isRecycled) continue
+            val left = (tx * TILE).toFloat()
+            val top = (ty * TILE).toFloat()
+            canvas.drawBitmap(tile, left, top, paint)
         }
     }
 
@@ -1714,13 +1763,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         return bmp
     }
 
-    /** Place a lifted bitmap back at [matrix] (canvas-space transform), committing the move. */
+    /** Place a lifted bitmap back at [matrix] (bitmap-local to canvas transform), committing the move. */
     fun finishLift(bitmap: Bitmap, matrix: Matrix): Boolean {
         if (!liftActive) return false
         val layer = layerById(liftLayerId)
         if (layer == null) { cancelLift(bitmap); return false }
         val m = Matrix(matrix)
-        m.preTranslate(-liftBounds.left, -liftBounds.top)
         val out = RectF(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
         m.mapRect(out)
         val r = RectF(out).apply { intersect(0f, 0f, width.toFloat(), height.toFloat()) }
@@ -1761,6 +1809,352 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         layerById(liftLayerId)?.let { l -> l.revision++ }
         revertCapture()
         onDirty?.invoke(0, 0, width, height, true)
+    }
+
+    // --- advanced selection & texture operations ---
+
+    private fun clippedSelectionBounds(bounds: RectF): RectF? {
+        val r = RectF(bounds)
+        r.intersect(0f, 0f, width.toFloat(), height.toFloat())
+        return r.takeIf { it.width() > 0f && it.height() > 0f }
+    }
+
+    private fun selectionBitmap(layer: PLayer, path: Path, r: RectF): Bitmap? {
+        val bw = ceil(r.width()).toInt().coerceAtLeast(1)
+        val bh = ceil(r.height()).toInt().coerceAtLeast(1)
+        val bmp = runCatching { Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+        val c = Canvas(bmp)
+        c.save()
+        c.translate(-r.left, -r.top)
+        c.clipPath(path)
+        if (layer.baseColor != 0) {
+            val bp = Paint().apply { color = layer.baseColor }
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bp)
+        }
+        val tx0 = floor(r.left / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((r.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(r.top / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((r.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tile = layer.tiles[ty * tilesX + tx] ?: continue
+            if (!tile.isRecycled) c.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), null)
+        }
+        c.restore()
+        return bmp
+    }
+
+    private fun clearLayerPath(layer: PLayer, path: Path, r: RectF) {
+        val tx0 = floor(r.left / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((r.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(r.top / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((r.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tile = ensureTile(layer, tx, ty) ?: continue
+            val tc = Canvas(tile)
+            tc.save()
+            tc.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
+            tc.clipPath(path)
+            tc.drawColor(0, PorterDuff.Mode.CLEAR)
+            tc.restore()
+        }
+    }
+
+    /**
+     * Move or copy the selected pixels from the active layer into a fresh layer above [above]
+     * (or at the very back when [toBack] is true), leaving the source intact when [copy] is true.
+     */
+    fun selectionToNewLayer(path: Path, bounds: RectF, copy: Boolean, above: Boolean, toBack: Boolean, name: String): Boolean {
+        if (layers.size >= PaintItem.MAX_LAYERS) return false
+        val source = active() ?: return false
+        if (!source.visible) return false
+        val r = clippedSelectionBounds(bounds) ?: return false
+        val bmp = selectionBitmap(source, path, r) ?: return false
+        val sourceIndex = layers.indexOf(source)
+        val newLayer = PLayer(nextLayerId(), name, true, 1f, "normal", false, false, 0)
+        val tx0 = floor(r.left / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((r.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(r.top / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((r.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tile = runCatching { Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
+            val c = Canvas(tile)
+            c.drawBitmap(bmp, r.left - tx * TILE, r.top - ty * TILE, drawPaint)
+            newLayer.tiles[ty * tilesX + tx] = tile
+        }
+        bmp.recycle()
+        var pixelCmd: Cmd? = null
+        if (!copy) {
+            clearLayerPath(source, path, r)
+            pixelCmd = commitCapture()
+        }
+        val at = when {
+            toBack -> 0
+            above -> layers.size
+            else -> (sourceIndex + 1).coerceAtMost(layers.size)
+        }
+        val insert = InsertLayerCmd(newLayer, at)
+        insert.redo()
+        activeId = newLayer.id
+        val cmds = listOfNotNull(pixelCmd, insert)
+        if (cmds.size == 1) push(cmds[0]) else push(CompositeCmd(cmds))
+        onDirty?.invoke(0, 0, width, height, true)
+        return true
+    }
+
+    /** Keep only pixels inside [path] on the active layer, clearing everything outside it. */
+    fun cropLayerToSelection(path: Path, bounds: RectF): Boolean {
+        val layer = active() ?: return false
+        if (!layer.visible) return false
+        val r = clippedSelectionBounds(bounds) ?: return false
+        // A flat background colour lives outside tiles; materialize it first so crop can punch holes.
+        if (layer.baseColor != 0) {
+            for (ty in 0 until tilesY) for (tx in 0 until tilesX) ensureTile(layer, tx, ty)
+            noteBase(layer)
+            layer.baseColor = 0
+        }
+        for ((key, tile) in layer.tiles.toList()) {
+            if (tile.isRecycled) continue
+            val tx = key % tilesX
+            val ty = key / tilesX
+            val c = Canvas(tile)
+            c.save()
+            c.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
+            c.clipOutPath(path)
+            c.drawColor(0, PorterDuff.Mode.CLEAR)
+            c.restore()
+        }
+        val cmd = commitCapture() ?: return false
+        layer.revision++
+        push(cmd)
+        onDirty?.invoke(0, 0, width, height, true)
+        return true
+    }
+
+    /**
+     * Add a new layer above the active one filled with a procedural [kind] texture in [color]
+     * (bounded by [selectionPath] when given). Layer [opacity] and [blend] make it easy to place
+     * as an overlay/multiply texture over a drawing; clipping-mask can then trim it to the art below.
+     */
+    fun addTextureLayer(
+        kind: PaintTextureKind,
+        color: Rgba,
+        scale: Float,
+        opacity: Float,
+        blend: String,
+        name: String,
+        selectionPath: Path? = null,
+        selectionBounds: RectF? = null,
+    ): Int? {
+        if (layers.size >= PaintItem.MAX_LAYERS) return null
+        val sourceIndex = layers.indexOfFirst { it.id == activeId }.takeIf { it >= 0 } ?: (layers.size - 1)
+        val newLayer = PLayer(
+            nextLayerId(), name, true, opacity.coerceIn(0f, 1f),
+            if (blend in PAINT_BLENDS) blend else "normal", false, false, 0,
+        )
+        val region = selectionBounds?.let { clippedSelectionBounds(it) } ?: RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val tx0 = floor(region.left / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((region.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(region.top / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((region.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        val argb = Color.argb(color.a.coerceIn(0, 255), color.r.coerceIn(0, 255), color.g.coerceIn(0, 255), color.b.coerceIn(0, 255))
+        val safeScale = scale.coerceIn(0.4f, 8f)
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val tile = runCatching { Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
+            val c = Canvas(tile)
+            c.save()
+            c.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
+            if (selectionPath != null) c.clipPath(selectionPath)
+            val left = tx * TILE
+            val top = ty * TILE
+            drawTexturePattern(c, kind, argb, safeScale, left, top, min(width, left + TILE), min(height, top + TILE))
+            c.restore()
+            newLayer.tiles[ty * tilesX + tx] = tile
+        }
+        if (newLayer.tiles.isEmpty()) return null
+        val insert = InsertLayerCmd(newLayer, (sourceIndex + 1).coerceIn(0, layers.size))
+        insert.redo()
+        activeId = newLayer.id
+        push(insert)
+        onDirty?.invoke(0, 0, width, height, true)
+        return newLayer.id
+    }
+
+    private fun texHash(x: Int, y: Int, seed: Int): Int {
+        var h = x * 374761393 + y * 668265263 + seed * 1274126177
+        h = (h xor (h ushr 13)) * 1274126177
+        return h xor (h ushr 16)
+    }
+
+    private fun drawTexturePattern(canvas: Canvas, kind: PaintTextureKind, color: Int, scale: Float, left: Int, top: Int, right: Int, bottom: Int) {
+        val rgb = color and 0x00FFFFFF
+        val baseAlpha = Color.alpha(color).coerceAtLeast(1)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            this.color = rgb
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            this.color = rgb
+        }
+        fun alpha(base: Int) = (baseAlpha * base.coerceIn(0, 255) / 255).coerceIn(1, 255)
+        val lf = left.toFloat(); val tf = top.toFloat(); val rf = right.toFloat(); val bf = bottom.toFloat()
+        when (kind) {
+            PaintTextureKind.PAPER -> {
+                val step = 13f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                for (iy in iy0..iy1) for (ix in ix0..ix1) {
+                    val h = texHash(ix, iy, 11)
+                    if ((h and 3) == 0) continue
+                    val ox = (ix + 0.5f) * step + (((h ushr 4) and 31) / 31f - 0.5f) * step * 0.8f
+                    val oy = (iy + 0.5f) * step + (((h ushr 10) and 31) / 31f - 0.5f) * step * 0.8f
+                    val len = (1.0f + ((h ushr 16) and 7) / 3f) * scale
+                    stroke.strokeWidth = max(0.8f, 1.1f * scale)
+                    stroke.alpha = alpha(22 + ((h ushr 20) and 63))
+                    val horiz = ((h ushr 18) and 1) == 0
+                    if (horiz) canvas.drawLine(ox - len, oy, ox + len, oy, stroke)
+                    else canvas.drawLine(ox, oy - len, ox, oy + len, stroke)
+                }
+            }
+            PaintTextureKind.CANVAS -> {
+                val step = 11f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                for (ix in ix0..ix1) {
+                    val h = texHash(ix, 0, 21)
+                    stroke.strokeWidth = (1.1f + ((h and 3) * 0.35f)) * scale
+                    stroke.alpha = alpha(70 + (h ushr 4 and 70))
+                    canvas.drawLine(ix * step, tf, ix * step, bf, stroke)
+                }
+                for (iy in iy0..iy1) {
+                    val h = texHash(0, iy, 27)
+                    stroke.strokeWidth = (1.1f + ((h and 3) * 0.35f)) * scale
+                    stroke.alpha = alpha(55 + (h ushr 4 and 70))
+                    canvas.drawLine(lf, iy * step, rf, iy * step, stroke)
+                }
+            }
+            PaintTextureKind.LINEN -> {
+                val step = 8f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                for (ix in ix0..ix1) {
+                    val h = texHash(ix, 3, 31)
+                    stroke.strokeWidth = max(0.7f, 1.0f * scale)
+                    stroke.alpha = alpha(60 + (h and 80))
+                    canvas.drawLine(ix * step, tf, ix * step, bf, stroke)
+                }
+                for (iy in iy0..iy1) {
+                    val h = texHash(4, iy, 37)
+                    stroke.strokeWidth = max(0.7f, 1.0f * scale)
+                    stroke.alpha = alpha(50 + (h and 70))
+                    canvas.drawLine(lf, iy * step, rf, iy * step, stroke)
+                }
+            }
+            PaintTextureKind.NOISE -> {
+                val step = 5f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                for (iy in iy0..iy1) for (ix in ix0..ix1) {
+                    val h = texHash(ix, iy, 41)
+                    if ((h and 7) > 2) continue
+                    val ox = (ix + ((h ushr 4) and 15) / 15f) * step
+                    val oy = (iy + ((h ushr 8) and 15) / 15f) * step
+                    fill.alpha = alpha(40 + ((h ushr 12) and 110))
+                    canvas.drawCircle(ox, oy, max(0.7f, scale * (0.8f + ((h ushr 16) and 3) * 0.35f)), fill)
+                }
+            }
+            PaintTextureKind.DOTS -> {
+                val step = 20f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                fill.alpha = alpha(170)
+                for (iy in iy0..iy1) for (ix in ix0..ix1) {
+                    val ox = (ix + 0.5f) * step
+                    val oy = (iy + 0.5f) * step
+                    canvas.drawCircle(ox, oy, 3.2f * scale, fill)
+                }
+            }
+            PaintTextureKind.STRIPES -> {
+                val spacing = 22f * scale
+                stroke.strokeWidth = spacing * 0.34f
+                stroke.alpha = alpha(150)
+                var c = floor((lf - bf) / spacing) * spacing
+                val cEnd = rf - tf
+                while (c <= cEnd) {
+                    canvas.drawLine(c + tf, tf, c + bf, bf, stroke)
+                    c += spacing
+                }
+            }
+            PaintTextureKind.CROSSHATCH -> {
+                val spacing = 20f * scale
+                stroke.strokeWidth = max(1f, 1.5f * scale)
+                stroke.alpha = alpha(105)
+                var c = floor((lf - bf) / spacing) * spacing
+                val cEnd = rf - tf
+                while (c <= cEnd) {
+                    canvas.drawLine(c + tf, tf, c + bf, bf, stroke)
+                    c += spacing
+                }
+                c = floor((lf + tf) / spacing) * spacing
+                val cEnd2 = rf + bf
+                while (c <= cEnd2) {
+                    canvas.drawLine(c - tf, tf, c - bf, bf, stroke)
+                    c += spacing
+                }
+            }
+            PaintTextureKind.HEX -> {
+                val r = 20f * scale
+                val dx = (kotlin.math.sqrt(3.0).toFloat()) * r
+                val dy = 1.5f * r
+                val path = Path()
+                stroke.strokeWidth = max(1f, 1.6f * scale)
+                stroke.alpha = alpha(135)
+                var row = floor(tf / dy).toInt() - 1
+                val lastRow = floor(bf / dy).toInt() + 1
+                while (row <= lastRow) {
+                    val cy = row * dy
+                    val shift = if ((row and 1) == 0) 0f else dx / 2f
+                    var col = floor((lf - shift) / dx).toInt() - 1
+                    val lastCol = floor((rf - shift) / dx).toInt() + 1
+                    while (col <= lastCol) {
+                        val cx = col * dx + shift
+                        if (cx + r >= lf && cx - r <= rf && cy + r >= tf && cy - r <= bf) {
+                            path.rewind()
+                            for (k in 0 until 6) {
+                                val a = Math.toRadians(-90.0 + 60.0 * k)
+                                val px = cx + r * kotlin.math.cos(a).toFloat()
+                                val py = cy + r * kotlin.math.sin(a).toFloat()
+                                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                            }
+                            path.close()
+                            canvas.drawPath(path, stroke)
+                        }
+                        col++
+                    }
+                    row++
+                }
+            }
+            PaintTextureKind.GRID -> {
+                val step = 24f * scale
+                val ix0 = floor(lf / step).toInt(); val ix1 = floor(rf / step).toInt()
+                val iy0 = floor(tf / step).toInt(); val iy1 = floor(bf / step).toInt()
+                for (ix in ix0..ix1) {
+                    val major = ix % 5 == 0
+                    stroke.strokeWidth = (if (major) 3f else 1.4f) * scale
+                    stroke.alpha = alpha(if (major) 180 else 100)
+                    canvas.drawLine(ix * step, tf, ix * step, bf, stroke)
+                }
+                for (iy in iy0..iy1) {
+                    val major = iy % 5 == 0
+                    stroke.strokeWidth = (if (major) 3f else 1.4f) * scale
+                    stroke.alpha = alpha(if (major) 180 else 100)
+                    canvas.drawLine(lf, iy * step, rf, iy * step, stroke)
+                }
+            }
+        }
     }
 
     // --- draw path / shape fill (used by the shape tool) ---

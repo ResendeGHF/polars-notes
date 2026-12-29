@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Pixel paint selection, clipping, transforms and textures
+
+- Added multi-shape **selection modes** (New, Add, Subtract, Intersect), plus **Select all** and **Invert**, so multiple areas can be selected together or clipped/cut against one another; rectangle and lasso shapes can be combined.
+- Added selection actions to cut or copy selected pixels to a **new layer above** (bringing selected art to the front), **crop the active layer to the selection**, and clear/deselect. Layer **Clipping masks** now actually clip the masked layer to the alpha of the nearest unclipped layer below, in the editor, thumbnails and exported/share output.
+- Expanded selection transforms: rotate left/right 90°, rotate 180°, flip horizontally/vertically, scale up/down, and align left/center/right/top/middle/bottom against the canvas, alongside pinch move/scale/rotate. Fixed lifted-selection placement and added outline tracking through transforms.
+- Added **Place texture**: a new texture-layer dialog with nine procedural patterns (Paper, Canvas, Linen, Noise, Dots, Stripes, Crosshatch, Hex, Grid), scale and opacity controls, blend modes, current-colour tint, and optional clipping to the active selection; generated texture layers can then be blended, opacity-adjusted, clipped, transformed or erased like any other layer. Added English and Brazilian Portuguese strings and texture preset tests.
+
 ### Pixel paint palm rejection toggle
 
 - Added a **palm rejection toggle** to the pixel-paint toolbar: with it off, both stylus and fingers draw; with it on, only the stylus/eraser pen draws and finger/palm touches are rejected, while two-finger pan/zoom remains available. The stylus pointer is tracked independently of palm/finger contacts, so a resting palm touching first can no longer block or interrupt a stylus stroke. Preference persists in paint settings, with English and Brazilian Portuguese labels.

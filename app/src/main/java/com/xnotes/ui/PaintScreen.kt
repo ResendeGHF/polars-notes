@@ -106,6 +106,7 @@ import com.xnotes.paint.PaintLayerInfo
 import com.xnotes.paint.PaintReferences
 import com.xnotes.paint.PaintSignature
 import com.xnotes.paint.PaintStrokeKind
+import com.xnotes.paint.PaintTextureKind
 import com.xnotes.paint.RefWeight
 import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.paint.SignaturePosition
@@ -135,6 +136,9 @@ import kotlin.math.roundToInt
 private enum class PaintTool { BRUSH, SMUDGE, ERASER, FILL, PICK, SHAPE, SELECT, PAN }
 private enum class PaintMenu { TOOL, COLOR, LAYERS, SHAPE, SELECT }
 private enum class InsertMode { CURRENT, NEW_NOTE, NEW_CANVAS }
+private enum class SelectionMode(val id: String) { REPLACE("replace"), ADD("add"), SUBTRACT("subtract"), INTERSECT("intersect") }
+private enum class PaintTransformOp { ROTATE_LEFT, ROTATE_RIGHT, ROTATE_180, FLIP_H, FLIP_V, SCALE_UP, SCALE_DOWN }
+private enum class PaintAlign { LEFT, CENTER_H, RIGHT, TOP, CENTER_V, BOTTOM }
 
 /** What the paint editor is editing: a standalone `.pcanva` file or a frame embedded in a note/canvas. */
 internal sealed class PaintTarget {
@@ -267,6 +271,7 @@ private class PaintUi {
     var movedTick by mutableIntStateOf(0)
     var lifted: Bitmap? = null
     var liftedMatrix: Matrix? = null
+    var liftedBounds: RectF? = null
     var shape by mutableStateOf<ShapeItem?>(null)
     var shapeTick by mutableIntStateOf(0)
 }
@@ -308,9 +313,13 @@ internal fun PaintScreen(
     var mirrorY by remember { mutableStateOf(prefs.getBoolean("mirror_y", false)) }
     var lasso by remember { mutableStateOf(prefs.getBoolean("lasso", false)) }
     var palmRejection by remember { mutableStateOf(prefs.getBoolean("palm_rejection", false)) }
+    var selectionMode by remember {
+        mutableStateOf(SelectionMode.entries.firstOrNull { it.id == prefs.getString("selection_mode", null) } ?: SelectionMode.REPLACE)
+    }
     var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
     var insertMenu by remember { mutableStateOf(false) }
     var insertBusy by remember { mutableStateOf(false) }
+    var textureOpen by remember { mutableStateOf(false) }
     var referenceVisible by remember { mutableStateOf(true) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
@@ -565,7 +574,7 @@ internal fun PaintScreen(
         }
     }
 
-    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso, palmRejection) {
+    LaunchedEffect(tool, brush, brushSize, opacity, stabilization, pressureSize, pressureOpacity, pressureSensitivity, mirrorX, mirrorY, lasso, palmRejection, selectionMode) {
         prefs.edit()
             .putString("brush", brush)
             .putFloat("size", brushSize)
@@ -578,6 +587,7 @@ internal fun PaintScreen(
             .putBoolean("mirror_y", mirrorY)
             .putBoolean("lasso", lasso)
             .putBoolean("palm_rejection", palmRejection)
+            .putString("selection_mode", selectionMode.id)
             .apply()
     }
 
@@ -676,6 +686,11 @@ internal fun PaintScreen(
                             prefs.edit().putBoolean("palm_rejection", palmRejection).apply()
                             viewRef?.onInputModeChanged()
                         }
+                        ToolbarIcon(
+                            XnotesIcons.texture,
+                            stringResource(R.string.paint_texture),
+                            enabled = !ui.moving && !insertBusy,
+                        ) { textureOpen = true }
                         ToolbarIcon(
                             XnotesIcons.share,
                             stringResource(R.string.paint_share_as),
@@ -826,9 +841,23 @@ internal fun PaintScreen(
                 ) {
                     ToolMenu(stringResource(R.string.tool_select), onDismiss = { menu = null }) {
                         MenuCard(listOf<MenuGroup>({
-                            Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ModeChip(stringResource(R.string.paint_select_rect), !lasso) { lasso = false }
-                                ModeChip(stringResource(R.string.paint_select_lasso), lasso) { lasso = true }
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ModeChip(stringResource(R.string.paint_select_rect), !lasso) { lasso = false }
+                                    ModeChip(stringResource(R.string.paint_select_lasso), lasso) { lasso = true }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ModeChip(stringResource(R.string.paint_select_new), selectionMode == SelectionMode.REPLACE) { selectionMode = SelectionMode.REPLACE }
+                                    ModeChip(stringResource(R.string.paint_select_add), selectionMode == SelectionMode.ADD) { selectionMode = SelectionMode.ADD }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ModeChip(stringResource(R.string.paint_select_subtract), selectionMode == SelectionMode.SUBTRACT) { selectionMode = SelectionMode.SUBTRACT }
+                                    ModeChip(stringResource(R.string.paint_select_intersect), selectionMode == SelectionMode.INTERSECT) { selectionMode = SelectionMode.INTERSECT }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ModeChip(stringResource(R.string.paint_select_all), false) { viewRef?.selectAll(); tick++ }
+                                    ModeChip(stringResource(R.string.paint_select_invert), false) { viewRef?.invertSelection(); tick++ }
+                                }
                             }
                         }))
                     }
@@ -873,6 +902,7 @@ internal fun PaintScreen(
                                 referenceOf = { h.item.reference },
                                 showReferenceOf = { referenceVisible },
                                 palmRejectionOf = { palmRejection },
+                                selectionModeOf = { selectionMode },
                                 onPicked = { color = it },
                                 onEdit = { tick++ },
                             ).also { viewRef = it }
@@ -880,23 +910,78 @@ internal fun PaintScreen(
                         modifier = Modifier.fillMaxSize().clipToBounds(),
                     )
                     if (ui.selectionActive || ui.moving) {
-                        Row(
-                            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+                        Box(
+                            Modifier.align(Alignment.BottomCenter)
+                                .padding(start = 12.dp, end = 12.dp, bottom = 24.dp)
+                                .widthIn(max = 640.dp)
                                 .clip(MaterialTheme.shapes.large)
                                 .background(palette.panel.toComposeColor())
-                                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.large)
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .border(1.dp, palette.border.toComposeColor(), MaterialTheme.shapes.large),
                         ) {
-                            if (ui.moving) {
-                                ToolbarIcon(XnotesIcons.close, stringResource(R.string.cancel)) { endMove(false) }
-                                ToolbarIcon(XnotesIcons.check, stringResource(R.string.apply)) { endMove(true) }
-                            } else {
-                                ToolbarIcon(XnotesIcons.pan, stringResource(R.string.paint_transform)) {
-                                    viewRef?.beginMove(); tick++
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (ui.moving) {
+                                    ToolbarIcon(XnotesIcons.close, stringResource(R.string.cancel)) { endMove(false) }
+                                    ToolbarIcon(XnotesIcons.check, stringResource(R.string.apply)) { endMove(true) }
+                                    ToolbarIcon(XnotesIcons.rotateLeft, stringResource(R.string.paint_rotate_left)) {
+                                        viewRef?.transformLifted(PaintTransformOp.ROTATE_LEFT); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.rotateRight, stringResource(R.string.paint_rotate_right)) {
+                                        viewRef?.transformLifted(PaintTransformOp.ROTATE_RIGHT); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.rotateHalf, stringResource(R.string.paint_rotate_180)) {
+                                        viewRef?.transformLifted(PaintTransformOp.ROTATE_180); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.flipHorizontal, stringResource(R.string.paint_flip_h)) {
+                                        viewRef?.transformLifted(PaintTransformOp.FLIP_H); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.flipVertical, stringResource(R.string.paint_flip_v)) {
+                                        viewRef?.transformLifted(PaintTransformOp.FLIP_V); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.zoomOut, stringResource(R.string.paint_scale_down)) {
+                                        viewRef?.transformLifted(PaintTransformOp.SCALE_DOWN); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.zoomIn, stringResource(R.string.paint_scale_up)) {
+                                        viewRef?.transformLifted(PaintTransformOp.SCALE_UP); tick++
+                                    }
+                                    Box {
+                                        var alignOpen by remember { mutableStateOf(false) }
+                                        ToolbarIcon(XnotesIcons.alignCenter, stringResource(R.string.paint_align), active = alignOpen) { alignOpen = true }
+                                        DropdownMenu(expanded = alignOpen, onDismissRequest = { alignOpen = false }) {
+                                            @Composable
+                                            fun alignItem(label: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, mode: PaintAlign) {
+                                                MenuItem(stringResource(label), icon) {
+                                                    alignOpen = false
+                                                    viewRef?.alignLifted(mode); tick++
+                                                }
+                                            }
+                                            alignItem(R.string.paint_align_left, XnotesIcons.alignLeft, PaintAlign.LEFT)
+                                            alignItem(R.string.paint_align_center_h, XnotesIcons.alignCenter, PaintAlign.CENTER_H)
+                                            alignItem(R.string.paint_align_right, XnotesIcons.alignRight, PaintAlign.RIGHT)
+                                            MenuDivider()
+                                            alignItem(R.string.paint_align_top, XnotesIcons.arrowUp, PaintAlign.TOP)
+                                            alignItem(R.string.paint_align_center_v, XnotesIcons.alignJustify, PaintAlign.CENTER_V)
+                                            alignItem(R.string.paint_align_bottom, XnotesIcons.arrowDown, PaintAlign.BOTTOM)
+                                        }
+                                    }
+                                } else {
+                                    ToolbarIcon(XnotesIcons.pan, stringResource(R.string.paint_transform)) {
+                                        viewRef?.beginMove(); tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.front, stringResource(R.string.paint_selection_to_front)) {
+                                        if (viewRef?.selectionToNewLayer(copy = false, above = true, toBack = false, name = context.getString(R.string.paint_layer_selection)) == true) tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.duplicate, stringResource(R.string.paint_selection_copy_front)) {
+                                        if (viewRef?.selectionToNewLayer(copy = true, above = true, toBack = false, name = context.getString(R.string.paint_layer_copy)) == true) tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.crop, stringResource(R.string.paint_crop_to_selection)) {
+                                        if (viewRef?.cropToSelection() == true) tick++
+                                    }
+                                    ToolbarIcon(XnotesIcons.trash, stringResource(R.string.clear)) { clearSelection() }
+                                    ToolbarIcon(XnotesIcons.close, stringResource(R.string.paint_deselect)) { deselect() }
                                 }
-                                ToolbarIcon(XnotesIcons.trash, stringResource(R.string.clear)) { clearSelection() }
-                                ToolbarIcon(XnotesIcons.close, stringResource(R.string.paint_deselect)) { deselect() }
                             }
                         }
                     }
@@ -930,6 +1015,16 @@ internal fun PaintScreen(
             },
             onSave = { req -> startExport(req, save = true) },
             onShare = { req -> startExport(req, save = false) },
+        )
+    }
+    if (textureOpen && holder != null) {
+        PaintTextureDialog(
+            color = color,
+            onDismiss = { textureOpen = false },
+            onAdd = { kind, scale, opacity, blend, name ->
+                if (viewRef?.addTexture(kind, color, scale, opacity, blend, name) == true) tick++
+                textureOpen = false
+            },
         )
     }
     if (signatureOpen) {
@@ -1554,6 +1649,7 @@ private class PaintCanvasView(
     private val referenceOf: () -> String?,
     private val showReferenceOf: () -> Boolean,
     private val palmRejectionOf: () -> Boolean,
+    private val selectionModeOf: () -> SelectionMode,
     private val onPicked: (Rgba) -> Unit,
     private val onEdit: () -> Unit,
 ) : View(context) {
@@ -1699,6 +1795,7 @@ private class PaintCanvasView(
         }
         ui.lifted = null
         ui.liftedMatrix = null
+        ui.liftedBounds = null
         ui.moving = false
     }
 
@@ -1849,7 +1946,16 @@ private class PaintCanvasView(
             val moving = ui.liftedMatrix?.takeIf { ui.moving }
             val pts = if (moving != null) {
                 if (outlineScratch.size < outline.size) outlineScratch = FloatArray(outline.size)
-                outline.copyInto(outlineScratch)
+                outline.copyInto(outlineScratch, 0, 0, outline.size)
+                val origin = ui.liftedBounds
+                if (origin != null) {
+                    var i = 0
+                    while (i + 1 < outline.size) {
+                        outlineScratch[i] -= origin.left
+                        outlineScratch[i + 1] -= origin.top
+                        i += 2
+                    }
+                }
                 val view = outlineScratch.copyOf(outline.size)
                 moving.mapPoints(view)
                 view
@@ -2155,14 +2261,18 @@ private class PaintCanvasView(
         val action = effectiveAction(e, idx)
         if (action < 0) return
         val x = cx(e.getX(idx)); val y = cy(e.getY(idx))
+        val mode = selectionModeOf()
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 draft.clear()
                 draft += x; draft += y
                 anchor = Pt(x.toDouble(), y.toDouble())
+                if (mode == SelectionMode.REPLACE) {
+                    ui.selectionActive = false
+                    ui.selectionPath = null
+                    ui.selectionBounds = null
+                }
                 ui.outline = null
-                ui.selectionActive = false
-                ui.selectionPath = null
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
@@ -2177,32 +2287,210 @@ private class PaintCanvasView(
             }
             MotionEvent.ACTION_UP -> {
                 val outline = ui.outline
-                val tap = !lassoOf() && hypot(x - anchor.x.toFloat(), y - anchor.y.toFloat()) * ui.view[2] < slop
-                if (outline == null || outline.size < 6 || tap) {
-                    ui.outline = null
-                    ui.selectionActive = false
-                    ui.selectionPath = null
+                val tap = hypot(x - anchor.x.toFloat(), y - anchor.y.toFloat()) * ui.view[2] < slop
+                if (tap) {
+                    if (mode == SelectionMode.REPLACE) {
+                        ui.outline = null
+                        ui.selectionActive = false
+                        ui.selectionPath = null
+                        ui.selectionBounds = null
+                    } else {
+                        ui.outline = ui.selectionBounds?.let { b -> floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom) }
+                    }
+                    draft.clear()
+                    invalidate()
+                    return
+                }
+                if (outline == null || outline.size < 6) {
+                    if (mode == SelectionMode.REPLACE) {
+                        ui.selectionActive = false
+                        ui.selectionPath = null
+                        ui.selectionBounds = null
+                    }
                 } else {
-                    val path = Path()
+                    val shape = Path()
                     if (lassoOf()) {
-                        path.moveTo(outline[0], outline[1])
-                        for (i in 2 until outline.size step 2) path.lineTo(outline[i], outline[i + 1])
+                        shape.moveTo(outline[0], outline[1])
+                        for (i in 2 until outline.size step 2) shape.lineTo(outline[i], outline[i + 1])
                     } else {
                         val xs = outline.filterIndexed { i, _ -> i % 2 == 0 }
                         val ys = outline.filterIndexed { i, _ -> i % 2 == 1 }
-                        path.addRect(xs.min(), ys.min(), xs.max(), ys.max(), Path.Direction.CW)
+                        shape.addRect(xs.min(), ys.min(), xs.max(), ys.max(), Path.Direction.CW)
                     }
-                    path.close()
-                    val b = RectF()
-                    path.computeBounds(b, true)
-                    ui.selectionPath = path
-                    ui.selectionBounds = b
-                    ui.selectionActive = true
+                    shape.close()
+                    val existing = ui.selectionPath
+                    val combined: Path? = when (mode) {
+                        SelectionMode.REPLACE -> shape
+                        SelectionMode.ADD -> if (existing == null) shape else Path(existing).apply { op(shape, Path.Op.UNION) }
+                        SelectionMode.SUBTRACT -> if (existing == null) null else Path(existing).apply { op(shape, Path.Op.DIFFERENCE) }
+                        SelectionMode.INTERSECT -> if (existing == null) null else Path(existing).apply { op(shape, Path.Op.INTERSECT) }
+                    }
+                    if (combined == null || combined.isEmpty) {
+                        ui.outline = null
+                        ui.selectionActive = false
+                        ui.selectionPath = null
+                        ui.selectionBounds = null
+                    } else {
+                        val b = RectF()
+                        combined.computeBounds(b, true)
+                        if (b.width() <= 0f || b.height() <= 0f) {
+                            ui.outline = null
+                            ui.selectionActive = false
+                            ui.selectionPath = null
+                            ui.selectionBounds = null
+                        } else {
+                            ui.selectionPath = combined
+                            ui.selectionBounds = b
+                            ui.selectionActive = true
+                            if (mode != SelectionMode.REPLACE) {
+                                ui.outline = floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom)
+                            }
+                        }
+                    }
                 }
                 draft.clear()
                 invalidate()
             }
         }
+    }
+
+    fun selectAll() {
+        val w = engine.width.toFloat()
+        val h = engine.height.toFloat()
+        ui.selectionPath = Path().apply { addRect(0f, 0f, w, h, Path.Direction.CW) }
+        ui.selectionBounds = RectF(0f, 0f, w, h)
+        ui.selectionActive = true
+        ui.moving = false
+        ui.outline = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        invalidate()
+    }
+
+    fun invertSelection() {
+        val current = ui.selectionPath
+        if (current == null) {
+            selectAll()
+            return
+        }
+        val full = Path().apply { addRect(0f, 0f, engine.width.toFloat(), engine.height.toFloat(), Path.Direction.CW) }
+        full.op(current, Path.Op.DIFFERENCE)
+        if (full.isEmpty) {
+            deselect()
+            return
+        }
+        val b = RectF()
+        full.computeBounds(b, true)
+        if (b.width() <= 0f || b.height() <= 0f) {
+            deselect()
+            return
+        }
+        ui.selectionPath = full
+        ui.selectionBounds = b
+        ui.selectionActive = true
+        ui.outline = floatArrayOf(b.left, b.top, b.right, b.top, b.right, b.bottom, b.left, b.bottom)
+        invalidate()
+    }
+
+    private fun liftedCanvasBounds(): RectF? {
+        val bmp = ui.lifted ?: return null
+        val m = ui.liftedMatrix ?: return null
+        val pts = floatArrayOf(
+            0f, 0f,
+            bmp.width.toFloat(), 0f,
+            bmp.width.toFloat(), bmp.height.toFloat(),
+            0f, bmp.height.toFloat(),
+        )
+        m.mapPoints(pts)
+        var minX = pts[0]; var maxX = pts[0]; var minY = pts[1]; var maxY = pts[1]
+        var i = 2
+        while (i < pts.size) {
+            if (pts[i] < minX) minX = pts[i]
+            if (pts[i] > maxX) maxX = pts[i]
+            if (pts[i + 1] < minY) minY = pts[i + 1]
+            if (pts[i + 1] > maxY) maxY = pts[i + 1]
+            i += 2
+        }
+        return RectF(minX, minY, maxX, maxY)
+    }
+
+    fun transformLifted(op: PaintTransformOp) {
+        val m = ui.liftedMatrix ?: return
+        val box = liftedCanvasBounds() ?: return
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val delta = Matrix()
+        when (op) {
+            PaintTransformOp.ROTATE_LEFT -> delta.setRotate(-90f, cx, cy)
+            PaintTransformOp.ROTATE_RIGHT -> delta.setRotate(90f, cx, cy)
+            PaintTransformOp.ROTATE_180 -> delta.setRotate(180f, cx, cy)
+            PaintTransformOp.FLIP_H -> delta.setScale(-1f, 1f, cx, cy)
+            PaintTransformOp.FLIP_V -> delta.setScale(1f, -1f, cx, cy)
+            PaintTransformOp.SCALE_UP -> delta.setScale(1.1f, 1.1f, cx, cy)
+            PaintTransformOp.SCALE_DOWN -> delta.setScale(1f / 1.1f, 1f / 1.1f, cx, cy)
+        }
+        m.postConcat(delta)
+        ui.movedTick++
+        invalidate()
+    }
+
+    fun alignLifted(align: PaintAlign) {
+        val m = ui.liftedMatrix ?: return
+        val box = liftedCanvasBounds() ?: return
+        val dx = when (align) {
+            PaintAlign.LEFT -> -box.left
+            PaintAlign.CENTER_H -> engine.width / 2f - box.centerX()
+            PaintAlign.RIGHT -> engine.width - box.right
+            else -> 0f
+        }
+        val dy = when (align) {
+            PaintAlign.TOP -> -box.top
+            PaintAlign.CENTER_V -> engine.height / 2f - box.centerY()
+            PaintAlign.BOTTOM -> engine.height - box.bottom
+            else -> 0f
+        }
+        if (dx != 0f || dy != 0f) {
+            val delta = Matrix().apply { setTranslate(dx, dy) }
+            m.postConcat(delta)
+            ui.movedTick++
+            invalidate()
+        }
+    }
+
+    fun selectionToNewLayer(copy: Boolean, above: Boolean, toBack: Boolean, name: String): Boolean {
+        val path = ui.selectionPath ?: return false
+        val bounds = ui.selectionBounds ?: return false
+        val ok = engine.selectionToNewLayer(path, bounds, copy, above, toBack, name)
+        if (ok) {
+            ui.selectionActive = false
+            ui.selectionPath = null
+            ui.selectionBounds = null
+            ui.outline = null
+            onEdit()
+            invalidate()
+        }
+        return ok
+    }
+
+    fun cropToSelection(): Boolean {
+        val path = ui.selectionPath ?: return false
+        val bounds = ui.selectionBounds ?: return false
+        val ok = engine.cropLayerToSelection(path, bounds)
+        if (ok) {
+            onEdit()
+            invalidate()
+        }
+        return ok
+    }
+
+    fun addTexture(kind: PaintTextureKind, color: Rgba, scale: Float, opacity: Float, blend: String, name: String): Boolean {
+        val path = if (ui.selectionActive) ui.selectionPath else null
+        val bounds = if (ui.selectionActive) ui.selectionBounds else null
+        val id = engine.addTextureLayer(kind, color, scale, opacity, blend, name, path, bounds)
+        if (id != null) {
+            onEdit()
+            invalidate()
+            return true
+        }
+        return false
     }
 
     fun beginMove(): Boolean {
@@ -2212,7 +2500,8 @@ private class PaintCanvasView(
         drag = null
         val bmp = engine.liftSelection(path, bounds) ?: return false
         ui.lifted = bmp
-        ui.liftedMatrix = Matrix()
+        ui.liftedMatrix = Matrix().apply { setTranslate(bounds.left, bounds.top) }
+        ui.liftedBounds = RectF(bounds)
         ui.moving = true
         ui.outline = polygonOf(path, bounds)
         ui.movedTick++
@@ -2234,6 +2523,7 @@ private class PaintCanvasView(
             engine.finishLift(bmp, m)
             ui.lifted = null
             ui.liftedMatrix = null
+            ui.liftedBounds = null
             ui.moving = false
             ui.selectionActive = false
             ui.selectionPath = null
@@ -2244,6 +2534,7 @@ private class PaintCanvasView(
             engine.cancelLift(bmp)
             ui.lifted = null
             ui.liftedMatrix = null
+            ui.liftedBounds = null
             ui.moving = false
         }
         invalidate()
