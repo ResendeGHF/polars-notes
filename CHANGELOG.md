@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Pixel paint colour palette presets
+
+- Added **colour palettes** to the pixel-paint toolbar: the active palette's colours appear inline as a row of one-tap swatches beside the palette button, with the selected colour ringed, so multiple colours are available without reopening the picker.
+- Added **11 predefined palettes**: Essentials (default), Rainbow, Pastel, Earth tones, Neon, Skin tones, Watercolour, Vintage, Ocean, Grayscale and Sunset.
+- Added a palette manager to select any preset/custom palette, **create a new palette** starting from the current colour, **duplicate** built-ins, **edit** custom palettes (rename, recolour any swatch via the colour picker, remove swatches, add the current paint colour), and delete custom palettes. Custom palettes and the active palette id persist in paint preferences through a compact pure-Kotlin codec; deleting the active palette falls back to Essentials. Added English and Brazilian Portuguese strings and palette preset/codec tests.
+
 ### Painting custom canvas size, DPI, colour profiles and background
 
 - **New Painting** custom canvas now accepts **mm, cm, in or px**, converts between units through DPI, and validates that the resulting canvas fits the 1–8192 px engine limit; the chosen unit, dimensions and DPI are remembered for the next painting.

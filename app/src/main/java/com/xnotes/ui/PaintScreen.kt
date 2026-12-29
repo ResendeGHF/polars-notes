@@ -91,6 +91,8 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.infinite.InfiniteDocument
 import com.xnotes.core.model.PAINT_BLENDS
 import com.xnotes.core.model.PaintItem
+import com.xnotes.core.model.PaintPalette
+import com.xnotes.core.model.PaintPalettes
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.shapes.PathRole
@@ -112,6 +114,7 @@ import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.paint.SignaturePosition
 import com.xnotes.paint.SignatureSize
 import com.xnotes.platform.PaintExporter
+import com.xnotes.platform.PaintPaletteStore
 import com.xnotes.platform.PaintSignatureStore
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -302,6 +305,29 @@ internal fun PaintScreen(
     var previousPaintTool by remember { mutableStateOf(PaintTool.BRUSH) }
     var menu by remember { mutableStateOf<PaintMenu?>(null) }
     var color by remember { mutableStateOf(Rgba(0, 0, 0, 255)) }
+    val initialCustomPalettes = remember { PaintPaletteStore.loadCustom(prefs) }
+    var customPalettes by remember { mutableStateOf(initialCustomPalettes) }
+    var activePaletteId by remember {
+        mutableStateOf(PaintPalettes.find(PaintPaletteStore.loadActiveId(prefs), initialCustomPalettes).id)
+    }
+    val activePalette = remember(activePaletteId, customPalettes) { PaintPalettes.find(activePaletteId, customPalettes) }
+    var paletteOpen by remember { mutableStateOf(false) }
+    fun selectPalette(p: PaintPalette) {
+        activePaletteId = p.id
+        PaintPaletteStore.saveActiveId(prefs, p.id)
+    }
+    fun saveCustomPalette(p: PaintPalette) {
+        val next = customPalettes.filterNot { it.id == p.id } + p
+        customPalettes = next
+        PaintPaletteStore.saveCustom(prefs, next)
+        selectPalette(p)
+    }
+    fun deleteCustomPalette(id: String) {
+        val next = customPalettes.filterNot { it.id == id }
+        customPalettes = next
+        PaintPaletteStore.saveCustom(prefs, next)
+        if (activePaletteId == id) selectPalette(PaintPalettes.BUILT_IN.first())
+    }
     var brush by remember { mutableStateOf(PaintBrushes.of(prefs.getString("brush", null)).id) }
     var brushSize by remember { mutableFloatStateOf(prefs.getFloat("size", 12f).coerceIn(1f, 400f)) }
     var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity", 1f).coerceIn(0.01f, 1f)) }
@@ -871,6 +897,12 @@ internal fun PaintScreen(
                         ColorPickerPopup(color, emptyList(), onDismiss = { menu = null }) { color = it; menu = null }
                     }
                 }
+                ToolbarIcon(
+                    XnotesIcons.palette,
+                    stringResource(R.string.paint_palettes_title),
+                    active = paletteOpen,
+                ) { paletteOpen = true }
+                PaintPaletteStrip(activePalette, color, onPick = { color = it })
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -993,6 +1025,18 @@ internal fun PaintScreen(
                 )
             }
         }
+    }
+    if (paletteOpen) {
+        PaintPaletteDialog(
+            activeId = activePaletteId,
+            custom = customPalettes,
+            currentColor = color,
+            onSelect = { selectPalette(it) },
+            onPickColor = { color = it },
+            onSaveCustom = { saveCustomPalette(it) },
+            onDeleteCustom = { deleteCustomPalette(it) },
+            onDismiss = { paletteOpen = false },
+        )
     }
     if (shareOpen && holder != null) {
         PaintShareDialog(
