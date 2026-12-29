@@ -19,8 +19,11 @@ import builtins
 import contextlib
 import gc
 import io
+import ipaddress
 import json
 import os
+import socket
+import ssl
 import stat
 import sys
 import threading
@@ -70,6 +73,8 @@ _real_start_new_thread = getattr(__import__("_thread"), "start_new_thread", None
 _real_ctypes_cdll = None
 _real_ctypes_pydll = None
 _real_fileio = io.FileIO
+_real_ssl_wrap_socket = ssl.SSLContext.wrap_socket
+_real_ssl_wrap_bio = ssl.SSLContext.wrap_bio
 
 _guard = threading.local()
 _PATCHED = False
@@ -84,6 +89,12 @@ _TRUSTED_WRITE_PREFIXES = []
 # Read-only system paths scientific libraries may inspect (fonts, CPU info, timezone data).
 # Only accepted for library frames, never for user cells; app/private data stays blocked.
 _SYSTEM_READ_PREFIXES = ("/system", "/vendor", "/product", "/odm", "/apex", "/proc", "/sys", "/etc")
+_NETWORK_ALLOWED_PORT = 443
+_NETWORK_PATCHED = False
+_NETWORK_NAT64 = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
 
 
 def _sync_packages_dir(packages_dir: str) -> None:
@@ -103,8 +114,36 @@ def _sync_packages_dir(packages_dir: str) -> None:
         sys.path.append(_PACKAGES_DIR)
 
 
+def _configure_network_defaults() -> None:
+    """Point Python HTTPS verification at Chaquopy's bundled CA store when available."""
+    try:
+        existing = os.environ.get("SSL_CERT_FILE", "")
+        if existing:
+            try:
+                if stat.S_ISREG(_real_stat(existing).st_mode):
+                    return
+            except OSError:
+                pass
+        kernel_file = _real_realpath(__file__ or "")
+        if not kernel_file:
+            return
+        chaquopy_root = os.path.dirname(os.path.dirname(os.path.dirname(kernel_file)))
+        cacert = _real_join(chaquopy_root, "cacert.pem")
+        try:
+            if not stat.S_ISREG(_real_stat(cacert).st_mode):
+                return
+        except OSError:
+            return
+        os.environ["SSL_CERT_FILE"] = cacert
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", cacert)
+        os.environ.setdefault("CURL_CA_BUNDLE", cacert)
+    except Exception:
+        pass
+
+
 def configure(config_dir: str = "", cache_dir: str = "", packages_dir: str = "") -> None:
     """Called by the Android host once when the engine boots."""
+    _configure_network_defaults()
     # Older scientific packages (e.g. Matplotlib 3.6 with pyparsing 3.x) emit
     # DeprecationWarnings that would otherwise flood the notebook's stderr block.
     warnings.filterwarnings(
@@ -557,6 +596,231 @@ def _guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
     return _real_import(name, globals, locals, fromlist, level)
 
 
+def _network_policy_error(message: str) -> PermissionError:
+    return PermissionError("Access denied: " + message + " (notebook network policy)")
+
+
+def _network_port_ok(port) -> bool:
+    try:
+        return int(port) == _NETWORK_ALLOWED_PORT
+    except (TypeError, ValueError):
+        return False
+
+
+def _public_network_ip(host, family):
+    if isinstance(host, bytes):
+        try:
+            host = host.decode("ascii")
+        except Exception:
+            raise _network_policy_error("invalid network host")
+    if not isinstance(host, str) or not host or "%" in host:
+        raise _network_policy_error("only numeric public internet addresses are allowed")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        raise _network_policy_error(
+            "hostname connections must be resolved by urllib, requests or socket.create_connection()"
+        )
+    try:
+        fam = int(family)
+    except Exception:
+        fam = 0
+    if fam == socket.AF_INET and ip.version != 4:
+        raise _network_policy_error("IPv4 socket requires an IPv4 address")
+    if fam == socket.AF_INET6 and ip.version != 6:
+        raise _network_policy_error("IPv6 socket requires an IPv6 address")
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None or ip.teredo is not None or any(ip in net for net in _NETWORK_NAT64):
+            raise _network_policy_error("IPv6 transition/tunnel addresses are not allowed")
+    if (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or getattr(ip, "is_site_local", False)
+    ):
+        raise _network_policy_error(
+            "only public internet addresses are allowed; private, loopback, link-local, multicast and reserved networks are blocked"
+        )
+    return ip
+
+
+def _validate_network_endpoint(family, address):
+    try:
+        fam = int(family)
+    except Exception:
+        raise _network_policy_error("invalid socket family")
+    if fam not in (socket.AF_INET, socket.AF_INET6):
+        raise _network_policy_error("only IPv4/IPv6 internet sockets are allowed")
+    if not isinstance(address, tuple) or len(address) < 2:
+        raise _network_policy_error("invalid network address")
+    host, port = address[0], address[1]
+    if not _network_port_ok(port):
+        raise _network_policy_error("only outbound HTTPS (TCP port 443) connections are allowed")
+    _public_network_ip(host, fam)
+    host_text = host.decode("ascii") if isinstance(host, bytes) else host
+    port_int = int(port)
+    if fam == socket.AF_INET:
+        return (host_text, port_int)
+    flow = 0
+    scope = 0
+    if len(address) >= 3:
+        flow = address[2] or 0
+    if len(address) >= 4:
+        scope = address[3] or 0
+    if scope:
+        raise _network_policy_error("scoped link-local addresses are not allowed")
+    return (host_text, port_int, int(flow), 0)
+
+
+def _validate_socket_creation(family, sock_type, proto) -> None:
+    try:
+        fam, typ, pro = int(family), int(sock_type), int(proto)
+    except Exception:
+        raise _network_policy_error("invalid socket family/type")
+    base_type = typ & 0xF
+    if fam == socket.AF_UNIX:
+        if base_type != socket.SOCK_STREAM or pro not in (-1, 0):
+            raise _network_policy_error("only local in-process SOCK_STREAM socketpairs are allowed")
+        return
+    if fam not in (socket.AF_INET, socket.AF_INET6):
+        raise _network_policy_error("only IPv4/IPv6 TCP and local socketpair sockets are allowed")
+    if base_type != socket.SOCK_STREAM:
+        raise _network_policy_error("only TCP stream sockets are allowed; raw/datagram/UDP sockets are blocked")
+    if pro not in (-1, 0, socket.IPPROTO_TCP):
+        raise _network_policy_error("only TCP sockets are allowed")
+
+
+def _prepare_socket_connect(sock, address, real_getaddrinfo):
+    try:
+        fam = int(sock.family)
+    except Exception:
+        raise _network_policy_error("invalid socket family")
+    if fam not in (socket.AF_INET, socket.AF_INET6):
+        raise _network_policy_error("only IPv4/IPv6 internet sockets are allowed")
+    if not isinstance(address, tuple) or len(address) < 2:
+        raise _network_policy_error("invalid network address")
+    host = address[0]
+    port = address[1]
+    if not _network_port_ok(port):
+        raise _network_policy_error("only outbound HTTPS (TCP port 443) connections are allowed")
+    host_text = host.decode("ascii", "strict") if isinstance(host, bytes) else host if isinstance(host, str) else ""
+    if not host_text or "%" in host_text:
+        raise _network_policy_error("invalid network host")
+    numeric = False
+    try:
+        ipaddress.ip_address(host_text)
+        numeric = True
+    except ValueError:
+        numeric = False
+    if numeric:
+        return _validate_network_endpoint(fam, address)
+    infos = real_getaddrinfo(host_text, int(port), fam, socket.SOCK_STREAM, 0)
+    first_error = None
+    for info_family, info_type, info_proto, canonname, sockaddr in infos:
+        try:
+            return _validate_network_endpoint(fam, sockaddr)
+        except PermissionError as exc:
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error
+    raise OSError("No public HTTPS address found for host")
+
+
+def _network_audit_hook(event, args):
+    if event == "socket.__new__":
+        try:
+            _validate_socket_creation(args[1], args[2], args[3])
+        except PermissionError:
+            raise
+        except Exception:
+            raise _network_policy_error("invalid socket creation")
+    elif event == "socket.connect":
+        try:
+            sock, address = args[0], args[1]
+            family = getattr(sock, "family", None)
+            if family is None:
+                raise _network_policy_error("invalid socket")
+            _validate_network_endpoint(family, address)
+        except PermissionError:
+            raise
+        except Exception:
+            raise _network_policy_error("invalid network connection")
+    elif event == "socket.bind":
+        raise _network_policy_error("binding/listening sockets is blocked")
+    elif event == "socket.sendto":
+        raise _network_policy_error("datagram/address sends are blocked")
+    elif event == "socket.sendmsg":
+        raise _network_policy_error("sendmsg with ancillary data or an address is blocked")
+
+
+def _deny_socket_operation(name: str):
+    def wrapped(*args, **kwargs):
+        raise _network_policy_error(name + " is blocked")
+    return wrapped
+
+
+def _install_network_guard() -> None:
+    global _NETWORK_PATCHED
+    if _NETWORK_PATCHED:
+        return
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded_connect(self, address):
+        target = _prepare_socket_connect(self, address, real_getaddrinfo)
+        return real_connect(self, target)
+
+    def guarded_connect_ex(self, address):
+        target = _prepare_socket_connect(self, address, real_getaddrinfo)
+        return real_connect_ex(self, target)
+
+    try:
+        socket.socket.connect = guarded_connect
+        socket.socket.connect_ex = guarded_connect_ex
+    except Exception:
+        pass
+    for name in ("bind", "listen", "sendto", "sendmsg", "accept"):
+        try:
+            setattr(socket.socket, name, _deny_socket_operation(name))
+        except Exception:
+            pass
+    try:
+        def require_verified_tls(context, server_side):
+            if not server_side and (
+                getattr(context, "verify_mode", None) != ssl.CERT_REQUIRED
+                or not getattr(context, "check_hostname", False)
+            ):
+                raise _network_policy_error(
+                    "client TLS certificate and hostname verification must remain enabled"
+                )
+
+        def guarded_wrap_socket(self, sock, server_side=False, *args, **kwargs):
+            require_verified_tls(self, server_side)
+            return _real_ssl_wrap_socket(self, sock, server_side, *args, **kwargs)
+
+        def guarded_wrap_bio(self, incoming, outgoing, server_side=False, *args, **kwargs):
+            require_verified_tls(self, server_side)
+            return _real_ssl_wrap_bio(self, incoming, outgoing, server_side, *args, **kwargs)
+
+        ssl.SSLContext.wrap_socket = guarded_wrap_socket
+        ssl.SSLContext.wrap_bio = guarded_wrap_bio
+    except Exception:
+        pass
+    try:
+        sys.addaudithook(_network_audit_hook)
+    except Exception:
+        pass
+    _NETWORK_PATCHED = True
+
+
 def _deny_process(*args, **kwargs):
     raise PermissionError("Starting processes is blocked in the notebook sandbox")
 
@@ -718,6 +982,7 @@ def _install_guard() -> None:
     except Exception:
         pass
     _guard_threads()
+    _install_network_guard()
     _PATCHED = True
 
 

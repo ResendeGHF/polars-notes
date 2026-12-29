@@ -15,6 +15,7 @@ The Python Notebook is an optional, on-demand scientific Python environment insi
 - **Lazy imports:** the kernel does not import NumPy/SciPy/SymPy/Matplotlib/Pillow at startup; a cell pays import cost only when it imports them. Noisy third-party `DeprecationWarning`s (e.g. Matplotlib 3.6 with pyparsing 3.x) are filtered for clean stderr.
 - **Sessions:** a note's session key is `note:<uri-or-doc-id>`; an instance's is `instance:<uri-or-unsaved>:<workspaceKey>`. Each session has its own namespace, `In [n]` counter, queue, and sandbox directory under `filesDir/python_notes/<sha256-prefix>/sandbox`. Variables/namespaces never leak between notes or instances.
 - **Dormant by design:** opening the Python pane registers the note's session and restores sandbox files, but **does not start Python**. The engine badge shows the off state until you press **Start engine** (or an approved LLM/VLM Python tool runs a cell). This avoids startup cost/RAM when merely browsing Math Studio.
+- **Network policy:** cells may access the public internet through a strict HTTPS-only guard (TCP port 443, public-unicast IPv4/IPv6, verified TLS). Loopback, private/LAN, link-local, CGNAT, multicast, reserved, IPv6-transition/scoped addresses, plain HTTP, other ports, UDP/raw sockets, listening sockets and direct hostname sockets are blocked. Downloads go only into the session sandbox under the normal snapshot limits.
 
 ## Opening and engine lifecycle
 
@@ -50,7 +51,35 @@ The Python Notebook is an optional, on-demand scientific Python environment insi
 - After each cell, the host scans the sandbox incrementally (metadata-first; only changed files are re-read) and mirrors files into the note snapshot. Scan limits: 32 files, 8 MiB per scanned file, 32 MiB total; extra/oversize files are skipped rather than bloating the note.
 - Files written by cells persist with the note and are restored on another device/open without starting Python. Deleting a file from the sandbox removes it on next scan; removing a note removes its snapshot.
 
-### Placing outputs into notes/canvases
+### Internet access from cells
+
+Python cells have outbound internet access for legitimate online work such as downloading reference images, fetching datasets or calling public HTTPS APIs. Standard Python clients work without extra permissions: `urllib.request`, `http.client`, `socket.create_connection` for TCP 443, plus optional allowlisted packages such as `requests` or `httpx` installed from **Packages**.
+
+### Download an online image into the sandbox
+
+```python
+import urllib.request
+from PIL import Image
+
+url = "https://example.com/picture.png"
+urllib.request.urlretrieve(url, "picture.png")
+
+img = Image.open("picture.png")
+img  # shown as an image output; save edits with img.save("copy.jpg")
+```
+
+The target is a relative sandbox path, so the file appears in **Sandbox Files** after the cell finishes, can be read by later cells (`open("picture.png", "rb")`) and is mirrored into the note snapshot under the existing limits (32 files, 8 MiB per scanned file, 32 MiB total). Keep downloads within those limits if you want the file to travel inside the saved note; large files remain only in the temporary working sandbox and are skipped by the note scanner. With `requests` installed, `requests.get(url, timeout=30).content` works the same way; use `stream=True`/chunked writes for large responses.
+
+### Network policy and limits
+
+- **HTTPS only:** outbound connections must use TCP port 443. Plain `http://`, port 80 and other ports are rejected with `PermissionError: ... only outbound HTTPS (TCP port 443) connections are allowed ...`. Redirects from HTTPS to HTTP fail for the same reason.
+- **Public internet only:** resolved addresses must be global public unicast IPv4/IPv6. Loopback (`127.0.0.0/8`, `::1`), private LAN networks, CGNAT, link-local/metadata addresses, multicast, reserved/documentation ranges, site-local/scoped IPv6, IPv4-mapped private addresses and IPv6 transition prefixes (6to4, Teredo, NAT64) are rejected. Hostnames pointing at localhost or LAN devices cannot be contacted through a cell; use **Sandbox Files → Import files** for local images/data.
+- **Verified TLS:** default Python TLS verification stays enabled, and `configure()` points `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` at Chaquopy's bundled `cacert.pem` so `urllib`, `ssl` default contexts, and `requests` verify public certificates. Patched `SSLContext.wrap_socket`/`wrap_bio` reject client contexts with certificate or hostname verification disabled, so self-signed/invalid certificates fail with `SSLCertVerificationError` or the verification-disabled context fails with `PermissionError`.
+- **No servers, UDP or raw sockets:** only outbound TCP stream sockets are allowed. `bind`, `listen`, `accept`, `sendto`, `sendmsg`, UDP/datagram, raw sockets and external `AF_UNIX` connects/binds are blocked. Local `AF_UNIX` socketpairs are allowed internally so asyncio/async HTTP clients can run. Sources that listen for incoming connections are not supported in cells.
+- **Hostname resolution:** `urllib`, `requests`, `httpx`, `socket.create_connection` and `socket.socket.connect` resolve hostnames and validate every address before connecting; direct `_socket` hostname connects are rejected. Proxies pointing at localhost or non-443 ports are blocked; use direct HTTPS URLs.
+- **Downloads stay in the sandbox:** responses can only be written through the sandbox file guard (relative paths or paths inside the session sandbox). A cell can still send any data it can read to a public HTTPS destination it chooses, so only run trusted notebooks and review LLM/VLM Python code before approving it.
+
+## Placing outputs into notes/canvases
 
 Every rich output card has **Place** actions (`onPlaceOutput`), which create native editable objects on the active page or infinite canvas instead of screenshots:
 
@@ -78,7 +107,8 @@ The VLM tool can place outputs automatically by setting `place_image=true` / `pl
 
 - **Path guard:** the kernel patches common Python file entry points (`open`, `io.open`, `os.open`, `listdir`, `scandir`, `chdir`, `mkdir`/`makedirs`, `remove`/`unlink`, `rename`/`replace`, `rmdir`, `stat`/`lstat`, `access`, `symlink`/`link`, and related helpers) while recording real implementations first. Inside a session, relative paths resolve under that session's sandbox. Absolute paths are accepted only inside the session sandbox (or read-only for trusted bundled/package/system paths required by scientific libraries). Parent traversal, drive-qualified paths, symlink escapes, and writes to app-private data fail with `PermissionError`.
 - **Trusted frames:** calls originating from recognized scientific-library frames (Matplotlib font/cache access, NumPy/SciPy/SymPy/Polars internals, importlib, Chaquopy asset importer) receive narrow exceptions only for their own config/cache/package extraction paths. User frames do not receive write access to app-private storage.
-- **Not an OS sandbox:** CPython runs in-process with Polars' Android UID and exposes Python/Java interop through Chaquopy. The path guard is a guardrail for normal notebook file APIs, not a containment boundary against deliberately malicious Python or native code. Treat code and model-proposed code as trusted local code and review it in the VLM Ask dialog when applicable. See [Sync, security, backups, and updates](sync-security.md).
+- **Network guard:** a Python audit hook plus socket and SSL wrappers enforce the HTTPS/public-unicast/port-443 policy above for outbound sockets, reject bind/listen/accept/sendto/sendmsg, UDP/raw sockets and external AF_UNIX connections, resolve hostnames before validated numeric connects, and reject client SSL contexts with verification or hostname checking disabled. TLS verification uses Chaquopy's bundled CA bundle when available. A cell cannot reach loopback/LAN/metadata services or listen for inbound connections through Python sockets; `AF_UNIX` socketpairs remain only as in-process plumbing. This is a Python-level guardrail, not an OS firewall; native/Java interop or deliberately malicious code can bypass Python hooks, and allowed cells can still upload data they can read to public HTTPS hosts.
+- **Not an OS sandbox:** CPython runs in-process with Polars' Android UID and exposes Python/Java interop through Chaquopy. The path and network guards are guardrails for normal notebook APIs, not a containment boundary against deliberately malicious Python or native code. Treat code and model-proposed code as trusted local code and review it in the VLM Ask dialog when applicable. See [Sync, security, backups, and updates](sync-security.md).
 - **Resource limits:** single cell run timeout for VLM-triggered cells is 180 seconds in the tool path; UI runs are cancellable with `KeyboardInterrupt`; outputs are bounded in count/size; table previews are capped; sandbox scan totals are bounded; the engine can be stopped/powered off to reclaim memory.
 
 ## Package manager (Packages)
@@ -148,6 +178,8 @@ SymPy results with LaTeX render in a rich output card and place as editable form
 
 - **Python pane says engine is off:** press **Start engine**. Opening the pane intentionally does not start it; this is not an error.
 - **`PermissionError: path is outside the notebook sandbox`:** use relative paths (recommended) or paths inside the session sandbox; `..` and app-private/system paths are blocked. Move files in through **Sandbox Files → Import files** or write them from code inside the sandbox.
+- **Network request fails with `PermissionError`:** cells only allow outbound HTTPS on port 443 to public internet addresses. Use an `https://` URL (no `http://`, other ports, localhost/LAN IPs or `.local` devices), do not try to bind/listen or use UDP/raw sockets, and import local files with **Sandbox Files → Import files** instead. Hostnames must go through `urllib`, `requests`, `httpx` or `socket.create_connection`, not raw `_socket` connects.
+- **HTTPS certificate error:** default TLS verification is enabled against Chaquopy's bundled CA bundle. Check the device clock/network and use a valid public certificate; keep certificate and hostname verification enabled (self-signed or invalid certificates fail with `SSLCertVerificationError` unless code deliberately weakens its own TLS context, which is not recommended). Large downloads may exist in the temporary sandbox but be skipped from the note snapshot by the 8 MiB per-file/32 MiB scan limits.
 - **Import fails after installing a package:** confirm package is in the allowlisted catalogue, installation succeeded, and engine was restarted only if a native/broken module is stale; pure-Python installs reload `sys.path` live. Check the error card for missing dependency or rejected wheel.
 - **Package install fails verification:** only `py3-none-any` wheels published on PyPI with a matching SHA-256 and allowlisted name/dependencies are accepted. Self-hosted/native/hosted-only packages are intentionally rejected by design.
 - **Plot appears blank:** use Matplotlib's headless Agg backend (already default); call `plt.show()` is unnecessary—the kernel captures figures after the cell. Save figures with `plt.savefig("plot.png")` if you need a named sandbox file.

@@ -15,6 +15,7 @@ O Python Notebook é um ambiente Python científico opcional e sob demanda dentr
 - **Importações preguiçosas:** o kernel não importa NumPy/SciPy/SymPy/Matplotlib/Pillow na inicialização; uma célula paga o custo de importação apenas quando os importa. `DeprecationWarning`s ruidosos de terceiros (por exemplo, Matplotlib 3.6 com pyparsing 3.x) são filtrados para manter o stderr limpo.
 - **Sessões:** a chave de sessão de uma nota é `note:<uri-or-doc-id>`; a de uma instância é `instance:<uri-or-unsaved>:<workspaceKey>`. Cada sessão tem seu próprio namespace, contador `In [n]`, fila e diretório de sandbox em `filesDir/python_notes/<sha256-prefix>/sandbox`. Variáveis/namespaces nunca vazam entre notas ou instâncias.
 - **Inativo por design:** abrir o painel Python registra a sessão da nota e restaura arquivos do sandbox, mas **não inicia o Python**. O selo do motor mostra o estado desligado até você pressionar **Iniciar motor** (ou uma ferramenta Python aprovada de LLM/VLM executar uma célula). Isso evita custo de inicialização/RAM ao apenas navegar pelo Math Studio.
+- **Política de rede:** as células podem acessar a internet pública por uma guarda estrita somente-HTTPS (TCP porta 443, IPv4/IPv6 públicos, TLS verificado). Loopback, redes privadas/LAN, link-local, CGNAT, multicast, reservados, transição/escopo IPv6, HTTP simples, outras portas, UDP/raw, sockets de escuta e conexões diretas por hostname são bloqueados. Downloads vão apenas para o sandbox da sessão, sob os limites normais do snapshot.
 
 ## Abertura e ciclo de vida do motor
 
@@ -50,6 +51,34 @@ O Python Notebook é um ambiente Python científico opcional e sob demanda dentr
 - Após cada célula, o host varre o sandbox incrementalmente (primeiro metadados; só arquivos alterados são relidos) e espelha os arquivos no snapshot da nota. Limites da varredura: 32 arquivos, 8 MiB por arquivo varrido, 32 MiB no total; arquivos extras/grandes demais são ignorados em vez de inchar a nota.
 - Arquivos escritos por células persistem com a nota e são restaurados em outro dispositivo/abertura sem iniciar o Python. Excluir um arquivo do sandbox o remove na próxima varredura; remover uma nota remove seu snapshot.
 
+## Acesso à internet pelas células
+
+Células Python têm acesso de saída à internet para trabalho legítimo online, como baixar imagens de referência, buscar conjuntos de dados ou chamar APIs HTTPS públicas. Clientes Python padrão funcionam sem permissões extras: `urllib.request`, `http.client`, `socket.create_connection` para TCP 443, além de pacotes opcionais da lista permitida como `requests` ou `httpx` instalados em **Pacotes**.
+
+### Baixar uma imagem online para o sandbox
+
+```python
+import urllib.request
+from PIL import Image
+
+url = "https://example.com/picture.png"
+urllib.request.urlretrieve(url, "picture.png")
+
+img = Image.open("picture.png")
+img  # aparece como saída de imagem; salve edições com img.save("copy.jpg")
+```
+
+O destino é um caminho relativo do sandbox, então o arquivo aparece em **Arquivos do Sandbox** após a célula, pode ser lido por células seguintes (`open("picture.png", "rb")`) e é espelhado no snapshot da nota sob os limites existentes (32 arquivos, 8 MiB por arquivo varrido, 32 MiB no total). Mantenha os downloads dentro desses limites se quiser que o arquivo viaje dentro da nota salva; arquivos maiores ficam apenas no sandbox de trabalho temporário e são ignorados pelo scanner da nota. Com `requests` instalado, `requests.get(url, timeout=30).content` funciona do mesmo modo; use `stream=True`/gravação em blocos para respostas grandes.
+
+### Política de rede e limites
+
+- **Somente HTTPS:** conexões de saída devem usar TCP porta 443. `http://`, porta 80 e outras portas são rejeitadas com `PermissionError: ... only outbound HTTPS (TCP port 443) connections are allowed ...`. Redirecionamentos de HTTPS para HTTP falham pelo mesmo motivo.
+- **Somente internet pública:** os endereços resolvidos devem ser IPv4/IPv6 públicos unicast globais. Loopback (`127.0.0.0/8`, `::1`), redes privadas/LAN, CGNAT, link-local/metadados, multicast, faixas reservadas/documentação, IPv6 site-local/com escopo, IPv4 mapeado privado e prefixos de transição IPv6 (6to4, Teredo, NAT64) são rejeitados. Hostnames que apontam para localhost ou dispositivos da LAN não podem ser contatados por uma célula; use **Arquivos do Sandbox → Importar arquivos** para imagens/dados locais.
+- **TLS verificado:** a verificação TLS padrão do Python permanece ativa, e `configure()` aponta `SSL_CERT_FILE`/`REQUESTS_CA_BUNDLE` para o `cacert.pem` empacotado do Chaquopy, para que `urllib`, contextos `ssl` padrão e `requests` verifiquem certificados públicos. `SSLContext.wrap_socket`/`wrap_bio` remendados rejeitam contextos de cliente com verificação de certificado ou hostname desativada, então certificados autoassinados/inválidos falham com `SSLCertVerificationError` ou o contexto sem verificação falha com `PermissionError`.
+- **Sem servidores, UDP ou sockets brutos:** apenas sockets TCP de saída são permitidos. `bind`, `listen`, `accept`, `sendto`, `sendmsg`, UDP/datagrama, sockets brutos e conexões/binds externos `AF_UNIX` são bloqueados. Socketpairs `AF_UNIX` locais são permitidos internamente para que clientes asyncio/HTTP assíncronos funcionem. Código que escuta conexões de entrada não é suportado nas células.
+- **Resolução de hostnames:** `urllib`, `requests`, `httpx`, `socket.create_connection` e `socket.socket.connect` resolvem hostnames e validam cada endereço antes de conectar; conexões diretas de hostname via `_socket` são rejeitadas. Proxies apontando para localhost ou portas diferentes de 443 são bloqueados; use URLs HTTPS diretas.
+- **Downloads ficam no sandbox:** respostas só podem ser gravadas pela guarda de arquivos do sandbox (caminhos relativos ou dentro do sandbox da sessão). Uma célula ainda pode enviar qualquer dado que consiga ler para um destino HTTPS público que escolher, então só execute notebooks confiáveis e revise código Python de LLM/VLM antes de aprovar.
+
 ### Colocar saídas em notas/telas
 
 Todo cartão de saída rica tem ações **Colocar** (`onPlaceOutput`), que criam objetos editáveis nativos na página ativa ou tela infinita em vez de capturas de tela:
@@ -78,7 +107,8 @@ A ferramenta VLM pode colocar saídas automaticamente definindo `place_image=tru
 
 - **Guarda de caminhos:** o kernel remenda pontos de entrada comuns de arquivo do Python (`open`, `io.open`, `os.open`, `listdir`, `scandir`, `chdir`, `mkdir`/`makedirs`, `remove`/`unlink`, `rename`/`replace`, `rmdir`, `stat`/`lstat`, `access`, `symlink`/`link` e auxiliares relacionados), registrando primeiro as implementações reais. Dentro de uma sessão, caminhos relativos resolvem sob o sandbox daquela sessão. Caminhos absolutos são aceitos apenas dentro do sandbox da sessão (ou somente leitura para caminhos confiáveis empacotados/de pacotes/do sistema exigidos por bibliotecas científicas). Travessia para pai, caminhos qualificados por unidade, escapes por symlink e gravações em dados privados do app falham com `PermissionError`.
 - **Quadros confiáveis:** chamadas originadas de quadros de bibliotecas científicas reconhecidos (acesso a fontes/cache do Matplotlib, internos de NumPy/SciPy/SymPy/Polars, importlib, importador de ativos do Chaquopy) recebem exceções estreitas apenas para seus próprios caminhos de configuração/cache/extração de pacotes. Quadros do usuário não recebem acesso de escrita ao armazenamento privado do app.
-- **Não é um sandbox do SO:** o CPython roda no mesmo processo com o UID Android do Polars e expõe interoperabilidade Python/Java via Chaquopy. A guarda de caminhos é uma barreira de proteção para APIs normais de arquivo do notebook, não uma fronteira de contenção contra Python ou código nativo deliberadamente malicioso. Trate código e código proposto por modelo como código local confiável e revise-o no diálogo Perguntar do VLM quando aplicável. Veja [Sincronização, segurança, backups e atualizações](sync-security.md).
+- **Guarda de rede:** um audit hook do Python mais wrappers de socket e SSL aplicam a política HTTPS/público unicast/porta 443 para sockets de saída, rejeitam bind/listen/accept/sendto/sendmsg, UDP/raw e conexões AF_UNIX externas, resolvem hostnames antes de conexões numéricas validadas, e rejeitam contextos SSL de cliente com verificação ou checagem de hostname desativadas. A verificação TLS usa o pacote de CAs do Chaquopy quando disponível. Uma célula não consegue alcançar loopback/LAN/metadados nem escutar conexões de entrada por sockets Python; socketpairs `AF_UNIX` continuam apenas como encanamento no processo. Esta é uma barreira em nível Python, não um firewall do SO; interoperabilidade nativa/Java ou código deliberadamente malicioso pode contornar hooks Python, e células permitidas ainda podem enviar dados que conseguem ler para hosts HTTPS públicos.
+- **Não é um sandbox do SO:** o CPython roda no mesmo processo com o UID Android do Polars e expõe interoperabilidade Python/Java via Chaquopy. As guardas de caminho e de rede são barreiras de proteção para APIs normais do notebook, não uma fronteira de contenção contra Python ou código nativo deliberadamente malicioso. Trate código e código proposto por modelo como código local confiável e revise-o no diálogo Perguntar do VLM quando aplicável. Veja [Sincronização, segurança, backups e atualizações](sync-security.md).
 - **Limites de recursos:** o timeout de execução de célula única para células disparadas por VLM é de 180 segundos no caminho da ferramenta; execuções da UI são canceláveis com `KeyboardInterrupt`; saídas são limitadas em quantidade/tamanho; prévias de tabela são limitadas; totais da varredura do sandbox são limitados; o motor pode ser parado/desligado para recuperar memória.
 
 ## Gerenciador de pacotes (Packages)
@@ -148,6 +178,8 @@ Resultados SymPy com LaTeX renderizam num cartão de saída rica e são colocado
 
 - **O painel Python diz que o motor está desligado:** pressione **Iniciar motor**. Abrir o painel intencionalmente não o inicia; isso não é um erro.
 - **`PermissionError: path is outside the notebook sandbox`:** use caminhos relativos (recomendado) ou caminhos dentro do sandbox da sessão; `..` e caminhos privados do app/do sistema são bloqueados. Mova arquivos para dentro via **Arquivos do Sandbox → Importar arquivos** ou escreva-os a partir do código dentro do sandbox.
+- **A requisição de rede falha com `PermissionError`:** células só permitem HTTPS de saída na porta 443 para endereços públicos da internet. Use uma URL `https://` (sem `http://`, outras portas, localhost/IPs da LAN ou dispositivos `.local`), não tente fazer bind/listen nem usar UDP/raw, e importe arquivos locais com **Arquivos do Sandbox → Importar arquivos**. Hostnames devem passar por `urllib`, `requests`, `httpx` ou `socket.create_connection`, não por conexões diretas `_socket`.
+- **Erro de certificado HTTPS:** a verificação TLS padrão está ativa contra o pacote de CA do Chaquopy. Verifique relógio/rede do dispositivo e use um certificado público válido; mantenha a verificação habilitada e não desative hostname/certificado. Downloads grandes podem existir no sandbox temporário mas serem ignorados no snapshot da nota pelos limites de 8 MiB por arquivo/32 MiB na varredura.
 - **A importação falha após instalar um pacote:** confirme que o pacote está no catálogo permitido, que a instalação teve sucesso e que o motor só foi reiniciado se um módulo nativo/quebrado estiver desatualizado; instalações Python puras recarregam `sys.path` ao vivo. Verifique o cartão de erro para dependência ausente ou wheel rejeitada.
 - **A instalação de pacote falha na verificação:** apenas wheels `py3-none-any` publicadas no PyPI com SHA-256 correspondente e nome/dependências na lista de permissões são aceitas. Pacotes auto-hospedados/nativos/apenas hospedados são rejeitados intencionalmente por design.
 - **O gráfico aparece em branco:** use o backend Agg sem interface do Matplotlib (já é o padrão); chamar `plt.show()` é desnecessário — o kernel captura figuras após a célula. Salve figuras com `plt.savefig("plot.png")` se precisar de um arquivo nomeado no sandbox.
