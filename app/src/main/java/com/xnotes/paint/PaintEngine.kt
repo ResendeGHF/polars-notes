@@ -222,8 +222,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         private const val MAX_HISTORY_BYTES = 96L * 1024 * 1024
         private const val STAMP_VARIANTS = 4
 
-        /** Below this canvas-to-screen scale drawing uses sampled previews instead of full tiles. */
+        /** At or above this canvas-to-screen scale drawing switches to exact tiles when possible. */
         private const val DETAIL_SCALE = 0.75f
+
+        /** Fast first-pass previews are capped here and refined in the background when worthwhile. */
+        private const val FAST_PREVIEW_CAP = 1024
+        private const val MAX_PREVIEW_CAP = 2048
+        private const val PREVIEW_BUDGET_BYTES = 64L * 1024 * 1024
+
+        /** Avoid requesting a huge, unbounded tile grid while a low-resolution preview is still shown. */
+        private const val MAX_TILE_REQUESTS_PER_FRAME = 16
+
+        /** Once a preview is magnified past this factor, refine the visible region with tiles. */
+        private const val TILE_DETAIL_RATIO = 1.1f
 
         /**
          * Decode layer metadata and small sampled previews only: the full-resolution tiles are
@@ -240,7 +251,15 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             val source = item.layers.take(PaintItem.MAX_LAYERS)
             if (source.isEmpty()) return null
             val total = source.size
-            val cap = previewCap(total)
+            // 1x1 solid placeholders and foreign-size layers never get sampled previews, so they
+            // should not consume the preview memory budget for the real full-size artwork layers.
+            val previewLayerCount = source.count {
+                it.image.width == engine.width && it.image.height == engine.height
+            }
+            val cap = previewCap(previewLayerCount)
+            // Open with a bounded first pass so the editor appears sooner on large/high-layer
+            // paintings; the highest-value previews are upgraded to [cap] off the main thread.
+            val initialCap = minOf(cap, FAST_PREVIEW_CAP)
             val previewJobs = ArrayList<Pair<PLayer, File>>()
             val previewFutures = ArrayList<java.util.concurrent.Future<Bitmap?>>()
             val pool = if (total > 1) {
@@ -277,9 +296,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                         engine.layers.add(runtime)
                         previewJobs.add(runtime to file)
                         val future = if (pool != null) {
-                            pool.submit(Callable { decodePreviewFile(file, w, h, cap) })
+                            pool.submit(Callable { decodePreviewFile(file, w, h, initialCap) })
                         } else {
-                            java.util.concurrent.FutureTask { decodePreviewFile(file, w, h, cap) }.also { it.run() }
+                            java.util.concurrent.FutureTask { decodePreviewFile(file, w, h, initialCap) }.also { it.run() }
                         }
                         previewFutures.add(future)
                     } else {
@@ -309,6 +328,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 if (engine.layers.isEmpty()) return null
                 engine.activeId = engine.layers.last().id
                 engine.markClean()
+                if (cap > initialCap) {
+                    // Upgrade top/active layers first so the artwork being edited sharpens soonest.
+                    for ((runtime, file) in previewJobs.asReversed()) {
+                        engine.schedulePreviewRefinement(runtime, file, engine.width, engine.height, cap)
+                    }
+                }
                 return engine
             } catch (t: Throwable) {
                 pool?.shutdownNow()
@@ -317,11 +342,16 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             }
         }
 
-        /** Small enough to stay bounded across many layers, large enough to be crisp at fit view. */
-        private fun previewCap(layerCount: Int): Int = when {
-            layerCount <= 2 -> 2048
-            layerCount <= 8 -> 1024
-            else -> 512
+        /**
+         * Spend a fixed preview memory budget across layers instead of dropping abruptly from
+         * 1024 to 512 after a handful of layers: 1-4 layers get 2048px, up to 16 get 1024px,
+         * and very deep stacks stay at 512px.
+         */
+        internal fun previewCap(layerCount: Int): Int {
+            val count = layerCount.coerceAtLeast(1)
+            var cap = MAX_PREVIEW_CAP
+            while (cap > 512 && count.toLong() * cap * cap * 4L > PREVIEW_BUDGET_BYTES) cap /= 2
+            return cap
         }
 
         private fun decodePreviewFile(file: File, w: Int, h: Int, cap: Int): Bitmap? {
@@ -332,6 +362,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
                 inMutable = true // previews are patched in place after edits
+                inScaled = false
             }
             val bmp = runCatching { BitmapFactory.decodeFile(file.path, opts) }.getOrNull() ?: return null
             if (bmp.isMutable) return bmp
@@ -384,12 +415,26 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private val tilesX = (width + TILE - 1) / TILE
     private val tilesY = (height + TILE - 1) / TILE
     private val previewPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val fullCanvasRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+    private val previewDirtyRect = RectF()
+    private val previewSrcRect = Rect()
+    private val previewTileDstRect = RectF()
+    private var previewCanvasBitmap: Bitmap? = null
+    private var previewCanvas: Canvas? = null
+    private val tileDetailIds = HashSet<Int>()
+    private val tileRequestBudget = IntArray(1)
     private val tileExecutor = Executors.newFixedThreadPool(2) { r ->
         Thread(r, "xnotes-paint-tiles").apply { isDaemon = true }
     }
+    private val previewExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "xnotes-paint-preview-hi").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
     private val pendingDecodes = HashSet<Long>()
     private var nextSourceGen = 1
-    private var closed = false
+    @Volatile private var closed = false
 
     /** Called off the main thread after background tiles arrive; the view should invalidate. */
     var onTilesReady: (() -> Unit)? = null
@@ -407,6 +452,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     // --- reusable draw scratch (engine state is main-thread except explicit snapshot/encode) ---
     private val tileCanvases = java.util.IdentityHashMap<Bitmap, Canvas>()
     private fun tileCanvas(bmp: Bitmap): Canvas = tileCanvases.getOrPut(bmp) { Canvas(bmp) }
+    private fun previewCanvas(pv: Bitmap): Canvas {
+        val existing = previewCanvas
+        if (previewCanvasBitmap === pv && existing != null) return existing
+        val canvas = Canvas(pv)
+        previewCanvasBitmap = pv
+        previewCanvas = canvas
+        return canvas
+    }
 
     private val linePaintScratch = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stampPaintScratch = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -666,20 +719,54 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    /** Decode one 512px tile straight from its source PNG; falls back to a full decode if needed. */
-    private fun decodeTile(layer: PLayer, tx: Int, ty: Int, file: File): Bitmap? {
-        val left = tx * TILE
-        val top = ty * TILE
-        val rw = min(TILE, width - left)
-        val rh = min(TILE, height - top)
-        if (rw <= 0 || rh <= 0) return null
-        val rect = Rect(left, top, left + rw, top + rh)
+    private fun openRegionDecoder(file: File): BitmapRegionDecoder? =
+        runCatching { BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
+
+    private fun decodeFullRegion(file: File, rect: Rect): Bitmap? {
+        val full = runCatching {
+            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+            })
+        }.getOrNull() ?: return null
+        return try {
+            val rw = rect.width()
+            val rh = rect.height()
+            if (rw <= 0 || rh <= 0) return null
+            val tile = runCatching { Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888) }.getOrNull()
+            if (tile != null) {
+                Canvas(tile).drawBitmap(full, -rect.left.toFloat(), -rect.top.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            tile
+        } finally {
+            full.recycle()
+        }
+    }
+
+    private fun decodeWithRegion(
+        file: File,
+        rect: Rect,
+        decoder: BitmapRegionDecoder?,
+    ): Bitmap? {
+        if (decoder != null) {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+            }
+            val bmp = runCatching { decoder.decodeRegion(rect, opts) }.getOrNull()
+            if (bmp != null) return bmp
+        }
+        return decodeFullRegion(file, rect)
+    }
+
+    /** Decode a rectangle synchronously using the layer's reusable decoder; falls back if needed. */
+    private fun decodeRegion(layer: PLayer, rect: Rect, file: File): Bitmap? {
         synchronized(layer.decoderLock) {
             if (layer.decoder == null || layer.decoderFile != file) {
                 runCatching { layer.decoder?.recycle() }
                 layer.decoder = null
                 layer.decoderFile = null
-                val d = runCatching { BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
+                val d = openRegionDecoder(file)
                 if (d != null) {
                     layer.decoder = d
                     layer.decoderFile = file
@@ -687,23 +774,78 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             }
             val d = layer.decoder
             if (d != null) {
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inScaled = false
+                }
                 val bmp = runCatching { d.decodeRegion(rect, opts) }.getOrNull()
                 if (bmp != null) return bmp
             }
         }
-        // Some unusual PNGs/encodings refuse region decode; decode once and cut the tile out.
-        val full = runCatching {
-            BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            })
-        }.getOrNull() ?: return null
-        return try {
-            val tile = runCatching { Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888) }.getOrNull()
-            if (tile != null) Canvas(tile).drawBitmap(full, -left.toFloat(), -top.toFloat(), null)
-            tile
+        // Some unusual PNGs/encodings refuse region decode; decode once and cut the region out.
+        return decodeFullRegion(file, rect)
+    }
+
+    /** Decode one 512px tile straight from its source PNG. */
+    private fun decodeTile(layer: PLayer, tx: Int, ty: Int, file: File): Bitmap? {
+        val left = tx * TILE
+        val top = ty * TILE
+        val rw = min(TILE, width - left)
+        val rh = min(TILE, height - top)
+        if (rw <= 0 || rh <= 0) return null
+        return decodeRegion(layer, Rect(left, top, left + rw, top + rh), file)
+    }
+
+    /**
+     * Decode a contiguous horizontal run of tiles with one region decode, then slice the resulting
+     * strip. PNG region decoders still walk each row's stream; asking for one 512px-high strip
+     * instead of several independent tile regions avoids repeating that work per tile. Background
+     * callers pass their own decoder so slow row decodes never block a synchronous pen edit.
+     */
+    private fun decodeTileRun(
+        layer: PLayer,
+        tx0: Int,
+        tx1: Int,
+        ty: Int,
+        file: File,
+        decoder: BitmapRegionDecoder? = null,
+    ): List<Pair<Int, Bitmap>> {
+        val left = tx0 * TILE
+        val top = ty * TILE
+        val right = min((tx1 + 1) * TILE, width)
+        val bottom = min(top + TILE, height)
+        if (right <= left || bottom <= top) return emptyList()
+        val owned = if (decoder == null) openRegionDecoder(file) else null
+        val d = decoder ?: owned
+        try {
+            val region = decodeWithRegion(file, Rect(left, top, right, bottom), d) ?: return emptyList()
+            if (tx0 == tx1) return listOf((ty * tilesX + tx0) to region)
+            val out = ArrayList<Pair<Int, Bitmap>>(tx1 - tx0 + 1)
+            try {
+                if (region.width == right - left && region.height == bottom - top) {
+                    for (tx in tx0..tx1) {
+                        val tileLeft = tx * TILE
+                        val rw = min(TILE, width - tileLeft)
+                        val tile = runCatching {
+                            Bitmap.createBitmap(region, tileLeft - left, 0, rw, region.height)
+                        }.getOrNull()
+                        if (tile != null) out.add((ty * tilesX + tx) to tile)
+                    }
+                }
+            } finally {
+                runCatching { region.recycle() }
+            }
+            if (out.size < tx1 - tx0 + 1) {
+                val have = out.mapTo(HashSet()) { it.first }
+                for (tx in tx0..tx1) {
+                    val key = ty * tilesX + tx
+                    if (key in have) continue
+                    decodeTile(layer, tx, ty, file)?.let { out.add(key to it) }
+                }
+            }
+            return out
         } finally {
-            full.recycle()
+            runCatching { owned?.recycle() }
         }
     }
 
@@ -718,45 +860,95 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         return bmp
     }
 
-    /** Schedule background decodes for the visible tile range at high zoom, keeping preview drawing smooth. */
-    private fun requestTiles(layer: PLayer, tx0: Int, tx1: Int, ty0: Int, ty1: Int) {
+    /**
+     * Schedule background decodes for the visible tile range, batching each row of requested
+     * tiles into one region decode. [budget] lets the caller throttle fresh work per frame and
+     * prioritise the active layer so interaction stays responsive.
+     */
+    private fun requestTiles(
+        layer: PLayer,
+        tx0: Int,
+        tx1: Int,
+        ty0: Int,
+        ty1: Int,
+        budget: IntArray? = null,
+    ) {
         val file = layer.sourceFile ?: return
         if (layer.materialized || closed) return
         val gen = layer.sourceGen
-        val queue = ArrayList<Int>()
+        val requested = ArrayList<Int>()
         synchronized(this) {
-            for (ty in ty0..ty1) for (tx in tx0..tx1) {
-                val key = ty * tilesX + tx
-                if (layer.tiles[key] != null) continue
-                if (pendingDecodes.add(token(layer.id, gen, key))) queue.add(key)
+            outer@ for (ty in ty0..ty1) {
+                for (tx in tx0..tx1) {
+                    if (budget != null && budget[0] <= 0) break@outer
+                    val key = ty * tilesX + tx
+                    if (layer.tiles[key] != null) continue
+                    val tok = token(layer.id, gen, key)
+                    if (pendingDecodes.add(tok)) {
+                        requested.add(key)
+                        if (budget != null) budget[0]--
+                    }
+                }
             }
         }
-        for (key in queue) {
-            val tok = token(layer.id, gen, key)
-            try {
-                tileExecutor.execute {
-                    val bmp = decodeTile(layer, key % tilesX, key / tilesX, file)
+        if (requested.isEmpty()) return
+        // requested is sorted row-major, so adjacent missing tiles coalesce into one decode strip.
+        val runs = ArrayList<IntArray>()
+        var i = 0
+        while (i < requested.size) {
+            val key = requested[i]
+            val ty = key / tilesX
+            val txStart = key % tilesX
+            var txEnd = txStart
+            i++
+            while (i < requested.size) {
+                val next = requested[i]
+                if (next / tilesX != ty || next % tilesX != txEnd + 1) break
+                txEnd = next % tilesX
+                i++
+            }
+            runs.add(intArrayOf(ty, txStart, txEnd))
+        }
+        val tokens = requested.map { token(layer.id, gen, it) }
+        try {
+            tileExecutor.execute {
+                val decoded = ArrayList<Pair<Int, Bitmap>>()
+                var delivered = false
+                var decoder: BitmapRegionDecoder? = null
+                try {
+                    decoder = openRegionDecoder(file)
+                    for (run in runs) {
+                        if (closed) break
+                        decoded.addAll(decodeTileRun(layer, run[1], run[2], run[0], file, decoder))
+                    }
                     var notify = false
                     var callback: (() -> Unit)? = null
                     synchronized(this) {
-                        pendingDecodes.remove(tok)
-                        if (bmp != null) {
-                            val valid = !closed && layer.sourceFile === file && layer.sourceGen == gen &&
-                                layers.any { it === layer }
-                            if (valid && layer.tiles[key] == null) {
-                                layer.tiles[key] = bmp
-                                notify = true
-                                callback = onTilesReady
-                            } else {
-                                runCatching { bmp.recycle() }
+                        for (tok in tokens) pendingDecodes.remove(tok)
+                        val valid = !closed && layer.sourceFile === file && layer.sourceGen == gen &&
+                            layers.any { it === layer }
+                        if (valid) {
+                            for ((key, bmp) in decoded) {
+                                if (layer.tiles[key] == null) {
+                                    layer.tiles[key] = bmp
+                                    notify = true
+                                } else {
+                                    runCatching { bmp.recycle() }
+                                }
                             }
+                            delivered = true
+                            if (notify) callback = onTilesReady
                         }
                     }
                     if (notify) runCatching { callback?.invoke() }
+                } finally {
+                    runCatching { decoder?.recycle() }
+                    if (!delivered) for ((_, bmp) in decoded) runCatching { bmp.recycle() }
+                    synchronized(this) { for (tok in tokens) pendingDecodes.remove(tok) }
                 }
-            } catch (_: RejectedExecutionException) {
-                synchronized(this) { pendingDecodes.remove(tok) }
             }
+        } catch (_: RejectedExecutionException) {
+            synchronized(this) { for (tok in tokens) pendingDecodes.remove(tok) }
         }
     }
 
@@ -794,19 +986,40 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 })
             }.getOrNull()?.takeIf { it.width == width && it.height == height }
             var complete = true
-            for (key in missing) {
-                if (layer.tiles[key] != null) continue
-                val tx = key % tilesX
-                val ty = key / tilesX
-                val left = tx * TILE
-                val top = ty * TILE
-                val rw = min(TILE, width - left)
-                val rh = min(TILE, height - top)
-                val tile = if (full != null) {
-                    runCatching { Bitmap.createBitmap(full, left, top, rw, rh) }.getOrNull()
-                } else null
-                val got = tile ?: decodeTile(layer, tx, ty, file)
-                if (got != null) layer.tiles[key] = got else complete = false
+            if (full != null) {
+                for (key in missing) {
+                    if (layer.tiles[key] != null) continue
+                    val tx = key % tilesX
+                    val ty = key / tilesX
+                    val left = tx * TILE
+                    val top = ty * TILE
+                    val rw = min(TILE, width - left)
+                    val rh = min(TILE, height - top)
+                    val tile = runCatching { Bitmap.createBitmap(full, left, top, rw, rh) }.getOrNull()
+                    if (tile != null) layer.tiles[key] = tile else complete = false
+                }
+            } else {
+                // Huge canvas: decode one horizontal strip per missing run, not one region per tile.
+                for (ty in 0 until tilesY) {
+                    var tx = 0
+                    while (tx < tilesX) {
+                        val key = ty * tilesX + tx
+                        if (layer.tiles[key] != null) {
+                            tx++
+                            continue
+                        }
+                        var txEnd = tx
+                        while (txEnd + 1 < tilesX && layer.tiles[ty * tilesX + txEnd + 1] == null) txEnd++
+                        val decoded = decodeTileRun(layer, tx, txEnd, ty, file)
+                        for ((k, bmp) in decoded) {
+                            if (layer.tiles[k] == null) layer.tiles[k] = bmp else bmp.recycle()
+                        }
+                        for (x in tx..txEnd) {
+                            if (layer.tiles[ty * tilesX + x] == null) complete = false
+                        }
+                        tx = txEnd + 1
+                    }
+                }
             }
             full?.let { if (!it.isRecycled) it.recycle() }
             if (complete) {
@@ -820,9 +1033,46 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         for (layer in layers) materializeLayer(layer)
     }
 
+    /**
+     * Decode a higher-resolution sampled preview in the background after the fast initial open.
+     * Any tiles/undo state already loaded on the layer are patched back over the new preview so
+     * edits are never lost when the upgrade lands.
+     */
+    private fun schedulePreviewRefinement(layer: PLayer, file: File, w: Int, h: Int, cap: Int) {
+        val gen = layer.sourceGen
+        try {
+            previewExecutor.execute {
+                if (closed) return@execute
+                val bmp = runCatching { decodePreviewFile(file, w, h, cap) }.getOrNull() ?: return@execute
+                var notify = false
+                var callback: (() -> Unit)? = null
+                synchronized(this) {
+                    val valid = !closed && layer.sourceFile === file && layer.sourceGen == gen &&
+                        layers.any { it === layer }
+                    if (!valid) {
+                        runCatching { bmp.recycle() }
+                        return@synchronized
+                    }
+                    val oldPreviews = layer.preview
+                    if (previewCanvasBitmap === oldPreviews) {
+                        previewCanvasBitmap = null
+                        previewCanvas = null
+                    }
+                    layer.preview = bmp
+                    layer.previewStale = true
+                    patchAllLoadedTiles(layer)
+                    notify = true
+                    callback = onTilesReady
+                }
+                if (notify) runCatching { callback?.invoke() }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
     // --- sampled previews for lazy layers ---
 
-    private fun patchTilePreview(layer: PLayer, key: Int, tile: Bitmap) {
+    private fun patchTilePreview(layer: PLayer, key: Int, tile: Bitmap, dirty: RectF? = null) {
         val pv = layer.preview ?: return
         if (tile.isRecycled || pv.isRecycled) return
         val tx = key % tilesX
@@ -837,20 +1087,42 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val dt = top.toFloat() * ph / height
         val dr = (left + rw).toFloat() * pw / width
         val db = (top + rh).toFloat() * ph / height
-        val c = Canvas(pv)
+        val clipL: Float
+        val clipT: Float
+        val clipR: Float
+        val clipB: Float
+        if (dirty == null) {
+            clipL = dl; clipT = dt; clipR = dr; clipB = db
+        } else {
+            val il = max(left.toFloat(), dirty.left)
+            val it = max(top.toFloat(), dirty.top)
+            val ir = min((left + rw).toFloat(), dirty.right)
+            val ib = min((top + rh).toFloat(), dirty.bottom)
+            if (ir <= il || ib <= it) return
+            // Expand by one preview pixel, but stay inside this tile's destination so a live
+            // brush dab only refreshes the affected part of the preview instead of the whole tile.
+            clipL = max(dl, il * pw / width - 1f)
+            clipT = max(dt, it * ph / height - 1f)
+            clipR = min(dr, ir * pw / width + 1f)
+            clipB = min(db, ib * ph / height + 1f)
+            if (clipR <= clipL || clipB <= clipT) return
+        }
+        val c = previewCanvas(pv)
         c.save()
-        c.clipRect(dl, dt, dr, db)
+        c.clipRect(clipL, clipT, clipR, clipB)
         c.drawColor(0, PorterDuff.Mode.CLEAR)
         val sw = min(rw, tile.width)
         val sh = min(rh, tile.height)
-        c.drawBitmap(tile, Rect(0, 0, sw, sh), RectF(dl, dt, dr, db), previewPaint)
+        previewSrcRect.set(0, 0, sw, sh)
+        previewTileDstRect.set(dl, dt, dr, db)
+        c.drawBitmap(tile, previewSrcRect, previewTileDstRect, previewPaint)
         c.restore()
     }
 
     private fun patchRemovedPreviews(layer: PLayer) {
         if (layer.previewRemoved.isEmpty()) return
         val pv = layer.preview
-        if (pv == null) {
+        if (pv == null || pv.isRecycled) {
             layer.previewRemoved.clear()
             return
         }
@@ -868,19 +1140,16 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             val dt = top.toFloat() * ph / height
             val dr = (left + rw).toFloat() * pw / width
             val db = (top + rh).toFloat() * ph / height
-            val c = Canvas(pv)
+            val c = previewCanvas(pv)
             c.save()
             c.clipRect(dl, dt, dr, db)
             c.drawColor(0, PorterDuff.Mode.CLEAR)
             if (source != null) {
                 val tile = decodeTile(layer, tx, ty, source)
                 if (tile != null) {
-                    c.drawBitmap(
-                        tile,
-                        Rect(0, 0, min(rw, tile.width), min(rh, tile.height)),
-                        RectF(dl, dt, dr, db),
-                        previewPaint,
-                    )
+                    previewSrcRect.set(0, 0, min(rw, tile.width), min(rh, tile.height))
+                    previewTileDstRect.set(dl, dt, dr, db)
+                    c.drawBitmap(tile, previewSrcRect, previewTileDstRect, previewPaint)
                     tile.recycle()
                 }
             } else if (layer.baseColor != 0) {
@@ -905,14 +1174,20 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     private fun patchPreviewRect(layer: PLayer, l: Int, t: Int, r: Int, b: Int) {
         if (layer.preview == null) return
-        val tx0 = (max(0, l) / TILE).coerceIn(0, tilesX - 1)
-        val tx1 = (max(0, min(width - 1, r - 1)) / TILE).coerceIn(0, tilesX - 1)
-        val ty0 = (max(0, t) / TILE).coerceIn(0, tilesY - 1)
-        val ty1 = (max(0, min(height - 1, b - 1)) / TILE).coerceIn(0, tilesY - 1)
+        val cl = l.coerceIn(0, width)
+        val ct = t.coerceIn(0, height)
+        val cr = r.coerceIn(0, width)
+        val cb = b.coerceIn(0, height)
+        if (cr <= cl || cb <= ct) return
+        previewDirtyRect.set(cl.toFloat(), ct.toFloat(), cr.toFloat(), cb.toFloat())
+        val tx0 = (cl / TILE).coerceIn(0, tilesX - 1)
+        val tx1 = ((cr - 1) / TILE).coerceIn(0, tilesX - 1)
+        val ty0 = (ct / TILE).coerceIn(0, tilesY - 1)
+        val ty1 = ((cb - 1) / TILE).coerceIn(0, tilesY - 1)
         for (ty in ty0..ty1) for (tx in tx0..tx1) {
             val key = ty * tilesX + tx
             val tile = layer.tiles[key] ?: continue
-            patchTilePreview(layer, key, tile)
+            patchTilePreview(layer, key, tile, previewDirtyRect)
         }
     }
 
@@ -1337,6 +1612,36 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val tx1 = floor((clip.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
         val ty0 = floor(clip.top / TILE).toInt().coerceIn(0, tilesY - 1)
         val ty1 = floor((clip.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+
+        val layerCount = layers.size
+        val tileDetailIds = this.tileDetailIds
+        tileDetailIds.clear()
+        fun consider(layer: PLayer) {
+            if (!layer.visible || layer.opacity <= 0f) return
+            if (!includeReference && layer.reference) return
+            if (shouldUseTileDetail(layer, tx0, tx1, ty0, ty1, scale, layerCount)) {
+                tileDetailIds.add(layer.id)
+            }
+        }
+        val activeLayer = layerById(activeId)
+        if (activeLayer != null) consider(activeLayer)
+        for (i in layers.indices.reversed()) {
+            val layer = layers[i]
+            if (layer !== activeLayer) consider(layer)
+        }
+        val requestBudget = tileRequestBudget
+        requestBudget[0] = MAX_TILE_REQUESTS_PER_FRAME
+        fun requestFor(layer: PLayer) {
+            if (layer.id !in tileDetailIds || layer.materialized) return
+            if (layer.sourceFile == null) return
+            requestTiles(layer, tx0, tx1, ty0, ty1, requestBudget)
+        }
+        if (activeLayer != null) requestFor(activeLayer)
+        for (i in layers.indices.reversed()) {
+            val layer = layers[i]
+            if (layer !== activeLayer) requestFor(layer)
+        }
+
         for (index in layers.indices) {
             val layer = layers[index]
             if (!layer.visible || layer.opacity <= 0f) continue
@@ -1348,62 +1653,56 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 clipOuterPaint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
                 clipOuterPaint.xfermode = blendXfer(layer.blend)
                 val saved = canvas.saveLayer(clip, clipOuterPaint)
-                drawLayerContent(canvas, layer, clip, tx0, tx1, ty0, ty1, raw = true, scale = scale)
+                drawLayerContent(
+                    canvas, layer, clip, tx0, tx1, ty0, ty1,
+                    raw = true, useTiles = layer.id in tileDetailIds,
+                )
                 // DST_IN keeps only the pixels where the base layer is opaque.
-                clipMaskPaint.alpha = 255
-                clipMaskPaint.xfermode = xferDstIn
-                if (usePreviewForDraw(base, tx0, tx1, ty0, ty1, scale)) {
-                    base.preview?.takeIf { !it.isRecycled }?.let { pv ->
-                        canvas.drawBitmap(pv, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), clipMaskPaint)
-                    }
-                } else {
-                    if (base.baseColor != 0) {
-                        clipMaskBasePaint.alpha = 255
-                        clipMaskBasePaint.xfermode = xferDstIn
-                        clipMaskBasePaint.color = base.baseColor
-                        canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, clipMaskBasePaint)
-                    }
-                    for (ty in ty0..ty1) for (tx in tx0..tx1) {
-                        val tile = base.tiles[ty * tilesX + tx] ?: continue
-                        if (tile.isRecycled) continue
-                        canvas.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), clipMaskPaint)
-                    }
-                }
+                drawLayerContent(
+                    canvas, base, clip, tx0, tx1, ty0, ty1,
+                    raw = true, useTiles = base.id in tileDetailIds, mask = true,
+                )
                 canvas.restoreToCount(saved)
             } else {
-                drawLayerContent(canvas, layer, clip, tx0, tx1, ty0, ty1, raw = false, scale = scale)
+                drawLayerContent(
+                    canvas, layer, clip, tx0, tx1, ty0, ty1,
+                    raw = false, useTiles = layer.id in tileDetailIds,
+                )
             }
         }
     }
 
-    /** True when this layer should draw its sampled preview instead of its tiles for the clip. */
-    private fun usePreviewForDraw(layer: PLayer, tx0: Int, tx1: Int, ty0: Int, ty1: Int, scale: Float): Boolean {
-        val pv = layer.preview ?: return false
-        if (pv.isRecycled) return false
-        if (layer.materialized) {
-            // Fully materialised layers draw tiles at detail zoom but can keep using the cheap
-            // preview while zoomed out; explicit renders pass scale = 1f so they stay exact.
-            if (scale >= DETAIL_SCALE) return false
-        } else if (layer.sourceFile != null) {
-            if (scale >= DETAIL_SCALE) {
-                requestTiles(layer, tx0, tx1, ty0, ty1)
-                if (tilesLoaded(layer, tx0, tx1, ty0, ty1)) return false
+    /** True when the layer's sampled preview is too coarse for [scale] and tiles should take over. */
+    private fun shouldUseTileDetail(
+        layer: PLayer,
+        tx0: Int,
+        tx1: Int,
+        ty0: Int,
+        ty1: Int,
+        scale: Float,
+        layerCount: Int,
+    ): Boolean {
+        val pv = layer.preview
+        if (pv == null || pv.isRecycled) return true
+        val previewScale = pv.width.toFloat() / width.coerceAtLeast(1)
+        if (scale < DETAIL_SCALE && scale <= previewScale * TILE_DETAIL_RATIO) return false
+        if (layer.sourceFile != null && !layer.materialized) {
+            val span = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+            val maxSpan = when {
+                layerCount <= 4 -> 32
+                layerCount <= 8 -> 24
+                else -> 16
             }
-        } else {
-            return false
-        }
-        if (layer.previewStale || layer.previewRemoved.isNotEmpty()) patchAllLoadedTiles(layer)
-        return !pv.isRecycled
-    }
-
-    private fun tilesLoaded(layer: PLayer, tx0: Int, tx1: Int, ty0: Int, ty1: Int): Boolean {
-        for (ty in ty0..ty1) for (tx in tx0..tx1) {
-            val tile = layer.tiles[ty * tilesX + tx]
-            if (tile == null || tile.isRecycled) return false
+            if (span > maxSpan) return false
         }
         return true
     }
 
+    /**
+     * Draw one layer either from its sampled preview or from exact tiles. When tiles are selected
+     * but some have not arrived yet, already loaded cells draw sharp immediately and only the
+     * missing cells fall back to the clipped preview, so detail appears progressively.
+     */
     private fun drawLayerContent(
         canvas: Canvas,
         layer: PLayer,
@@ -1413,30 +1712,82 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         ty0: Int,
         ty1: Int,
         raw: Boolean,
-        scale: Float,
+        useTiles: Boolean,
+        mask: Boolean = false,
     ) {
-        val paint = if (raw) layerRawPaint else layerPaintScratch
-        if (raw) {
+        val paint: Paint
+        val basePaint: Paint
+        if (mask) {
+            paint = clipMaskPaint
+            paint.alpha = 255
+            paint.xfermode = xferDstIn
+            basePaint = clipMaskBasePaint
+            basePaint.alpha = 255
+            basePaint.xfermode = xferDstIn
+        } else if (raw) {
+            paint = layerRawPaint
             paint.alpha = 255
             paint.xfermode = null
+            basePaint = layerBasePaintScratch
         } else {
+            paint = layerPaintScratch
             paint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
             paint.xfermode = blendXfer(layer.blend)
+            basePaint = layerBasePaintScratch
         }
-        if (usePreviewForDraw(layer, tx0, tx1, ty0, ty1, scale)) {
+        val fullRect = fullCanvasRect
+        if (!useTiles) {
             val pv = layer.preview
             if (pv != null && !pv.isRecycled) {
-                canvas.drawBitmap(pv, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), paint)
-                return
+                if (layer.previewStale || layer.previewRemoved.isNotEmpty()) patchAllLoadedTiles(layer)
+                if (!pv.isRecycled) {
+                    canvas.drawBitmap(pv, null, fullRect, paint)
+                    return
+                }
             }
         }
+        val pv = layer.preview?.takeIf { !it.isRecycled }
+        if (pv != null && layer.previewRemoved.isNotEmpty()) patchRemovedPreviews(layer)
         if (layer.baseColor != 0) {
-            val basePaint = layerBasePaintScratch
             basePaint.alpha = paint.alpha
             basePaint.xfermode = paint.xfermode
             basePaint.color = layer.baseColor
             // alpha for flat colour is carried in its alpha channel & paint alpha
             canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, basePaint)
+        }
+        if (pv != null) {
+            var hasTile = false
+            loop@ for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                val tile = layer.tiles[ty * tilesX + tx]
+                if (tile != null && !tile.isRecycled) {
+                    hasTile = true
+                    break@loop
+                }
+            }
+            if (!hasTile) {
+                // Nothing in this clip has decoded yet: one blit of the sampled preview is cheaper
+                // than clipping it per tile and looks exactly the same.
+                canvas.drawBitmap(pv, null, fullRect, paint)
+                return
+            }
+            for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                val key = ty * tilesX + tx
+                val tile = layer.tiles[key]
+                val left = (tx * TILE).toFloat()
+                val top = (ty * TILE).toFloat()
+                if (tile != null && !tile.isRecycled) {
+                    canvas.drawBitmap(tile, left, top, paint)
+                } else {
+                    val rw = min(TILE, width - tx * TILE)
+                    val rh = min(TILE, height - ty * TILE)
+                    if (rw <= 0 || rh <= 0) continue
+                    canvas.save()
+                    canvas.clipRect(left, top, left + rw, top + rh)
+                    canvas.drawBitmap(pv, null, fullRect, paint)
+                    canvas.restore()
+                }
+            }
+            return
         }
         for (ty in ty0..ty1) for (tx in tx0..tx1) {
             val tile = layer.tiles[ty * tilesX + tx] ?: continue
@@ -1638,6 +1989,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             val cmd = commitCapture()
             if (cmd != null) {
                 layer.revision++
+                // Live stroke moves already patched the dirty preview rectangles incrementally;
+                // do not mark every loaded tile stale again and force a full preview repair.
+                if (layer.preview != null && layer.previewRemoved.isEmpty()) layer.previewStale = false
                 push(cmd)
                 onDirty?.invoke(0, 0, width, height, false)
             }
@@ -2588,10 +2942,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     // --- saving ---
     @Synchronized
-    fun snapshot(): PaintSnapshot {
+    fun snapshot(ensurePreviews: Boolean = false): PaintSnapshot {
         val out = ArrayList<PaintLayerSnapshot>(layers.size)
         for (l in layers) {
-            if (l.previewStale || l.previewRemoved.isNotEmpty()) patchAllLoadedTiles(l)
+            if (ensurePreviews && (l.previewStale || l.previewRemoved.isNotEmpty())) patchAllLoadedTiles(l)
             val fullTiles = l.tiles.size >= tilesX * tilesY && l.sourceFile != null
             out.add(
                 PaintLayerSnapshot(
@@ -2809,23 +3163,28 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (strokeActive) cancelStroke()
         closed = true
         runCatching { tileExecutor.shutdownNow() }
+        runCatching { previewExecutor.shutdownNow() }
         pendingDecodes.clear()
         for (l in layers) {
             closeDecoder(l)
             // Let the snapshot/thumbnail jobs finish without recycling a preview under them; GC frees it.
             l.preview = null
         }
+        previewCanvasBitmap = null
+        previewCanvas = null
     }
 
     /** Small previews of each layer for the layer menu, bottom first; safe off the main thread. */
-    @Synchronized
     fun layerThumbnails(maxSide: Int): Map<Int, Bitmap> {
-        // Copy-on-write snapshot under the engine lock, then render the previews outside it.
-        val snap = snapshot()
+        // Copy-on-write snapshot under the engine lock, then render the previews outside it so
+        // opening the layer menu never stalls drawing or input for a long multi-layer stack.
+        val snap = snapshot(ensurePreviews = true)
         val scale = min(maxSide.toFloat() / width, maxSide.toFloat() / height)
         val tw = max(1, (width * scale).toInt())
         val th = max(1, (height * scale).toInt())
         val out = HashMap<Int, Bitmap>(snap.layers.size)
+        val thumbRect = RectF(0f, 0f, tw.toFloat(), th.toFloat())
+        val thumbPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         for (layer in snap.layers) {
             if (layer.tileMap.isEmpty() && layer.baseColor == 0 && layer.preview == null) continue
             val bmp = runCatching { Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888) }.getOrNull() ?: continue
@@ -2833,7 +3192,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             val preview = layer.preview
             if (preview != null && !preview.isRecycled && !layer.fullTiles) {
                 if (layer.baseColor != 0) c.drawColor(layer.baseColor)
-                c.drawBitmap(preview, null, RectF(0f, 0f, tw.toFloat(), th.toFloat()), previewPaint)
+                c.drawBitmap(preview, null, thumbRect, thumbPaint)
             } else {
                 c.scale(tw.toFloat() / width, th.toFloat() / height)
                 if (layer.baseColor != 0) c.drawColor(layer.baseColor)

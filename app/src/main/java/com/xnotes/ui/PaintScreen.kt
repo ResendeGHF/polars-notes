@@ -317,6 +317,7 @@ internal fun PaintScreen(
     var failed by remember { mutableStateOf(false) }
     var loadingDone by remember { mutableIntStateOf(0) }
     var loadingTotal by remember { mutableIntStateOf(0) }
+    var loadingPreview by remember { mutableStateOf<ImageBitmap?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(PaintTool.BRUSH) }
     var previousPaintTool by remember { mutableStateOf(PaintTool.BRUSH) }
@@ -375,6 +376,7 @@ internal fun PaintScreen(
     var canvasAreaSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
+    var layerThumbRevision by remember { mutableStateOf(-1L) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
     var shareOpen by remember { mutableStateOf(false) }
     var shareBusy by remember { mutableStateOf(false) }
@@ -692,6 +694,13 @@ internal fun PaintScreen(
         holder = null
         loadingDone = 0
         loadingTotal = 0
+        layerThumbs = emptyMap()
+        layerThumbRevision = -1L
+        // Seed the loading screen from the explorer's memory cache so a painting appears on the
+        // first frame instead of a blank spinner while its full layers are extracted/opened.
+        loadingPreview = (target as? PaintTarget.File)?.file?.uri?.let {
+            editor.cachedNoteTile(it) ?: editor.cachedPageThumb(it)
+        }
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
@@ -725,6 +734,7 @@ internal fun PaintScreen(
         }
         if (loaded == null) {
             failed = true
+            loadingPreview = null
             return@LaunchedEffect
         }
         val eng = loaded.engine
@@ -732,24 +742,30 @@ internal fun PaintScreen(
         eng.onDirty = { l, t, r, b, full -> viewRef?.dirtyCanvas(l, t, r, b, full) }
         eng.onTilesReady = { viewRef?.postInvalidate() }
         holder = loaded
+        loadingPreview = null
         referenceVisible = loaded.item.referenceVisible
         tick++
     }
 
     LaunchedEffect(holder, tick) {
         val h = holder ?: return@LaunchedEffect
-        if (tick == 0 || !h.engine.isDirty()) {
-            if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
-            return@LaunchedEffect
-        }
+        if (tick == 0 || !h.engine.isDirty()) return@LaunchedEffect
         delay(1200)
         withContext(NonCancellable) { saveNow(h) }
-        if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
     }
 
+    // Layer thumbnails are only rebuilt when the layer stack/pixels actually change, not on every
+    // selection tick or twice from two overlapping effects.
     LaunchedEffect(menu, tick) {
         val h = holder ?: return@LaunchedEffect
-        if (menu == PaintMenu.LAYERS) layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
+        if (menu != PaintMenu.LAYERS) {
+            layerThumbRevision = -1L
+            return@LaunchedEffect
+        }
+        val revision = h.engine.revision
+        if (revision == layerThumbRevision && layerThumbs.isNotEmpty()) return@LaunchedEffect
+        layerThumbs = withContext(Dispatchers.Default) { h.engine.layerThumbnails(96) }
+        layerThumbRevision = revision
     }
 
     DisposableEffect(holder) {
@@ -895,6 +911,37 @@ internal fun PaintScreen(
         }
     }
 
+    @Composable
+    fun PaintLoadingDetails() {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            CircularProgressIndicator(color = palette.accent.toComposeColor(), strokeWidth = 4.dp)
+            Text(
+                paintingTitle,
+                color = palette.text.toComposeColor(),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                stringResource(R.string.paint_opening),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (loadingTotal > 1 && loadingDone > 0) {
+                Text(
+                    stringResource(R.string.paint_opening_layers, loadingDone, loadingTotal),
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
     val h = holder
     if (h == null) {
         Box(
@@ -916,33 +963,24 @@ internal fun PaintScreen(
                     TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
                 }
             } else {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(28.dp),
-                ) {
-                    CircularProgressIndicator(color = palette.accent.toComposeColor(), strokeWidth = 4.dp)
-                    Text(
-                        paintingTitle,
-                        color = palette.text.toComposeColor(),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        stringResource(R.string.paint_opening),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (loadingTotal > 1 && loadingDone > 0) {
-                        Text(
-                            stringResource(R.string.paint_opening_layers, loadingDone, loadingTotal),
-                            color = palette.textDim.toComposeColor(),
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
+                val preview: ImageBitmap? = loadingPreview
+                if (preview != null) {
+                    Box(Modifier.fillMaxSize().padding(18.dp)) {
+                        Image(
+                            preview,
+                            null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(bottom = 138.dp),
                         )
+                        Box(
+                            Modifier.align(Alignment.BottomCenter)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.panel.toComposeColor().copy(alpha = 0.94f))
+                                .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(18.dp)),
+                        ) { PaintLoadingDetails() }
                     }
+                } else {
+                    PaintLoadingDetails()
                 }
             }
         }

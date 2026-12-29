@@ -14,7 +14,6 @@ import com.xnotes.core.model.PaintLayer
 import com.xnotes.core.model.Rgba
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -87,19 +86,24 @@ class PaintEngineLazyDeviceTest : InstrumentationTestCase() {
         engine.adoptSavedLayers(saved)
         engine.markSaved(snap)
 
-        // Detail rendering requests visible tiles in the background and switches from preview
-        // to crisp tiles once they arrive.
+        // Detail rendering requests visible tiles in the background, batching each tile row into
+        // one decode, and switches progressively from preview to crisp tiles once they arrive.
         val detail = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
-        val tiles = 7 // 4 for the base layer + 3 remaining tiles of the edited layer
-        val ready = CountDownLatch(tiles)
-        engine.onTilesReady = { ready.countDown() }
-        Canvas(detail).apply {
-            engine.drawLayers(this, RectF(0f, 0f, 1024f, 1024f), scale = 1f)
+        engine.onTilesReady = {
+            // Background decode completed; the test below redraws and checks the pixels.
         }
-        assertTrue("background tiles arrived", ready.await(15, TimeUnit.SECONDS))
-        detail.eraseColor(0)
-        Canvas(detail).apply {
-            engine.drawLayers(this, RectF(0f, 0f, 1024f, 1024f), scale = 1f)
+        fun drawDetail() {
+            detail.eraseColor(0)
+            Canvas(detail).apply {
+                engine.drawLayers(this, RectF(0f, 0f, 1024f, 1024f), scale = 1f)
+            }
+        }
+        drawDetail()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (System.nanoTime() < deadline) {
+            Thread.sleep(20)
+            drawDetail()
+            if (detail.getPixel(600, 100) == blue && detail.getPixel(10, 10) == green) break
         }
         assertTrue("detail base pixel from tiles", detail.getPixel(600, 100) == blue)
         assertTrue("detail edited layer pixel from tiles", detail.getPixel(10, 10) == green)
