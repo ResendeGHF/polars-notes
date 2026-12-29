@@ -46,8 +46,8 @@ Chat messages are split into **prose** and **fenced code blocks**:
 
 - Every tool in `MathStudioCatalog` receives a per-tool policy under **Preferences → VLM policies** (its own Preferences category, grouped by pane). Choices: **Allow** (run without asking), **Ask** (default; show exact confirmation), **Deny** (block).
 - Default when no saved value exists is **Ask**. Policies are stored in ordinary app preferences (`Preferences.vlmToolPolicies`, under `config/`) and contain no secret keys; they are included in settings backups and the Android backup `config/` allowlist.
-- **Ask flow:** `authorize()`/`request()` builds a `VlmApprovalRequest` containing pane, tool name, title, description, bounded JSON argument summary (excluding `code`; up to 4,000 chars), and—when present—the raw `code` argument (up to 20,000 chars) with language `python`/`markdown`/`text`. It blocks the model's tool thread up to **180 seconds** until the user presses Allow or Deny; dismissal/timeout counts as Deny. The model receives `{ "ok": false, "denied": true, ... }` on denial.
-- **Approval dialog:** wide responsive sheet (up to 860 dp, `DialogProperties(usePlatformDefaultWidth = false)`), pane chip, tool id, description, arguments card, and Python code in a separate syntax-highlighted, selectable, copyable `ChatCodeBlock`. Dismissing = Deny.
+- **Ask flow:** `authorize()`/`request()` builds a `VlmApprovalRequest` containing pane, tool name, title, description, bounded JSON argument summary (excluding `code`; up to 4,000 chars), and—when present—the raw `code` argument (up to 20,000 chars) with language `python`/`markdown`/`text`. Requests are queued and block the model's tool thread until the user explicitly presses Allow or Deny; there is no timeout and no lifecycle/outside dismissal. The model receives `{ "ok": false, "denied": true, ... }` on denial.
+- **Approval dialog:** mounted at the activity root, so it appears on screen even when the floating chat pane is hidden or a background tab is performing work. Wide responsive sheet (up to 860 dp, `DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)`), pane chip, tool id, description, arguments card, and Python code in a separate syntax-highlighted, selectable, copyable `ChatCodeBlock`. Only the explicit Deny or Allow buttons can answer it; outside taps, Back and pane visibility changes do nothing.
 - **Result handling:** denied/unknown tools never execute; failures return a JSON `{ok:false,error:...}` tool result to the model. Tool results are truncated to ~14,000 characters for the provider round trip.
 
 ### Instance persistence and routing
@@ -146,7 +146,7 @@ All action tools accept optional `instance_id`/`instance_name`. `math_studio_cre
 ## Privacy, security, and limitations
 
 - Only prompts, bounded context/attachments, API key, and (when tools run) tool arguments/results are sent to the selected provider; no Polars relay/server exists. Provider policies govern retention. A custom `http://` endpoint is unencrypted.
-- Model-proposed args/code are untrusted. Keep Python/note-writing tools on **Ask** or **Deny** if you do not want autonomous edits; review the approval dialog's Python block. Approved code executes locally under the Python runtime's app-sandbox + path-guard limits, which are not an OS jail.
+- Model-proposed args/code are untrusted. Keep Python/note-writing tools on **Ask** or **Deny** if you do not want autonomous edits; review the approval dialog's Python block. Approved code executes locally under the Python runtime's app-sandbox + path-guard limits, which are not an OS jail. Background chat prompts always surface as the mandatory app-wide dialog and cannot be dismissed accidentally.
 - Denied tools return a refusal JSON to the model; a model may try another tool, so deny/allow policies are the security boundary, not prompt wording.
 - Chats are in-memory for the app session; named chats/messages are not persisted to disk. RAG index/caches are app-private and excluded from backup; encrypted-vault notes are excluded from RAG/link indexes.
 - Some older/custom endpoints reject tool schemas. The client handles unsupported-tool errors by retrying without tools when appropriate, so the answer flow still works but Math Studio actions are unavailable on that endpoint.
@@ -155,7 +155,7 @@ All action tools accept optional `instance_id`/`instance_name`. `math_studio_cre
 ## Troubleshooting
 
 - **All tools show “Ask” every time:** that is the default; change per-tool policy under Preferences → VLM policies. Reset this page restores defaults.
-- **“Denied by the user's secure VLM policy”:** either policy is Deny or you pressed Deny/dismissed the Ask dialog. Ask again and Allow, or adjust policy.
+- **“Denied by the user's secure VLM policy”:** either policy is Deny or you pressed Deny on the Ask dialog. The Ask dialog cannot be dismissed by tapping outside or Back; only Allow/Deny answers it. Ask again and Allow, or adjust policy.
 - **Instance not found after app restart:** workspace ids are ephemeral per process; call `math_studio_list_instances` and pass current id or use exact `instance_name`.
 - **Python tool times out:** `math_python_run_cell` waits up to 180 s; check Compute Manager/engine state, missing imports, infinite loops, or increase policy attention. Use `math_python_interrupt` or stop engine; inspect stdout/stderr/error in the tool result.
 - **Tool did not place output:** check `inserted`/`placed_images`/`placed_tables` and error fields; the instance snapshot/config is still saved even if note placement failed (e.g. no page/active target or image build failure). Retry insert with the same instance.

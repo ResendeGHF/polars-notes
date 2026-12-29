@@ -301,6 +301,9 @@ class MainActivity : ComponentActivity() {
                         if (ready && ed.onboardingOpen) com.xnotes.ui.Onboarding(ed)
                         if (ready && ed.tutorialOpen) com.xnotes.ui.InteractiveTutorialOverlay(ed)
                         com.xnotes.ui.EyedropperOverlay()
+                        // Model tool approvals are activity-wide so background chats (hidden pane or
+                        // another tab) still show their mandatory Allow/Deny prompt on screen.
+                        com.xnotes.ui.VlmApprovalDialog()
                     }
                 }
             }

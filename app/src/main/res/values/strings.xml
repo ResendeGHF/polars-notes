@@ -3118,7 +3118,7 @@
     <string name="vlm_allow_title">Allow “%1$s”?</string>
     <string name="vlm_allow">Allow</string>
     <string name="vlm_deny">Deny</string>
-    <string name="vlm_action_policy_hint">The LLM/VLM wants to perform this Math Studio action.</string>
+    <string name="vlm_action_policy_hint">The LLM/VLM wants to perform this Math Studio action. Choose Deny or Allow to continue; this prompt cannot be dismissed by tapping outside or pressing Back.</string>
     <string name="vlm_arguments">Arguments</string>
     <string name="vlm_code_to_run">Code to run</string>
     <string name="python_table_capped">Showing first %1$d of %2$d rows</string>

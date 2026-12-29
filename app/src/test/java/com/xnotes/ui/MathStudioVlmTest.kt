@@ -10,8 +10,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicReference
 
 class MathStudioVlmTest {
     private fun context(
@@ -148,6 +150,47 @@ class MathStudioVlmTest {
         assertEquals(code, req.code)
         assertTrue(req.arguments.contains("place_image"))
         assertFalse(req.arguments.contains("numpy"))
+    }
+
+    @Test fun approvalPromptsQueueAndOnlyExplicitCurrentAnswerReleasesThem() {
+        val spec = MathStudioCatalog.find("math_calculator_evaluate")!!
+        val args = JSONObject().put("expression", "1+1")
+        val firstResult = AtomicReference<Boolean?>()
+        val secondResult = AtomicReference<Boolean?>()
+        val firstThread = Thread { firstResult.set(VlmPolicyBroker.request(spec, args)) }
+        val secondThread = Thread { secondResult.set(VlmPolicyBroker.request(spec, args)) }
+        try {
+            firstThread.start()
+            val deadline = System.currentTimeMillis() + 5_000
+            while (VlmPolicyBroker.pending.value == null && System.currentTimeMillis() < deadline) Thread.sleep(5)
+            val firstRequest = VlmPolicyBroker.pending.value
+            assertTrue(firstRequest != null)
+            secondThread.start()
+            // Answering the first prompt advances the queue; stale answers cannot release the second.
+            VlmPolicyBroker.answer(firstRequest!!, true)
+            var secondRequest: VlmApprovalRequest? = null
+            while (System.currentTimeMillis() < deadline) {
+                val p = VlmPolicyBroker.pending.value
+                if (p != null && p !== firstRequest) { secondRequest = p; break }
+                Thread.sleep(5)
+            }
+            assertTrue(secondRequest != null)
+            firstThread.join(2_000)
+            assertTrue(firstResult.get() == true)
+            assertNull(secondResult.get())
+            VlmPolicyBroker.answer(firstRequest, false)
+            Thread.sleep(40)
+            assertTrue(VlmPolicyBroker.pending.value === secondRequest)
+            assertNull(secondResult.get())
+            VlmPolicyBroker.answer(secondRequest!!, true)
+            secondThread.join(2_000)
+            assertTrue(secondResult.get() == true)
+            assertNull(VlmPolicyBroker.pending.value)
+        } finally {
+            VlmPolicyBroker.cancelPending()
+            firstThread.join(1_000)
+            secondThread.join(1_000)
+        }
     }
 
     @Test fun deniedPolicyDoesNotRun() {

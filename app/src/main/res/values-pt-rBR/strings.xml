@@ -3050,7 +3050,7 @@
     <string name="vlm_allow_title">Permitir “%1$s”?</string>
     <string name="vlm_allow">Permitir</string>
     <string name="vlm_deny">Negar</string>
-    <string name="vlm_action_policy_hint">O LLM/VLM quer realizar esta ação do Math Studio.</string>
+    <string name="vlm_action_policy_hint">O LLM/VLM quer realizar esta ação do Math Studio. Escolha Negar ou Permitir para continuar; este aviso não pode ser fechado tocando fora nem pressionando Voltar.</string>
     <string name="vlm_arguments">Argumentos</string>
     <string name="vlm_code_to_run">Código a executar</string>
     <!-- Fala para texto no dispositivo, ditado e transcrições de áudio -->

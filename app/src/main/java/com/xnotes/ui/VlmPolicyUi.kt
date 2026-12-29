@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -32,8 +33,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** One pending "Ask" consent for a VLM/LLM Math Studio action. */
 internal class VlmApprovalRequest(
@@ -55,6 +56,8 @@ internal class VlmApprovalRequest(
  * or ask; an ask blocks the model's tool thread until the user accepts or refuses the dialog.
  */
 internal object VlmPolicyBroker {
+    private val lock = Any()
+    private val queue = ArrayDeque<VlmApprovalRequest>()
     private val _pending = MutableStateFlow<VlmApprovalRequest?>(null)
     val pending: StateFlow<VlmApprovalRequest?> = _pending.asStateFlow()
 
@@ -68,9 +71,12 @@ internal object VlmPolicyBroker {
 
     fun request(spec: MathStudioToolSpec, args: JSONObject): Boolean {
         val req = buildRequest(spec, args)
-        _pending.value = req
-        val answered = runCatching { req.latch.await(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)
-        if (_pending.value === req) _pending.value = null
+        synchronized(lock) {
+            queue.addLast(req)
+            if (_pending.value == null) _pending.value = req
+        }
+        // Only an explicit Allow/Deny in the persisted on-screen dialog releases this latch.
+        val answered = runCatching { req.latch.await() }.isSuccess
         return answered && req.allowed == true
     }
 
@@ -97,16 +103,32 @@ internal object VlmPolicyBroker {
 
     fun answer(allow: Boolean) {
         val req = _pending.value ?: return
-        req.allowed = allow
-        _pending.value = null
-        req.latch.countDown()
+        answer(req, allow)
     }
 
+    /** Answer [request] only while it is still the visible prompt; stale taps are ignored. */
+    fun answer(request: VlmApprovalRequest, allow: Boolean) {
+        synchronized(lock) {
+            if (_pending.value !== request) return
+            queue.remove(request)
+            _pending.value = queue.peekFirst()
+        }
+        request.allowed = allow
+        request.latch.countDown()
+    }
+
+    /** Explicit programmatic cancellation; UI lifecycle changes never auto-deny a pending prompt. */
     fun cancelPending() {
-        val req = _pending.value ?: return
-        req.allowed = false
-        _pending.value = null
-        req.latch.countDown()
+        val cancelled: List<VlmApprovalRequest>
+        synchronized(lock) {
+            cancelled = queue.toList()
+            queue.clear()
+            _pending.value = null
+        }
+        for (req in cancelled) {
+            req.allowed = false
+            req.latch.countDown()
+        }
     }
 
     private fun summarizeArguments(args: JSONObject): String {
@@ -115,7 +137,6 @@ internal object VlmPolicyBroker {
         return if (text.length > MAX_ARGUMENT_CHARS) text.take(MAX_ARGUMENT_CHARS) + "\n…" else text
     }
 
-    private const val ASK_TIMEOUT_SECONDS = 180L
     private const val MAX_ARGUMENT_CHARS = 4000
     private const val MAX_CODE_CHARS = 20_000
 }
@@ -129,25 +150,33 @@ internal fun VlmApprovalDialog() {
     // Comfortably wide on tablets for code and arguments, but still inset on phones.
     val config = LocalConfiguration.current
     val dialogWidth = (config.screenWidthDp - 32).coerceIn(320, 860).dp
+    // This consent gate is deliberately modal and undismissable: outside taps, Back and
+    // lifecycle/pane visibility changes can never close it or count as a denial.
+    BackHandler(enabled = true) { }
     SheetDialog(
         title = stringResource(R.string.vlm_allow_title, req.title),
         text = stringResource(R.string.vlm_action_policy_hint),
-        onDismiss = { VlmPolicyBroker.answer(false) },
+        onDismiss = { },
         width = dialogWidth,
         gap = 14.dp,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
         foot = {
             DialogButtons {
-                DialogButton(stringResource(R.string.vlm_deny), onClick = { VlmPolicyBroker.answer(false) })
+                DialogButton(stringResource(R.string.vlm_deny), onClick = { VlmPolicyBroker.answer(req, false) })
                 DialogButton(
                     stringResource(R.string.vlm_allow),
                     kind = ButtonKind.CONFIRM,
-                    onClick = { VlmPolicyBroker.answer(true) },
+                    onClick = { VlmPolicyBroker.answer(req, true) },
                 )
             }
         },
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            BackHandler(enabled = true) { }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val chipShape = MaterialTheme.shapes.small
                 Text(

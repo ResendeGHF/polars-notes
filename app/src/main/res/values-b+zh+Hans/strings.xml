@@ -1646,7 +1646,7 @@
     <string name="vlm_allow_title">允许“%1$s”？</string>
     <string name="vlm_allow">允许</string>
     <string name="vlm_deny">拒绝</string>
-    <string name="vlm_action_policy_hint">LLM/VLM 想要执行此 Math Studio 操作。</string>
+    <string name="vlm_action_policy_hint">LLM/VLM 想要执行此 Math Studio 操作。请选择拒绝或允许以继续；点击外部或按返回键均无法关闭此提示。</string>
     <string name="vlm_arguments">参数</string>
     <string name="vlm_code_to_run">要运行的代码</string>
 </resources>

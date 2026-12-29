@@ -304,10 +304,6 @@ internal fun LlmChatPanel(
             onClose = onClose,
         )
     }
-    DisposableEffect(Unit) {
-        onDispose { VlmPolicyBroker.cancelPending() }
-    }
-    VlmApprovalDialog()
 }
 
 @Composable
