@@ -13,6 +13,7 @@ O Python Notebook é um ambiente Python científico opcional e sob demanda dentr
   - Pillow 11.0.0
   - Módulo de compatibilidade `polars` (`app/src/main/python/polars.py`) implementando `DataFrame`/`Series`, expressões, agrupamento, joins, E/S CSV/JSON e a mesma renderização de cartão de resultado (`import polars as pl`). O Polars nativo não tem wheel Android, então este módulo em Python puro é empacotado.
   - Módulo de compatibilidade `manim` (`app/src/main/python/manim.py`, empacotado como `manim` `xnotes-manim-compat-1`) implementando mobjects/formas comuns do Manim, `Text`/`MathTex`, eixos/gráficos, `ValueTracker`, animações (`Create`, `Write`, `FadeIn`, `FadeOut`, `Transform`, `ReplacementTransform`, `.animate`, grupos/lag/succession) e `Scene` renderizando PNG + GIF animado no sandbox com Matplotlib/Pillow; o Manim nativo (Cairo/Pango/ModernGL/Skia) não tem wheel Android, então esta camada em Python puro é empacotada e instalada por padrão.
+  - Módulo de compatibilidade `manim_physics` (`app/src/main/python/manim_physics.py`, empacotado como `manim-physics` `xnotes-manim-physics-compat-1`) implementando APIs comuns de `manim_physics` — `Charge`, `ElectricField`, `Wire`, `MagneticField`, `Lens`, `Ray`/`snell`/`antisnell`/`intersection`, `RadialWave`/`LinearWave`/`StandingWave`, `Pendulum`/`MultiPendulum` e simulação de corpos rígidos `Space`/`SpaceScene` — sem pymunk, shapely ou extensões nativas; instalado por padrão.
 - **Importações preguiçosas:** o kernel não importa NumPy/SciPy/SymPy/Matplotlib/Pillow na inicialização; uma célula paga o custo de importação apenas quando os importa. `DeprecationWarning`s ruidosos de terceiros (por exemplo, Matplotlib 3.6 com pyparsing 3.x) são filtrados para manter o stderr limpo.
 - **Sessões:** a chave de sessão de uma nota é `note:<uri-or-doc-id>`; a de uma instância é `instance:<uri-or-unsaved>:<workspaceKey>`. Cada sessão tem seu próprio namespace, contador `In [n]`, fila e diretório de sandbox em `filesDir/python_notes/<sha256-prefix>/sandbox`. Variáveis/namespaces nunca vazam entre notas ou instâncias.
 - **Inativo por design:** abrir o painel Python registra a sessão da nota e restaura arquivos do sandbox, mas **não inicia o Python**. O selo do motor mostra o estado desligado até você pressionar **Iniciar motor** (ou uma ferramenta Python aprovada de LLM/VLM executar uma célula). Isso evita custo de inicialização/RAM ao apenas navegar pelo Math Studio.
@@ -108,8 +109,9 @@ A ferramenta VLM pode colocar saídas automaticamente definindo `place_image=tru
 
 - **Guarda de caminhos:** o kernel remenda pontos de entrada comuns de arquivo do Python (`open`, `io.open`, `os.open`, `listdir`, `scandir`, `chdir`, `mkdir`/`makedirs`, `remove`/`unlink`, `rename`/`replace`, `rmdir`, `stat`/`lstat`, `access`, `symlink`/`link` e auxiliares relacionados), registrando primeiro as implementações reais. Dentro de uma sessão, caminhos relativos resolvem sob o sandbox daquela sessão. Caminhos absolutos são aceitos apenas dentro do sandbox da sessão (ou somente leitura para caminhos confiáveis empacotados/de pacotes/do sistema exigidos por bibliotecas científicas). Travessia para pai, caminhos qualificados por unidade, escapes por symlink e gravações em dados privados do app falham com `PermissionError`.
 - **Quadros confiáveis:** chamadas originadas de quadros de bibliotecas científicas reconhecidos (acesso a fontes/cache do Matplotlib, internos de NumPy/SciPy/SymPy/Polars, importlib, importador de ativos do Chaquopy) recebem exceções estreitas apenas para seus próprios caminhos de configuração/cache/extração de pacotes. Quadros do usuário não recebem acesso de escrita ao armazenamento privado do app.
+- **Guarda de processos:** `import subprocess` funciona nas células por compatibilidade com bibliotecas que o inspecionam, mas a criação de processos é negada com `PermissionError`: `subprocess.Popen`/`run`/`call`/`check_call`/`check_output`/`getoutput`/`getstatusoutput`, `os` e `posix` `system`/`popen`/`fork`/`forkpty`/`exec*`/`spawn*`/`posix_spawn*`, `_posixsubprocess.fork_exec`, `multiprocessing`, `pty` e eventos de auditoria de processos são bloqueados; imports `ctypes`/`cffi` e de interoperabilidade Python/Java continuam bloqueados. `import posix` e `import _posixsubprocess` diretos são bloqueados nas células do usuário.
 - **Guarda de rede:** um audit hook do Python mais wrappers de socket e SSL aplicam a política HTTPS/público unicast/porta 443 para sockets de saída, rejeitam bind/listen/accept/sendto/sendmsg, UDP/raw e conexões AF_UNIX externas, resolvem hostnames antes de conexões numéricas validadas, e rejeitam contextos SSL de cliente com verificação ou checagem de hostname desativadas. A verificação TLS usa o pacote de CAs do Chaquopy quando disponível. Uma célula não consegue alcançar loopback/LAN/metadados nem escutar conexões de entrada por sockets Python; socketpairs `AF_UNIX` continuam apenas como encanamento no processo. Esta é uma barreira em nível Python, não um firewall do SO; interoperabilidade nativa/Java ou código deliberadamente malicioso pode contornar hooks Python, e células permitidas ainda podem enviar dados que conseguem ler para hosts HTTPS públicos.
-- **Não é um sandbox do SO:** o CPython roda no mesmo processo com o UID Android do Polars e expõe interoperabilidade Python/Java via Chaquopy. As guardas de caminho e de rede são barreiras de proteção para APIs normais do notebook, não uma fronteira de contenção contra Python ou código nativo deliberadamente malicioso. Trate código e código proposto por modelo como código local confiável e revise-o no diálogo Perguntar do VLM quando aplicável. Veja [Sincronização, segurança, backups e atualizações](sync-security.md).
+- **Não é um sandbox do SO:** o CPython roda no mesmo processo com o UID Android do Polars e expõe interoperabilidade Python/Java via Chaquopy. As guardas de caminho, de processo e de rede são barreiras de proteção para APIs normais do notebook, não uma fronteira de contenção contra Python ou código nativo deliberadamente malicioso. Trate código e código proposto por modelo como código local confiável e revise-o no diálogo Perguntar do VLM quando aplicável. Veja [Sincronização, segurança, backups e atualizações](sync-security.md).
 - **Limites de recursos:** o timeout de execução de célula única para células disparadas por VLM é de 180 segundos no caminho da ferramenta; execuções da UI são canceláveis com `KeyboardInterrupt`; saídas são limitadas em quantidade/tamanho; prévias de tabela são limitadas; totais da varredura do sandbox são limitados; o motor pode ser parado/desligado para recuperar memória.
 
 ## Gerenciador de pacotes (Packages)
@@ -127,11 +129,11 @@ O botão **Packages** na barra de ferramentas do notebook abre o gerenciador cur
 
 - **Somente hosts permitidos:** `pypi.org`, `www.pypi.org`, `files.pythonhosted.org`, somente HTTPS, com validação de redirecionamento e host da URL. Metadados JSON limitados a 16 MiB; wheel limitada a 16 MiB; wheel descompactada limitada a 64 MiB; máximo 4.000 entradas; máximo 16 MiB por entrada.
 - **Requisitos de wheel:** nome/formato deve ser uma única wheel Python pura `py3-none-any`; digest SHA-256 deve corresponder ao valor publicado nos metadados do PyPI; entradas do arquivo devem ser relativas/sem travessia/sem symlink; rejeitar caminhos absolutos, `..`, extensões nativas (`.so`, `.pyd`, `.dll`, `.dylib`), cargas ELF/Mach-O/PE e entradas perigosas.
-- **Isolamento:** pacotes instalados ficam em `filesDir/python_notes/packages/site-packages`, nunca no sandbox da nota ou caminhos do sistema. NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim empacotados são somente leitura e não podem ser substituídos/desinstalados. Pacotes de runtime são código de terceiros executado no processo; desinstale qualquer coisa em que você deixou de confiar.
+- **Isolamento:** pacotes instalados ficam em `filesDir/python_notes/packages/site-packages`, nunca no sandbox da nota ou caminhos do sistema. NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim/Manim Physics empacotados são somente leitura e não podem ser substituídos/desinstalados. Pacotes de runtime são código de terceiros executado no processo; desinstale qualquer coisa em que você deixou de confiar.
 
 ### Catálogo permitido
 
-Entradas empacotadas/somente leitura: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (importa `PIL`), `polars` (compat), `manim` (compat).
+Entradas empacotadas/somente leitura: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (importa `PIL`), `polars` (compat), `manim` (compat), `manim-physics` (importa `manim_physics`, compat).
 
 Pacotes Python puros confiáveis instaláveis incluem atualmente: `requests`, `urllib3`, `certifi`, `charset-normalizer`, `idna`, `httpx`, `httpcore`, `h11`, `anyio`, `sniffio`, `typing-extensions`, `rich`, `pygments`, `markdown-it-py`, `mdurl`, `networkx`, `beautifulsoup4`, `soupsieve`, `python-dateutil`, `tzdata`, `six`, `tabulate`, `openpyxl`, `et-xmlfile`, `pypdf`, `xlsxwriter`, `markdown`, `more-itertools`, `joblib`, `cloudpickle`, `pytest`, `pluggy`, `iniconfig`, `packaging`, `exceptiongroup`, `tomli`, `colorama`. A lista do catálogo é fixa no código; atualizações de versão do app podem mudar a lista.
 
@@ -195,8 +197,31 @@ scene           # mostra a prévia do quadro final no notebook
 
 `manim` é empacotado e instalado por padrão (não é um download de Pacotes): a camada de compatibilidade em Python puro cobre mobjects/geometria 2D, texto/MathTex, eixos/gráficos, ValueTracker, animações e APIs de Scene comuns e renderiza pela pilha Matplotlib/Pillow empacotada. Não é o motor nativo Cairo/OpenGL 3D do Manim; arquivos gravados por `Scene.render()` ficam dentro do sandbox da sessão (`media/videos/...`).
 
+### Manim Physics (empacotado por padrão)
+
+```python
+from manim import *
+from manim_physics import *
+
+class Fields(SpaceScene):
+    def construct(self):
+        charges = VGroup(Charge(1, LEFT * 2), Charge(-1, RIGHT * 2))
+        self.add(charges, ElectricField(*charges))
+        p = Pendulum(2)
+        self.add(p)
+        self.make_rigid_body(*p.bobs)
+        p.start_swinging()
+        self.wait(2)
+
+scene = Fields()
+scene.render()
+```
+
+`manim_physics` é empacotado e instalado por padrão como o pacote somente leitura `manim-physics` (`xnotes-manim-physics-compat-1`). O módulo de compatibilidade em Python puro cobre cargas/campos elétricos, fios/campos magnéticos, lentes/raios, ondas radiais/lineares/estacionárias e simulações simples de pêndulo/corpos rígidos com `SpaceScene`. Não é o motor de física upstream com pymunk/shapely, e `import subprocess` nas células funciona apenas por compatibilidade enquanto iniciar processos continua bloqueado.
+
 ## Solução de problemas
 
+- **`import subprocess` funciona mas iniciar um processo falha:** isso é intencional. A criação de processos (`subprocess.Popen`/`run`, `os.system`, `fork`, spawn/exec, `multiprocessing`, `pty` etc.) gera `PermissionError: Starting processes is blocked in the notebook sandbox`.
 - **O painel Python diz que o motor está desligado:** pressione **Iniciar motor**. Abrir o painel intencionalmente não o inicia; isso não é um erro.
 - **`PermissionError: path is outside the notebook sandbox`:** use caminhos relativos (recomendado) ou caminhos dentro do sandbox da sessão; `..` e caminhos privados do app/do sistema são bloqueados. Mova arquivos para dentro via **Arquivos do Sandbox → Importar arquivos** ou escreva-os a partir do código dentro do sandbox.
 - **A requisição de rede falha com `PermissionError`:** células só permitem HTTPS de saída na porta 443 para endereços públicos da internet. Use uma URL `https://` (sem `http://`, outras portas, localhost/IPs da LAN ou dispositivos `.local`), não tente fazer bind/listen nem usar UDP/raw, e importe arquivos locais com **Arquivos do Sandbox → Importar arquivos**. Hostnames devem passar por `urllib`, `requests`, `httpx` ou `socket.create_connection`, não por conexões diretas `_socket`.

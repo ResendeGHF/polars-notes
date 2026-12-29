@@ -639,6 +639,27 @@ class Mobject:
         _copy_into(self, mobject)
         return self
 
+    def set(self, **kwargs):
+        """Set mobject attributes/properties; mirrors Manim's ``.set(...)`` helper."""
+        for key, value in kwargs.items():
+            if key == "color":
+                self.set_color(value)
+            elif key == "fill_color":
+                self.set_fill(color=value, opacity=self._fill_opacity if self._fill_opacity > 0 else 1.0)
+            elif key == "fill_opacity":
+                self.set_fill(opacity=value)
+            elif key == "stroke_color":
+                self.set_stroke(color=value)
+            elif key == "stroke_width":
+                self.set_stroke(width=value)
+            elif key == "stroke_opacity":
+                self.set_stroke(opacity=value)
+            elif key == "z_index":
+                self.set_z_index(value)
+            else:
+                setattr(self, key, value)
+        return self
+
     # ---- bounding boxes and placement ----
 
     def _own_bbox(self):
@@ -1543,6 +1564,37 @@ class Polyline(VMobject):
         super().__init__(color=color, **kwargs)
         pts = [_as_vec(p) for p in points]
         self._paths = [pts] if pts else []
+
+
+class TracedPath(VMobject):
+    """A path that follows the point returned by ``trace_func`` over time."""
+
+    def __init__(self, trace_func, stroke_color=WHITE, stroke_width=2.0,
+                 dissipating_time=None, **kwargs):
+        super().__init__(color=stroke_color, stroke_width=stroke_width, **kwargs)
+        self.trace_func = trace_func
+        self.dissipating_time = dissipating_time
+        self._traced = []
+        self._trace_time = 0.0
+        self._trace_updater = lambda m, dt=0.0: self._update_trace(m, dt)
+        self.add_updater(self._trace_updater)
+
+    def _update_trace(self, mob, dt=0.0):
+        dt = max(0.0, float(dt or 0.0))
+        self._trace_time += dt
+        try:
+            point = _as_vec(self.trace_func())
+        except Exception:
+            return
+        if not self._traced or abs(point - self._traced[-1][0]) > 1e-6:
+            self._traced.append((point, self._trace_time))
+        if self.dissipating_time is not None:
+            cutoff = self._trace_time - max(0.0, float(self.dissipating_time))
+            self._traced = [(p, t) for p, t in self._traced if t >= cutoff]
+        elif len(self._traced) > 2000:
+            self._traced = self._traced[-2000:]
+        pts = [p for p, _ in self._traced]
+        self._paths = [pts] if len(pts) >= 2 else []
 
 
 # ---- graphs / axes ----

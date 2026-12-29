@@ -267,6 +267,15 @@ class SandboxStoreTest {
         assertTrue(PythonPackageManager.TRUSTED.any { it.name == "manim" })
     }
 
+    @Test fun manimPhysicsIsBundledAndInstalledByDefault() {
+        val bundled = PythonPackageManager.BUNDLED.firstOrNull { it.name == "manim-physics" }
+        assertNotNull("manim-physics should be a bundled, always-installed package", bundled)
+        assertEquals("manim_physics", bundled!!.importName)
+        assertEquals("xnotes-manim-physics-compat-1", bundled.version)
+        assertTrue(bundled.description.contains("manim_physics", ignoreCase = true))
+        assertTrue(PythonPackageManager.TRUSTED.any { it.name == "manim-physics" && it.importName == "manim_physics" })
+    }
+
     @Test fun versionSpecifiersAndNormalization() {
         assertEquals("typing-extensions", PythonPackageManager.normalize("Typing_Extensions"))
         assertTrue(PythonPackageManager.versionSatisfies("2.32.3", ">=2.31,<3"))

@@ -138,11 +138,13 @@ object PythonPackageManager {
         BundledPythonPackage("pillow", "PIL", "11.0.0", "Image loading, editing and saving."),
         BundledPythonPackage("polars", "polars", "xnotes-polars-compat-1", "Bundled pure-Python Polars-compatible DataFrame engine."),
         BundledPythonPackage("manim", "manim", "xnotes-manim-compat-1", "Animation engine for explanatory math videos (bundled pure-Python Manim-compatible layer)."),
+        BundledPythonPackage("manim-physics", "manim_physics", "xnotes-manim-physics-compat-1", "Physics simulation extension for Manim (bundled pure-Python manim_physics-compatible layer)."),
     )
 
     val TRUSTED: List<TrustedPythonPackage> = listOf(
         TrustedPythonPackage("requests", "requests", "Simple HTTP requests with sessions, auth, JSON and streaming."),
         TrustedPythonPackage("manim", "manim", "Animation engine for explanatory math videos (bundled pure-Python compatibility layer; installed by default)."),
+        TrustedPythonPackage("manim-physics", "manim_physics", "Physics simulation extension for Manim (bundled pure-Python compatibility layer; installed by default)."),
         TrustedPythonPackage("urllib3", "urllib3", "Low-level HTTP client used by requests."),
         TrustedPythonPackage("certifi", "certifi", "Curated Mozilla CA bundle for TLS verification."),
         TrustedPythonPackage("charset-normalizer", "charset_normalizer", "Fast charset detection used by requests."),

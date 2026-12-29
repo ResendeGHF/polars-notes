@@ -25,6 +25,7 @@ import os
 import socket
 import ssl
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -78,9 +79,13 @@ _real_ssl_wrap_bio = ssl.SSLContext.wrap_bio
 
 _guard = threading.local()
 _PATCHED = False
+_PROCESS_PATCHED = False
 _REAL_THREAD_WRAPPED = False
 _BLOCKED_MODULES = frozenset({
-    "subprocess", "_posixsubprocess", "ctypes", "_ctypes", "cffi", "_cffi_backend",
+    # ``subprocess`` itself may be imported so libraries/tests can inspect it, but every
+    # process-starting entry point (subprocess.Popen/run/call/check_*, os/posix fork/exec/
+    # spawn/system/popen, _posixsubprocess.fork_exec, multiprocessing, pty) stays denied.
+    "_posixsubprocess", "posix", "ctypes", "_ctypes", "cffi", "_cffi_backend",
     "java", "java.android", "java.chaquopy", "chaquopy", "xnotes_kernel",
     "multiprocessing", "pty",
 })
@@ -825,6 +830,92 @@ def _deny_process(*args, **kwargs):
     raise PermissionError("Starting processes is blocked in the notebook sandbox")
 
 
+_PROCESS_AUDIT_EVENTS = frozenset({
+    "os.system", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty",
+    "subprocess.Popen", "pty.spawn",
+})
+
+
+def _process_audit_hook(event, args):
+    if event in _PROCESS_AUDIT_EVENTS:
+        raise PermissionError("Starting processes is blocked in the notebook sandbox")
+
+
+def _install_importlib_guard() -> None:
+    """Apply the same blocked-module policy to ``importlib`` helpers."""
+    try:
+        import importlib
+        real_import_module = importlib.import_module
+        real_reload = importlib.reload
+    except Exception:
+        return
+
+    def guarded_import_module(name, package=None):
+        root = (name or "").split(".", 1)[0]
+        if root in _BLOCKED_MODULES and not _caller_is_library():
+            raise ImportError(f"Import of '{name}' is blocked in the notebook sandbox")
+        return real_import_module(name, package)
+
+    def guarded_reload(module):
+        name = getattr(module, "__name__", "") or ""
+        root = str(name).split(".", 1)[0]
+        if (root in _BLOCKED_MODULES or root == "subprocess") and not _caller_is_library():
+            raise ImportError(f"Reload of '{name}' is blocked in the notebook sandbox")
+        return real_reload(module)
+
+    try:
+        importlib.import_module = guarded_import_module
+        importlib.reload = guarded_reload
+    except Exception:
+        pass
+
+
+def _install_process_guard() -> None:
+    """Deny process creation while keeping ``import subprocess`` usable in cells."""
+    global _PROCESS_PATCHED
+    if _PROCESS_PATCHED:
+        return
+    os_names = (
+        "system", "popen", "fork", "forkpty", "execl", "execle", "execlp", "execlpe",
+        "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
+        "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "posix_spawnp",
+        "_execvpe", "_spawnvef",
+    )
+    for module in (os, sys.modules.get("posix")):
+        if module is None:
+            continue
+        for name in os_names:
+            if hasattr(module, name):
+                try:
+                    setattr(module, name, _deny_process)
+                except Exception:
+                    pass
+    for name in (
+        "Popen", "run", "call", "check_call", "check_output", "getoutput", "getstatusoutput",
+    ):
+        if hasattr(subprocess, name):
+            try:
+                setattr(subprocess, name, _deny_process)
+            except Exception:
+                pass
+    posix_subprocess = getattr(subprocess, "_posixsubprocess", None) or sys.modules.get("_posixsubprocess")
+    if posix_subprocess is not None and hasattr(posix_subprocess, "fork_exec"):
+        try:
+            posix_subprocess.fork_exec = _deny_process
+        except Exception:
+            pass
+    if hasattr(subprocess, "_fork_exec"):
+        try:
+            subprocess._fork_exec = _deny_process
+        except Exception:
+            pass
+    try:
+        sys.addaudithook(_process_audit_hook)
+    except Exception:
+        pass
+    _PROCESS_PATCHED = True
+
+
 def _guard_ctypes_call(real):
     def wrapped(*args, **kwargs):
         frame = _first_external_frame(2)
@@ -918,6 +1009,7 @@ def _install_guard() -> None:
     _collect_allowed_read_prefixes()
     builtins.open = _guarded_open
     builtins.__import__ = _guarded_import
+    _install_importlib_guard()
     io.open = _guarded_io_open
     try:
         import _io
@@ -943,16 +1035,7 @@ def _install_guard() -> None:
     os.link = _guard_rename(_real_link)
     os.chdir = _guarded_chdir
     os.getcwd = _guarded_getcwd
-    for _name in (
-        "system", "popen", "fork", "forkpty", "execl", "execle", "execlp", "execlpe",
-        "execv", "execve", "execvp", "execvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
-        "spawnv", "spawnve", "spawnvp", "spawnvpe", "posix_spawn", "posix_spawnp",
-    ):
-        if hasattr(os, _name):
-            try:
-                setattr(os, _name, _deny_process)
-            except Exception:
-                pass
+    _install_process_guard()
     try:
         import _ctypes
         if hasattr(_ctypes, "dlopen"):
@@ -970,15 +1053,6 @@ def _install_guard() -> None:
             ctypes.cdll._dlltype = ctypes.CDLL
         if hasattr(ctypes, "pydll"):
             ctypes.pydll._dlltype = ctypes.PyDLL
-    except Exception:
-        pass
-    try:
-        import subprocess
-        subprocess.Popen = _deny_process
-        subprocess.run = _deny_process
-        subprocess.call = _deny_process
-        subprocess.check_call = _deny_process
-        subprocess.check_output = _deny_process
     except Exception:
         pass
     _guard_threads()
@@ -1867,9 +1941,9 @@ def shutdown_all() -> str:
         managed = bool(_PACKAGES_DIR) and isinstance(file, str) and file.startswith(_PACKAGES_DIR + os.sep)
         bundled = isinstance(file, str) and (
             "/AssetFinder/requirements/" in file
-            or (root in ("polars", "manim") and "/AssetFinder/app/" in file)
+            or (root in ("polars", "manim", "manim_physics") and "/AssetFinder/app/" in file)
         )
-        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars", "manim", "pandas") or managed or bundled:
+        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars", "manim", "manim_physics", "pandas") or managed or bundled:
             sys.modules.pop(name, None)
     try:
         import linecache

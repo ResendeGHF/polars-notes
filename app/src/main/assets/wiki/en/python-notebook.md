@@ -13,6 +13,7 @@ The Python Notebook is an optional, on-demand scientific Python environment insi
   - Pillow 11.0.0
   - `polars` compatibility module (`app/src/main/python/polars.py`) implementing `DataFrame`/`Series`, expressions, grouping, joins, CSV/JSON I/O, and the same result-card rendering (`import polars as pl`). Native Polars has no Android wheel, so this pure-Python module is bundled.
   - `manim` compatibility module (`app/src/main/python/manim.py`, bundled as `manim` `xnotes-manim-compat-1`) implementing common Manim mobjects/shapes, `Text`/`MathTex`, axes/graphs, `ValueTracker`, animations (`Create`, `Write`, `FadeIn`, `FadeOut`, `Transform`, `ReplacementTransform`, `.animate`, groups/lag/succession) and `Scene` rendering to PNG + animated GIF in the sandbox with Matplotlib/Pillow; native Manim (Cairo/Pango/ModernGL/Skia) has no Android wheel, so this pure-Python layer is bundled and installed by default.
+  - `manim_physics` compatibility module (`app/src/main/python/manim_physics.py`, bundled as `manim-physics` `xnotes-manim-physics-compat-1`) implementing common `manim_physics` APIs—`Charge`, `ElectricField`, `Wire`, `MagneticField`, `Lens`, `Ray`/`snell`/`antisnell`/`intersection`, `RadialWave`/`LinearWave`/`StandingWave`, `Pendulum`/`MultiPendulum`, and `Space`/`SpaceScene` rigid-body simulation—without pymunk, shapely or native extensions; installed by default.
 - **Lazy imports:** the kernel does not import NumPy/SciPy/SymPy/Matplotlib/Pillow at startup; a cell pays import cost only when it imports them. Noisy third-party `DeprecationWarning`s (e.g. Matplotlib 3.6 with pyparsing 3.x) are filtered for clean stderr.
 - **Sessions:** a note's session key is `note:<uri-or-doc-id>`; an instance's is `instance:<uri-or-unsaved>:<workspaceKey>`. Each session has its own namespace, `In [n]` counter, queue, and sandbox directory under `filesDir/python_notes/<sha256-prefix>/sandbox`. Variables/namespaces never leak between notes or instances.
 - **Dormant by design:** opening the Python pane registers the note's session and restores sandbox files, but **does not start Python**. The engine badge shows the off state until you press **Start engine** (or an approved LLM/VLM Python tool runs a cell). This avoids startup cost/RAM when merely browsing Math Studio.
@@ -108,8 +109,9 @@ The VLM tool can place outputs automatically by setting `place_image=true` / `pl
 
 - **Path guard:** the kernel patches common Python file entry points (`open`, `io.open`, `os.open`, `listdir`, `scandir`, `chdir`, `mkdir`/`makedirs`, `remove`/`unlink`, `rename`/`replace`, `rmdir`, `stat`/`lstat`, `access`, `symlink`/`link`, and related helpers) while recording real implementations first. Inside a session, relative paths resolve under that session's sandbox. Absolute paths are accepted only inside the session sandbox (or read-only for trusted bundled/package/system paths required by scientific libraries). Parent traversal, drive-qualified paths, symlink escapes, and writes to app-private data fail with `PermissionError`.
 - **Trusted frames:** calls originating from recognized scientific-library frames (Matplotlib font/cache access, NumPy/SciPy/SymPy/Polars internals, importlib, Chaquopy asset importer) receive narrow exceptions only for their own config/cache/package extraction paths. User frames do not receive write access to app-private storage.
+- **Process guard:** `import subprocess` is available in cells for compatibility with libraries that inspect it, but process creation is denied with `PermissionError`: `subprocess.Popen`/`run`/`call`/`check_call`/`check_output`/`getoutput`/`getstatusoutput`, `os` and `posix` `system`/`popen`/`fork`/`forkpty`/`exec*`/`spawn*`/`posix_spawn*`, `_posixsubprocess.fork_exec`, `multiprocessing`, `pty`, and process audit events are blocked; `ctypes`/`cffi` and Python/Java interop imports remain blocked as well. Direct `import posix` and `import _posixsubprocess` are blocked in user cells.
 - **Network guard:** a Python audit hook plus socket and SSL wrappers enforce the HTTPS/public-unicast/port-443 policy above for outbound sockets, reject bind/listen/accept/sendto/sendmsg, UDP/raw sockets and external AF_UNIX connections, resolve hostnames before validated numeric connects, and reject client SSL contexts with verification or hostname checking disabled. TLS verification uses Chaquopy's bundled CA bundle when available. A cell cannot reach loopback/LAN/metadata services or listen for inbound connections through Python sockets; `AF_UNIX` socketpairs remain only as in-process plumbing. This is a Python-level guardrail, not an OS firewall; native/Java interop or deliberately malicious code can bypass Python hooks, and allowed cells can still upload data they can read to public HTTPS hosts.
-- **Not an OS sandbox:** CPython runs in-process with Polars' Android UID and exposes Python/Java interop through Chaquopy. The path and network guards are guardrails for normal notebook APIs, not a containment boundary against deliberately malicious Python or native code. Treat code and model-proposed code as trusted local code and review it in the VLM Ask dialog when applicable. See [Sync, security, backups, and updates](sync-security.md).
+- **Not an OS sandbox:** CPython runs in-process with Polars' Android UID and exposes Python/Java interop through Chaquopy. The path, process and network guards are guardrails for normal notebook APIs, not a containment boundary against deliberately malicious Python or native code. Treat code and model-proposed code as trusted local code and review it in the VLM Ask dialog when applicable. See [Sync, security, backups, and updates](sync-security.md).
 - **Resource limits:** single cell run timeout for VLM-triggered cells is 180 seconds in the tool path; UI runs are cancellable with `KeyboardInterrupt`; outputs are bounded in count/size; table previews are capped; sandbox scan totals are bounded; the engine can be stopped/powered off to reclaim memory.
 
 ## Package manager (Packages)
@@ -127,11 +129,11 @@ The **Packages** button in the notebook toolbar opens the curated pure-Python pa
 
 - **Allowed hosts only:** `pypi.org`, `www.pypi.org`, `files.pythonhosted.org`, HTTPS only, with redirect and URL host validation. JSON metadata capped at 16 MiB; wheel capped at 16 MiB; uncompressed wheel capped at 64 MiB; max 4,000 entries; max 16 MiB per entry.
 - **Wheel requirements:** filename/format must be a single pure-Python `py3-none-any` wheel; SHA-256 digest must match the value published in PyPI metadata; archive entries must be relative/non-traversing/non-symlink; reject absolute paths, `..`, native extensions (`.so`, `.pyd`, `.dll`, `.dylib`), ELF/Mach-O/PE payloads, and dangerous entries.
-- **Isolation:** installed packages go under `filesDir/python_notes/packages/site-packages`, never into the note sandbox or system paths. Bundled NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim are read-only and cannot be replaced/uninstalled. Runtime packages are third-party code executed in-process; uninstall anything you no longer trust.
+- **Isolation:** installed packages go under `filesDir/python_notes/packages/site-packages`, never into the note sandbox or system paths. Bundled NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim/Manim Physics are read-only and cannot be replaced/uninstalled. Runtime packages are third-party code executed in-process; uninstall anything you no longer trust.
 
 ### Allowlisted catalogue
 
-Bundled/read-only entries: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (import `PIL`), `polars` (compat), `manim` (compat).
+Bundled/read-only entries: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (import `PIL`), `polars` (compat), `manim` (compat), `manim-physics` (import `manim_physics`, compat).
 
 Installable trusted pure-Python packages currently include: `requests`, `urllib3`, `certifi`, `charset-normalizer`, `idna`, `httpx`, `httpcore`, `h11`, `anyio`, `sniffio`, `typing-extensions`, `rich`, `pygments`, `markdown-it-py`, `mdurl`, `networkx`, `beautifulsoup4`, `soupsieve`, `python-dateutil`, `tzdata`, `six`, `tabulate`, `openpyxl`, `et-xmlfile`, `pypdf`, `xlsxwriter`, `markdown`, `more-itertools`, `joblib`, `cloudpickle`, `pytest`, `pluggy`, `iniconfig`, `packaging`, `exceptiongroup`, `tomli`, `colorama`. Catalog membership is hard-coded; updating app versions may change the list.
 
@@ -195,8 +197,31 @@ scene           # previews the final frame in the notebook
 
 `manim` is bundled and installed by default (not a Packages download): the pure-Python compatibility layer covers common 2D mobject/geometry, text/MathTex, axes/graphs, ValueTracker, animation and Scene APIs and renders via the bundled Matplotlib/Pillow stack. It is not Manim's native Cairo/OpenGL 3D engine; files written by `Scene.render()` stay inside the session sandbox (`media/videos/...`).
 
+### Manim Physics (bundled by default)
+
+```python
+from manim import *
+from manim_physics import *
+
+class Fields(SpaceScene):
+    def construct(self):
+        charges = VGroup(Charge(1, LEFT * 2), Charge(-1, RIGHT * 2))
+        self.add(charges, ElectricField(*charges))
+        p = Pendulum(2)
+        self.add(p)
+        self.make_rigid_body(*p.bobs)
+        p.start_swinging()
+        self.wait(2)
+
+scene = Fields()
+scene.render()
+```
+
+`manim_physics` is bundled and installed by default as the read-only `manim-physics` package (`xnotes-manim-physics-compat-1`). The pure-Python compatibility module covers charges/electric fields, current-carrying wires/magnetic fields, lenses/rays, radial/linear/standing waves and simple pendulum/rigid-body `SpaceScene` simulations. It is not the upstream pymunk/shapely physics engine, and `import subprocess` in cells succeeds only for compatibility while starting processes remains blocked.
+
 ## Troubleshooting
 
+- **`import subprocess` succeeds but starting a process fails:** this is intentional. Process creation (`subprocess.Popen`/`run`, `os.system`, `fork`, spawn/exec, `multiprocessing`, `pty`, etc.) raises `PermissionError: Starting processes is blocked in the notebook sandbox`.
 - **Python pane says engine is off:** press **Start engine**. Opening the pane intentionally does not start it; this is not an error.
 - **`PermissionError: path is outside the notebook sandbox`:** use relative paths (recommended) or paths inside the session sandbox; `..` and app-private/system paths are blocked. Move files in through **Sandbox Files → Import files** or write them from code inside the sandbox.
 - **Network request fails with `PermissionError`:** cells only allow outbound HTTPS on port 443 to public internet addresses. Use an `https://` URL (no `http://`, other ports, localhost/LAN IPs or `.local` devices), do not try to bind/listen or use UDP/raw sockets, and import local files with **Sandbox Files → Import files** instead. Hostnames must go through `urllib`, `requests`, `httpx` or `socket.create_connection`, not raw `_socket` connects.
