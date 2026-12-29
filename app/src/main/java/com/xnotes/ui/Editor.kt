@@ -8852,10 +8852,14 @@ class Editor(
     internal val paintScope: kotlinx.coroutines.CoroutineScope get() = autosaveScope
 
     /** True when [uri] is a `.pcanva` holding exactly one paint item (a standalone painting). IO. */
-    internal fun looksLikePaintDocument(uri: String): Boolean =
-        runCatching {
+    internal fun looksLikePaintDocument(uri: String): Boolean {
+        // Seekable files answer from the manifest alone; a cloud pipe falls back to scanning.
+        val viaChannel = withBundleZip(uri) { ch -> canvasCodec.looksLikePaint(ch) }
+        if (viaChannel != null) return viaChannel
+        return runCatching {
             openDocumentStream(uri)?.use { canvasCodec.looksLikePaint(it) } == true
         }.getOrDefault(false)
+    }
 
     /** The containing folder's SAF doc id for [uri], for creating sibling documents. */
     internal fun parentFolderIdFor(uri: String): String? = parentDocIdOf(uri)
@@ -9014,11 +9018,13 @@ class Editor(
     }
 
     /** Read a painting's `.pcanva` document with its layer PNGs materialized. IO. */
-    internal fun readPaintDocument(uri: String): com.xnotes.core.infinite.InfiniteDocument? =
-        runCatching {
-            val (_, img) = workDirs(uri)
-            openDocumentStream(uri)?.use { canvasCodec.read(it, img) }
+    internal fun readPaintDocument(uri: String): com.xnotes.core.infinite.InfiniteDocument? {
+        val (_, img) = workDirs(uri)
+        return runCatching {
+            withBundleZip(uri) { ch -> canvasCodec.read(ch, img) }
+                ?: openDocumentStream(uri)?.use { canvasCodec.read(it, img) }
         }.getOrNull()
+    }
 
     /** Write a painting back to its `.pcanva` bundle safely and refresh its explorer tile. IO. */
     internal fun savePaintDocument(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean {
@@ -12419,12 +12425,47 @@ class Editor(
 
     private fun readXnote(uri: String, timing: com.xnotes.format.DocumentCodec.ReadTiming? = null): com.xnotes.core.model.Document? {
         val (pdf, img) = workDirs(uri)
-        return openDocumentStream(uri)?.use { codec.read(it, pdf, img, timing) }
+        // A seekable SAF descriptor reads the central directory and jumps straight to the
+        // manifest and stored assets; pipes and encrypted folders use the buffered stream path.
+        return withBundleZip(uri) { ch -> codec.read(ch, pdf, img, timing) }
+            ?: openDocumentStream(uri)?.use { codec.read(it, pdf, img, timing) }
     }
 
     private fun readXcanvas(uri: String): com.xnotes.core.infinite.InfiniteDocument? {
         val (_, img) = workDirs(uri)
-        return openDocumentStream(uri)?.use { canvasCodec.read(it, img) }
+        return withBundleZip(uri) { ch -> canvasCodec.read(ch, img) }
+            ?: openDocumentStream(uri)?.use { canvasCodec.read(it, img) }
+    }
+
+    /**
+     * Run [block] over [uri]'s seekable file channel when it is a plain (non-vault) file and the
+     * channel carries a readable ZIP directory. Returns null when the provider only offers a pipe
+     * or the file is encrypted, so the caller falls back to [openDocumentStream]. Parse exceptions
+     * from [block] propagate (they are real format failures, not reasons to re-read).
+     */
+    private inline fun <T> withBundleZip(uri: String, block: (java.nio.channels.FileChannel) -> T?): T? {
+        val root = browseRoot
+        if (root != null) {
+            val sealed = runCatching { protectingVault(root, uri) != null }.getOrDefault(false)
+            if (sealed) return null
+        }
+        val uriObj = runCatching { android.net.Uri.parse(uri) }.getOrNull() ?: return null
+        val pfd = runCatching { appContext.contentResolver.openFileDescriptor(uriObj, "r") }.getOrNull() ?: return null
+        try {
+            val ch = java.io.FileInputStream(pfd.fileDescriptor).channel
+            if (com.xnotes.format.BundleZip.directory(ch) == null) return null
+            return try {
+                block(ch)
+            } catch (e: com.xnotes.format.XNoteFormatException) {
+                throw e
+            } catch (e: com.xnotes.format.XCanvasFormatException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        } finally {
+            runCatching { pfd.close() }
+        }
     }
 
     /** Plaintext thumbnails of a sealed note are not written to the disk cache. */

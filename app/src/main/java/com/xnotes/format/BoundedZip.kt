@@ -48,6 +48,24 @@ object BoundedZip {
             }
         }
 
+        /** Begin an entry whose central-directory metadata is already known (random-access path). */
+        fun beginKnown(name: String, size: Long, compressedSize: Long, method: Int) {
+            begin(ZipEntry(name).apply {
+                this.size = size
+                this.compressedSize = compressedSize
+                this.method = method
+            })
+        }
+
+        /** Account for bytes copied outside [read] (a zero-copy stored-entry transfer). */
+        fun reserve(bytes: Long) {
+            if (bytes < 0 || currentEntry + bytes > limits.maxEntryBytes) throw BoundedZipException("archive entry is too large")
+            if (total + bytes > limits.maxTotalBytes) throw BoundedZipException("archive exceeds total size limit")
+            currentEntry += bytes
+            total += bytes
+            checkLimits()
+        }
+
         /** Advance to the next entry, enforcing the entry-count cap. */
         fun nextEntry(zip: ZipInputStream): ZipEntry? {
             val e = zip.nextEntry ?: return null
@@ -82,7 +100,7 @@ object BoundedZip {
         fun copyTo(input: InputStream, out: OutputStream, limit: Long = limits.maxEntryBytes): Long {
             val cap = minOf(limit, limits.maxEntryBytes, limits.maxTotalBytes - total)
             if (cap < 0) throw BoundedZipException("archive exceeds total size limit")
-            val buf = ByteArray(32 * 1024)
+            val buf = ByteArray(128 * 1024)
             var written = 0L
             while (true) {
                 val n = read(input, buf)
@@ -96,22 +114,25 @@ object BoundedZip {
 
         /** Drain whatever is left of the entry under the same caps so skipped entries cannot explode. */
         fun drain(input: InputStream) {
-            val buf = ByteArray(32 * 1024)
+            val buf = ByteArray(128 * 1024)
             while (true) {
                 if (read(input, buf) < 0) return
             }
         }
 
         /** A counting view over the current ZipInputStream entry. Closing it does not close the zip. */
-        fun stream(zip: ZipInputStream): InputStream = object : InputStream() {
+        fun stream(zip: ZipInputStream): InputStream = wrap(zip)
+
+        /** A counting view over any entry stream (used by the random-access bundle reader too). */
+        fun wrap(input: InputStream): InputStream = object : InputStream() {
             override fun read(): Int {
                 val one = ByteArray(1)
-                val n = read(zip, one, 0, 1)
+                val n = read(input, one, 0, 1)
                 return if (n <= 0) -1 else one[0].toInt() and 0xff
             }
 
             override fun read(b: ByteArray): Int = read(b, 0, b.size)
-            override fun read(b: ByteArray, off: Int, len: Int): Int = this@Reader.read(zip, b, off, len)
+            override fun read(b: ByteArray, off: Int, len: Int): Int = this@Reader.read(input, b, off, len)
             override fun close() = Unit
         }
 

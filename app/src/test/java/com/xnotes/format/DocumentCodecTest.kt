@@ -798,7 +798,7 @@ class DocumentCodecTest {
             }
         }
         assertEquals(
-            "{\"format\":\"pnote\",\"version\":1,\"writer\":${DocumentCodec.WRITER},\"dpi\":150,\"has_pdf\":false," +
+            "{\"format\":\"pnote\",\"version\":${DocumentCodec.VERSION},\"writer\":${DocumentCodec.WRITER},\"dpi\":150,\"has_pdf\":false," +
                 "\"bookmarks\":[{\"page\":0,\"label\":\"Intro\"}]," +
                 "\"pages\":[{\"width\":100,\"height\":200,\"pdf_page\":null,\"items\":[" +
                 "{\"kind\":\"stroke\",\"tool\":\"speed\",\"config\":{\"base_width\":3.5," +

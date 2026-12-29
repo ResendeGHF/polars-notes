@@ -48,7 +48,6 @@ import com.xnotes.core.model.TapePattern
 import com.xnotes.core.model.TapeShape
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.TextStyle
-import com.xnotes.core.model.keepBorrowedTemplateSettings
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.ImageCodec
 import com.xnotes.core.pal.TextMeasurer
@@ -58,7 +57,6 @@ import com.xnotes.core.pdf.PdfPageGeometry
 import com.xnotes.paint.PaintReferences
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.StrokeEngine
-import com.xnotes.core.stroke.StrokeSimplify
 import com.xnotes.core.shapes.Axis
 import com.xnotes.core.shapes.Elbow
 import com.xnotes.core.shapes.FreePath
@@ -186,7 +184,7 @@ class DocumentCodec(
         val assets = imageAssets(doc)
         // Walked once for the whole save: a recording's file can be swapped for its .m4a meanwhile.
         val audio = audioAssets(doc)
-        ZipOutputStream(out).use { zos ->
+        ZipOutputStream(java.io.BufferedOutputStream(out, 128 * 1024)).use { zos ->
             // ALWAYS LEVEL 1. Do not put this back to the default 6, ever, however tempting the
             // file size looks. A manifest is nearly all sample digits and they compress about as
             // well either way: measured on a 17 page handwriting note, level 6 spent 1649 ms
@@ -1094,7 +1092,10 @@ class DocumentCodec(
         val audioFiles = HashMap<String, File>()
         var pdfFile: File? = null
         val bounded = BoundedZip.Reader(BoundedZip.NOTE)
-        ZipInputStream(input).use { zis ->
+        // ZipInputStream reads its headers through a tiny internal buffer; a raw SAF/pipe stream
+        // then costs one syscall per chunk. A large read-ahead buffer makes the sequential fallback
+        // (cloud pipes, encrypted folders) far cheaper too.
+        ZipInputStream(java.io.BufferedInputStream(input, 128 * 1024)).use { zis ->
             var entry: ZipEntry? = bounded.nextEntry(zis)
             while (entry != null) {
                 if (!entry.isDirectory) {
@@ -1166,9 +1167,148 @@ class DocumentCodec(
                 entry = bounded.nextEntry(zis)
             }
         }
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, timing)
+    }
 
+    /**
+     * Random-access read of a `.pnote` on a seekable channel. The manifest is parsed first straight
+     * from the central directory, then stored assets are transferred straight into temp files
+     * (zero-copy where the filesystem supports it) without scanning or inflating the whole ZIP.
+     * Returns null when [ch] is not a plain ZIP the central directory can describe, so callers can
+     * fall back to the stream reader (cloud pipes, wrapped/embedded notes).
+     */
+    fun read(
+        ch: java.nio.channels.FileChannel,
+        pdfDir: File? = null,
+        imageDir: File? = null,
+        timing: ReadTiming? = null,
+    ): Document? {
+        val entries = BundleZip.directory(ch) ?: return null
+        forkShapesRead = 0
+        var manifest: ParsedManifest? = null
+        var flowBytes: ByteArray? = null
+        var markupBytes: ByteArray? = null
+        val templates = HashMap<String, String>()
+        val packages = HashMap<String, File>()
+        val imageFiles = HashMap<String, File>()
+        val audioFiles = HashMap<String, File>()
+        var pdfFile: File? = null
+        val bounded = BoundedZip.Reader(BoundedZip.NOTE)
+        for (e in entries) {
+            if (e.name.endsWith("/")) continue
+            bounded.beginKnown(e.name, e.size, e.compressedSize, e.method)
+            val name = e.name
+            when {
+                name == "manifest.json" -> {
+                    if (manifest == null) {
+                        val started = System.nanoTime()
+                        val parsed = BundleZip.readEntry(ch, e) { raw ->
+                            val probe = InflateProbe(bounded.wrap(raw))
+                            val t = System.nanoTime()
+                            val result = try {
+                                parseManifest(JsonPull(InputStreamReader(probe, Charsets.UTF_8)))
+                            } catch (_: JsonPullException) {
+                                throw XNoteFormatException(NOT_XNOTE)
+                            }
+                            timing?.inflateMs = probe.nanos / 1_000_000L
+                            timing?.parseMs = (System.nanoTime() - t - probe.nanos) / 1_000_000L
+                            result
+                        } ?: throw XNoteFormatException(NOT_XNOTE)
+                        manifest = parsed
+                        if (timing != null && timing.parseMs == 0L && timing.inflateMs == 0L) {
+                            timing.parseMs = (System.nanoTime() - started) / 1_000_000L
+                        }
+                    }
+                }
+                name == "assets/source.pdf" -> {
+                    if (pdfDir != null) {
+                        val started = System.nanoTime()
+                        val f = File.createTempFile("src", ".pdf", pdfDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else {
+                            pdfFile = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                name.startsWith("assets/image-") -> {
+                    if (imageDir != null) {
+                        val started = System.nanoTime()
+                        val f = File.createTempFile("img", null, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else {
+                            imageFiles[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                name.startsWith(AUDIO_ASSET) -> {
+                    if (imageDir != null) {
+                        val started = System.nanoTime()
+                        val f = File.createTempFile("aud", null, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else {
+                            audioFiles[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                name.startsWith(TEMPLATE_ASSET) && name.endsWith(TEMPLATE_EXT) -> {
+                    val key = name.substring(TEMPLATE_ASSET.length, name.length - TEMPLATE_EXT.length)
+                    if (imageDir != null && TEMPLATE_KEY.matches(key)) {
+                        val f = File.createTempFile("tpl", TEMPLATE_EXT, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else packages[key] = f
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                name == FlowXml.ENTRY_NAME -> {
+                    flowBytes = BundleZip.readEntry(ch, e) { raw ->
+                        bounded.readBytes(bounded.wrap(raw), 32L shl 20)
+                    }
+                }
+                name == MarkupsXfdf.ENTRY_NAME -> {
+                    markupBytes = BundleZip.readEntry(ch, e) { raw ->
+                        bounded.readBytes(bounded.wrap(raw), MarkupsXfdf.MAX_BYTES.toLong())
+                    }
+                }
+                name.startsWith(TEMPLATE_DIR) && name.endsWith(TEMPLATE_EXT) -> {
+                    val key = name.substring(TEMPLATE_DIR.length, name.length - TEMPLATE_EXT.length)
+                    val bytes = BundleZip.readEntry(ch, e) { raw ->
+                        bounded.readBytes(bounded.wrap(raw), TemplateReader.MAX_BYTES.toLong())
+                    }
+                    if (bytes != null && TEMPLATE_KEY.matches(key)) templates[key] = String(bytes, Charsets.UTF_8)
+                }
+                else -> {
+                    // Unknown future assets are skipped, but still count against the caps.
+                    if (e.size > 0) bounded.reserve(e.size)
+                }
+            }
+        }
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, timing)
+    }
+
+    private fun buildDocument(
+        manifest: ParsedManifest?,
+        flowBytes: ByteArray?,
+        markupBytes: ByteArray?,
+        templates: HashMap<String, String>,
+        packages: HashMap<String, File>,
+        imageFiles: HashMap<String, File>,
+        audioFiles: HashMap<String, File>,
+        pdfFile: File?,
+        timing: ReadTiming?,
+    ): Document {
         val m = manifest ?: throw XNoteFormatException(NOT_XNOTE)
         if (!m.formatOk) throw XNoteFormatException(NOT_XNOTE)
+        BundleMigrations.requireNoteVersion(m.version)
 
         val doc = Document(dpi = m.dpi)
         doc.fileId = m.fileId
@@ -1192,10 +1332,13 @@ class DocumentCodec(
 
         if (m.pages.isEmpty()) {
             doc.pages.add(Page.blank(PageSize.A4, Orientation.PORTRAIT, m.dpi))
+            BundleMigrations.migrateNote(doc, m.version, m.writer) { ms -> timing?.compactMs = ms }
             return doc
         }
         doc.pages.addAll(m.pages)
-        if (m.writer < OWN_TEMPLATE_SETTINGS_SINCE) doc.keepBorrowedTemplateSettings()
+        // Version migrations run before markups are materialised, matching the old per-writer
+        // template inheritance and ink compaction order.
+        BundleMigrations.migrateNote(doc, m.version, m.writer) { ms -> timing?.compactMs = ms }
         markupBytes?.let { MarkupsXfdf.readInto(doc.pages, it) }
 
         // Image entries stream out of the zip after the manifest, so image items materialize only
@@ -1229,27 +1372,6 @@ class DocumentCodec(
         // Every page's items are in, so connectors can glue to whatever their ends name.
         for (glue in m.pageGlue) glue.resolve()
 
-        // Ink written before pen-up sample reduction shipped (writer < 43, or no writer field at
-        // all) carries far more samples than the ribbon needs; compact it once at load. In-memory
-        // only — the file shrinks whenever the user next edits and saves.
-        if (m.writer < SIMPLIFIED_SINCE && StrokeSimplify.enabled) {
-            val compactStart = System.nanoTime()
-            doc.compactedOnLoad = true
-            for (page in doc.pages) {
-                for (item in page.items) {
-                    if (item !is Stroke || item.straight) continue
-                    val slim = StrokeSimplify.simplify(
-                        item.samples, item.geometry().halfWidths, StrokeSimplify.LEGACY_EPS,
-                        item.smoothScale, item.config.directionStrength,
-                    )
-                    if (slim.size != item.samples.size) {
-                        item.setSamples(slim)
-                    }
-                    item.invalidate() // also frees the geometry built for the width channel
-                }
-            }
-            timing?.compactMs = (System.nanoTime() - compactStart) / 1_000_000L
-        }
         for (page in doc.pages) {
             doc.layers.adopt(page.items)
             if (!doc.layers.inOrder(page.items)) {
@@ -1265,6 +1387,7 @@ class DocumentCodec(
 
     private class ParsedManifest {
         var formatOk = false
+        var version = 1
         var layers: List<Layer> = emptyList()
         var activeLayer: Int? = null
         var writer = 0
@@ -1404,6 +1527,7 @@ class DocumentCodec(
                     if (stringOr(p, "") !in NOTE_FORMATS) throw XNoteFormatException(NOT_XNOTE)
                     m.formatOk = true
                 }
+                "version" -> m.version = intOr(p, 1)
                 "writer" -> m.writer = intOr(p, 0)
                 "file_id" -> m.fileId = stringOr(p, "")
                 "created" -> m.created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -2429,9 +2553,16 @@ class DocumentCodec(
         val layers = ArrayList<PaintLayer>(spec.layers.size)
         for (l in spec.layers) {
             val file = imageFiles[l.asset] ?: continue
-            val size = imageCodec.probeFile(file.path) ?: continue
-            if (size.width <= 0 || size.height <= 0) continue
-            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped, l.reference))
+            // Schema v2 records layer pixel sizes in the manifest; v1 files fall back to probing.
+            var w = l.width
+            var h = l.height
+            if (w <= 0 || h <= 0) {
+                val size = imageCodec.probeFile(file.path) ?: continue
+                w = size.width
+                h = size.height
+            }
+            if (w <= 0 || h <= 0) continue
+            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, w, h), l.alphaLock, l.clipped, l.reference))
         }
         if (layers.isEmpty()) return null
         val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
@@ -2921,18 +3052,11 @@ class DocumentCodec(
         const val FORMAT = "pnote"
         /** Manifest formats this build reads: what it writes, plus the legacy `.xnote` mark. */
         private val NOTE_FORMATS = setOf(FORMAT, "xnote")
-        const val VERSION = 1
+        const val VERSION = BundleMigrations.NOTE_VERSION
 
         /** The com.xnotes versionCode stamped into manifests this build writes ("writer"), kept
          *  in step with the release that carries it. Old readers ignore the unknown key. */
-        const val WRITER = 67
-
-        /** Writers at/after this versionCode reduce ink samples at pen-up; ink from older
-         *  writers (or files with no "writer" at all) is compacted once at load instead. */
-        private const val SIMPLIFIED_SINCE = 43
-
-        /** Pages in notes from writers before this versionCode borrowed template settings; they are copied in at load. */
-        private const val OWN_TEMPLATE_SETTINGS_SINCE = 67
+        const val WRITER = 109
 
         private const val NOT_XNOTE = "Not an xnotes document"
 

@@ -494,7 +494,7 @@ class CanvasCodecTest {
 
     @Test fun theManifestCarriesItsFormatTag() {
         val text = manifestText(InfiniteDocument())
-        assertTrue(text.startsWith("{\"format\":\"pcanva\",\"version\":1,\"writer\":"))
+        assertTrue(text.startsWith("{\"format\":\"pcanva\",\"version\":${CanvasCodec.VERSION},\"writer\":"))
         assertTrue("no page array belongs in a canvas manifest", !text.contains("\"pages\""))
     }
 

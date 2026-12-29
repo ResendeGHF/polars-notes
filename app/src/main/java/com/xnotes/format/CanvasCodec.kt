@@ -99,7 +99,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         // Named up front by the same walk the manifest makes, so the entries can go in before it.
         val assets = imageAssets(doc)
         val audio = audioAssets(doc)
-        ZipOutputStream(out).use { zos ->
+        ZipOutputStream(java.io.BufferedOutputStream(out, 128 * 1024)).use { zos ->
             // ALWAYS LEVEL 1, for the reasons spelled out at the same line in [DocumentCodec.write].
             // Do not put it back to the default 6 to save disk. Speed wins here, always.
             zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
@@ -735,7 +735,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val imageFiles = HashMap<String, File>()
         val audioFiles = HashMap<String, File>()
         val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
-        ZipInputStream(input).use { zis ->
+        ZipInputStream(java.io.BufferedInputStream(input, 128 * 1024)).use { zis ->
             var entry: ZipEntry? = bounded.nextEntry(zis)
             while (entry != null) {
                 if (!entry.isDirectory) {
@@ -771,9 +771,72 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 entry = bounded.nextEntry(zis)
             }
         }
+        return buildDocument(manifest, imageFiles, audioFiles)
+    }
 
+    /**
+     * Random-access read of a `.pcanva` on a seekable channel: manifest first from the central
+     * directory, then stored assets copied straight to temp files. Returns null when [ch] is not a
+     * plain ZIP the central directory can describe (so callers can fall back to [read]).
+     */
+    fun read(ch: java.nio.channels.FileChannel, imageDir: File? = null): InfiniteDocument? {
+        val entries = BundleZip.directory(ch) ?: return null
+        forkShapesRead = 0
+        var manifest: ParsedManifest? = null
+        val imageFiles = HashMap<String, File>()
+        val audioFiles = HashMap<String, File>()
+        val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
+        for (e in entries) {
+            if (e.name.endsWith("/")) continue
+            bounded.beginKnown(e.name, e.size, e.compressedSize, e.method)
+            val name = e.name
+            when {
+                name == "manifest.json" -> {
+                    if (manifest == null) {
+                        manifest = BundleZip.readEntry(ch, e) { raw ->
+                            try {
+                                parseManifest(JsonPull(InputStreamReader(bounded.wrap(raw), Charsets.UTF_8)))
+                            } catch (_: JsonPullException) {
+                                throw XCanvasFormatException(NOT_XCANVAS)
+                            }
+                        } ?: throw XCanvasFormatException(NOT_XCANVAS)
+                    }
+                }
+                name.startsWith("assets/image-") -> {
+                    if (imageDir != null) {
+                        val f = File.createTempFile("img", null, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else imageFiles[name] = f
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                name.startsWith(AUDIO_ASSET) -> {
+                    if (imageDir != null) {
+                        val f = File.createTempFile("aud", null, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else audioFiles[name] = f
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                else -> {
+                    // Unknown future assets are skipped; they still count against the caps.
+                    if (e.size > 0) bounded.reserve(e.size)
+                }
+            }
+        }
+        return buildDocument(manifest, imageFiles, audioFiles)
+    }
+
+    private fun buildDocument(
+        manifest: ParsedManifest?,
+        imageFiles: HashMap<String, File>,
+        audioFiles: HashMap<String, File>,
+    ): InfiniteDocument {
         val m = manifest ?: throw XCanvasFormatException(NOT_XCANVAS)
         if (!m.formatOk) throw XCanvasFormatException(NOT_XCANVAS)
+        BundleMigrations.requireCanvasVersion(m.version)
 
         val doc = InfiniteDocument(dpi = m.dpi)
         doc.fileId = m.fileId
@@ -810,6 +873,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         doc.layers.restore(LayerStack(m.layers).also { stack -> m.activeLayer?.let { stack.active = it } })
         doc.layers.adopt(items)
         doc.addAll(if (doc.layers.inOrder(items)) items else doc.layers.sorted(items))
+        BundleMigrations.migrateCanvas(doc, m.version, m.writer)
         return doc
     }
 
@@ -820,40 +884,11 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
      */
     fun looksLikePaint(input: InputStream): Boolean = runCatching {
         val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
-        ZipInputStream(input).use { zis ->
+        ZipInputStream(java.io.BufferedInputStream(input, 64 * 1024)).use { zis ->
             var entry = bounded.nextEntry(zis)
             while (entry != null) {
                 if (entry.name == "manifest.json") {
-                    val p = JsonPull(InputStreamReader(bounded.stream(zis), Charsets.UTF_8))
-                    var formatOk = false
-                    var items = 0
-                    var firstKind = ""
-                    p.beginObject()
-                    while (p.hasNext()) {
-                        when (p.nextName()) {
-                            "format" -> formatOk = stringOr(p, "") in CANVAS_FORMATS
-                            "items" -> {
-                                if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
-                                p.beginArray()
-                                while (p.hasNext()) {
-                                    if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
-                                    var kind = ""
-                                    p.beginObject()
-                                    while (p.hasNext()) {
-                                        if (p.nextName() == "kind") kind = stringOr(p, "") else p.skipValue()
-                                    }
-                                    p.endObject()
-                                    items++
-                                    if (items == 1) firstKind = kind
-                                }
-                                p.endArray()
-                                if (items > 1) break
-                            }
-                            else -> p.skipValue()
-                        }
-                    }
-                    p.endObject()
-                    return@use formatOk && items == 1 && firstKind == PaintItem.KIND
+                    return@runCatching isPaintManifest(bounded.wrap(zis))
                 }
                 bounded.drain(zis)
                 zis.closeEntry()
@@ -862,6 +897,48 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             false
         }
     }.getOrDefault(false)
+
+    /** Random-access [looksLikePaint]: reads only the manifest straight from the ZIP directory. */
+    fun looksLikePaint(ch: java.nio.channels.FileChannel): Boolean = runCatching {
+        val entries = BundleZip.directory(ch) ?: return@runCatching false
+        val manifest = BundleZip.entry(entries, "manifest.json") ?: return@runCatching false
+        val bounded = BoundedZip.Reader(BoundedZip.CANVAS)
+        bounded.beginKnown(manifest.name, manifest.size, manifest.compressedSize, manifest.method)
+        BundleZip.readEntry(ch, manifest) { raw -> isPaintManifest(bounded.wrap(raw)) } == true
+    }.getOrDefault(false)
+
+    /** Parses just enough of a manifest stream to say whether it is a single-paint canvas bundle. */
+    private fun isPaintManifest(json: InputStream): Boolean {
+        val p = JsonPull(InputStreamReader(json, Charsets.UTF_8))
+        var formatOk = false
+        var items = 0
+        var firstKind = ""
+        p.beginObject()
+        while (p.hasNext()) {
+            when (p.nextName()) {
+                "format" -> formatOk = stringOr(p, "") in CANVAS_FORMATS
+                "items" -> {
+                    if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
+                    p.beginArray()
+                    while (p.hasNext()) {
+                        if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+                        var kind = ""
+                        p.beginObject()
+                        while (p.hasNext()) {
+                            if (p.nextName() == "kind") kind = stringOr(p, "") else p.skipValue()
+                        }
+                        p.endObject()
+                        items++
+                        if (items == 1) firstKind = kind
+                    }
+                    p.endArray()
+                    if (items > 1) break
+                }
+                else -> p.skipValue()
+            }
+        }
+        return formatOk && items == 1 && firstKind == PaintItem.KIND
+    }
 
     /**
      * A canvas's created time, read from [ch] through the zip's central directory straight to the head of
@@ -909,6 +986,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
 
     private class ParsedManifest {
         var formatOk = false
+        var version = 1
         var layers: List<Layer> = emptyList()
         var activeLayer: Int? = null
         var writer = 0
@@ -987,6 +1065,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                     if (stringOr(p, "") !in CANVAS_FORMATS) throw XCanvasFormatException(NOT_XCANVAS)
                     m.formatOk = true
                 }
+                "version" -> m.version = intOr(p, 1)
                 "writer" -> m.writer = intOr(p, 0)
                 "file_id" -> m.fileId = stringOr(p, "")
                 "created" -> m.created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
@@ -1828,9 +1907,16 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val layers = ArrayList<PaintLayer>(spec.layers.size)
         for (l in spec.layers) {
             val file = imageFiles[l.asset] ?: continue
-            val size = imageCodec.probeFile(file.path) ?: continue
-            if (size.width <= 0 || size.height <= 0) continue
-            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, size.width, size.height), l.alphaLock, l.clipped, l.reference))
+            // Schema v2 records layer pixel sizes in the manifest; v1 files fall back to probing.
+            var w = l.width
+            var h = l.height
+            if (w <= 0 || h <= 0) {
+                val size = imageCodec.probeFile(file.path) ?: continue
+                w = size.width
+                h = size.height
+            }
+            if (w <= 0 || h <= 0) continue
+            layers.add(PaintLayer(l.id, l.name, l.visible, l.opacity, l.blend, ImageData(file, w, h), l.alphaLock, l.clipped, l.reference))
         }
         if (layers.isEmpty()) return null
         val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
@@ -2031,14 +2117,14 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         const val FORMAT = "pcanva"
         /** Manifest formats this build reads: what it writes, plus the legacy `.xcanvas` mark. */
         private val CANVAS_FORMATS = setOf(FORMAT, "xcanvas")
-        const val VERSION = 1
+        const val VERSION = BundleMigrations.CANVAS_VERSION
 
         /** File extension of the bundle, without the dot. */
         const val EXTENSION = InfiniteDocument.EXTENSION
 
         /** The com.xnotes versionCode stamped into manifests this build writes. Old readers
          *  ignore the unknown key; new readers use it to date a file's conventions. */
-        const val WRITER = 47
+        const val WRITER = 109
 
         /** Default shape outline colour for a shape whose stroke colour did not survive. */
         private val DEFAULT_SHAPE_STROKE = Rgba(0, 230, 118, 255)

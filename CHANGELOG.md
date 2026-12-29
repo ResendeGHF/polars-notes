@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Faster opening, paint loading screen and versioned bundles
+
+- Made opening every file faster: seekable `.pnote`/`.pcanva` files now read the ZIP central directory directly, parse the manifest from the end without scanning stored assets, and copy stored assets straight to their work files with channel transfers; cloud pipes and encrypted folders use a 128 KiB read-ahead buffer and larger copy buffers. The explorer's `.pcanva` paint check and `CanvasCodec`/`DocumentCodec` peeks now read only the manifest.
+- Reworked the paint engine to open with small sampled previews instead of decoding every full-resolution layer tile up front. Full 512 px tiles load lazily on demand while zooming or editing in the background, previews are patched in place after edits, untouched layers still reuse their original PNG bytes on save, and edited lazy layers merge their tiles over the source PNG so no pixels are lost. Very large paintings open in a fraction of the previous time and use far less memory at fit view.
+- Added a full-screen loading screen to the paint editor with the painting title, an indeterminate spinner and layer preparation progress; the “Couldn’t open the painting” screen now appears only after a real failure (with Close/Back), never while a heavy file is still loading. Added English, Brazilian Portuguese and Simplified Chinese strings.
+- Introduced schema-versioned `.pnote`/`.pcanva` bundles (`version` 2, writer version 109) with a migration registry: v1 notes/canvases still load and upgrade transparently (including legacy ink compaction and borrowed template settings), v2 paint layer metadata records layer pixel sizes (`w`/`h`) so opening no longer probes every layer PNG, and unknown future versions are rejected instead of misread. Added codec, channel-read and migration tests plus an on-device paint lazy-load test.
+
 ### Modernised Home and Browse explorer views
 
 - Reworked the Home and file-browsing surfaces across **Grid, Gallery, List, Columns and Timeline** in the same flat sheet/card theming as the New encrypted folder dialog: rounded large sheet panels, quiet bordered card tiles, pill-like folder chips and filter controls, consistent typography and spacing, softer selection states, and subtle divider-free list rows.

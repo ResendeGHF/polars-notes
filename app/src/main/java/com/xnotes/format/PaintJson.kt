@@ -14,6 +14,9 @@ internal data class PaintLayerSpec(
     val alphaLock: Boolean,
     val clipped: Boolean,
     val reference: Boolean = false,
+    /** Layer PNG pixel size (schema v2); 0 on v1 files, which resolve it while materialising. */
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 /** Shared manifest reader/writer for paint item layers, used by both `.pnote` and `.pcanva`. */
@@ -29,6 +32,10 @@ internal object PaintJson {
             j.name("opacity").value(layer.opacity.coerceIn(0.0, 1.0))
             j.name("blend").value(if (layer.blend in PAINT_BLENDS) layer.blend else "normal")
             j.name("asset").value(asset)
+            if (layer.image.width > 0 && layer.image.height > 0) {
+                j.name("w").value(layer.image.width)
+                j.name("h").value(layer.image.height)
+            }
             if (layer.alphaLock) j.name("alpha_lock").value(true)
             if (layer.clipped) j.name("clipped").value(true)
             if (layer.reference) j.name("reference").value(true)
@@ -58,6 +65,8 @@ internal object PaintJson {
             var alphaLock = false
             var clipped = false
             var reference = false
+            var width = 0
+            var height = 0
             p.beginObject()
             while (p.hasNext()) {
                 when (p.nextName()) {
@@ -67,6 +76,8 @@ internal object PaintJson {
                     "opacity" -> opacity = if (p.peek() == JsonPull.Token.NUMBER) p.nextDouble() else { p.skipValue(); 1.0 }
                     "blend" -> blend = if (p.peek() == JsonPull.Token.STRING) p.nextString() else { p.skipValue(); "normal" }
                     "asset" -> asset = if (p.peek() == JsonPull.Token.STRING) p.nextString() else { p.skipValue(); "" }
+                    "w" -> width = if (p.peek() == JsonPull.Token.NUMBER) p.nextInt() else { p.skipValue(); 0 }
+                    "h" -> height = if (p.peek() == JsonPull.Token.NUMBER) p.nextInt() else { p.skipValue(); 0 }
                     "alpha_lock" -> alphaLock = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
                     "clipped" -> clipped = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
                     "reference" -> reference = if (p.peek() == JsonPull.Token.BOOLEAN) p.nextBoolean() else { p.skipValue(); false }
@@ -76,7 +87,13 @@ internal object PaintJson {
             p.endObject()
             if (id >= 0 && out.none { it.id == id } && isSafeAsset(asset)) {
                 val safeBlend = if (blend in PAINT_BLENDS) blend else "normal"
-                out.add(PaintLayerSpec(id, name, visible, opacity.coerceIn(0.0, 1.0), safeBlend, asset, alphaLock, clipped, reference))
+                out.add(
+                    PaintLayerSpec(
+                        id, name, visible, opacity.coerceIn(0.0, 1.0), safeBlend, asset, alphaLock, clipped, reference,
+                        width.coerceIn(0, com.xnotes.core.model.PaintItem.MAX_SIDE * 2),
+                        height.coerceIn(0, com.xnotes.core.model.PaintItem.MAX_SIDE * 2),
+                    ),
+                )
             }
         }
         while (p.hasNext()) p.skipValue()

@@ -52,6 +52,7 @@ internal object ZipTail {
         val method: Int,
         val localOffset: Long,
         val size: Long,
+        val compressedSize: Long,
         val record: ByteArray,
     )
 
@@ -103,6 +104,7 @@ internal object ZipTail {
                     method = cd.getShort(p + 10).toInt() and 0xFFFF,
                     localOffset = cd.getInt(p + 42).toLong() and MAX_U32,
                     size = cd.getInt(p + 24).toLong() and MAX_U32,
+                    compressedSize = cd.getInt(p + 20).toLong() and MAX_U32,
                     record = record,
                 ),
             )

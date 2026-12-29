@@ -3423,6 +3423,8 @@
     <string name="paint_signature_placeholder">Assine aqui</string>
     <string name="paint_layer_background">Fundo</string>
     <string name="paint_open_failed">Não foi possível abrir a pintura.</string>
+    <string name="paint_opening">Abrindo pintura…</string>
+    <string name="paint_opening_layers">Preparando camada %1$d de %2$d…</string>
     <string name="paint_layers">Camadas</string>
     <string name="paint_add_layer">Adicionar camada</string>
     <string name="paint_brush">Pincel</string>

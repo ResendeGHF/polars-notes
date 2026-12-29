@@ -62,6 +62,8 @@ class Document(
     val layers: LayerStack = LayerStack(),
     /** Stable unique file identity, persisted in the bundle manifest once assigned. */
     var fileId: String = "",
+    /** Schema version read from the bundle manifest (or the current version for a new note). */
+    var formatVersion: Int = 2,
 ) {
     /** Transient: set by the codec when legacy ink was compacted at load (debug overlay readout). */
     var compactedOnLoad = false

@@ -574,6 +574,9 @@
     <string name="may_take_moment">这可能需要一点时间。</string>
     <string name="saving_notes">正在保存笔记…</string>
     <string name="opening_note">正在打开笔记…</string>
+    <string name="paint_open_failed">无法打开绘画。</string>
+    <string name="paint_opening">正在打开绘画…</string>
+    <string name="paint_opening_layers">正在准备第 %1$d/%2$d 个图层…</string>
     <string name="share_note">分享笔记</string>
     <string name="unsaved_changes">未保存的更改</string>
     <string name="discard">放弃</string>

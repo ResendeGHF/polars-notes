@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -304,6 +305,8 @@ internal fun PaintScreen(
 
     var holder by remember { mutableStateOf<PaintFileHolder?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var loadingDone by remember { mutableIntStateOf(0) }
+    var loadingTotal by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(PaintTool.BRUSH) }
     var previousPaintTool by remember { mutableStateOf(PaintTool.BRUSH) }
@@ -619,6 +622,7 @@ internal fun PaintScreen(
             }
             withContext(Dispatchers.Main) {
                 engine.markSaved(snap)
+                engine.adoptSavedLayers(layers)
                 tick++
             }
             return@withLock true
@@ -644,6 +648,7 @@ internal fun PaintScreen(
         withContext(Dispatchers.Main) {
             if (written) {
                 engine.markSaved(snap)
+                engine.adoptSavedLayers(layers)
                 tick++
             } else {
                 h.item.layers.clear()
@@ -669,18 +674,35 @@ internal fun PaintScreen(
     }
 
     LaunchedEffect(target.key) {
+        failed = false
+        holder = null
+        loadingDone = 0
+        loadingTotal = 0
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 when (target) {
                     is PaintTarget.File -> {
                         val doc = editor.readPaintDocument(target.file.uri) ?: return@runCatching null
                         val item = doc.items.singleOrNull() as? PaintItem ?: return@runCatching null
-                        val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
+                        mainHandler.post { loadingTotal = item.layers.size.coerceAtMost(PaintItem.MAX_LAYERS) }
+                        val engine = PaintEngine.open(item, editor.paintWorkDir) { done, total ->
+                            mainHandler.post {
+                                loadingDone = done
+                                loadingTotal = total
+                            }
+                        } ?: return@runCatching null
                         PaintFileHolder(doc, item, engine, target)
                     }
                     is PaintTarget.Embedded -> {
                         val item = target.item
-                        val engine = PaintEngine.open(item, editor.paintWorkDir) ?: return@runCatching null
+                        mainHandler.post { loadingTotal = item.layers.size.coerceAtMost(PaintItem.MAX_LAYERS) }
+                        val engine = PaintEngine.open(item, editor.paintWorkDir) { done, total ->
+                            mainHandler.post {
+                                loadingDone = done
+                                loadingTotal = total
+                            }
+                        } ?: return@runCatching null
                         PaintFileHolder(null, item, engine, target)
                     }
                 }
@@ -693,6 +715,7 @@ internal fun PaintScreen(
         val eng = loaded.engine
         eng.onChange = { tick++ }
         eng.onDirty = { l, t, r, b, full -> viewRef?.dirtyCanvas(l, t, r, b, full) }
+        eng.onTilesReady = { viewRef?.postInvalidate() }
         holder = loaded
         referenceVisible = loaded.item.referenceVisible
         tick++
@@ -815,8 +838,59 @@ internal fun PaintScreen(
         }
     }
 
+    val h = holder
+    if (h == null) {
+        Box(
+            Modifier.fillMaxSize().background(palette.desk.toComposeColor()),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (failed) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(28.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.paint_open_failed),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(28.dp),
+                ) {
+                    CircularProgressIndicator(color = palette.accent.toComposeColor(), strokeWidth = 4.dp)
+                    Text(
+                        paintingTitle,
+                        color = palette.text.toComposeColor(),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        stringResource(R.string.paint_opening),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (loadingTotal > 1 && loadingDone > 0) {
+                        Text(
+                            stringResource(R.string.paint_opening_layers, loadingDone, loadingTotal),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    } else {
     Column(Modifier.fillMaxSize().background(palette.desk.toComposeColor())) {
-        val h = holder
         CompositionLocalProvider(
             LocalToolbarLook provides LocalToolbarLook.current.copy(
                 position = com.xnotes.settings.ToolbarPosition.TOP,
@@ -1252,13 +1326,9 @@ internal fun PaintScreen(
                         }
                     }
                 }
-                else -> Text(
-                    stringResource(R.string.paint_open_failed),
-                    color = palette.textDim.toComposeColor(),
-                    modifier = Modifier.align(Alignment.Center),
-                )
             }
         }
+    }
     }
     if (paletteOpen) {
         PaintPaletteDialog(
@@ -2188,7 +2258,7 @@ private class PaintCanvasView(
         canvas.clipRect(0f, 0f, cw, ch)
         if (clipR > clipL && clipB > clipT) {
             drawClip.set(clipL, clipT, clipR, clipB)
-            engine.drawLayers(canvas, drawClip)
+            engine.drawLayers(canvas, drawClip, scale = z)
         }
         // Drawing references: an on-screen guide over the artwork, omitted from every save/export.
         val refId = referenceOf()
