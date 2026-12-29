@@ -205,10 +205,10 @@ fun ToolConfigPopup(editor: ToolPopupHost, tool: Tool, onDismiss: () -> Unit) {
 
     val active = editor.hostToolbarColors.getOrNull(editor.hostActiveColorIndex)
     val ink = colorOverride ?: active ?: LocalPalette.current.text
-    val hasPressure = tool == Tool.PEN || tool == Tool.PENCIL || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER
+    val hasPressure = tool == Tool.PEN || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER
     // Glow is offered on every stroke tool except the highlighter (translucent) and the
     // dashed pen (it draws a line, not a fillable ribbon, so a halo has nothing to hug).
-    val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED && tool != Tool.PENCIL
+    val hasGlow = tool.isStroke && tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
     val range = ToolConversions.widthRange(tool, expanded = wide)
     val followsThickness = editor.hostFollowThickness && tool in editor.hostFollowThicknessTools
 

@@ -236,16 +236,6 @@ class SettingsTest {
         assertEquals(emptyList<Any>(), Settings.fromJson(json).pencilcase)
     }
 
-    @Test fun pencilConfigPersistsInSettings() {
-        val pencil = com.xnotes.core.tools.ToolDefaults.configFor(Tool.PENCIL).copy(
-            baseWidth = 5.0, pressureMinFactor = 0.5,
-        )
-        val back = Settings.fromJson(Settings(tools = mapOf(Tool.PENCIL to pencil)).toJson()).configFor(Tool.PENCIL)
-        assertEquals(5.0, back.baseWidth, 1e-9)
-        assertEquals(0.5, back.pressureMinFactor, 1e-9)
-        assertTrue(Settings().toJson().getJSONObject("tools").has(Tool.PENCIL.id))
-    }
-
     @Test fun thePencilcasePrefsRoundTrip() {
         assertFalse(Preferences().showPencilcase)
         assertEquals("number", Preferences().pencilcaseWidthMark)

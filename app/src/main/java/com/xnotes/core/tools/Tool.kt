@@ -3,7 +3,6 @@ package com.xnotes.core.tools
 /** The tool set (spec 04 §1). */
 enum class Tool(val id: String) {
     PEN("pen"),
-    PENCIL("pencil"),
     DASHED("dashed"),
     CALLIGRAPHY("calligraphy"),
     SPEED("speed"),
@@ -33,7 +32,7 @@ enum class Tool(val id: String) {
     OMIT("omit");
 
     /** Tools that produce ink via the stroke engine. */
-    val isStroke: Boolean get() = this == PEN || this == PENCIL || this == DASHED || this == CALLIGRAPHY ||
+    val isStroke: Boolean get() = this == PEN || this == DASHED || this == CALLIGRAPHY ||
         this == SPEED || this == TAPER || this == HIGHLIGHTER
 
     /** Legacy default alpha scale, kept as a compatibility API. Live alpha now comes from [ToolConfig]. */
@@ -56,7 +55,7 @@ enum class Tool(val id: String) {
         val DEFAULT = PAN
 
         /** The pen kinds the one toolbar pen switches between. */
-        val PENS = listOf(PEN, PENCIL, DASHED, CALLIGRAPHY, SPEED, TAPER)
+        val PENS = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER)
 
         /** Every tool that carries a stroke thickness: the pens, the highlighter, the eraser (its
          *  radius) and the shape tool (its outline). These are the tools the thickness tool's follow
@@ -70,6 +69,6 @@ enum class Tool(val id: String) {
         val SELECTIONS = listOf(SELECT, LASSO)
 
         /** Quick-tool-wheel order (spec 06 §11 / 10 §7). */
-        val wheelOrder = listOf(PEN, PENCIL, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, SELECT, LASSO, INSERT_SPACE, OMIT, SCREENSHOT, TAPE, SHAPE, TEXT, MARKUP, PAN)
+        val wheelOrder = listOf(PEN, DASHED, CALLIGRAPHY, SPEED, TAPER, HIGHLIGHTER, ERASER, SELECT, LASSO, INSERT_SPACE, OMIT, SCREENSHOT, TAPE, SHAPE, TEXT, MARKUP, PAN)
     }
 }

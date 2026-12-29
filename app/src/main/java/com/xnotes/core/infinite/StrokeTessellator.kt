@@ -2,7 +2,6 @@ package com.xnotes.core.infinite
 
 import com.xnotes.core.geometry.Geometry
 import com.xnotes.core.geometry.Pt
-import com.xnotes.core.model.Rgba
 import com.xnotes.core.stroke.RibbonPoints
 import kotlin.math.PI
 import kotlin.math.abs
@@ -392,120 +391,11 @@ object StrokeTessellator {
         return b.build()
     }
 
-    /**
-     * The pencil's ribbon: the same swept hulls as ordinary ink, but every vertex carries the ink
-     * colour with smoothed stylus pressure in the alpha channel. The GL pencil cover reads that
-     * pressure to choose graphite density and shade, and stencils the union first so a fold or
-     * crossing paints once exactly (never compounding into a darker blot).
-     *
-     * Runs share their seam station (a run covers `[from, from+count)`), so settled runs and the
-     * live tail tile the ribbon without gaps or double-covered area.
-     */
-    fun tessellatePencil(
-        g: RibbonPoints,
-        from: Int,
-        count: Int,
-        tolerance: Double,
-        ink: Rgba,
-        pressureAt: (Int) -> Double,
-    ): MeshData {
-        if (count <= 0) return MeshData.EMPTY
-        val end = from + count
-        val b = MeshBuilder(estimatePencilVertices(count), estimateIndices(count) * 2)
-        if (count == 1) {
-            val h = g.hw(from)
-            if (h > MIN_HALF_WIDTH) {
-                b.circleColored(g.cx(from), g.cy(from), h, tolerance, packPencilPressure(ink, pressureAt(from)))
-            }
-            return b.build()
-        }
-        if (!g.hasRails) return b.build()
-        for (i in from until end - 1) {
-            val h0 = g.hw(i)
-            val h1 = g.hw(i + 1)
-            if (h0 <= MIN_HALF_WIDTH && h1 <= MIN_HALF_WIDTH) continue
-            val p0 = packPencilPressure(ink, pressureAt(i))
-            val p1 = packPencilPressure(ink, pressureAt(i + 1))
-            val cx0 = g.cx(i)
-            val cy0 = g.cy(i)
-            val cx1 = g.cx(i + 1)
-            val cy1 = g.cy(i + 1)
-            val lx0 = g.leftX(i)
-            val ly0 = g.leftY(i)
-            val rx0 = g.rightX(i)
-            val ry0 = g.rightY(i)
-            val lx1 = g.leftX(i + 1)
-            val ly1 = g.leftY(i + 1)
-            val rx1 = g.rightX(i + 1)
-            val ry1 = g.rightY(i + 1)
-            val l0 = b.vertexColored(lx0, ly0, lx0 - cx0, ly0 - cy0, p0)
-            val r0 = b.vertexColored(rx0, ry0, rx0 - cx0, ry0 - cy0, p0)
-            val l1 = b.vertexColored(lx1, ly1, lx1 - cx1, ly1 - cy1, p1)
-            val r1 = b.vertexColored(rx1, ry1, rx1 - cx1, ry1 - cy1, p1)
-            b.triangle(l0, r0, r1)
-            b.triangle(l0, r1, l1)
-        }
-        if (from == 0 && g.hw(from) > MIN_HALF_WIDTH) {
-            b.circleColored(g.cx(from), g.cy(from), g.hw(from), tolerance, packPencilPressure(ink, pressureAt(from)))
-        }
-        if (end == g.pointCount && g.hw(end - 1) > MIN_HALF_WIDTH) {
-            b.circleColored(g.cx(end - 1), g.cy(end - 1), g.hw(end - 1), tolerance, packPencilPressure(ink, pressureAt(end - 1)))
-        }
-        var acc = 0.0
-        for (i in from + 1 until end - 1) {
-            val h = g.hw(i)
-            if (h <= MIN_HALF_WIDTH) {
-                acc = 0.0
-                continue
-            }
-            acc += turnAngle(g, i)
-            if (acc > JOIN_DISC_ANGLE) {
-                b.circleColored(g.cx(i), g.cy(i), h, tolerance, packPencilPressure(ink, pressureAt(i)))
-                acc = 0.0
-            }
-        }
-        if (end != g.pointCount && count >= 2 && turnAngle(g, end - 1) > JOIN_DISC_ANGLE) {
-            val h = g.hw(end - 1)
-            if (h > MIN_HALF_WIDTH) {
-                b.circleColored(g.cx(end - 1), g.cy(end - 1), h, tolerance, packPencilPressure(ink, pressureAt(end - 1)))
-            }
-        }
-        return b.build()
-    }
-
-    /** Packed ARGB for pencil ink: RGB is ink colour, alpha is raw pressure in [0, 1]. */
-    fun packPencilPressure(ink: Rgba, pressure: Double): Int {
-        val p = if (pressure.isNaN()) 0.0 else pressure.coerceIn(0.0, 1.0)
-        val a = (p * 255.0).toInt().coerceIn(0, 255)
-        return (a shl 24) or
-            (ink.r.coerceIn(0, 255) shl 16) or
-            (ink.g.coerceIn(0, 255) shl 8) or
-            ink.b.coerceIn(0, 255)
-    }
-
     /** Segments a circle of [radius] needs to stay within [tolerance] of true. */
     fun circleSegments(radius: Double, tolerance: Double): Int =
         MeshBuilder.circleSegments(radius, tolerance)
 
-    /** Angle between the ribbon's direction before and after sample [i], in radians. */
-    private fun turnAngle(g: RibbonPoints, i: Int): Double {
-        val n = g.pointCount
-        if (i <= 0 || i >= n - 1) return 0.0
-        val ax = g.cx(i) - g.cx(i - 1)
-        val ay = g.cy(i) - g.cy(i - 1)
-        val bx = g.cx(i + 1) - g.cx(i)
-        val by = g.cy(i + 1) - g.cy(i)
-        val la = hypot(ax, ay)
-        val lb = hypot(bx, by)
-        if (la < 1e-12 || lb < 1e-12) return 0.0
-        val cross = (ax * by - ay * bx) / (la * lb)
-        val dot = (ax * bx + ay * by) / (la * lb)
-        return kotlin.math.abs(atan2(cross, dot))
-    }
-
     private fun estimateVertices(n: Int): Int = 2 * n + 2 * (MIN_CIRCLE_SEGMENTS + 2) + 16
-
-    private fun estimatePencilVertices(n: Int): Int = 3 * n + 3 * (MIN_CIRCLE_SEGMENTS + 2) + 24
 
     private fun estimateIndices(n: Int): Int = 6 * maxOf(0, n - 1) + 6 * (MIN_CIRCLE_SEGMENTS + 2) + 48
 }

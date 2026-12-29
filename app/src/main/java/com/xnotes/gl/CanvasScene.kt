@@ -18,8 +18,6 @@ import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.PaintItem
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.StickyNoteItem
-import com.xnotes.core.stroke.PencilStyle
-import com.xnotes.core.stroke.PencilTexture
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.floor
@@ -53,8 +51,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val glow: GlowSpec? = null,
         /** A covered tape's body, which the highlights beneath it are drawn round. */
         val covers: Boolean = false,
-        /** Set on a pencil run: its deterministic grain phase. */
-        val pencil: PencilStyle? = null,
     )
 
     /** A highlight held back to composite last, and the bodies of the covered tape laid over it since. */
@@ -298,12 +294,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private val deferred = ArrayList<Deferred>()
     private val stickyDeferred = ArrayList<Deferred>()
 
-    /** One live pencil run waiting for the shared mark-all/cover-all pass. */
-    private class PencilRef(val store: GeometryStore, val part: Part, val bounds: Rect, val alpha: Double)
-    private val pencilRefs = ArrayList<PencilRef>()
-    private var grainTextureId = 0
-    private var grainTextureGen = -1
-
     /** Items currently drawn, for the debug readout. */
     val itemCount: Int get() = records.size
 
@@ -492,8 +482,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             Log.e(TAG, "ink shaders unavailable", e)
         }
         textures.onContextCreated(contextGen)
-        grainTextureId = 0
-        grainTextureGen = -1
         // GL names do not survive context loss; retained text bitmaps are uploaded on demand.
         for (record in records.values) {
             record.textTexture = 0
@@ -701,10 +689,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 for (part in record.parts) {
-                    if (part.pass == InkPass.PENCIL) {
-                        drawPencil(program, store, part, record.bounds, frame, alpha = com.xnotes.core.audio.InkFade.ALPHA)
-                        continue
-                    }
                     val pass = when (part.pass) {
                         InkPass.MULTIPLY, InkPass.SCREEN, InkPass.EVEN_ODD, InkPass.NONZERO -> part.pass
                         else -> InkPass.TRANSLUCENT
@@ -712,8 +696,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                     drawMasked(store, part.slice, record.bounds, part.coverColor, part.coverAlpha * com.xnotes.core.audio.InkFade.ALPHA, frame, pass)
                 }
                 rebind(program, frame, camChunkX, camChunkY)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
                 continue
             }
             for (part in record.parts) {
@@ -749,15 +731,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             runStart = part.slice.indexOffset
                             runCount = part.slice.indexCount
                         }
-                    }
-                    InkPass.PENCIL -> {
-                        flushRun(runStart, runCount)
-                        runStart = -1
-                        runCount = 0
-                        drawPencil(program, store, part, record.bounds, frame)
-                        rebind(program, frame, camChunkX, camChunkY)
-                        store.bindForDraw(contextGen)
-                        store.bindAttributes(program)
                     }
                     InkPass.TRANSLUCENT, InkPass.EVEN_ODD, InkPass.NONZERO -> {
                         flushRun(runStart, runCount)
@@ -908,13 +881,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             runCount = part.slice.indexCount
                         }
                     }
-                    InkPass.PENCIL -> {
-                        flushRun()
-                        drawPencil(program, store, part, bounds, frame)
-                        applyView(program, frame, camChunkX, camChunkY, liftAt)
-                        store.bindForDraw(contextGen)
-                        store.bindAttributes(program)
-                    }
                     InkPass.TRANSLUCENT, InkPass.EVEN_ODD, InkPass.NONZERO, InkPass.MULTIPLY, InkPass.SCREEN -> {
                         flushRun()
                         drawMasked(
@@ -1032,69 +998,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
      * committed geometry's allocation is never disturbed while a stroke grows.
      */
     private fun drawWet(program: InkShader, frame: FrameState, camChunkX: Double, camChunkY: Double) {
-        pencilRefs.clear()
         // Settled runs first, then the one still under the nib over it, so the two overlap the way
-        // they were meshed to. Pencil runs from both buffers are deferred into one shared union:
-        // mark every run first, then cover every run, so a tail crossing settled ink paints once.
+        // they were meshed to.
         drawWetBuffer(wetStore, wetParts, program, frame, camChunkX, camChunkY)
         drawWetBuffer(tailStore, tailParts, program, frame, camChunkX, camChunkY)
-        if (pencilRefs.isNotEmpty()) {
-            if (grainTexture(program) == 0) {
-                for (ref in pencilRefs) {
-                    rebind(program, frame, camChunkX, camChunkY)
-                    if (!ref.store.bindForDraw(contextGen)) continue
-                    ref.store.bindAttributes(program)
-                    drawMasked(
-                        ref.store, ref.part.slice, ref.bounds, ref.part.coverColor,
-                        ref.alpha * 0.55, frame, InkPass.TRANSLUCENT,
-                    )
-                }
-            } else {
-                // Mark every run's union first, batching contiguous runs in each wet buffer;
-                // then cover every run, batching where style/alpha match too. A wet stroke's
-                // settled runs land contiguously in wetStore, so this is normally one mark and
-                // one cover call per buffer rather than one pair per settled batch.
-                var i = 0
-                while (i < pencilRefs.size) {
-                    val first = pencilRefs[i]
-                    val store = first.store
-                    var indexOffset = first.part.slice.indexOffset
-                    var indexCount = first.part.slice.indexCount
-                    var j = i + 1
-                    while (j < pencilRefs.size && pencilRefs[j].store === store &&
-                        pencilRefs[j].part.slice.indexOffset == indexOffset + indexCount) {
-                        indexCount += pencilRefs[j].part.slice.indexCount
-                        j++
-                    }
-                    if (store.bindForDraw(contextGen)) {
-                        store.bindAttributes(program)
-                        markPencilRange(program, store, indexOffset, indexCount)
-                    }
-                    i = j
-                }
-                i = 0
-                while (i < pencilRefs.size) {
-                    val first = pencilRefs[i]
-                    val store = first.store
-                    var indexOffset = first.part.slice.indexOffset
-                    var indexCount = first.part.slice.indexCount
-                    var j = i + 1
-                    while (j < pencilRefs.size && pencilRefs[j].store === store &&
-                        pencilRefs[j].part.pencil == first.part.pencil && pencilRefs[j].alpha == first.alpha &&
-                        pencilRefs[j].part.slice.indexOffset == indexOffset + indexCount) {
-                        indexCount += pencilRefs[j].part.slice.indexCount
-                        j++
-                    }
-                    val style = first.part.pencil
-                    if (style != null && store.bindForDraw(contextGen)) {
-                        store.bindAttributes(program)
-                        coverPencilRange(program, store, style, first.alpha.toFloat(), indexOffset, indexCount)
-                    }
-                    i = j
-                }
-            }
-            rebind(program, frame, camChunkX, camChunkY)
-        }
         if (wetParts.isEmpty() && tailParts.isEmpty()) return
         // Leave the committed buffers bound for the next frame's first draw.
         store.bindForDraw(contextGen)
@@ -1135,10 +1042,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 }
                 continue
             }
-            if (part.pass == InkPass.PENCIL) {
-                // Defer to the shared union pass across both wet buffers.
-                continue
-            }
             flush()
             if (part.pass == InkPass.GLOW) {
                 drawGlow(program, buffer, wetRecord(), part, frame, camChunkX, camChunkY)
@@ -1153,11 +1056,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             buffer.bindAttributes(program)
         }
         flush()
-        // Collect pencil runs after the ordinary parts so their order relative to non-pencil ink
-        // stays as published; a wet stroke is one pass type in practice.
-        for (part in parts) {
-            if (part.pass == InkPass.PENCIL) pencilRefs.add(PencilRef(buffer, part, wetBounds, part.coverAlpha))
-        }
     }
 
     private fun uploadTexture(bitmap: Bitmap): Int {
@@ -1405,108 +1303,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             }
         }
         glowTarget.unbind(frame.widthPx, frame.heightPx)
-    }
-
-    /** The pencil grain field as a GL texture, recreated with the GL context. */
-    private fun grainTexture(program: InkShader): Int {
-        if (grainTextureId != 0 && grainTextureGen == program.contextGen) return grainTextureId
-        if (grainTextureId != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(grainTextureId), 0)
-            grainTextureId = 0
-        }
-        val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        if (ids[0] == 0) return 0
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, PencilTexture.fieldBitmap(), 0)
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        grainTextureId = ids[0]
-        grainTextureGen = program.contextGen
-        return grainTextureId
-    }
-
-    /** Bind the grain field and point the pencil cover at it. */
-    private fun bindGrain(program: InkShader, style: PencilStyle, alpha: Float) {
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, grainTextureId)
-        program.setPencilGrain(0, PencilTexture.TILE_CONTENT_PX.toFloat())
-        program.setPencilMaps(
-            PencilStyle.DENSITY_BASE.toFloat(), PencilStyle.DENSITY_SPAN.toFloat(),
-            PencilStyle.DENSITY_GAMMA.toFloat(), PencilStyle.DENSITY_MAX.toFloat(),
-            PencilStyle.SHADE_BASE.toFloat(), PencilStyle.SHADE_SPAN.toFloat(),
-            PencilStyle.SHADE_GAMMA.toFloat(),
-        )
-        program.setPencilPhase(style.phaseX.toFloat(), style.phaseY.toFloat())
-        program.setPencilAlpha(alpha)
-    }
-
-    /** Stencil a pencil run's union silhouette (colour masked off). */
-    private fun markPencilRange(program: InkShader, from: GeometryStore, indexOffset: Int, indexCount: Int) {
-        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
-        GLES30.glStencilMask(0xFF)
-        GLES30.glColorMask(false, false, false, false)
-        program.setWidthScale(1.0)
-        program.setPencil(0f)
-        from.drawRange(indexOffset, indexCount)
-        lastDrawCalls++
-    }
-
-    /** Cover a marked pencil run with graphite grain once, consuming the stencil mask. */
-    private fun coverPencilRange(
-        program: InkShader,
-        from: GeometryStore,
-        style: PencilStyle,
-        alpha: Float,
-        indexOffset: Int,
-        indexCount: Int,
-    ) {
-        GLES30.glColorMask(true, true, true, true)
-        GLES30.glStencilFunc(GLES30.GL_EQUAL, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_ZERO)
-        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        bindGrain(program, style, alpha)
-        program.setWidthScale(1.0)
-        program.setPencil(1f)
-        from.drawRange(indexOffset, indexCount)
-        lastDrawCalls++
-        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
-        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        program.setPencil(0f)
-        program.setWidthScale(1.0)
-    }
-
-    /**
-     * A committed or lifted pencil run: stencil its union first, then cover it once with textured
-     * graphite. With no grain texture (effectively never) it falls back to a flat stencil cover.
-     */
-    private fun drawPencil(
-        program: InkShader,
-        from: GeometryStore,
-        part: Part,
-        bounds: Rect,
-        frame: FrameState,
-        alpha: Double = 1.0,
-    ) {
-        if (part.pencil == null) return
-        if (grainTexture(program) == 0) {
-            drawMasked(
-                from, part.slice, bounds, part.coverColor, part.coverAlpha * alpha * 0.55,
-                frame, InkPass.TRANSLUCENT,
-            )
-            return
-        }
-        val style = part.pencil ?: return
-        markPencilRange(program, from, part.slice.indexOffset, part.slice.indexCount)
-        coverPencilRange(
-            program, from, style, (part.coverAlpha * alpha).toFloat(),
-            part.slice.indexOffset, part.slice.indexCount,
-        )
     }
 
     /** Neon's lit body and white core, both from the same triangles the halo came from. */
@@ -1838,7 +1634,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             // which is what stops its own overlaps from compounding.
             val baked = if (part.pass == InkPass.OPAQUE) part.color else part.color.withAlpha(255)
             val slice = store.put(part.mesh, baked) ?: continue
-            parts.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow, part.covers, part.pencil))
+            parts.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow, part.covers))
         }
         if (parts.isEmpty() && edit.image == null && edit.textBitmap == null && edit.paintBitmap == null) return
         val record = Record(edit.item, parts, edit.bounds, previousZ ?: nextZ++, edit.image,
@@ -1889,7 +1685,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             // which is what stops its own overlaps from compounding.
             val baked = if (part.pass == InkPass.OPAQUE) part.color else part.color.withAlpha(255)
             val slice = into.put(part.mesh, baked) ?: continue
-            built.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow, pencil = part.pencil))
+            built.add(Part(slice, part.pass, part.color.withAlpha(255), part.color.a / 255.0, part.glow))
         }
         return built
     }

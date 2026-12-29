@@ -485,22 +485,6 @@ class DocumentCodecTest {
         for (i in samples.indices) assertEquals(fresh.samples[i].widthFactor, s.samples[i].widthFactor, 1e-6)
     }
 
-    @Test fun pencilPressureAndConfigRoundTripInANote() {
-        val doc = Document(dpi = 150)
-        val page = Page(1240.0, 1754.0)
-        val cfg = ToolDefaults.configFor(Tool.PENCIL).copy(baseWidth = 4.0, pressureMinFactor = 0.6)
-        page.items.add(
-            Stroke(Tool.PENCIL, cfg, mutableListOf(Sample(0.0, 0.0, 0.2), Sample(12.0, 4.0, 0.9))),
-        )
-        doc.pages.add(page)
-        val back = roundTrip(doc).pages[0].items.single() as Stroke
-        assertEquals(Tool.PENCIL, back.tool)
-        assertEquals(4.0, back.config.baseWidth, 1e-9)
-        assertEquals(0.6, back.config.pressureMinFactor, 1e-9)
-        assertEquals(0.2, back.samples[0].pressure, 1e-3)
-        assertEquals(0.9, back.samples[1].pressure, 1e-3)
-    }
-
     @Test fun neonAndTaperFlagsRoundTrip() {
         val doc = Document(dpi = 150)
         val page = Page(1240.0, 1754.0)

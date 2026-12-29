@@ -35,7 +35,6 @@ Ambos usam a mesma tinta, edição, seleção, formas, mecanismo de fluxo de tex
 - **Caneta de velocidade:** largura dinâmica guiada pela velocidade da ponta; configure Afinamento, Suavização e Velocidade máxima. A largura é continuada através das bordas da página e mantida ao levantar a caneta.
 - **Caneta afunilada:** afunila as extremidades do traço com largura de ponta configurável.
 - **Caneta tracejada:** configure comprimento do traço e espaço.
-- **Lápis:** traço com textura/estilo grafite.
 - **Marca-texto:** marcador largo translúcido com ponta Redonda ou Quadrada, Intensidade/translucidez, **Manter em segundo plano** opcional (fica abaixo da tinta posterior), modo pautado **Linha reta**, **Inverso** para escurecer/clarear, **Ajustar a formas**, bloqueio de escala e **Expandir intervalo** (4–120 ativado, 4–40 desativado).
 - **Opções compartilhadas:** **Círculo para selecionar** transforma um laço fechado da caneta em uma seleção em vez de tinta; **Expandir intervalo** estende as larguras das canetas até 100 seguindo os pontos curvos de largura; as larguras encaixam em pixels inteiros/meios pixels; **Escala** mantém a espessura na tela constante durante o zoom.
 - **Estabilização:** um filtro adaptativo 1-euro suaviza tremores; Força e Cruzamento ajustam quanto e em que velocidade de desenho ele se aplica. Cada ferramenta lembra suas próprias configurações; o HUD de depuração pode mostrar telemetria de estabilização.

@@ -3,7 +3,6 @@
 
     <!-- Tools and toolbar items -->
     <string name="tool_pen">钢笔</string>
-    <string name="tool_pencil">铅笔</string>
     <string name="tool_dashed">虚线笔</string>
     <string name="tool_calligraphy">书法笔</string>
     <string name="tool_speed">速度笔</string>

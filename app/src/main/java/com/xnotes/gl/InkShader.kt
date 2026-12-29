@@ -54,7 +54,6 @@ class InkShader(contextGen: Int) {
         setWidthScale(1.0)
         clearLift()
         clearOverride()
-        setPencil(0f)
     }
 
     /**
@@ -109,44 +108,6 @@ class InkShader(contextGen: Int) {
         program.set("uOverrideMix", 0f)
     }
 
-    /**
-     * Pencil cover mode for the next draw: 0 off (ordinary ink), 1 graphite stipple. The grain
-     * texture unit must be bound and configured before drawing the cover.
-     */
-    fun setPencil(mode: Float) {
-        program.set("uPencil", mode)
-    }
-
-    /** Grain sampler unit and content px one tile spans. */
-    fun setPencilGrain(unit: Int, tilePx: Float) {
-        program.set("uGrain", unit)
-        program.set("uGrainTile", tilePx)
-    }
-
-    /** Grain tile phase in tile units: decorrelates strokes so they layer. */
-    fun setPencilPhase(phaseX: Float, phaseY: Float) {
-        program.set("uGrainPhase", phaseX, phaseY)
-    }
-
-    /** Multiplier on the stippled grain alpha, carrying ink opacity and any audio fade. */
-    fun setPencilAlpha(alpha: Float) {
-        program.set("uPencilAlpha", alpha)
-    }
-
-    /** Density/shade pressure maps, matching [com.xnotes.core.stroke.PencilStyle]. */
-    fun setPencilMaps(
-        densBase: Float, densSpan: Float, densGamma: Float, densMax: Float,
-        shadeBase: Float, shadeSpan: Float, shadeGamma: Float,
-    ) {
-        program.set("uDensBase", densBase)
-        program.set("uDensSpan", densSpan)
-        program.set("uDensGamma", densGamma)
-        program.set("uDensMax", densMax)
-        program.set("uShadeBase", shadeBase)
-        program.set("uShadeSpan", shadeSpan)
-        program.set("uShadeGamma", shadeGamma)
-    }
-
     fun disableAttributes() {
         if (attribLocal >= 0) GLES30.glDisableVertexAttribArray(attribLocal)
         if (attribChunk >= 0) GLES30.glDisableVertexAttribArray(attribChunk)
@@ -186,10 +147,6 @@ class InkShader(contextGen: Int) {
             uniform float uOverrideMix;
 
             out vec4 vColor;
-            out float vPressure;
-            out float vFade;
-            // Pencil cover: page-space position for the grain lookup.
-            out highp vec2 vPage;
 
             void main() {
                 // Rebuild the position relative to the camera's own chunk, so nothing large is ever
@@ -241,9 +198,6 @@ class InkShader(contextGen: Int) {
                     0.0, 1.0);
                 vec4 base = mix(aColor, uOverride, uOverrideMix);
                 vColor = vec4(base.rgb, base.a * fade);
-                vPressure = base.a;
-                vFade = fade;
-                vPage = world;
             }
         """.trimIndent()
 
@@ -251,30 +205,9 @@ class InkShader(contextGen: Int) {
             precision highp float;
             precision highp int;
             in vec4 vColor;
-            in float vPressure;
-            in float vFade;
-            in highp vec2 vPage;
             out vec4 fragColor;
-            uniform float uPencil;
-            uniform sampler2D uGrain;
-            uniform float uDensBase;
-            uniform float uDensSpan;
-            uniform float uDensGamma;
-            uniform float uDensMax;
-            uniform float uShadeBase;
-            uniform float uShadeSpan;
-            uniform float uShadeGamma;
-            uniform float uPencilAlpha;
-            uniform vec2 uGrainPhase;
-            uniform float uGrainTile;
             void main() {
-                if (uPencil < 0.5) { fragColor = vColor; return; }
-                float pe = clamp(vPressure, 0.0, 1.0);
-                float dens = clamp(uDensBase + uDensSpan * pow(pe, uDensGamma), 0.0, uDensMax);
-                float shade = clamp(uShadeBase + uShadeSpan * pow(pe, uShadeGamma), 0.0, 1.0);
-                float f = step(texture(uGrain, vPage / uGrainTile + uGrainPhase).a, dens);
-                vec3 graphite = mix(vec3(1.0), vColor.rgb, shade);
-                fragColor = vec4(graphite, f * uPencilAlpha * vFade);
+                fragColor = vColor;
             }
         """.trimIndent()
     }

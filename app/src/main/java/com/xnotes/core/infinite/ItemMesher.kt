@@ -19,7 +19,6 @@ import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.TextFlags
 import com.xnotes.core.pal.TextMeasurer
-import com.xnotes.core.stroke.PencilStyle
 import com.xnotes.core.stroke.RibbonPoints
 import com.xnotes.core.stroke.SquareTip
 import com.xnotes.core.tape.TapeGeometry
@@ -29,13 +28,6 @@ import com.xnotes.core.tools.Tool
 enum class InkPass {
     /** Straight into the batched draw; the colour is baked into the vertices. */
     OPAQUE,
-
-    /**
-     * Pencil graphite: stencilled into a union, then covered once with grain
-     * texture driven by the pressure in the vertex alpha. Every pixel paints
-     * once no matter how the ribbon folds over itself; overlaps are free.
-     */
-    PENCIL,
 
     /** Stencilled, then covered once at its own alpha, so self-overlap cannot darken. */
     TRANSLUCENT,
@@ -92,8 +84,6 @@ class MeshPart(
     val glow: GlowSpec? = null,
     /** Set on a covered tape's body: a highlight beneath it, composited last, has to be drawn round it. */
     val covers: Boolean = false,
-    /** Set on an [InkPass.PENCIL] part: the stroke's deterministic grain phase. */
-    val pencil: PencilStyle? = null,
 )
 
 /** An item turned into triangles, with everything the renderer needs to draw it. */
@@ -431,7 +421,7 @@ object ItemMesher {
             pos[i] += dx
             pos[i + 1] += dy
         }
-        return MeshPart(MeshData(pos, m.offsets, m.indices, m.colors), part.color, part.pass, part.glow, part.covers, part.pencil)
+        return MeshPart(MeshData(pos, m.offsets, m.indices, m.colors), part.color, part.pass, part.glow, part.covers)
     }
 
     /** The pill as [AudioPill] lays it out, in opaque parts back to front, its text set as glyphs. */
@@ -465,7 +455,6 @@ object ItemMesher {
     private fun meshStroke(stroke: Stroke, tolerance: Double): MeshedItem? {
         if (stroke.isEmpty) return null
         if (stroke.tool == Tool.DASHED) return meshDashed(stroke, tolerance)
-        if (stroke.tool == Tool.PENCIL) return meshPencil(stroke, tolerance)
         val ribbon = if (stroke.squareTip) MeshBuilder().also { b -> SquareTip.hulls(stroke.geometry()).forEach { b.polygon(it) } }.build()
             else StrokeTessellator.tessellate(stroke.geometry(), tolerance)
         val mesh = MeshClip.clip(ribbon, stroke.cuts)
@@ -549,7 +538,6 @@ object ItemMesher {
         baseWidth: Double,
         dashPhase: Double,
         tolerance: Double = StrokeTessellator.DEFAULT_TOLERANCE,
-        pencil: PencilStyle? = null,
     ): MeshPart? {
         val count = slice.pointCount
         if (count <= 0) return null
@@ -559,13 +547,11 @@ object ItemMesher {
                 dashLength, dashGap, baseWidth / 2.0,
                 dashPhase, tolerance,
             )
-        } else if (tool == Tool.PENCIL) {
-            StrokeTessellator.tessellatePencil(slice, 0, count, tolerance, color) { i -> slice.pw(i) }
         } else {
             StrokeTessellator.tessellate(slice, 0, count, tolerance)
         }
         if (mesh.isEmpty) return null
-        return MeshPart(mesh, color, pass, pencil = if (tool == Tool.PENCIL) pencil else null)
+        return MeshPart(mesh, color, pass)
     }
 
     fun meshRun(
@@ -583,34 +569,13 @@ object ItemMesher {
                 stroke.config.dashLength, stroke.config.dashGap, stroke.config.baseWidth / 2.0,
                 dashPhase, tolerance,
             )
-        } else if (stroke.tool == Tool.PENCIL) {
-            StrokeTessellator.tessellatePencil(ribbon, from, count, tolerance, stroke.renderColor) { i ->
-                ribbon.pw(i)
-            }
         } else if (stroke.squareTip) {
             MeshBuilder().also { b -> SquareTip.hulls(ribbon, from, count).forEach { b.polygon(it) } }.build()
         } else {
             StrokeTessellator.tessellate(ribbon, from, count, tolerance)
         }
         if (mesh.isEmpty) return null
-        val pencil = if (stroke.tool == Tool.PENCIL) stroke.pencilStyle() else null
-        return MeshPart(mesh, stroke.renderColor, passFor(stroke), pencil = pencil)
-    }
-
-    /** The pencil as the pen's round sweep carrying ink colour and raw pressure in vertex alpha. */
-    private fun meshPencil(stroke: Stroke, tolerance: Double): MeshedItem? {
-        val g = stroke.geometry()
-        if (g.pointCount == 0) return null
-        val mesh = MeshClip.clip(
-            StrokeTessellator.tessellatePencil(g, 0, g.pointCount, tolerance, stroke.renderColor) { i -> g.pw(i) },
-            stroke.cuts,
-        )
-        if (mesh.isEmpty) return null
-        return MeshedItem(
-            listOf(MeshPart(mesh, stroke.renderColor, passFor(stroke), pencil = stroke.pencilStyle())),
-            stroke.paintBounds(),
-            narrowestHalfWidth(stroke),
-        )
+        return MeshPart(mesh, stroke.renderColor, passFor(stroke))
     }
 
     /**
@@ -691,7 +656,6 @@ object ItemMesher {
 
     /** The pass a stroke has to take, from its tool and its resolved ink alpha. */
     fun passFor(stroke: Stroke): InkPass = when {
-        stroke.tool == Tool.PENCIL -> InkPass.PENCIL
         stroke.tool == Tool.HIGHLIGHTER ->
             if (stroke.config.highlighterInverse) InkPass.SCREEN else InkPass.MULTIPLY
         stroke.renderColor.a >= 255 -> InkPass.OPAQUE

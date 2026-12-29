@@ -35,7 +35,6 @@ Both use the same ink, editing, selection, shapes, text flow engine, Math Studio
 - **Speed pen:** dynamic width driven by nib speed; configure Thinning, Smoothing, and Top speed. Width is stitched across page edges and kept on lift.
 - **Tapered pen:** tapers the stroke ends with configurable tip width.
 - **Dashed pen:** configure dash length and gap.
-- **Pencil:** textured/graphite-style stroke.
 - **Highlighter:** translucent wide marker with Round or Square tip, Intensity/translucency, optional **Keep in background** (stays beneath later ink), **Straight line** ruled mode, **Inverse** darkening/lightening, **Snap to shapes**, scale lock, and **Expand range** (4–120 on, 4–40 off).
 - **Shared options:** **Circle to select** turns a closed pen loop into a selection instead of ink; **Expand range** extends pen widths up to 100 following the curved width stops; widths snap to whole/half pixels; **Scale** keeps on-screen thickness constant while zooming.
 - **Stabilization:** a 1-euro/adaptive filter steadies jitter; Strength and Crossover adjust how much and at what drawing speed it applies. Each tool remembers its own settings; the debug HUD can show stabilization telemetry.

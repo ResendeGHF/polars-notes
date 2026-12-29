@@ -173,7 +173,7 @@ class StickyNoteItem(
             r.save()
             r.clipPolygon(outline)
             r.translate(b.x, b.y)
-            for (s in ink) s.paintWithFieldOrigin(r, b.x, b.y)
+            for (s in ink) s.paint(r)
             r.restore()
         }
     }

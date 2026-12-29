@@ -130,8 +130,8 @@ internal fun UnifiedPenDetails(
     // A pane with a glass menu layer already scrolls the sheet; only the canvas popup needs its own.
     val sheetScrolls = com.xnotes.ui.glass.reachableMenus() != null
     val modalWidth = (LocalConfiguration.current.screenWidthDp - 24).coerceIn(280, 340).dp
-    // Keep the pen group compact and tall: three columns pack all writing tools into a tidy grid
-    // even on wide windows. Avoid BoxWithConstraints here: glass menu sheets
+    // Keep the pen group compact and tall: three columns always give all six writing tools in
+    // two rows at once, even on wide windows. Avoid BoxWithConstraints here: glass menu sheets
     // measure content with IntrinsicSize.Max, and subcompose layouts do not support intrinsic
     // measurement.
     val columns = 3
@@ -337,7 +337,7 @@ internal fun UnifiedPenDetails(
                                 scale = it
                                 host.updateToolConfig(tool, host.toolConfig(tool).copy(scale = it))
                             }
-                            if (tool == Tool.PEN || tool == Tool.PENCIL || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER) {
+                            if (tool == Tool.PEN || tool == Tool.CALLIGRAPHY || tool == Tool.SPEED || tool == Tool.TAPER) {
                                 PenDetailToggle(stringResource(R.string.caption_pressure), pressure) {
                                     pressure = it
                                     host.updateToolConfig(tool, host.toolConfig(tool).copy(pressureEnabled = it))
@@ -451,7 +451,7 @@ internal fun UnifiedPenDetails(
                                     host.updateToolConfig(Tool.LASSO, host.toolConfig(Tool.LASSO).copy(circleLasso = it))
                                 }
                             }
-                            val hasGlow = tool != Tool.HIGHLIGHTER && tool != Tool.DASHED && tool != Tool.PENCIL
+                            val hasGlow = tool != Tool.HIGHLIGHTER && tool != Tool.DASHED
                             if (tool != Tool.HIGHLIGHTER && !(hasGlow && neon)) {
                                 PenDetailToggle(stringResource(R.string.caption_opacity), faded) {
                                     faded = it

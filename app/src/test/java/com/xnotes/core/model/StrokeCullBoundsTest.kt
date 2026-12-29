@@ -83,7 +83,7 @@ class StrokeCullBoundsTest {
     }
 
     @Test fun everyStyleFitsInsideTheCullBox() {
-        val tools = listOf(Tool.PEN, Tool.CALLIGRAPHY, Tool.HIGHLIGHTER, Tool.PENCIL, Tool.SPEED, Tool.TAPER, Tool.DASHED)
+        val tools = listOf(Tool.PEN, Tool.CALLIGRAPHY, Tool.HIGHLIGHTER, Tool.SPEED, Tool.TAPER, Tool.DASHED)
         val base = listOf(
             ToolConfig(baseWidth = 1.5, pressureEnabled = true, pressureMinFactor = 0.35),
             ToolConfig(baseWidth = 12.0, pressureEnabled = true, pressureMinFactor = 0.0, directionStrength = 1.0),

@@ -180,18 +180,6 @@ class HostEngineTest {
         assertEquals(0.42, back.config.highlighterAlpha, 1e-9)
     }
 
-    @Test fun pencilSurvivesTheSyncWire() {
-        val cfg = ToolDefaults.configFor(Tool.PENCIL).copy(baseWidth = 4.0, pressureMinFactor = 0.6)
-        val wire = SyncWire.toWire(Stroke(Tool.PENCIL, cfg, listOf(Sample(1.0, 2.0, 0.2), Sample(9.0, 6.0, 0.9))))
-        assertEquals("pencil", wire.getString("tool"))
-        val back = SyncWire.toNative(wire)!!
-        assertEquals(Tool.PENCIL, back.tool)
-        assertEquals(4.0, back.config.baseWidth, 1e-9)
-        assertEquals(0.6, back.config.pressureMinFactor, 1e-9)
-        assertEquals(0.2, back.samples[0].pressure, 1e-6)
-        assertEquals(0.9, back.samples[1].pressure, 1e-6)
-    }
-
     @Test fun markupsReplayAsAddAndRemove() {
         val fa = engine()
         val fb = engine()

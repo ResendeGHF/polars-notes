@@ -89,12 +89,9 @@ class SdocxTest {
         assertEquals(Tool.PEN, SdocxMapping.samsungPenToTool("FountainPen"))
         assertEquals(Tool.CALLIGRAPHY, SdocxMapping.samsungPenToTool("ObliquePen"))
         assertEquals(Tool.HIGHLIGHTER, SdocxMapping.samsungPenToTool("Marker4"))
-        assertEquals(Tool.PENCIL, SdocxMapping.samsungPenToTool("Pencil"))
-        assertEquals(Tool.PENCIL, SdocxMapping.samsungPenToTool("ColoredPencil"))
         assertEquals("InkPen2", SdocxMapping.toolToSamsungPen(Tool.PEN))
         assertEquals("Marker4", SdocxMapping.toolToSamsungPen(Tool.HIGHLIGHTER))
         assertEquals("ObliquePen", SdocxMapping.toolToSamsungPen(Tool.CALLIGRAPHY))
-        assertEquals("Pencil", SdocxMapping.toolToSamsungPen(Tool.PENCIL))
     }
 
     @Test fun templateMapping() {
