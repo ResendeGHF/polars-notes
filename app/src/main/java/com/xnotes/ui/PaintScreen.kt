@@ -1,6 +1,8 @@
 package com.xnotes.ui
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -77,6 +79,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import com.xnotes.BuildConfig
 import com.xnotes.R
 import com.xnotes.canvas.ResizeMath
 import com.xnotes.canvas.StylusButtonLatch
@@ -94,11 +100,18 @@ import com.xnotes.core.vector.PathFlattener
 import com.xnotes.paint.PaintBrush
 import com.xnotes.paint.PaintBrushes
 import com.xnotes.paint.PaintEngine
+import com.xnotes.paint.PaintExportFormat
+import com.xnotes.paint.PaintExportMetadata
 import com.xnotes.paint.PaintLayerInfo
 import com.xnotes.paint.PaintReferences
+import com.xnotes.paint.PaintSignature
 import com.xnotes.paint.PaintStrokeKind
 import com.xnotes.paint.RefWeight
 import com.xnotes.paint.ReferenceGeometry
+import com.xnotes.paint.SignaturePosition
+import com.xnotes.paint.SignatureSize
+import com.xnotes.platform.PaintExporter
+import com.xnotes.platform.PaintSignatureStore
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -272,6 +285,10 @@ internal fun PaintScreen(
     val prefs = remember { context.getSharedPreferences("paint_tools", Context.MODE_PRIVATE) }
     val ui = remember { PaintUi() }
     val saveLock = remember { Mutex() }
+    val paintingTitle = when (val t = target) {
+        is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
+        is PaintTarget.Embedded -> context.getString(R.string.paint_title)
+    }
 
     var holder by remember { mutableStateOf<PaintFileHolder?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -296,6 +313,102 @@ internal fun PaintScreen(
     var referenceVisible by remember { mutableStateOf(true) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
+    var shareOpen by remember { mutableStateOf(false) }
+    var shareBusy by remember { mutableStateOf(false) }
+    var shareSignature by remember { mutableStateOf<PaintSignature?>(null) }
+    var signatureOpen by remember { mutableStateOf(false) }
+    var pendingSaveFile by remember { mutableStateOf<java.io.File?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val temp = pendingSaveFile
+        pendingSaveFile = null
+        if (result.resultCode == Activity.RESULT_OK && temp != null) {
+            val uri = result.data?.data
+            if (uri != null) {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                temp.inputStream().use { input -> input.copyTo(out) }
+                            } != null
+                        }.getOrDefault(false)
+                    }
+                    editor.say(context.getString(if (ok) R.string.paint_export_saved else R.string.err_export_image))
+                }
+            } else {
+                editor.say(context.getString(R.string.err_export_image))
+            }
+        }
+        runCatching { temp?.delete() }
+    }
+    LaunchedEffect(context) { shareSignature = PaintSignatureStore.load(context) }
+
+    fun startExport(req: PaintShareRequest, save: Boolean) {
+        val h = holder ?: return
+        if (shareBusy) return
+        prefs.edit()
+            .putString("share_format", req.format.id)
+            .putBoolean("share_embed_metadata", req.embedMetadata)
+            .putString("share_author", req.author)
+            .putString("share_copyright", req.copyright)
+            .putBoolean("signature_place", req.placeSignature)
+            .putString("signature_position", req.position.id)
+            .putString("signature_size", req.size.id)
+            .apply()
+        val name = req.title.ifBlank { paintingTitle }
+        val meta = if (req.embedMetadata) PaintExportMetadata(
+            title = name,
+            author = req.author,
+            copyright = req.copyright,
+            description = context.getString(R.string.paint_export_description),
+            software = "xnotes ${BuildConfig.VERSION_NAME}",
+            createdAtMs = System.currentTimeMillis(),
+        ) else null
+        shareBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PaintExporter.exportToShareFile(
+                    context = context.applicationContext,
+                    engine = h.engine,
+                    format = req.format,
+                    metadata = meta,
+                    signature = shareSignature?.takeIf { req.placeSignature && !it.isEmpty },
+                    position = req.position,
+                    size = req.size,
+                    title = name,
+                )
+            }
+            shareBusy = false
+            if (result == null) {
+                editor.say(context.getString(R.string.err_export_image))
+                return@launch
+            }
+            if (save) {
+                pendingSaveFile = result.file
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = result.mime
+                    putExtra(Intent.EXTRA_TITLE, result.file.name)
+                }
+                runCatching { saveLauncher.launch(intent) }.onFailure {
+                    pendingSaveFile?.delete()
+                    pendingSaveFile = null
+                    editor.say(context.getString(R.string.err_export_image))
+                }
+                shareOpen = false
+            } else {
+                runCatching {
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", result.file)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = result.mime
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(send, context.getString(R.string.share_named, name)))
+                }.onFailure { editor.say(context.getString(R.string.err_share_image)) }
+                shareOpen = false
+            }
+        }
+    }
 
     fun toggleEraserFromPen() {
         if (tool == PaintTool.ERASER) {
@@ -551,6 +664,11 @@ internal fun PaintScreen(
                 trailing = {
                     val engine = h?.engine
                     if (h != null) {
+                        ToolbarIcon(
+                            XnotesIcons.share,
+                            stringResource(R.string.paint_share_as),
+                            enabled = !ui.moving && !insertBusy,
+                        ) { shareOpen = true }
                         val hasReference = h.item.reference != null
                         if (hasReference) {
                             ToolbarIcon(
@@ -777,6 +895,44 @@ internal fun PaintScreen(
                 )
             }
         }
+    }
+    if (shareOpen && holder != null) {
+        PaintShareDialog(
+            initialTitle = paintingTitle,
+            initialAuthor = prefs.getString("share_author", "") ?: "",
+            initialCopyright = prefs.getString("share_copyright", "") ?: "",
+            initialFormat = PaintExportFormat.fromId(prefs.getString("share_format", null)),
+            initialEmbedMetadata = prefs.getBoolean("share_embed_metadata", true),
+            signature = shareSignature,
+            initialPlaceSignature = prefs.getBoolean("signature_place", true),
+            initialPosition = SignaturePosition.fromId(prefs.getString("signature_position", null)),
+            initialSize = SignatureSize.fromId(prefs.getString("signature_size", null)),
+            busy = shareBusy,
+            onDismiss = { if (!shareBusy) shareOpen = false },
+            onCreateSignature = { signatureOpen = true },
+            onClearSignature = {
+                PaintSignatureStore.clear(context)
+                shareSignature = null
+                prefs.edit().putBoolean("signature_place", false).apply()
+            },
+            onSave = { req -> startExport(req, save = true) },
+            onShare = { req -> startExport(req, save = false) },
+        )
+    }
+    if (signatureOpen) {
+        SignatureCaptureDialog(
+            initial = shareSignature,
+            onDismiss = { signatureOpen = false },
+            onSave = { sig ->
+                if (PaintSignatureStore.save(context, sig)) {
+                    shareSignature = sig
+                    prefs.edit().putBoolean("signature_place", true).apply()
+                } else {
+                    editor.say(context.getString(R.string.paint_signature_save_failed))
+                }
+                signatureOpen = false
+            },
+        )
     }
 }
 

@@ -29,6 +29,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -1885,6 +1886,33 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             }
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    /**
+     * Flatten all visible layers over [paperColor] for sharing/export, capped to [maxSide] on the
+     * longer edge. Drawing references are an editor-only overlay and are never part of this bitmap.
+     * Call off the main thread when the painting is large.
+     */
+    @Synchronized
+    fun renderCompositeBitmap(maxSide: Int, paperColor: Int = Color.WHITE): Bitmap? {
+        val cap = maxSide.coerceAtLeast(1)
+        val longSide = maxOf(width, height).coerceAtLeast(1)
+        val scale = minOf(1.0, cap.toDouble() / longSide.toDouble())
+        val outW = (width * scale).roundToInt().coerceIn(1, cap)
+        val outH = (height * scale).roundToInt().coerceIn(1, cap)
+        val bmp = runCatching { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+        return runCatching {
+            val canvas = Canvas(bmp)
+            canvas.drawColor(paperColor)
+            canvas.save()
+            canvas.scale(outW.toFloat() / width.toFloat(), outH.toFloat() / height.toFloat())
+            drawLayers(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
+            canvas.restore()
+            bmp
+        }.getOrElse {
+            bmp.recycle()
+            null
         }
     }
 

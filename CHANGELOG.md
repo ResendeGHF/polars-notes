@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Painting Share as, embedded metadata and ink signatures
+
+- Added a **Share as** button to the pixel-paint toolbar opening an export sheet with eight formats: **PNG, JPEG, WebP lossless, WebP lossy, PDF, TIFF, SVG and BMP**. Each can be sent through Android's share sheet (Save/Share actions); files are written to the FileProvider-backed share cache with format-appropriate extensions and MIME types.
+- The Share as sheet asks whether to **embed metadata** (default on) and collects title, author and copyright fields, adding the app version and creation time automatically. Metadata is written in each format's standard fields: PNG `iTXt` chunks, JPEG EXIF APP1, WebP `VP8X` + `EXIF` chunk, PDF document information/XMP, TIFF IFD tags, SVG RDF/Dublin Core metadata; BMP carries no standard text metadata and says so in the sheet.
+- Added a stored **handwritten ink signature**: a dedicated capture canvas records stylus/finger strokes with pressure, keeps the signature privately on-device, and lets the user edit or remove it. From Share as the user can place it (if wanted) in one of six positions and three sizes; it is rendered as pressure-varied ink into the exported image only, never into editable paint layers or the painting's own thumbnail.
+- Export rendering flattens visible paint layers only (references stay hidden), caps the long edge at 4096 px for memory safety, and uses pure-Kotlin PNG/JPEG/WebP/TIFF/SVG/BMP metadata and raw encoders covered by new unit tests, alongside a pure signature codec/placement test suite; added English and Brazilian Portuguese strings.
+
 ### Painting paper, orientation and drawing references
 
 - **New Painting** now opens a full-screen setup matching New note without a cover (paintings are one page): a live paper preview, name, **Portrait/Landscape** orientation, and a broad paper size/shape menu covering every normal note size (A4, A5, Letter, Legal, Slide 16:9, Slide 4:3, Samsung Notes and custom millimetres) plus every ProCraft canvas preset (Screen, Square 2048 × 2048, 4K, Screen Size 2560 × 1600, 4 × 6 Photo, Paper 11 × 8.5 in and Comic 6 × 9.5 in), with extra common papers (A3, A6, B4, B5, Tabloid, Executive, Postcard) and a large 4096 × 4096 square.
