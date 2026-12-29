@@ -34,6 +34,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +44,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -92,7 +99,9 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
@@ -717,8 +726,8 @@ internal fun TaskDashboardPane(
         SheetDialog(
             title = composerTitle,
             onDismiss = { clearComposer() },
-            width = 420.dp,
-            gap = 10.dp,
+            width = 500.dp,
+            gap = 12.dp,
             foot = {
                 DialogButtons {
                     DialogButton(stringResource(R.string.task_cancel)) { clearComposer() }
@@ -1355,6 +1364,145 @@ private fun titleForNote(noteId: String): String {
     return decoded.substringBeforeLast('.').ifBlank { decoded }.ifBlank { "Note" }
 }
 
+private fun pickerDate(raw: String): LocalDate? =
+    runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
+
+private fun pickerTime(raw: String): LocalTime? {
+    val t = raw.trim()
+    if (t.isEmpty()) return null
+    return runCatching { LocalTime.parse(t.padStart(5, '0')) }.getOrNull()
+        ?: t.toIntOrNull()?.let { h -> runCatching { LocalTime.of(h.coerceIn(0, 23), 0) }.getOrNull() }
+}
+
+private fun pickerDateLabel(date: LocalDate): String =
+    date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.getDefault()))
+
+@Composable
+private fun TaskPickerField(
+    label: String,
+    value: String,
+    placeholder: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onClear: (() -> Unit)? = null,
+) {
+    val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            label,
+            color = palette.textDim.toComposeColor(),
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).clip(shape).background(panelColors().card)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+                .padding(start = 16.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                value.ifBlank { placeholder },
+                color = (if (value.isBlank()) palette.textDim else palette.text).toComposeColor(),
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onClear != null) {
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClear),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        XnotesIcons.close,
+                        stringResource(R.string.clear),
+                        tint = palette.textDim.toComposeColor(),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+            Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskDatePickerDialog(
+    initial: LocalDate?,
+    onPick: (LocalDate) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial
+            ?.atStartOfDay(ZoneOffset.UTC)
+            ?.toInstant()
+            ?.toEpochMilli(),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = state.selectedDateMillis != null,
+                onClick = {
+                    state.selectedDateMillis?.let { ms ->
+                        onPick(Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate())
+                    }
+                    onDismiss()
+                },
+            ) { Text(stringResource(R.string.apply), color = palette.accent.toComposeColor()) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.task_cancel)) }
+        },
+    ) { DatePicker(state = state) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskTimePickerDialog(
+    initial: LocalTime?,
+    onPick: (LocalTime) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val start = initial ?: LocalTime.of(9, 0)
+    val state = rememberTimePickerState(
+        initialHour = start.hour,
+        initialMinute = start.minute,
+        is24Hour = true,
+    )
+    TimePickerDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(R.string.task_time),
+                color = palette.text.toComposeColor(),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onPick(LocalTime.of(state.hour, state.minute))
+                    onDismiss()
+                },
+            ) { Text(stringResource(R.string.apply), color = palette.accent.toComposeColor()) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.task_cancel)) }
+        },
+    ) { TimePicker(state = state) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskComposer(
@@ -1394,6 +1542,10 @@ private fun TaskComposer(
     showActions: Boolean = true,
 ) {
     val palette = LocalPalette.current
+    var datePickerOpen by remember { mutableStateOf(false) }
+    var timePickerOpen by remember { mutableStateOf(false) }
+    val pickedDate = pickerDate(dueDate)
+    val pickedTime = pickerTime(dueTime) ?: LocalTime.of(9, 0)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         DialogField(
             value = title,
@@ -1416,6 +1568,8 @@ private fun TaskComposer(
                         stringResource(R.string.task_sync_calendar),
                         color = palette.text.toComposeColor(),
                         fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Switch(checked = syncCalendar, onCheckedChange = onSyncCalendar)
@@ -1491,31 +1645,49 @@ private fun TaskComposer(
             }
         }
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DialogField(
-                value = dueDate,
-                onValueChange = onDueDate,
+            TaskPickerField(
                 label = stringResource(R.string.task_date),
-                modifier = Modifier.weight(1.25f),
+                value = pickedDate?.let(::pickerDateLabel).orEmpty(),
+                placeholder = stringResource(R.string.task_no_date),
+                icon = XnotesIcons.calendar,
+                onClick = { datePickerOpen = true },
+                onClear = if (pickedDate != null) {
+                    { onDueDate(""); onDueTime("") }
+                } else null,
+                modifier = Modifier.weight(1.4f),
             )
-            DialogField(
-                value = dueTime,
-                onValueChange = onDueTime,
+            TaskPickerField(
                 label = stringResource(R.string.task_time),
+                value = pickedTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())),
+                placeholder = stringResource(R.string.task_time),
+                icon = XnotesIcons.clock,
+                onClick = { timePickerOpen = true },
                 modifier = Modifier.weight(0.75f),
             )
             DialogField(
                 value = duration,
                 onValueChange = onDuration,
                 label = stringResource(R.string.task_duration),
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
                 modifier = Modifier.weight(0.75f),
             )
         }
         if (syncCalendar) {
             Text(stringResource(R.string.task_subitem_hint), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.task_priority), color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.task_priority),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 TaskPriority.entries.forEach { p ->
                     PanelChip(stringResource(priorityLabel(p)), selected = priority == p, onClick = { onPriority(p) })
                 }
@@ -1537,6 +1709,26 @@ private fun TaskComposer(
                 DialogButton(stringResource(if (editing) R.string.task_save else R.string.task_add), kind = ButtonKind.CONFIRM, enabled = canSave) { onSave() }
             }
         }
+    }
+    if (datePickerOpen) {
+        TaskDatePickerDialog(
+            initial = pickedDate,
+            onPick = { date ->
+                onDueDate(date.toString())
+                if (dueTime.isBlank()) onDueTime("09:00")
+            },
+            onDismiss = { datePickerOpen = false },
+        )
+    }
+    if (timePickerOpen) {
+        TaskTimePickerDialog(
+            initial = pickedTime,
+            onPick = { time ->
+                if (dueDate.isBlank()) onDueDate(LocalDate.now().toString())
+                onDueTime(time.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())))
+            },
+            onDismiss = { timePickerOpen = false },
+        )
     }
 }
 
@@ -2357,6 +2549,10 @@ internal fun TaskQuickEditDialog(
     var tagsText by remember(task.id) { mutableStateOf(task.tags.joinToString(", ")) }
     var color by remember(task.id) { mutableStateOf(task.colorArgb) }
     var error by remember(task.id) { mutableStateOf<String?>(null) }
+    var datePickerOpen by remember(task.id) { mutableStateOf(false) }
+    var timePickerOpen by remember(task.id) { mutableStateOf(false) }
+    val pickedDate = pickerDate(dueDate)
+    val pickedTime = pickerTime(dueTime) ?: LocalTime.of(9, 0)
     val context = LocalContext.current
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -2394,26 +2590,31 @@ internal fun TaskQuickEditDialog(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 200.dp),
                 maxLines = 8,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = dueDate,
-                    onValueChange = { dueDate = it; error = null },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.task_date), fontSize = 11.sp) },
-                    modifier = Modifier.weight(1.2f),
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TaskPickerField(
+                    label = stringResource(R.string.task_date),
+                    value = pickedDate?.let(::pickerDateLabel).orEmpty(),
+                    placeholder = stringResource(R.string.task_no_date),
+                    icon = XnotesIcons.calendar,
+                    onClick = { datePickerOpen = true },
+                    onClear = if (pickedDate != null) {
+                        { dueDate = ""; dueTime = "" }
+                    } else null,
+                    modifier = Modifier.weight(1.3f),
                 )
-                OutlinedTextField(
-                    value = dueTime,
-                    onValueChange = { dueTime = it; error = null },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.task_time), fontSize = 11.sp) },
-                    modifier = Modifier.weight(0.8f),
+                TaskPickerField(
+                    label = stringResource(R.string.task_time),
+                    value = pickedTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())),
+                    placeholder = stringResource(R.string.task_time),
+                    icon = XnotesIcons.clock,
+                    onClick = { timePickerOpen = true },
+                    modifier = Modifier.weight(0.7f),
                 )
                 OutlinedTextField(
                     value = duration,
                     onValueChange = { duration = it.filter { c -> c.isDigit() }.take(4) },
                     singleLine = true,
-                    label = { Text(stringResource(R.string.task_duration), fontSize = 11.sp) },
+                    label = { Text(stringResource(R.string.task_duration), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.weight(0.8f),
                 )
             }
@@ -2469,5 +2670,27 @@ internal fun TaskQuickEditDialog(
                 OutlineButton(stringResource(R.string.task_cancel)) { onDismiss() }
             }
         }
+    }
+    if (datePickerOpen) {
+        TaskDatePickerDialog(
+            initial = pickedDate,
+            onPick = { date ->
+                dueDate = date.toString()
+                if (dueTime.isBlank()) dueTime = "09:00"
+                error = null
+            },
+            onDismiss = { datePickerOpen = false },
+        )
+    }
+    if (timePickerOpen) {
+        TaskTimePickerDialog(
+            initial = pickedTime,
+            onPick = { time ->
+                if (dueDate.isBlank()) dueDate = LocalDate.now().toString()
+                dueTime = time.format(DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()))
+                error = null
+            },
+            onDismiss = { timePickerOpen = false },
+        )
     }
 }

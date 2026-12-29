@@ -133,6 +133,8 @@ internal fun SheetDialog(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         lineHeight = 22.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     action?.invoke(this)
@@ -256,7 +258,14 @@ internal fun DialogField(
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) {
-            Text(label, color = palette.textDim.toComposeColor(), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
+            Text(
+                label,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp),
+            )
         }
         BasicTextField(
             value = value,

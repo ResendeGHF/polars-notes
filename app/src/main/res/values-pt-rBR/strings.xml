@@ -3120,9 +3120,12 @@
     <string name="task_sync_calendar">Sincronizar com o Google Agenda</string>
     <string name="task_sync_calendar_hint">Ligado, apenas campos compatíveis com calendário são enviados e campos locais avançados ficam ocultos. Cada item acionável vira um evento próprio no Google.</string>
     <string name="task_calendar_not_eligible">Tarefa rica local — não enviada ao Google Agenda</string>
-    <string name="task_date">Data (AAAA-MM-DD)</string>
-    <string name="task_time">Hora (HH:MM)</string>
+    <string name="task_date">Data</string>
+    <string name="task_time">Hora</string>
     <string name="task_duration">Duração (min)</string>
+    <string name="task_no_date">Sem data</string>
+    <string name="task_pick_date">Escolher uma data</string>
+    <string name="task_pick_time">Escolher uma hora</string>
     <string name="task_priority">Prioridade</string>
     <string name="task_tags">Tags (separadas por vírgula)</string>
     <string name="task_color">Cor</string>
@@ -3237,7 +3240,7 @@
     <string name="task_quick_add_hint">Adicionar tarefa rápida…</string>
     <string name="task_quick_add_hint_calendar">Adicionar evento rápido (título, data/hora)…</string>
     <string name="task_calendar_parse_hint">Formato: Título @ 2026-12-31 14:00 por 45m</string>
-    <string name="task_parse_failed">Não foi possível interpretar data/hora. Use Título @ AAAA-MM-DD HH:MM.</string>
+    <string name="task_parse_failed">Não foi possível interpretar a data ou a hora.</string>
     <string name="task_due_today_section">Hoje</string>
     <string name="task_due_upcoming_section">Próximas</string>
     <string name="task_due_overdue_section">Atrasadas</string>

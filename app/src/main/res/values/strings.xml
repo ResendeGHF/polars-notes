@@ -3272,9 +3272,12 @@
     <string name="task_sync_calendar">Sync with Google Calendar</string>
     <string name="task_sync_calendar_hint">When on, only calendar-compatible fields are sent and local-only rich fields are hidden. Each actionable item becomes its own Google event.</string>
     <string name="task_calendar_not_eligible">Local rich task — not sent to Google Calendar</string>
-    <string name="task_date">Date (YYYY-MM-DD)</string>
-    <string name="task_time">Time (HH:MM)</string>
+    <string name="task_date">Date</string>
+    <string name="task_time">Time</string>
     <string name="task_duration">Duration (min)</string>
+    <string name="task_no_date">No date</string>
+    <string name="task_pick_date">Pick a date</string>
+    <string name="task_pick_time">Pick a time</string>
     <string name="task_priority">Priority</string>
     <string name="task_tags">Tags (comma separated)</string>
     <string name="task_color">Colour</string>
@@ -3389,7 +3392,7 @@
     <string name="task_quick_add_hint">Quick add task…</string>
     <string name="task_quick_add_hint_calendar">Quick add calendar event (title, date/time)…</string>
     <string name="task_calendar_parse_hint">Format: Title @ 2026-12-31 14:00 for 45m</string>
-    <string name="task_parse_failed">Could not parse the date/time. Use Title @ YYYY-MM-DD HH:MM.</string>
+    <string name="task_parse_failed">Could not parse the date or time.</string>
     <string name="task_due_today_section">Today</string>
     <string name="task_due_upcoming_section">Upcoming</string>
     <string name="task_due_overdue_section">Overdue</string>

@@ -53,6 +53,7 @@ Version code: `109`
 
 ### Task manager, dashboard, calendar and reminders
 
+- Widened the New task / New to-do list composer and replaced date and time typing with calendar and clock pickers, keeping action/preset labels on single lines and aligned across the dialog.
 - Added a local-first **Dashboard & Calendar** sidebar screen with day/week agenda views, priority badges/colours, tags, filters (All, Calendar-Synced, Local Rich Tasks, By Priority), date/time selection, voice-enabled quick-add and composer, and an interactive flow/dependency graph linking tasks to dates, notes, files and external links.
 - Added dual-scope tasks synced bidirectionally: global/agenda tasks and file-level TODOs stored in note metadata sidecars (never in the note body), injected when linked from the Dashboard and reflected back on edit/toggle/delete. Sharing/exporting a note with attached TODOs prompts Include (Markdown/LaTeX appendix or `todos.json` in `.pnote`/`.sdocx` bundles) or Strip. Encrypted-folder tasks stay encrypted and hidden while locked, with encrypted atomic `CREATE`/`UPDATE`/`DELETE`/`TOGGLE_COMPLETE` queue drained on unlock.
 - Added indexed Room storage (task_id, note_id, due timestamp) for O(log N) date-range/file lookups without scanning note files; task backups export/import in Preferences → Device beside settings backup (JSON or password-encrypted PBKDF2/AES-GCM archive with conflict-safe merge), tasks included in settings ZIP backups.
