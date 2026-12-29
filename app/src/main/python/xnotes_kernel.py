@@ -196,6 +196,9 @@ def _collect_allowed_read_prefixes() -> None:
             base = real[: idx + len(marker)]
             roots.add(base)
             trusted.add(base)
+            # Pure-Python stdlib/packages live in Chaquopy's .imy zip archives beside
+            # AssetFinder; library frames may read them, but user cells and writes may not.
+            roots.add(real[:idx] + "/chaquopy")
     for key in ("config", "cache"):
         path = _INTERNAL_DIRS.get(key)
         if path:
@@ -257,6 +260,46 @@ def _trusted_code_file(filename: str) -> bool:
     return False
 
 
+def _trusted_frame(frame) -> bool:
+    """True when ``frame`` belongs to trusted bundled/library code.
+
+    Chaquopy loads pure-Python stdlib modules from .imy archives with virtual
+    relative co_filenames such as ``stdlib/platform.py``. Those cannot be resolved
+    from the sandbox cwd, so validate the imported module's absolute __file__ or
+    __spec__.origin under files/chaquopy instead.
+    """
+    try:
+        filename = frame.f_code.co_filename or ""
+    except Exception:
+        filename = ""
+    if _trusted_code_file(filename):
+        return True
+    try:
+        ns = frame.f_globals
+        name = ns.get("__name__")
+        module = sys.modules.get(name) if isinstance(name, str) and name else None
+        if module is None or getattr(module, "__dict__", None) is not ns:
+            return False
+        candidates = []
+        module_file = ns.get("__file__")
+        if isinstance(module_file, str):
+            candidates.append(module_file)
+        spec = ns.get("__spec__")
+        origin = getattr(spec, "origin", None) if spec is not None else None
+        if isinstance(origin, str):
+            candidates.append(origin)
+        loader = ns.get("__loader__")
+        archive = getattr(loader, "archive", None) if loader is not None else None
+        if isinstance(archive, str):
+            candidates.append(archive)
+        for candidate in candidates:
+            if _trusted_code_file(candidate):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def _first_external_frame(start_depth: int = 2):
     try:
         frame = sys._getframe(start_depth)
@@ -281,21 +324,44 @@ def _caller_is_library() -> bool:
     if frame is None:
         return False
     try:
-        return _trusted_code_file(frame.f_code.co_filename)
+        return _trusted_frame(frame)
     except Exception:
         return False
+
+
+def _frame_is_importer(frame) -> bool:
+    """True only for Chaquopy's on-disk asset importer implementation frames.
+
+    The importer checks/creates entries under AssetFinder before Python loads them.
+    Matching the importer itself (not bundled package code or the general import hook)
+    keeps AssetFinder access scoped to asset extraction, not arbitrary user imports.
+    """
+    try:
+        code = frame.f_code
+        filename = (code.co_filename or "").replace("\\", "/")
+    except Exception:
+        return False
+    try:
+        module = frame.f_globals.get("__name__", "") or ""
+    except Exception:
+        module = ""
+    if module == "java.android.importer":
+        return True
+    if not filename or filename.startswith("<"):
+        return False
+    return filename.rsplit("/", 1)[-1] == "importer.py" and "/chaquopy/AssetFinder/" in filename
 
 
 def _caller_is_importer() -> bool:
-    """True while Chaquopy's asset importer (trusted AssetFinder code) is extracting/loading."""
+    """True while Chaquopy's AssetFinder importer is extracting or locating assets."""
     frame = _first_external_frame(2)
-    if frame is None:
-        return False
-    try:
-        filename = _real_realpath(frame.f_code.co_filename)
-        return "/chaquopy/AssetFinder/" in filename
-    except Exception:
-        return False
+    depth = 0
+    while frame is not None and depth < 64:
+        if _frame_is_importer(frame):
+            return True
+        frame = frame.f_back
+        depth += 1
+    return False
 
 
 def _allowed_trusted_write(path: str) -> bool:
@@ -340,6 +406,11 @@ def _safe_path(path, write: bool = False):
             common = ""
         if common == root_real:
             return abs_real
+        # Chaquopy's asset importer stats and extracts native libraries/extractPackages into
+        # its AssetFinder directory on demand. Allow reads and writes only for those importer
+        # frames and only for paths inside the trusted AssetFinder tree, never user cells.
+        if _caller_is_importer() and _allowed_trusted_write(raw):
+            return raw
         # Library internals (Matplotlib fonts, SciPy resources) may read their own files.
         if not write and _caller_is_library() and _allowed_internal_read(raw):
             return raw
@@ -349,10 +420,6 @@ def _safe_path(path, write: bool = False):
                 internal = _INTERNAL_DIRS.get(key, "")
                 if internal and (real == internal or real.startswith(internal + os.sep)):
                     return raw
-            # Chaquopy extracts native libraries and extractPackages into its AssetFinder
-            # directory on demand. Allow that only for importer frames, never user code.
-            if _caller_is_importer() and _allowed_trusted_write(raw):
-                return raw
         raise PermissionError(
             "Access denied: path is outside the notebook sandbox; use a relative path or a sandbox path"
         )
@@ -508,7 +575,7 @@ def _guard_ctypes_call(real):
                 allowed = True
             else:
                 try:
-                    allowed = _trusted_code_file(filename)
+                    allowed = _trusted_frame(frame)
                 except Exception:
                     allowed = False
         if not allowed:

@@ -161,6 +161,7 @@ Version code: `109`
 - Added native insertion of Python outputs into notes/canvases as editable Markdown text, formulas, tables/arrays/matrices/tensors, and resizable images.
 - Added Jupyter `.ipynb` import and export in the Python pane: bounded nbformat 4 parsing, code/Markdown/raw cells, execution counts, stdout/stderr, errors/tracebacks, and text/LaTeX/Markdown/table/image outputs, preserving repaired table metadata via `metadata.xnotes`; export uses a sanitized note-title filename and neither action starts the engine or embeds sandbox files.
 - Added the curated pure-Python package manager (search, Installed/Updates, refresh, install/update/uninstall) with HTTPS-only allowlisted PyPI hosts, `py3-none-any` per-wheel checks, SHA-256 verification, archive/size/path/native-extension rejection, transactional staged install, dependency allowlisting, and live module reload.
+- Fixed Python cells in Math Studio instances and notes failing with `PermissionError: Access denied` when importing bundled scientific packages (NumPy, SciPy, SymPy, Matplotlib, Pillow): Chaquopy's AssetFinder importer now receives bounded read/write access to AssetFinder assets, and pure-Python stdlib frames loaded from `.imy` archives are recognised by their imported module origin instead of virtual relative filenames, while user cells remain restricted to their sandbox and blocked modules/processes.
 
 ### Math Studio and LLM/VLM automation
 
