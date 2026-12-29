@@ -1865,8 +1865,11 @@ def shutdown_all() -> str:
         root = name.split(".", 1)[0]
         file = getattr(mod, "__file__", "") or ""
         managed = bool(_PACKAGES_DIR) and isinstance(file, str) and file.startswith(_PACKAGES_DIR + os.sep)
-        bundled = isinstance(file, str) and ("/AssetFinder/requirements/" in file or (root == "polars" and "/AssetFinder/app/" in file))
-        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars", "pandas") or managed or bundled:
+        bundled = isinstance(file, str) and (
+            "/AssetFinder/requirements/" in file
+            or (root in ("polars", "manim") and "/AssetFinder/app/" in file)
+        )
+        if root in ("matplotlib", "mpl_toolkits", "sympy", "scipy", "numpy", "PIL", "polars", "manim", "pandas") or managed or bundled:
             sys.modules.pop(name, None)
     try:
         import linecache

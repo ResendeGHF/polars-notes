@@ -12,6 +12,7 @@ The Python Notebook is an optional, on-demand scientific Python environment insi
   - Matplotlib 3.6.0 (headless `Agg`, plots exported as inline images)
   - Pillow 11.0.0
   - `polars` compatibility module (`app/src/main/python/polars.py`) implementing `DataFrame`/`Series`, expressions, grouping, joins, CSV/JSON I/O, and the same result-card rendering (`import polars as pl`). Native Polars has no Android wheel, so this pure-Python module is bundled.
+  - `manim` compatibility module (`app/src/main/python/manim.py`, bundled as `manim` `xnotes-manim-compat-1`) implementing common Manim mobjects/shapes, `Text`/`MathTex`, axes/graphs, `ValueTracker`, animations (`Create`, `Write`, `FadeIn`, `FadeOut`, `Transform`, `ReplacementTransform`, `.animate`, groups/lag/succession) and `Scene` rendering to PNG + animated GIF in the sandbox with Matplotlib/Pillow; native Manim (Cairo/Pango/ModernGL/Skia) has no Android wheel, so this pure-Python layer is bundled and installed by default.
 - **Lazy imports:** the kernel does not import NumPy/SciPy/SymPy/Matplotlib/Pillow at startup; a cell pays import cost only when it imports them. Noisy third-party `DeprecationWarning`s (e.g. Matplotlib 3.6 with pyparsing 3.x) are filtered for clean stderr.
 - **Sessions:** a note's session key is `note:<uri-or-doc-id>`; an instance's is `instance:<uri-or-unsaved>:<workspaceKey>`. Each session has its own namespace, `In [n]` counter, queue, and sandbox directory under `filesDir/python_notes/<sha256-prefix>/sandbox`. Variables/namespaces never leak between notes or instances.
 - **Dormant by design:** opening the Python pane registers the note's session and restores sandbox files, but **does not start Python**. The engine badge shows the off state until you press **Start engine** (or an approved LLM/VLM Python tool runs a cell). This avoids startup cost/RAM when merely browsing Math Studio.
@@ -126,11 +127,11 @@ The **Packages** button in the notebook toolbar opens the curated pure-Python pa
 
 - **Allowed hosts only:** `pypi.org`, `www.pypi.org`, `files.pythonhosted.org`, HTTPS only, with redirect and URL host validation. JSON metadata capped at 16 MiB; wheel capped at 16 MiB; uncompressed wheel capped at 64 MiB; max 4,000 entries; max 16 MiB per entry.
 - **Wheel requirements:** filename/format must be a single pure-Python `py3-none-any` wheel; SHA-256 digest must match the value published in PyPI metadata; archive entries must be relative/non-traversing/non-symlink; reject absolute paths, `..`, native extensions (`.so`, `.pyd`, `.dll`, `.dylib`), ELF/Mach-O/PE payloads, and dangerous entries.
-- **Isolation:** installed packages go under `filesDir/python_notes/packages/site-packages`, never into the note sandbox or system paths. Bundled NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars are read-only and cannot be replaced/uninstalled. Runtime packages are third-party code executed in-process; uninstall anything you no longer trust.
+- **Isolation:** installed packages go under `filesDir/python_notes/packages/site-packages`, never into the note sandbox or system paths. Bundled NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim are read-only and cannot be replaced/uninstalled. Runtime packages are third-party code executed in-process; uninstall anything you no longer trust.
 
 ### Allowlisted catalogue
 
-Bundled/read-only entries: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (import `PIL`), `polars` (compat).
+Bundled/read-only entries: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (import `PIL`), `polars` (compat), `manim` (compat).
 
 Installable trusted pure-Python packages currently include: `requests`, `urllib3`, `certifi`, `charset-normalizer`, `idna`, `httpx`, `httpcore`, `h11`, `anyio`, `sniffio`, `typing-extensions`, `rich`, `pygments`, `markdown-it-py`, `mdurl`, `networkx`, `beautifulsoup4`, `soupsieve`, `python-dateutil`, `tzdata`, `six`, `tabulate`, `openpyxl`, `et-xmlfile`, `pypdf`, `xlsxwriter`, `markdown`, `more-itertools`, `joblib`, `cloudpickle`, `pytest`, `pluggy`, `iniconfig`, `packaging`, `exceptiongroup`, `tomli`, `colorama`. Catalog membership is hard-coded; updating app versions may change the list.
 
@@ -173,6 +174,26 @@ sp.integrate(sp.sin(x)**2, x)
 ```
 
 SymPy results with LaTeX render in a rich output card and place as editable formula.
+
+### Manim animation (bundled by default)
+
+```python
+from manim import *
+
+class Demo(Scene):
+    def construct(self):
+        square = Square()
+        circle = Circle(color=BLUE)
+        self.play(Create(square))
+        self.play(Transform(square, circle))
+        self.wait()
+
+scene = Demo()
+scene.render()  # writes PNG + animated GIF under media/videos/Demo/ in the sandbox
+scene           # previews the final frame in the notebook
+```
+
+`manim` is bundled and installed by default (not a Packages download): the pure-Python compatibility layer covers common 2D mobject/geometry, text/MathTex, axes/graphs, ValueTracker, animation and Scene APIs and renders via the bundled Matplotlib/Pillow stack. It is not Manim's native Cairo/OpenGL 3D engine; files written by `Scene.render()` stay inside the session sandbox (`media/videos/...`).
 
 ## Troubleshooting
 

@@ -141,7 +141,7 @@ See the repository `PRIVACY.md` and `SECURITY.md` for the authoritative data-flo
 | `app/src/main/java/com/xnotes/share/` | TLS identity, ShareServer API, companion protocol, Room grants/devices |
 | `app/src/main/java/com/xnotes/platform/` | Android OCR/LLM clients, PDFium/tree-sitter bridges, sync services, updates, import/share helpers |
 | `app/src/main/java/com/xnotes/ui/` | Compose UI, editor, explorer, Math Studio, LLM chat, tables, settings, wiki, tutorial |
-| `app/src/main/python/` | `xnotes_kernel.py`, `polars.py` |
+| `app/src/main/python/` | `xnotes_kernel.py`, `polars.py`, `manim.py` |
 | `app/src/main/assets/wiki/` | Localized wiki Markdown (`en`, `pt-BR`, `zh-Hans`, English fallback) |
 | `app/src/main/assets/scm/`, `fonts/`, `licenses/`, `templates/` | Bundled grammars, fonts, license texts, templates |
 | `app/src/main/cpp/` | Vendored PDFium, tree-sitter, grammars, JNI/CMake |

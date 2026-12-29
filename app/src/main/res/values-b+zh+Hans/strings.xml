@@ -1307,7 +1307,7 @@
     <string name="tutorial_math_matrix_title">矩阵计算与结果放置</string>
     <string name="tutorial_math_matrix_body">矩阵标签保存命名的复数矩阵，并可计算 A*B、det(A)、inv(A)、transpose、rank、rref、eigen、lu、qr、SVD、solve、pinv 等表达式，支持小数或分数输出。可导入 CSV/TSV 或从笔记发送表格。计算后点击“插入结果”会把矩阵作为原生表格、标量作为数字、多部分结果（LU/SVD/特征值等）作为带标签的原生表格/数字放到笔记或画布。矩阵快照保存在此工作区或实例中。</string>
     <string name="tutorial_math_python_title">Python Notebook：按需启动</string>
-    <string name="tutorial_math_python_body">Python 标签是完整笔记本，支持代码和 Markdown 单元格、富文本/LaTeX/表格/图像输出、沙箱文件、软件包和计算管理器。打开面板不会启动 Python：引擎在内置的“启动引擎”按钮被按下，或已批准的 LLM Python 工具运行时才启动。内置 NumPy、SciPy、SymPy、Matplotlib、Pillow 和 Polars 可离线使用；导入和运行都在本地。单元格还可以从公共 HTTPS 地址下载资源到沙箱；明文 HTTP、本地/私有地址、非 443 端口和监听套接字均被阻止。可将 Markdown、向量、矩阵/张量、表格、公式和图表作为原生对象插入笔记/画布。</string>
+    <string name="tutorial_math_python_body">Python 标签是完整笔记本，支持代码和 Markdown 单元格、富文本/LaTeX/表格/图像输出、沙箱文件、软件包和计算管理器。打开面板不会启动 Python：引擎在内置的“启动引擎”按钮被按下，或已批准的 LLM Python 工具运行时才启动。内置 NumPy、SciPy、SymPy、Matplotlib、Pillow、Polars 和 Manim（兼容层）可离线使用；导入和运行都在本地。单元格还可以从公共 HTTPS 地址下载资源到沙箱；明文 HTTP、本地/私有地址、非 443 端口和监听套接字均被阻止。可将 Markdown、向量、矩阵/张量、表格、公式和图表作为原生对象插入笔记/画布。</string>
     <string name="tutorial_math_instance_title">实例工作区与快照</string>
     <string name="tutorial_math_instance_body">每个 Math Studio 实例在文档项目中保存完整快照：计算器历史和变量、图表、场、微积分、数据、矩阵条目，以及 Python 单元格、输出、变量和沙箱文件。实例不会继承笔记主工作区或其他实例的数据，每个 Python 实例都有独立的命名空间和内核计数器。可在选择菜单中重命名或改色；删除图标会移除其工作区。推荐用实例来分离多个项目。</string>
     <string name="tutorial_math_vlm_title">Math Studio 中的 LLM 工具</string>

@@ -12,6 +12,7 @@ O Python Notebook é um ambiente Python científico opcional e sob demanda dentr
   - Matplotlib 3.6.0 (Agg sem interface, gráficos exportados como imagens inline)
   - Pillow 11.0.0
   - Módulo de compatibilidade `polars` (`app/src/main/python/polars.py`) implementando `DataFrame`/`Series`, expressões, agrupamento, joins, E/S CSV/JSON e a mesma renderização de cartão de resultado (`import polars as pl`). O Polars nativo não tem wheel Android, então este módulo em Python puro é empacotado.
+  - Módulo de compatibilidade `manim` (`app/src/main/python/manim.py`, empacotado como `manim` `xnotes-manim-compat-1`) implementando mobjects/formas comuns do Manim, `Text`/`MathTex`, eixos/gráficos, `ValueTracker`, animações (`Create`, `Write`, `FadeIn`, `FadeOut`, `Transform`, `ReplacementTransform`, `.animate`, grupos/lag/succession) e `Scene` renderizando PNG + GIF animado no sandbox com Matplotlib/Pillow; o Manim nativo (Cairo/Pango/ModernGL/Skia) não tem wheel Android, então esta camada em Python puro é empacotada e instalada por padrão.
 - **Importações preguiçosas:** o kernel não importa NumPy/SciPy/SymPy/Matplotlib/Pillow na inicialização; uma célula paga o custo de importação apenas quando os importa. `DeprecationWarning`s ruidosos de terceiros (por exemplo, Matplotlib 3.6 com pyparsing 3.x) são filtrados para manter o stderr limpo.
 - **Sessões:** a chave de sessão de uma nota é `note:<uri-or-doc-id>`; a de uma instância é `instance:<uri-or-unsaved>:<workspaceKey>`. Cada sessão tem seu próprio namespace, contador `In [n]`, fila e diretório de sandbox em `filesDir/python_notes/<sha256-prefix>/sandbox`. Variáveis/namespaces nunca vazam entre notas ou instâncias.
 - **Inativo por design:** abrir o painel Python registra a sessão da nota e restaura arquivos do sandbox, mas **não inicia o Python**. O selo do motor mostra o estado desligado até você pressionar **Iniciar motor** (ou uma ferramenta Python aprovada de LLM/VLM executar uma célula). Isso evita custo de inicialização/RAM ao apenas navegar pelo Math Studio.
@@ -126,11 +127,11 @@ O botão **Packages** na barra de ferramentas do notebook abre o gerenciador cur
 
 - **Somente hosts permitidos:** `pypi.org`, `www.pypi.org`, `files.pythonhosted.org`, somente HTTPS, com validação de redirecionamento e host da URL. Metadados JSON limitados a 16 MiB; wheel limitada a 16 MiB; wheel descompactada limitada a 64 MiB; máximo 4.000 entradas; máximo 16 MiB por entrada.
 - **Requisitos de wheel:** nome/formato deve ser uma única wheel Python pura `py3-none-any`; digest SHA-256 deve corresponder ao valor publicado nos metadados do PyPI; entradas do arquivo devem ser relativas/sem travessia/sem symlink; rejeitar caminhos absolutos, `..`, extensões nativas (`.so`, `.pyd`, `.dll`, `.dylib`), cargas ELF/Mach-O/PE e entradas perigosas.
-- **Isolamento:** pacotes instalados ficam em `filesDir/python_notes/packages/site-packages`, nunca no sandbox da nota ou caminhos do sistema. NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars empacotados são somente leitura e não podem ser substituídos/desinstalados. Pacotes de runtime são código de terceiros executado no processo; desinstale qualquer coisa em que você deixou de confiar.
+- **Isolamento:** pacotes instalados ficam em `filesDir/python_notes/packages/site-packages`, nunca no sandbox da nota ou caminhos do sistema. NumPy/SciPy/SymPy/Matplotlib/Pillow/Polars/Manim empacotados são somente leitura e não podem ser substituídos/desinstalados. Pacotes de runtime são código de terceiros executado no processo; desinstale qualquer coisa em que você deixou de confiar.
 
 ### Catálogo permitido
 
-Entradas empacotadas/somente leitura: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (importa `PIL`), `polars` (compat).
+Entradas empacotadas/somente leitura: `numpy`, `scipy`, `sympy`, `matplotlib`, `pillow` (importa `PIL`), `polars` (compat), `manim` (compat).
 
 Pacotes Python puros confiáveis instaláveis incluem atualmente: `requests`, `urllib3`, `certifi`, `charset-normalizer`, `idna`, `httpx`, `httpcore`, `h11`, `anyio`, `sniffio`, `typing-extensions`, `rich`, `pygments`, `markdown-it-py`, `mdurl`, `networkx`, `beautifulsoup4`, `soupsieve`, `python-dateutil`, `tzdata`, `six`, `tabulate`, `openpyxl`, `et-xmlfile`, `pypdf`, `xlsxwriter`, `markdown`, `more-itertools`, `joblib`, `cloudpickle`, `pytest`, `pluggy`, `iniconfig`, `packaging`, `exceptiongroup`, `tomli`, `colorama`. A lista do catálogo é fixa no código; atualizações de versão do app podem mudar a lista.
 
@@ -173,6 +174,26 @@ sp.integrate(sp.sin(x)**2, x)
 ```
 
 Resultados SymPy com LaTeX renderizam num cartão de saída rica e são colocados como fórmula editável.
+
+### Animação Manim (empacotada por padrão)
+
+```python
+from manim import *
+
+class Demo(Scene):
+    def construct(self):
+        square = Square()
+        circle = Circle(color=BLUE)
+        self.play(Create(square))
+        self.play(Transform(square, circle))
+        self.wait()
+
+scene = Demo()
+scene.render()  # grava PNG + GIF animado em media/videos/Demo/ no sandbox
+scene           # mostra a prévia do quadro final no notebook
+```
+
+`manim` é empacotado e instalado por padrão (não é um download de Pacotes): a camada de compatibilidade em Python puro cobre mobjects/geometria 2D, texto/MathTex, eixos/gráficos, ValueTracker, animações e APIs de Scene comuns e renderiza pela pilha Matplotlib/Pillow empacotada. Não é o motor nativo Cairo/OpenGL 3D do Manim; arquivos gravados por `Scene.render()` ficam dentro do sandbox da sessão (`media/videos/...`).
 
 ## Solução de problemas
 

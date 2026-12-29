@@ -258,6 +258,15 @@ class SandboxStoreTest {
         }
     }
 
+    @Test fun manimIsBundledAndInstalledByDefault() {
+        val bundled = PythonPackageManager.BUNDLED.firstOrNull { it.name == "manim" }
+        assertNotNull("manim should be a bundled, always-installed package", bundled)
+        assertEquals("manim", bundled!!.importName)
+        assertEquals("xnotes-manim-compat-1", bundled.version)
+        assertTrue(bundled.description.contains("Manim", ignoreCase = true))
+        assertTrue(PythonPackageManager.TRUSTED.any { it.name == "manim" })
+    }
+
     @Test fun versionSpecifiersAndNormalization() {
         assertEquals("typing-extensions", PythonPackageManager.normalize("Typing_Extensions"))
         assertTrue(PythonPackageManager.versionSatisfies("2.32.3", ">=2.31,<3"))

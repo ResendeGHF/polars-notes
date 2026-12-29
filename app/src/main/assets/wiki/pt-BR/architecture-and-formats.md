@@ -141,7 +141,7 @@ Veja os arquivos `PRIVACY.md` e `SECURITY.md` do repositório para as tabelas au
 | `app/src/main/java/com/xnotes/share/` | Identidade TLS, API ShareServer, protocolo do companheiro, Room grants/devices |
 | `app/src/main/java/com/xnotes/platform/` | Clientes Android de OCR/LLM, pontes PDFium/tree-sitter, serviços de sincronização, atualizações, auxiliares de importação/compartilhamento |
 | `app/src/main/java/com/xnotes/ui/` | UI Compose, editor, explorador, Math Studio, chat LLM, tabelas, configurações, wiki, tutorial |
-| `app/src/main/python/` | `xnotes_kernel.py`, `polars.py` |
+| `app/src/main/python/` | `xnotes_kernel.py`, `polars.py`, `manim.py` |
 | `app/src/main/assets/wiki/` | Wiki Markdown localizado (`en`, `pt-BR`, `zh-Hans`, fallback em inglês) |
 | `app/src/main/assets/scm/`, `fonts/`, `licenses/`, `templates/` | Gramáticas, fontes, textos de licença, modelos empacotados |
 | `app/src/main/cpp/` | PDFium embutido, tree-sitter, gramáticas, JNI/CMake |

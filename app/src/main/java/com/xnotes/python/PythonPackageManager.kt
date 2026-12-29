@@ -137,10 +137,12 @@ object PythonPackageManager {
         BundledPythonPackage("matplotlib", "matplotlib", "3.6.0", "2D plotting with the headless Agg renderer and inline image output."),
         BundledPythonPackage("pillow", "PIL", "11.0.0", "Image loading, editing and saving."),
         BundledPythonPackage("polars", "polars", "xnotes-polars-compat-1", "Bundled pure-Python Polars-compatible DataFrame engine."),
+        BundledPythonPackage("manim", "manim", "xnotes-manim-compat-1", "Animation engine for explanatory math videos (bundled pure-Python Manim-compatible layer)."),
     )
 
     val TRUSTED: List<TrustedPythonPackage> = listOf(
         TrustedPythonPackage("requests", "requests", "Simple HTTP requests with sessions, auth, JSON and streaming."),
+        TrustedPythonPackage("manim", "manim", "Animation engine for explanatory math videos (bundled pure-Python compatibility layer; installed by default)."),
         TrustedPythonPackage("urllib3", "urllib3", "Low-level HTTP client used by requests."),
         TrustedPythonPackage("certifi", "certifi", "Curated Mozilla CA bundle for TLS verification."),
         TrustedPythonPackage("charset-normalizer", "charset_normalizer", "Fast charset detection used by requests."),
@@ -350,7 +352,8 @@ object PythonPackageManager {
             try {
                 coroutineScope {
                     val gate = Semaphore(6)
-                    TRUSTED.map { pkg ->
+                    val catalog = TRUSTED.filterNot { BUNDLED_BY_NAME.containsKey(normalize(it.name)) }
+                    catalog.map { pkg ->
                         async(Dispatchers.IO) {
                             gate.withPermit {
                                 runCatching { fetchRemotePackage(pkg.name, "") }
