@@ -1021,6 +1021,14 @@ class Editor(
     private val folderCountStore = com.xnotes.platform.FolderCountStore(com.xnotes.platform.JsonStore.folderCounts(appContext))
     /** Last-seen folder listings, persisted so folders paint instantly on a cold start. */
     private val folderListings = FolderListings(com.xnotes.platform.JsonStore.folderListings(appContext))
+    /** Recently resolved note-template listings, so Templates and Use template paint instantly. */
+    private val noteTemplateLock = Any()
+    private val noteTemplateCache = HashMap<String, List<BrowseEntry>>()
+    private val noteTemplateDocCache = HashMap<String, String>()
+    private fun clearNoteTemplateCache() = synchronized(noteTemplateLock) {
+        noteTemplateCache.clear()
+        noteTemplateDocCache.clear()
+    }
     /** Explorer thumbnails: parsed and painted concurrently (every task owns its surfaces and
      *  layout pass), at background priority. Bounded so a folder of many notes fills in fast
      *  without starving the UI, render or SAF-provider threads. */
@@ -8074,6 +8082,13 @@ class Editor(
         keywordIndex.clear()
         folderCountStore.clear()
         folderListings.clear()
+        notePins = emptyList()
+        clearNoteTemplateCache()
+        synchronized(this) {
+            recentCacheRoot = null
+            recentCacheDocs = null
+            recentCacheEntries = null
+        }
         reloadTemplateLibrary()
         com.xnotes.platform.sync.SyncEngine.rootChanged()
     }
@@ -8366,6 +8381,68 @@ class Editor(
     val recentDocs: List<com.xnotes.settings.RecentDoc>
         get() = sharedRecents.value ?: settings.recentDocs.also { sharedRecents.value = it }
 
+    private var recentCacheRoot: String? = null
+    private var recentCacheDocs: List<com.xnotes.settings.RecentDoc>? = null
+    private var recentCacheEntries: List<RecentEntry>? = null
+
+    /** A complete previous resolution for this root and recent list, if one is cached. */
+    @Synchronized
+    private fun cachedRecentResolution(treeUri: String, docs: List<com.xnotes.settings.RecentDoc>): List<RecentEntry>? =
+        recentCacheEntries?.takeIf { recentCacheRoot == treeUri && recentCacheDocs == docs }
+
+    @Synchronized
+    private fun rememberRecentResolution(treeUri: String, docs: List<com.xnotes.settings.RecentDoc>, entries: List<RecentEntry>) {
+        recentCacheRoot = treeUri
+        recentCacheDocs = docs
+        recentCacheEntries = entries
+    }
+
+    /**
+     * Synchronous best-effort recent entries straight from the persisted Recent list: no SAF
+     * queries, so Home/Recent paint on the first frame. [recentEntries] then enriches names, colors,
+     * sizes and folder labels and prunes files that disappeared.
+     */
+    @Synchronized
+    fun quickRecentEntries(treeUri: String): List<RecentEntry> {
+        val docs = recentDocs
+        recentCacheEntries?.takeIf { recentCacheRoot == treeUri && recentCacheDocs == docs }?.let { return it }
+        // Re-opening or opening one file changes the list, not the others: keep the resolved
+        // names/colours/folder labels of entries already known so they never flash back to plain rows.
+        val previous = recentCacheEntries?.takeIf { recentCacheRoot == treeUri }
+            ?.associateBy { it.entry.documentUri }.orEmpty()
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull() ?: return emptyList()
+        return docs.asSequence().filter { isUnderTree(it.uri, treeUri) }.mapNotNull { r ->
+            val docId = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(r.uri)) }.getOrNull()
+                ?: return@mapNotNull null
+            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString()
+            val known = previous[uri]
+            if (known != null) {
+                val old = known.entry
+                RecentEntry(
+                    if (r.name.isNotEmpty() && r.name != old.name) old.copy(name = r.name) else old,
+                    r.opened,
+                    known.where,
+                )
+            } else {
+                val parent = docId.substringBeforeLast('/').ifEmpty { null }
+                RecentEntry(
+                    BrowseEntry(
+                        name = r.name,
+                        documentUri = uri,
+                        isDir = false,
+                        size = 0,
+                        modified = 0,
+                        created = createdStore.get(documentKey(uri)) ?: 0,
+                        parentDocId = parent.orEmpty(),
+                        fileId = FileIdentity.idForUri(uri).orEmpty(),
+                    ),
+                    r.opened,
+                    null,
+                )
+            }
+        }.distinctBy { it.entry.documentUri }.toList()
+    }
+
     private fun setRecents(list: List<com.xnotes.settings.RecentDoc>) {
         if (list == recentDocs) return
         sharedRecents.value = list
@@ -8391,60 +8468,106 @@ class Editor(
         autosaveScope.launch { setRecents(recentDocs.filterNot { com.xnotes.core.util.DocKeys.within(documentKey(it.uri), key) }) }
     }
 
+    private class RecentParentData(
+        val where: String?,
+        val colors: Map<String, Rgba>,
+        val notes: Map<String, NoteMeta>,
+        val ids: com.xnotes.core.util.FileIds.Folder?,
+    ) {
+        companion object {
+            val EMPTY = RecentParentData(null, emptyMap(), emptyMap(), null)
+        }
+    }
+
+    private class RecentFileInfo(val name: String?, val size: Long, val modified: Long)
+
+    /** Display name, size and mtime in one SAF query instead of one per field. */
+    private fun recentFileInfo(uri: String): RecentFileInfo? = runCatching {
+        appContext.contentResolver.query(
+            android.net.Uri.parse(uri),
+            arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.OpenableColumns.SIZE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            ),
+            null, null, null,
+        )?.use { c ->
+            if (!c.moveToFirst()) return@use null
+            val name = if (c.isNull(0)) null else c.getString(0)
+            val size = if (c.isNull(1)) -1L else c.getLong(1)
+            val modified = if (c.isNull(2)) -1L else c.getLong(2)
+            if (size < 0L && modified < 0L) null else RecentFileInfo(name, size, modified)
+        }
+    }.getOrNull()
+
+    private suspend fun recentParentData(tree: android.net.Uri, parent: String): RecentParentData =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                val side = findChildDocId(tree, parent, SIDECAR_DIR, dir = true)
+                RecentParentData(
+                    where = runCatching {
+                        queryDisplayName(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parent))
+                    }.getOrNull(),
+                    colors = side?.let { runCatching { readSidecarColors(tree, it) }.getOrNull() }.orEmpty(),
+                    notes = side?.let { runCatching { readSidecarNoteMeta(tree, it) }.getOrNull() }.orEmpty(),
+                    ids = side?.let { runCatching { readSidecarIds(tree, it) }.getOrNull() },
+                )
+            }.getOrDefault(RecentParentData.EMPTY)
+        }
+
     /**
      * Recents for [treeUri], newest storage order first. What Recent shows under [treeUri]:
      * each document as it is now, when it was opened and the folder it's in. A document
-     * that has gone is dropped from Recent. Every document costs several SAF queries
-     * (id, stamp, name, parent, sidecar colors), so entries resolve concurrently in small
-     * chunks — a serial loop made Home wait one provider round-trip per recent, which is
-     * what made the start screen feel slow. Order is preserved; gone files are pruned.
+     * that has gone is dropped from Recent. Sidecar data and folder names are read once per
+     * unique parent folder in parallel, and each document costs one combined SAF query;
+     * the UI already paints [quickRecentEntries] while this enriches it in the background.
      */
     suspend fun recentEntries(treeUri: String): List<RecentEntry> {
+        val docs = recentDocs
         val tree = android.net.Uri.parse(treeUri)
-        val colors = HashMap<String, Map<String, Rgba>>()
-        val notes = HashMap<String, Map<String, NoteMeta>>()
-        val folders = HashMap<String, String?>()
+        val mine = docs.filter { isUnderTree(it.uri, treeUri) }
+        if (mine.isEmpty()) return emptyList()
         val gone = java.util.Collections.synchronizedList(ArrayList<String>())
+        val parentIds = mine.mapNotNull { r ->
+            runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(r.uri)) }.getOrNull()
+                ?.substringBeforeLast('/')?.ifEmpty { null }
+        }.distinct()
+        val parents: Map<String, RecentParentData> = parentIds.chunked(RECENT_BATCH).flatMap { chunk ->
+            kotlinx.coroutines.coroutineScope {
+                chunk.map { p -> async { p to recentParentData(tree, p) } }.awaitAll()
+            }
+        }.toMap()
         suspend fun entryOf(r: com.xnotes.settings.RecentDoc): RecentEntry? {
             val docId = runCatching { android.provider.DocumentsContract.getDocumentId(android.net.Uri.parse(r.uri)) }.getOrNull() ?: return null
-            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-            val stamp = stampOf(uri.toString()) ?: run { gone.add(r.uri); return null }
-            val name = queryDisplayName(uri) ?: r.name
-            val parent = parentDocIdOf(uri.toString())
-            val fid = idForExisting(tree, parent.orEmpty(), name, uri.toString(), false)
-            val color = parent?.let { p ->
-                synchronized(colors) {
-                    colors.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarColors(tree, it) }.orEmpty() }
-                }[fid ?: name]
-            }
-            val meta = parent?.let { p ->
-                synchronized(notes) {
-                    notes.getOrPut(p) { findChildDocId(tree, p, SIDECAR_DIR, dir = true)?.let { readSidecarNoteMeta(tree, it) }.orEmpty() }
-                }[fid ?: name]
-            }
-            val where = parent?.let { p ->
-                synchronized(folders) {
-                    folders.getOrPut(p) { queryDisplayName(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, p)) }
+            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString()
+            val info = recentFileInfo(uri) ?: run { gone.add(r.uri); return null }
+            val name = info.name?.takeIf { it.isNotEmpty() } ?: r.name
+            val parent = docId.substringBeforeLast('/').ifEmpty { null }
+            val pd = parent?.let { parents[it] } ?: RecentParentData.EMPTY
+            val fid = FileIdentity.idForUri(uri) ?: parent?.let { p ->
+                pd.ids?.entries?.get(name)?.id?.takeIf { com.xnotes.core.util.FileIds.valid(it) }?.also { id ->
+                    FileIdentity.register(uri, id, name, false, p, persist = identityPersistable(tree.toString(), p))
                 }
             }
             return RecentEntry(
                 BrowseEntry(
-                    name, uri.toString(), false, stamp.size.coerceAtLeast(0), stamp.modified.coerceAtLeast(0),
-                    createdStore.get(documentKey(uri.toString())) ?: 0, parent.orEmpty(), color,
-                    abstractText = meta?.abstractText.orEmpty(), keywords = meta?.keywords.orEmpty(),
+                    name, uri, false, info.size.coerceAtLeast(0), info.modified.coerceAtLeast(0),
+                    createdStore.get(documentKey(uri)) ?: 0, parent.orEmpty(), pd.colors[fid ?: name],
+                    abstractText = pd.notes[fid ?: name]?.abstractText.orEmpty(),
+                    keywords = pd.notes[fid ?: name]?.keywords.orEmpty(),
                     fileId = fid.orEmpty(),
                 ),
-                r.opened, where,
+                r.opened, pd.where,
             )
         }
-        val mine = recentDocs.filter { isUnderTree(it.uri, treeUri) }
-        val out = kotlinx.coroutines.coroutineScope {
-            mine.chunked(RECENT_BATCH).flatMap { chunk ->
+        val out = mine.chunked(RECENT_BATCH).flatMap { chunk ->
+            kotlinx.coroutines.coroutineScope {
                 chunk.map { r -> async { runCatching { entryOf(r) }.getOrNull() } }.awaitAll().filterNotNull()
             }
-        }
+        }.distinctBy { it.entry.documentUri }
+        rememberRecentResolution(treeUri, docs, out)
         if (gone.isNotEmpty()) autosaveScope.launch { setRecents(recentDocs.filterNot { it.uri in gone }) }
-        return out.distinctBy { it.entry.documentUri }
+        return out
     }
 
     /** The folder the explorer last showed, for Home to open on again. */
@@ -8526,6 +8649,13 @@ class Editor(
         keywordIndex.clear()
         folderCountStore.clear()
         folderListings.clear()
+        notePins = emptyList()
+        clearNoteTemplateCache()
+        synchronized(this) {
+            recentCacheRoot = null
+            recentCacheDocs = null
+            recentCacheEntries = null
+        }
         synchronized(noteThumbs) { noteThumbs.evictAll() }
         thumbCache.prune(emptySet()) // every cached tile belonged to the released folder
         com.xnotes.platform.sync.SyncEngine.rootChanged()
@@ -12524,6 +12654,7 @@ class Editor(
         sidecarMetaFileCache.clear()
         folderCountStore.clear()
         folderListings.clear()
+        clearNoteTemplateCache()
         keywordIndex.invalidateWarm()
         treeVersion++
     }
@@ -13374,24 +13505,110 @@ class Editor(
     private fun noteTemplatesDir(root: String, create: Boolean): String? {
         val tree = android.net.Uri.parse(root)
         val side = sidecarDir(tree, browseRootDocId(root), create) ?: return null
-        findChildDocId(tree, side, NOTE_TEMPLATES_DIR, dir = true)?.let { return it }
+        findChildDocId(tree, side, NOTE_TEMPLATES_DIR, dir = true)?.let { dir ->
+            synchronized(noteTemplateLock) { noteTemplateDocCache[root] = dir }
+            return dir
+        }
         if (!create) return null
         val made = createChildUri(tree.toString(), side, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, NOTE_TEMPLATES_DIR, isDir = true) ?: return null
-        return android.provider.DocumentsContract.getDocumentId(made)
+        val dir = android.provider.DocumentsContract.getDocumentId(made)
+        synchronized(noteTemplateLock) { noteTemplateDocCache[root] = dir }
+        return dir
     }
 
-    /** Doc id of the folder note templates are kept in, made when missing; null on failure. IO. */
-    fun noteTemplatesDocId(root: String): String? = runCatching { noteTemplatesDir(root, create = true) }.getOrNull()
+    /** Cached doc id of the note-templates folder, or null when not resolved yet. Instant. */
+    fun cachedNoteTemplatesDocId(root: String): String? = synchronized(noteTemplateLock) { noteTemplateDocCache[root] }
 
-    /** The notes and canvases saved as templates under [root]. IO. */
-    fun noteTemplateEntries(root: String): List<BrowseEntry> =
-        runCatching { noteTemplatesDir(root, create = false)?.let { browseChildren(root, it) } }.getOrNull().orEmpty()
+    /** Cached note-template listing for [root], or null when never loaded. Instant. */
+    fun cachedNoteTemplateEntries(root: String): List<BrowseEntry>? = synchronized(noteTemplateLock) { noteTemplateCache[root] }
+
+    /** Doc id of the folder note templates are kept in, made when missing; null on failure. IO. */
+    fun noteTemplatesDocId(root: String): String? {
+        synchronized(noteTemplateLock) { noteTemplateDocCache[root]?.let { return it } }
+        return runCatching { noteTemplatesDir(root, create = true) }.getOrNull()?.also { id ->
+            synchronized(noteTemplateLock) { noteTemplateDocCache[root] = id }
+        }
+    }
+
+    /**
+     * The notes and canvases saved as templates under [root]. IO. A focused query of that one
+     * sidecar folder plus its own optional colour/meta sidecar — no folder walking, identity
+     * reconciliation, keyword indexing or sibling work — and the result is cached so Templates
+     * and the Use-template dialog paint instantly on reopen.
+     */
+    fun noteTemplateEntries(root: String): List<BrowseEntry> {
+        val list = runCatching {
+            val tree = android.net.Uri.parse(root)
+            val dir = synchronized(noteTemplateLock) { noteTemplateDocCache[root] }
+                ?: noteTemplatesDir(root, create = false)
+                ?: return@runCatching emptyList()
+            val raw = ArrayList<BrowseEntry>()
+            var sidecarDocId: String? = null
+            val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir)
+            appContext.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                    android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val id = c.getString(1) ?: continue
+                    val isDir = c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                    if (isDir && name == SIDECAR_DIR) { sidecarDocId = id; continue }
+                    if (name == com.xnotes.crypto.VaultCrypto.MARKER_NAME) continue
+                    if (hiddenByDot(name)) continue
+                    if (!isDir && !com.xnotes.core.util.ReaderKind.isListed(name)) continue
+                    val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
+                    val size = if (c.isNull(3)) 0L else c.getLong(3)
+                    val modified = if (c.isNull(4)) 0L else c.getLong(4)
+                    raw.add(BrowseEntry(name, docUri, isDir, size, modified, parentDocId = dir))
+                }
+            }
+            if (raw.isEmpty()) return@runCatching emptyList()
+            val side = sidecarDocId
+            val ids = side?.let { readSidecarIds(tree, it) }
+            val colors = side?.let { readSidecarColors(tree, it) }.orEmpty()
+            val notes = side?.let { readSidecarNoteMeta(tree, it) }.orEmpty()
+            val now = System.currentTimeMillis()
+            val out = raw.map { e ->
+                val fid = FileIdentity.idForUri(e.documentUri) ?: ids?.entries?.get(e.name)?.id
+                    ?.takeIf { com.xnotes.core.util.FileIds.valid(it) }?.also { id ->
+                        FileIdentity.register(e.documentUri, id, e.name, e.isDir, dir, persist = true)
+                    }
+                val m = notes[fid ?: e.name]
+                e.copy(
+                    created = createdStore.get(documentKey(e.documentUri))
+                        ?: com.xnotes.core.util.DocKeys.inferCreated(now, e.modified)
+                        ?: e.modified,
+                    color = colors[fid ?: e.name],
+                    abstractText = m?.abstractText.orEmpty(),
+                    keywords = m?.keywords.orEmpty(),
+                    fileId = fid.orEmpty(),
+                )
+            }
+            out.sortedWith(explorerComparator(explorerView.sortKey, explorerView.descending) { it.created })
+        }.getOrNull().orEmpty()
+        synchronized(noteTemplateLock) { noteTemplateCache[root] = list }
+        return list
+    }
+
+    /** Warm the template listing off-thread so the Templates view opens without a loading frame. */
+    suspend fun warmNoteTemplates(root: String): List<BrowseEntry> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { noteTemplateEntries(root) }
 
     /** Copy the note or canvas at [uri] into this notebook's templates; false when it failed. IO. */
     fun saveAsNoteTemplate(root: String, uri: String): Boolean {
         // The templates folder sits in the root sidecar in plaintext; never decrypt vault contents into it.
         if (runCatching { isVaultUri(uri) }.getOrDefault(false)) return false
-        return runCatching { noteTemplatesDir(root, create = true)?.let { copyDocumentInto(root, uri, it) } }.getOrNull() == true
+        val ok = runCatching { noteTemplatesDir(root, create = true)?.let { copyDocumentInto(root, uri, it) } }.getOrNull() == true
+        if (ok) runCatching { noteTemplateEntries(root) } // keep the instant cache in step
+        return ok
     }
 
     /** A new document under [parentDocId], copied from [template] and named by the filename template; its URI, or null. IO. */
@@ -13485,7 +13702,30 @@ class Editor(
         return vaultCovering(treeUri, parent) != null
     }
 
-    /** The pinned notes and canvases as the explorer lists them, dropping pins whose file is gone. IO. */
+    /**
+     * Optimistic pinned notes straight from the persisted pin paths, with no SAF queries, so the
+     * Pinned shelf paints on the first frame; [pinnedEntries] then resolves their current names,
+     * colours, metadata and drops pins whose file disappeared.
+     */
+    fun quickPinnedEntries(root: String): List<BrowseEntry> {
+        val pins = notePins
+        if (pins.isEmpty()) return emptyList()
+        val tree = runCatching { android.net.Uri.parse(root) }.getOrNull() ?: return emptyList()
+        val rootId = runCatching { browseRootDocId(root) }.getOrNull() ?: return emptyList()
+        return pins.mapNotNull { path ->
+            val id = "$rootId/$path"
+            val uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id).toString()
+            val name = path.substringAfterLast('/')
+            if (name.isEmpty()) return@mapNotNull null
+            BrowseEntry(
+                name, uri, false, 0, 0,
+                created = createdStore.get(documentKey(uri)) ?: 0,
+                parentDocId = id.substringBeforeLast('/', ""),
+                fileId = FileIdentity.idForUri(uri).orEmpty(),
+            )
+        }
+    }
+
     /**
      * Pinned entries for [root], in pin order. One 4-column SAF query per pin, resolved
      * concurrently in chunks like recents (serial pins stalled Home the same way).
@@ -13751,26 +13991,81 @@ class Editor(
         return runCatching { appContext.contentResolver.openInputStream(u)?.use { viaStream(it) } }.getOrNull()
     }
 
+    /** Counts what [browseChildren] would list for [folderDocId] with one child query and no side effects. IO. */
+    private fun countFolderChildren(treeUri: String, folderDocId: String): Int {
+        val covering = runCatching { vaultCovering(treeUri, folderDocId) }.getOrNull()
+        if (covering != null && !com.xnotes.crypto.VaultSession.isUnlocked(covering)) return 0
+        // Encrypted folders may need logical-name decryption to filter hidden/vault entries: reuse the full listing.
+        if (covering != null) {
+            return runCatching {
+                browseChildren(treeUri, folderDocId).count { it.isDir || com.xnotes.core.util.ReaderKind.isListed(it.name) }
+            }.getOrDefault(0)
+        }
+        val tree = runCatching { android.net.Uri.parse(treeUri) }.getOrNull() ?: return 0
+        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderDocId)
+        var count = 0
+        runCatching {
+            appContext.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val isDir = c.getString(1) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+                    if (isDir && name == SIDECAR_DIR) continue
+                    if (name == com.xnotes.crypto.VaultCrypto.MARKER_NAME) continue
+                    if (hiddenByDot(name)) continue
+                    if (!isDir && !com.xnotes.core.util.ReaderKind.isListed(name)) continue
+                    count++
+                }
+            }
+        }.getOrDefault(0)
+        return count
+    }
+
     /** How many notes, canvases and folders [folder] holds, as the explorer would list them. IO, cached by the folder's mtime. */
     fun folderItemCount(treeUri: String, folder: BrowseEntry): Int {
         val key = documentKey(folder.documentUri)
-        if (folder.modified > 0) folderCountStore.get(key, folder.modified)?.let { return it }
-        val n = runCatching {
-            browseChildren(treeUri, browseDocId(folder.documentUri)).count { it.isDir || com.xnotes.core.util.ReaderKind.isListed(it.name) }
-        }.getOrDefault(0)
-        if (folder.modified > 0) folderCountStore.put(key, folder.modified, n)
+        folderCountStore.get(key, folder.modified)?.let { return it }
+        val n = runCatching { countFolderChildren(treeUri, browseDocId(folder.documentUri)) }.getOrDefault(0)
+        folderCountStore.put(key, folder.modified, n)
         return n
     }
+
+    /** One folder's cached item count, or null when missing/stale. Instant. */
+    fun cachedFolderCount(folder: BrowseEntry): Int? =
+        folderCountStore.get(documentKey(folder.documentUri), folder.modified)
 
     /** Counts for [folders] as known right now (memory + disk, no IO), to seed rows before the recount. */
     fun cachedFolderCounts(folders: List<BrowseEntry>): Map<String, Int> {
         if (folders.isEmpty()) return emptyMap()
         val out = HashMap<String, Int>(folders.size)
         for (f in folders) {
-            if (f.modified <= 0) continue
             folderCountStore.get(documentKey(f.documentUri), f.modified)?.let { out[f.documentUri] = it }
         }
         return out
+    }
+
+    /**
+     * Resolve missing/stale item counts for [folders] concurrently (bounded waves) so folder rows
+     * and their counts can be published together in one frame. Already cached counts cost nothing.
+     */
+    suspend fun warmFolderCounts(treeUri: String, folders: List<BrowseEntry>): Map<String, Int> {
+        val missing = folders.filter {
+            it.isDir && !it.cloud && folderCountStore.get(documentKey(it.documentUri), it.modified) == null
+        }
+        for (chunk in missing.chunked(8)) {
+            kotlinx.coroutines.coroutineScope {
+                chunk.map { f ->
+                    async(Dispatchers.IO) { runCatching { folderItemCount(treeUri, f) } }
+                }.awaitAll()
+            }
+        }
+        return cachedFolderCounts(folders)
     }
 
     /** Last-listed children for a folder, to seed the explorer instantly before the refresh. */
@@ -14172,26 +14467,16 @@ class Editor(
         childId == parentId || childId.startsWith("$parentId/")
     }.getOrDefault(childUri == parentUri)
 
-    /** Warm the backstage caches off-thread (after launch) so its first open paints instantly. */
+    /** Warm background indexes (after launch) so Graph, colour filters and search are ready instantly. */
     fun prewarmBackstage() {
-        autosaveScope.launch {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    browseRoot?.let { root ->
-                        browseRootName(root)
-                        browseChildren(root, browseRootDocId(root))
-                    }
-                }
-            }
-        }
         prewarmLinkGraph()
         warmColorIndex()
     }
 
     /** For the launch placeholder: synchronously warm the first folder so the
-     *  first Backstage paint already has names, vault gate and metadata. Used
-     *  by MainActivity before the first real frame, so the user
-     *  never sees a "Loading" flash or late metadata pop-in.
+     *  first Backstage paint already has names, vault gate, item counts, metadata and templates.
+     *  Used by MainActivity before the first real frame, so the user never sees a "Loading" flash
+     *  or late count/text pop-in. Independent warm-ups run concurrently and bounded.
      *  Thumbnails are permissive and still load on demand. */
     suspend fun awaitInitialListing() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
@@ -14200,18 +14485,29 @@ class Editor(
             browseRootName(root)
             val children = browseChildren(root, docId)
             vaultHere(root, docId)
-            // Warm metadata for the first page of documents so counts/badges
-            // are already cached when Backstage's first frame paints.
-            // Vault items are excluded (docMetaFor returns null for folders).
-            for (e in children.take(60)) {
-                if (!e.isDir && com.xnotes.core.util.DocumentKind.isDocument(e.name) && cachedMeta(e) == null) {
-                    runCatching { docMetaFor(e) }
+            kotlinx.coroutines.coroutineScope {
+                // Warm metadata for the first page of documents so badges/pages are cached on the first frame.
+                val metaJob = async {
+                    val todo = children.take(60).filter {
+                        !it.isDir && com.xnotes.core.util.DocumentKind.isDocument(it.name) && cachedMeta(it) == null
+                    }
+                    for (chunk in todo.chunked(16)) {
+                        coroutineScope {
+                            chunk.map { e -> async { runCatching { docMetaFor(e) } } }.awaitAll()
+                        }
+                    }
                 }
-            }
-            // Warm folder counts for the first folders so the "N items" line
-            // is already cached alongside the names.
-            for (f in children.filter { it.isDir }.take(30)) {
-                runCatching { folderItemCount(root, f) }
+                // Warm folder counts concurrently so the "N items" lines are ready with the names.
+                val countJob = async { runCatching { warmFolderCounts(root, children.filter { it.isDir }.take(30)) } }
+                // Prewarm the templates listing so Templates / Use template never flash Loading.
+                val templateJob = async { runCatching { warmNoteTemplates(root) } }
+                val pinsJob = async { runCatching { loadNotePins() } }
+                val colorsJob = async { runCatching { loadColorNames() } }
+                metaJob.await()
+                countJob.await()
+                templateJob.await()
+                pinsJob.await()
+                colorsJob.await()
             }
         }
     }

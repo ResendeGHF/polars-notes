@@ -162,6 +162,8 @@ internal class ExplorerBody(
     val metas: Map<String, DocMetaStore.Meta?>,
     /** Item counts for folders, by uri; empty when folder counts are off. */
     val counts: Map<String, Int>,
+    /** Whether folder rows show item counts instead of dates. */
+    val showFolderCounts: Boolean = false,
     val now: Long,
     val clock24: Boolean,
     val dateStyle: String,
@@ -199,7 +201,11 @@ internal class ExplorerBody(
     /** The line under a tile's name: its date, and its size when tiles show sizes. */
     fun metaText(e: BrowseEntry): String {
         metaOverride?.invoke(e)?.let { return it }
-        if (e.isDir) return counts[e.documentUri]?.let { itemsLabel(words, it) } ?: whenText(e)
+        if (e.isDir) {
+            counts[e.documentUri]?.let { return itemsLabel(words, it) }
+            // While counts are enabled, a normal folder never flashes its date before its count.
+            return if (showFolderCounts && !e.cloud) "" else whenText(e)
+        }
         return listOfNotNull(whenText(e).ifEmpty { null }, formatSize(e.size).takeIf { view.showSize }).joinToString(" · ")
     }
 

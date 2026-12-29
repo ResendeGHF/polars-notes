@@ -316,9 +316,6 @@ private val SHEET_MARGIN = 8.dp
 /** Manifest peeks resolved together per batch while metadata fills in behind the listing. */
 private const val META_BATCH = 16
 
-/** Folder child-count queries resolved together per batch for the folder-size labels. */
-private const val COUNT_BATCH = 8
-
 /** Subfolders warmed in the background after the current folder paints, for instant entry. */
 private const val PREFETCH_FOLDERS = 12
 
@@ -1463,16 +1460,30 @@ private fun ExplorerSection(
     val vaultSeed = remember(root, currentDocId) { editor.cachedVaultId(root, currentDocId) }
     var vaultFolderId by remember(root, currentDocId) { mutableStateOf(vaultSeed.second) }
     var vaultResolved by remember(root, currentDocId) { mutableStateOf(vaultSeed.first == Editor.VaultResolution.RESOLVED) }
-    var folderEntries by remember(root, currentDocId) { mutableStateOf(editor.cachedChildren(root, currentDocId)) }
+    val showCounts = prefs.showFolderCounts
+    val seeded = remember(root, currentDocId) { editor.cachedChildren(root, currentDocId) }
+    // Only seed cached folder rows when their counts are cached too: names and counts paint in
+    // the same frame instead of a date/count popping in several seconds later. Prefetching warms
+    // both, so cached navigation is still instantaneous.
+    val seededReady = remember(root, currentDocId, seeded, showCounts) {
+        seeded == null || !showCounts || seeded.filter { it.isDir && !it.cloud }.all { editor.cachedFolderCount(it) != null }
+    }
+    var folderEntries by remember(root, currentDocId) { mutableStateOf(if (seededReady) seeded else null) }
     var navLoaded by remember(root, currentDocId) { mutableStateOf(false) }
-    // First load for this folder: resolve the vault and refresh the listing together.
-    // Until it lands the body shows a loading skeleton with no actions, never the
-    // empty-folder screen and never another folder's files.
+    var countsVersion by remember(root) { mutableIntStateOf(0) }
+    val showCountsNow = rememberUpdatedState(showCounts)
+    // First load for this folder: resolve the vault, refresh the listing and warm folder counts
+    // together, so rows and their item counts publish in one frame.
     LaunchedEffect(root, currentDocId) {
         editor.cancelStaleTiles() // tiles queued for the folder just left abort before heavy work
         val vault = async(Dispatchers.IO) { editor.vaultHere(root, currentDocId) }
-        val fresh = withContext(Dispatchers.IO) { editor.browseChildren(root, currentDocId) }
+        val fresh = withContext(Dispatchers.IO) {
+            val list = editor.browseChildren(root, currentDocId)
+            if (showCountsNow.value) runCatching { editor.warmFolderCounts(root, list) }
+            list
+        }
         if (!isActive) return@LaunchedEffect
+        countsVersion++
         folderEntries = fresh
         vaultFolderId = vault.await()
         vaultResolved = true
@@ -1482,8 +1493,15 @@ private fun ExplorerSection(
     // the old list stays up until the fresh one lands, so nothing flashes.
     LaunchedEffect(root, currentDocId, refreshKey, editor.noteOpen, editor.treeVersion) {
         if (!navLoaded) return@LaunchedEffect
-        val fresh = withContext(Dispatchers.IO) { editor.browseChildren(root, currentDocId) }
-        if (isActive) folderEntries = fresh
+        val fresh = withContext(Dispatchers.IO) {
+            val list = editor.browseChildren(root, currentDocId)
+            if (showCountsNow.value) runCatching { editor.warmFolderCounts(root, list) }
+            list
+        }
+        if (isActive) {
+            countsVersion++
+            folderEntries = fresh
+        }
     }
     // Vault revalidation that never hides the gate (lock/unlock): the current gate stays
     // up while the new answer is read.
@@ -1660,27 +1678,59 @@ private fun ExplorerSection(
     }
     val shelves = prefs.homeOpensTo == "shelves" && stack.isEmpty() && !flat &&
         (layout == ExplorerLayout.GRID || layout == ExplorerLayout.GALLERY || layout == ExplorerLayout.LIST)
-    val recents by produceState<List<RecentEntry>?>(null, root, explorer.showRecent || shelves, editor.recentDocs, refreshKey, editor.tabs.homeEpoch, editor.treeVersion) {
-        if (explorer.showRecent || shelves) value = withContext(Dispatchers.IO) { editor.recentEntries(root) }
+    val recentsWanted = explorer.showRecent || shelves
+    val quickRecents = remember(root, editor.recentDocs, recentsWanted) {
+        if (recentsWanted) editor.quickRecentEntries(root) else null
+    }
+    val recents by produceState<List<RecentEntry>?>(quickRecents, root, recentsWanted, editor.recentDocs, refreshKey, editor.tabs.homeEpoch, editor.treeVersion) {
+        if (!recentsWanted) return@produceState
+        // Paint the persisted Recent list on the very first frame; resolve metadata in the background.
+        val quick = editor.quickRecentEntries(root)
+        if (value == null || value.orEmpty().map { it.entry.documentUri } != quick.map { it.entry.documentUri }) {
+            value = quick
+        }
+        value = withContext(Dispatchers.IO) { editor.recentEntries(root) }
     }
     val recentByUri = remember(recents) { recents.orEmpty().associateBy { it.entry.documentUri } }
-    val templatesDocId by produceState<String?>(null, root, explorer.showTemplates) {
-        if (explorer.showTemplates) value = withContext(Dispatchers.IO) { editor.noteTemplatesDocId(root) }
-    }
-    val templateList by produceState<List<BrowseEntry>?>(null, root, explorer.showTemplates, refreshKey, editor.treeVersion) {
-        if (explorer.showTemplates) value = withContext(Dispatchers.IO) { editor.noteTemplateEntries(root) }
+    var templatesDocId by remember(root) { mutableStateOf(editor.cachedNoteTemplatesDocId(root)) }
+    var templateList by remember(root) { mutableStateOf(editor.cachedNoteTemplateEntries(root)) }
+    LaunchedEffect(root, explorer.showTemplates, refreshKey, editor.treeVersion) {
+        // Paint cached rows synchronously; refresh in the background when Templates is visible
+        // (and warm the cache once after a root change so opening Templates never flashes Loading).
+        editor.cachedNoteTemplatesDocId(root)?.let { if (templatesDocId == null) templatesDocId = it }
+        editor.cachedNoteTemplateEntries(root)?.let { templateList = it }
+        if (explorer.showTemplates || templateList == null) {
+            val (doc, fresh) = withContext(Dispatchers.IO) {
+                val doc = runCatching { editor.noteTemplatesDocId(root) }.getOrNull()
+                doc to editor.noteTemplateEntries(root)
+            }
+            if (!isActive) return@LaunchedEffect
+            templatesDocId = doc ?: templatesDocId
+            templateList = fresh
+        }
     }
     // In the Templates view, new notes/canvases and pasted copies land in the templates folder.
     val createDocId = if (explorer.showTemplates) templatesDocId ?: currentDocId else currentDocId
     // Pinned notes head the top folder in the layouts that read top to bottom, nowhere else.
     val showPinned = stack.isEmpty() && !flat &&
         (layout == ExplorerLayout.GRID || layout == ExplorerLayout.GALLERY || layout == ExplorerLayout.LIST)
-    val pinnedRaw by produceState<List<BrowseEntry>?>(null, root, showPinned, editor.notePins, refreshKey, editor.noteOpen, editor.treeVersion) {
-        value = if (showPinned && editor.notePins.isNotEmpty()) withContext(Dispatchers.IO) { editor.pinnedEntries(root) } else emptyList()
+    val pinnedRaw by produceState<List<BrowseEntry>?>(
+        if (showPinned) editor.quickPinnedEntries(root) else emptyList(),
+        root, showPinned, editor.notePins, refreshKey, editor.noteOpen, editor.treeVersion,
+    ) {
+        if (!showPinned) {
+            if (value !== emptyList<BrowseEntry>()) value = emptyList()
+            return@produceState
+        }
+        // Paint the persisted pins immediately, then resolve current names/colours/metadata in the background.
+        val quick = editor.quickPinnedEntries(root)
+        if (value == null || value.orEmpty().map { it.documentUri } != quick.map { it.documentUri }) value = quick
+        value = if (editor.notePins.isNotEmpty()) {
+            withContext(Dispatchers.IO) { editor.pinnedEntries(root) }
+        } else emptyList()
     }
     val pinnedUris = remember(pinnedRaw) { pinnedRaw.orEmpty().mapTo(HashSet()) { it.documentUri } }
     val source: List<BrowseEntry>? = when {
-        showPinned && pinnedRaw == null -> null // pins still loading: loading skeleton, never the empty screen
         explorer.showTemplates -> templateList
         explorer.showRecent -> recents?.map { it.entry }
         explorer.colorFilter != null -> colorResults
@@ -1750,24 +1800,18 @@ private fun ExplorerSection(
     }
     val metas = remember(arranged, metaTick) { arranged.orEmpty().filter { !it.isDir }.associate { it.documentUri to editor.cachedMeta(it) } }
     val foldersForCounts = remember(arranged) { arranged.orEmpty().filter { it.isDir && !it.cloud } }
-    val counts by produceState(editor.cachedFolderCounts(foldersForCounts), root, arranged, prefs.showFolderCounts) {
-        if (!prefs.showFolderCounts) {
-            if (value.isNotEmpty()) value = emptyMap()
-            return@produceState
-        }
-        val folders = foldersForCounts
-        if (folders.isEmpty()) {
-            if (value.isNotEmpty()) value = emptyMap()
-            return@produceState
-        }
-        val fresh = withContext(Dispatchers.IO) {
-            folders.chunked(COUNT_BATCH).flatMap { chunk ->
-                coroutineScope {
-                    chunk.map { f -> async { f.documentUri to editor.folderItemCount(root, f) } }.awaitAll()
-                }
-            }.toMap()
-        }
-        if (fresh != value) value = fresh
+    // Synchronous read from the count store each time the folder set or count version changes:
+    // the listing warm-up has already filled the store, so names and counts paint together with
+    // no async produceState frame lag.
+    val counts: Map<String, Int> = remember(foldersForCounts, prefs.showFolderCounts, countsVersion) {
+        if (!prefs.showFolderCounts) emptyMap() else editor.cachedFolderCounts(foldersForCounts)
+    }
+    LaunchedEffect(foldersForCounts, prefs.showFolderCounts, countsVersion) {
+        if (!prefs.showFolderCounts) return@LaunchedEffect
+        val missing = foldersForCounts.filter { editor.cachedFolderCount(it) == null }
+        if (missing.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { editor.warmFolderCounts(root, missing) } }
+        if (isActive) countsVersion++
     }
 
     // Drag-to-move state. While a selection is being dragged onto a folder, [dragPos] is the finger
@@ -2082,6 +2126,7 @@ private fun ExplorerSection(
         pinnedWhere = { e -> e.parentDocId.takeIf { it != rootDocId }?.removePrefix("$rootDocId/")?.replace("/", " / ") },
         metas = metas,
         counts = counts,
+        showFolderCounts = prefs.showFolderCounts,
         now = now,
         clock24 = clock24,
         dateStyle = prefs.dateStyle,
@@ -2158,7 +2203,8 @@ private fun ExplorerSection(
                     chunk.map { c ->
                         async {
                             val id = editor.browseDocId(c.documentUri)
-                            runCatching { editor.browseChildren(root, id) }
+                            val list = runCatching { editor.browseChildren(root, id) }.getOrNull()
+                            if (list != null && showCountsNow.value) runCatching { editor.warmFolderCounts(root, list) }
                             runCatching { editor.vaultHere(root, id) }
                         }
                     }.awaitAll()

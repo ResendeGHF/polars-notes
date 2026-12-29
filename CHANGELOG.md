@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Faster Home, Browse and Templates
+
+- Home, Browse and Recent now paint immediately: Recent and pinned shelves are seeded synchronously from the persisted recent/pin lists (no `Loading…` frame), then enriched in the background with fewer SAF queries (one combined query per recent, sidecar data cached once per parent folder). Pinned notes no longer block the folder listing.
+- Folder item counts are resolved concurrently during the initial listing and subfolder prefetch, persisted by folder mtime, and read synchronously when rows compose — names, colors and counts appear in the same frame instead of a late count pop-in. Count warm-up in `awaitInitialListing` is parallelized with metadata, templates, pins and color names instead of running sequentially.
+- Templates (Templates view and Use template dialog) use a focused cached listing of the `.xnote/note-templates` folder, prewarmed during initial load and refreshed in the background; reopening shows cached rows instantly without a loading flash.
+- Removed the duplicate root folder listing in `prewarmBackstage` and kept background refresh quiet in place.
+
 ### Stored audio transcripts and steadier long-recording transcription
 
 - Completed audio transcripts are now saved on the audio item inside the note/canvas manifest (`transcript`, schema v3) and autosaved, so reopening a transcript pane or the note shows the stored text immediately without running speech recognition again. **Transcribe again** overwrites it from the preserved audio; an empty stored transcript records “no speech” instead of retrying on every open. The transcript pane shows a saved indicator, and companion wire sync carries the transcript with the audio item.

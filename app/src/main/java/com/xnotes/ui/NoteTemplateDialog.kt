@@ -48,7 +48,10 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun NoteTemplateDialog(editor: Editor, root: String, onDismiss: () -> Unit, onPick: (BrowseEntry) -> Unit) {
     val palette = LocalPalette.current
-    val templates by produceState<List<BrowseEntry>?>(null, root, editor.treeVersion) {
+    val cachedTemplates = remember(root) { editor.cachedNoteTemplateEntries(root) }
+    val templates by produceState<List<BrowseEntry>?>(cachedTemplates, root, editor.treeVersion) {
+        val cached = editor.cachedNoteTemplateEntries(root)
+        if (cached != null) value = cached
         value = withContext(Dispatchers.IO) { editor.noteTemplateEntries(root) }
     }
     var query by remember { mutableStateOf("") }
