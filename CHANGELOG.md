@@ -22,6 +22,7 @@ Version code: `109`
 ### Pen group panel layout
 
 - Narrowed the pen group settings panel to a compact maximum width of 340 dp and always arranged the six writing tools in a two-row, three-column grid with taller 104 dp tiles and larger pen silhouettes, giving a slimmer, taller panel on wide screens and phones alike.
+- Made each pen tile a perfect square (width-driven aspect ratio instead of a fixed height, so every row aligns) and hard-limited the colour field to seven swatches in one responsive single row regardless of whether the toolbar shows fewer or more than seven colours.
 
 ### Pixel paint reference images
 

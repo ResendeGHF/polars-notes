@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -179,7 +180,7 @@ internal fun UnifiedPenDetails(
                                     Column(
                                         Modifier
                                             .weight(1f)
-                                            .height(104.dp)
+                                            .aspectRatio(1f)
                                             .clip(shape)
                                             .background(
                                                 if (active) palette.selectionBackground.toComposeColor()
@@ -264,31 +265,42 @@ internal fun UnifiedPenDetails(
                         PanelCaption(stringResource(R.string.caption_colour))
                         val panelLum = palette.panel.toComposeColor().luminance()
                         val ring = if (palette.isDark) Color.White else Color.Black
-                        val swatches = host.hostToolbarColors.take(host.hostToolbarColorCount)
-                        val swatchesPerRow = ((modalWidth.value - 48f) / 42f).toInt().coerceAtLeast(1)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            swatches.withIndex().chunked(swatchesPerRow).forEach { rowSwatches ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    for ((index, rgba) in rowSwatches) {
-                                        val swatch = rgba.toComposeColor()
-                                        val lum = swatch.luminance()
-                                        val blends = (maxOf(lum, panelLum) + 0.05f) / (minOf(lum, panelLum) + 0.05f) < 1.6f
-                                        // A small swatch sits inside a larger touch target for finger and stylus.
-                                        Box(
-                                            Modifier.size(38.dp).clip(CircleShape).clickable(role = Role.Button) { onSelectColor(index) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Box(
-                                                Modifier.size(26.dp)
-                                                    .then(if (index == host.hostActiveColorIndex) Modifier.border(2.dp, ring, CircleShape) else Modifier)
-                                                    .padding(3.dp)
-                                                    .then(if (blends) Modifier.border(1.dp, palette.textDim.toComposeColor(), CircleShape) else Modifier)
-                                                    .clip(CircleShape)
-                                                    .background(swatch),
-                                            )
-                                        }
-                                    }
+                        // The pen group always shows seven colours in one fixed row,
+                        // independent of the toolbar swatch count (which may be 1–15).
+                        val swatches = host.hostToolbarColors.take(7)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            swatches.forEachIndexed { index, rgba ->
+                                val swatch = rgba.toComposeColor()
+                                val lum = swatch.luminance()
+                                val blends = (maxOf(lum, panelLum) + 0.05f) / (minOf(lum, panelLum) + 0.05f) < 1.6f
+                                // Square touch target scaled to exactly fill one seventh of the row;
+                                // a small swatch sits inside it for finger and stylus.
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) { onSelectColor(index) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(0.7f)
+                                            .aspectRatio(1f)
+                                            .then(if (index == host.hostActiveColorIndex) Modifier.border(2.dp, ring, CircleShape) else Modifier)
+                                            .padding(3.dp)
+                                            .then(if (blends) Modifier.border(1.dp, palette.textDim.toComposeColor(), CircleShape) else Modifier)
+                                            .clip(CircleShape)
+                                            .background(swatch),
+                                    )
                                 }
+                            }
+                            repeat((7 - swatches.size).coerceAtLeast(0)) {
+                                Spacer(Modifier.weight(1f).aspectRatio(1f))
                             }
                         }
                     }
