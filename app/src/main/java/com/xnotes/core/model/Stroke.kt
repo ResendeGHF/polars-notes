@@ -21,6 +21,7 @@ import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.vector.VectorContour
 import com.xnotes.core.vector.VectorSeg
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -93,6 +94,7 @@ class Stroke(
     private var cachedRawBounds: Rect? = null
     private var cachedBounds: Rect? = null
     private var cachedClipped: Rect? = null
+    private var cachedCullBounds: Rect? = null
 
     /**
      * Bumped whenever live ink changes (a sample, tip or straight endpoint). Cast frames compare it
@@ -174,8 +176,21 @@ class Stroke(
     fun yAt(i: Int): Double = pts.let { it.oy + it.ya[i] }
     fun pAt(i: Int): Double = pts.pa[i].toDouble()
     fun tAt(i: Int): Double = pts.ta?.get(i)?.toDouble() ?: 0.0
+    fun wAt(i: Int): Double = pts.fa?.get(i)?.toDouble() ?: 0.0
 
     fun sampleAt(i: Int): Sample = pts.sample(i)
+
+    /**
+     * Visit a pinned snapshot of the samples, with no [Sample] boxing. The lambda is inlined, so a
+     * writer sees one consistent [Samples] tuple while paying nothing per point. [width] is the
+     * speed pen's kept width factor, or 0 when the stroke has none.
+     */
+    internal inline fun forEachSample(action: (x: Double, y: Double, pressure: Double, time: Double, width: Double) -> Unit) {
+        val s = pts
+        for (i in 0 until s.n) {
+            action(s.ox + s.xa[i], s.oy + s.ya[i], s.pa[i].toDouble(), s.t(i), s.fa?.get(i)?.toDouble() ?: 0.0)
+        }
+    }
 
     /** Read-only `List<Sample>` view for the call sites that still speak in [Sample]s. Each `get`
      *  builds a short-lived value; the hot loops use the primitive accessors instead. The view
@@ -409,6 +424,9 @@ class Stroke(
         if (widths.size != s.n) return
         pts = Samples(s.ox, s.oy, s.xa, s.ya, s.pa, s.ta, FloatArray(s.n) { widths[it].toFloat() }, s.n)
         cachedGeometry = null
+        cachedBounds = null
+        cachedClipped = null
+        cachedCullBounds = null
     }
 
     /** Whether this stroke keeps its own speed-pen widths rather than reading them off its timing. */
@@ -420,6 +438,7 @@ class Stroke(
         cachedRawBounds = null
         cachedBounds = null
         cachedClipped = null
+        cachedCullBounds = null
     }
 
     /**
@@ -482,6 +501,7 @@ class Stroke(
         cachedGeometry = null
         cachedRawBounds = null
         cachedBounds = null
+        cachedCullBounds = null
         liveRevision++
     }
 
@@ -500,6 +520,7 @@ class Stroke(
         cachedGeometry = null
         cachedBounds = null
         cachedClipped = null
+        cachedCullBounds = null
         liveRibbon()?.setTip(rx, ry, rp, rt)
         liveRevision++
     }
@@ -512,6 +533,7 @@ class Stroke(
         cachedGeometry = null
         cachedBounds = null
         cachedClipped = null
+        cachedCullBounds = null
         liveRevision++
     }
 
@@ -832,6 +854,45 @@ class Stroke(
         if (config.neon && tool != Tool.HIGHLIGHTER && tool != Tool.PENCIL) bounds().outset(neonGlowRadius() * 2 + 4)
         else bounds()
 
+    /**
+     * A cheap conservative superset of [paintBounds], for culling and spatial indexing. It boxes
+     * the raw samples plus the greatest width the stroke's style can draw them at, without building
+     * (or ever needing) the ribbon geometry. Opening a dense canvas files thousands of strokes into
+     * its index; calling [paintBounds] there would mesh every one of them first.
+     */
+    override fun cullBounds(): Rect {
+        cachedCullBounds?.let { return it }
+        val s = pts
+        if (s.n == 0) return Rect(0.0, 0.0, 0.0, 0.0).also { cachedCullBounds = it }
+        val raw = rawBounds()
+        var l = raw.left
+        var t = raw.top
+        var r = raw.right
+        var b = raw.bottom
+        tip?.let { p ->
+            if (p.x < l) l = p.x
+            if (p.x > r) r = p.x
+            if (p.y < t) t = p.y
+            if (p.y > b) b = p.y
+        }
+        var maxWidthFactor = 1.0
+        val fa = s.fa
+        if (fa != null) {
+            for (i in 0 until s.n) {
+                val v = fa[i].toDouble()
+                if (v > maxWidthFactor) maxWidthFactor = v
+            }
+        }
+        val direction = 1.0 + abs(config.directionStrength) * StrokeEngine.DOT_DIR_Y
+        val speed = 1.0 + maxOf(0.0, -config.speedStrength)
+        val taper = if (config.taperEnabled) maxOf(1.0, config.taperMinFactor) else 1.0
+        val widthScale = maxOf(1.0, config.pressureMinFactor) * maxWidthFactor * direction * speed * taper
+        var pad = abs(config.baseWidth) * widthScale / 2.0
+        if (config.neon && tool != Tool.HIGHLIGHTER && tool != Tool.PENCIL) pad += neonGlowRadius() * 2 + 4
+        pad += 1.0
+        return Rect(l - pad, t - pad, (r - l) + 2 * pad, (b - t) + 2 * pad).also { cachedCullBounds = it }
+    }
+
     private fun paintNeon(r: Renderer, g: StrokeGeometry, color: Rgba) {
         val s = config.neonStrength.coerceIn(0.0, 1.0)
         val body = color.withAlpha(255)
@@ -933,6 +994,7 @@ class Stroke(
         cachedGeometry = null
         cachedRawBounds = cachedRawBounds?.translate(dx, dy)
         cachedBounds = cachedBounds?.translate(dx, dy)
+        cachedCullBounds = cachedCullBounds?.translate(dx, dy)
         if (cuts.isNotEmpty()) {
             val box = cachedClipped
             cuts = cuts.map { it.moved(dx, dy) }
@@ -1338,7 +1400,7 @@ class Stroke(
  * [Stroke.addSample] fills the slack, which no reader looks at, while anything that rewrites an
  * entry that has been published allocates new arrays instead.
  */
-private class Samples(
+internal class Samples(
     val ox: Double,
     val oy: Double,
     val xa: FloatArray,

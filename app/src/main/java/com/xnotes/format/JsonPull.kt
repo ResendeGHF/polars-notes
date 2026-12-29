@@ -28,6 +28,15 @@ internal class JsonPull(private val reader: Reader) {
     private var peeked: Token? = null
     private val sb = StringBuilder()
 
+    /**
+     * A small bounded cache of unescaped object names, so the repeated keys of a dense manifest
+     * come back as the same String instead of allocating one per field per item. Open addressing
+     * keeps lookups allocation-free too: a hash map would box every key on the way in.
+     */
+    private val nameCache = arrayOfNulls<String>(NAME_CACHE_SIZE)
+    private val nameHashes = IntArray(NAME_CACHE_SIZE)
+    private var cachedNames = 0
+
     fun peek(): Token = peeked ?: doPeek().also { peeked = it }
 
     fun hasNext(): Boolean {
@@ -63,12 +72,96 @@ internal class JsonPull(private val reader: Reader) {
 
     fun nextName(): String {
         expect(Token.NAME)
-        val name = readStringBody()
+        val name = readNameFast() ?: internName(readStringBody())
         skipWs()
         if (!ensure() || buf[pos] != ':') throw JsonPullException("Expected ':'")
         pos++
         afterName = true
         return name
+    }
+
+    /**
+     * Common object key straight out of the buffer: no escape, no buffer boundary, and already in
+     * [nameCache]. Returns null for the rarer forms so [readStringBody] can handle them.
+     */
+    private fun readNameFast(): String? {
+        val start = pos + 1
+        var i = start
+        while (i < limit) {
+            val c = buf[i]
+            if (c == '"' || c == '\\') break
+            i++
+        }
+        if (i >= limit || buf[i] != '"') return null
+        val len = i - start
+        val hash = nameHash(buf, start, i)
+        val cached = findName(buf, start, i, hash)
+        if (cached != null) {
+            pos = i + 1
+            return cached
+        }
+        val name = String(buf, start, len)
+        storeName(name, hash)
+        pos = i + 1
+        return name
+    }
+
+    private fun findName(buf: CharArray, from: Int, to: Int, hash: Int): String? {
+        var slot = hash and (NAME_CACHE_SIZE - 1)
+        while (true) {
+            val existing = nameCache[slot] ?: return null
+            if (nameHashes[slot] == hash && existing.length == to - from) {
+                var j = 0
+                val n = existing.length
+                while (j < n && existing[j].code == buf[from + j].code) j++
+                if (j == n) return existing
+            }
+            slot = (slot + 1) and (NAME_CACHE_SIZE - 1)
+        }
+    }
+
+    private fun internName(name: String): String {
+        if (name.length > MAX_CACHED_NAME_LEN) return name
+        val hash = nameHash(name)
+        var slot = hash and (NAME_CACHE_SIZE - 1)
+        while (true) {
+            val existing = nameCache[slot]
+            if (existing == null) {
+                if (cachedNames < MAX_CACHED_NAMES) {
+                    nameCache[slot] = name
+                    nameHashes[slot] = hash
+                    cachedNames++
+                }
+                return name
+            }
+            if (nameHashes[slot] == hash && existing == name) return existing
+            slot = (slot + 1) and (NAME_CACHE_SIZE - 1)
+        }
+    }
+
+    private fun storeName(name: String, hash: Int) {
+        if (name.length > MAX_CACHED_NAME_LEN || cachedNames >= MAX_CACHED_NAMES) return
+        var slot = hash and (NAME_CACHE_SIZE - 1)
+        while (nameCache[slot] != null) slot = (slot + 1) and (NAME_CACHE_SIZE - 1)
+        nameCache[slot] = name
+        nameHashes[slot] = hash
+        cachedNames++
+    }
+
+    private fun nameHash(name: String): Int {
+        var h = NAME_HASH_SEED
+        for (i in name.indices) {
+            h = (h xor name[i].code) * NAME_HASH_PRIME
+        }
+        return h
+    }
+
+    private fun nameHash(buf: CharArray, from: Int, to: Int): Int {
+        var h = NAME_HASH_SEED
+        for (i in from until to) {
+            h = (h xor buf[i].code) * NAME_HASH_PRIME
+        }
+        return h
     }
 
     fun nextString(): String {
@@ -250,7 +343,7 @@ internal class JsonPull(private val reader: Reader) {
             Token.BEGIN_OBJECT -> {
                 beginObject()
                 while (hasNext()) {
-                    nextName()
+                    skipName()
                     skipValue()
                 }
                 endObject()
@@ -260,20 +353,84 @@ internal class JsonPull(private val reader: Reader) {
                 while (hasNext()) skipValue()
                 endArray()
             }
-            Token.STRING -> nextString()
+            Token.STRING -> {
+                expect(Token.STRING)
+                skipStringBody()
+                startValue()
+            }
             Token.NUMBER -> {
                 expect(Token.NUMBER)
-                scanNumber()
+                skipNumber()
                 startValue()
             }
             Token.BOOLEAN -> nextBoolean()
             Token.NULL -> nextNull()
             Token.NAME -> {
-                nextName()
+                skipName()
                 skipValue()
             }
             else -> throw JsonPullException("Nothing to skip")
         }
+    }
+
+    /** [nextName] without materializing the key, for [skipValue]. */
+    private fun skipName() {
+        expect(Token.NAME)
+        skipStringBody()
+        skipWs()
+        if (!ensure() || buf[pos] != ':') throw JsonPullException("Expected ':'")
+        pos++
+        afterName = true
+    }
+
+    /** Consume a string literal whose opening quote is at [pos] without building it. */
+    private fun skipStringBody() {
+        pos++
+        while (true) {
+            var i = pos
+            while (i < limit) {
+                val c = buf[i]
+                if (c == '"' || c == '\\') break
+                i++
+            }
+            pos = i
+            if (pos < limit) {
+                if (buf[pos] == '"') {
+                    pos++
+                    return
+                }
+                pos++
+                skipEscape()
+            } else if (!ensure()) {
+                throw JsonPullException("Unterminated string")
+            }
+        }
+    }
+
+    private fun skipEscape() {
+        when (readChar()) {
+            '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
+            'u' -> repeat(4) {
+                val h = readChar()
+                if (h !in '0'..'9' && h !in 'a'..'f' && h !in 'A'..'F') {
+                    throw JsonPullException("Malformed \\u escape")
+                }
+            }
+            else -> throw JsonPullException("Malformed escape")
+        }
+    }
+
+    /** Consume a number token without allocating its text. */
+    private fun skipNumber() {
+        var any = false
+        while (true) {
+            var i = pos
+            while (i < limit && isNumberChar(buf[i])) i++
+            if (i > pos) any = true
+            pos = i
+            if (i < limit || !ensure()) break
+        }
+        if (!any) throw JsonPullException("Malformed number")
     }
 
     private fun expect(t: Token) {
@@ -427,6 +584,13 @@ internal class JsonPull(private val reader: Reader) {
 
         /** Powers of ten that are themselves exact doubles; past 1e22 they are not. */
         private val POW10 = DoubleArray(23) { java.math.BigDecimal.TEN.pow(it).toDouble() }
+
+        /** Bounded canonical key table: 512 slots, at most 384 filled, so a null slot always ends a probe. */
+        private const val NAME_CACHE_SIZE = 512
+        private const val MAX_CACHED_NAMES = 384
+        private const val MAX_CACHED_NAME_LEN = 64
+        private const val NAME_HASH_SEED = -2128831035 // 0x811c9dc5
+        private const val NAME_HASH_PRIME = 16777619
     }
 
     private fun isNumberChar(c: Char): Boolean =

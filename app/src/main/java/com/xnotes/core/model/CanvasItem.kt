@@ -69,6 +69,13 @@ interface CanvasItem {
     /** The region this item actually paints into, including soft-effect overflow such as neon glow. Defaults to [bounds]. */
     fun paintBounds(): Rect = bounds()
 
+    /**
+     * A cheap superset of [paintBounds] for culling and spatial indexing, defaulting to the exact
+     * bounds. Items whose exact paint box is expensive to derive can override it while keeping
+     * [paintBounds] exact for painting and hit-testing.
+     */
+    fun cullBounds(): Rect = paintBounds()
+
     /** Shift the item by a page-local delta. */
     fun translate(dx: Double, dy: Double)
 

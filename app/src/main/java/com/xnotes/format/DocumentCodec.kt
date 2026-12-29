@@ -493,7 +493,9 @@ class DocumentCodec(
         // content px (2dp) and 0.001 pressure (3dp) are far below anything visible, and a
         // 500 Hz note shrinks ~2.3x. Rounding is idempotent, so re-saves stay byte-stable.
         j.name("samples").beginArray()
-        for (sm in s.samples) j.samplePoint(sm.x, sm.y, sm.pressure, if (withTime) sm.t else null, sm.widthFactor.takeIf { withTime && it > 0.0 })
+        s.forEachSample { x, y, p, t, w ->
+            j.samplePoint(x, y, p, if (withTime) t else null, if (withTime && w > 0.0) w else null)
+        }
         j.endArray()
         // The speed pen's gesture-speed scale (zoom ÷ density at pen-down) reconstructs its
         // width on reload; written alongside the per-sample times, only for that tool.
@@ -895,7 +897,9 @@ class DocumentCodec(
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
         j.name("samples").beginArray()
-        for (sm in s.samples) j.samplePoint(sm.x, sm.y, sm.pressure, if (withTime) sm.t else null)
+        s.forEachSample { x, y, p, t, _ ->
+            j.samplePoint(x, y, p, if (withTime) t else null)
+        }
         j.endArray()
         if (withTime) j.name("speed_scale").value(s.speedScale)
         if (s.smoothScale != 1.0) j.name("smooth_scale").value(s.smoothScale)

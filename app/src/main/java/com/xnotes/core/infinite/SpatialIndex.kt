@@ -16,8 +16,9 @@ import kotlin.math.floor
  * spanning image into thousands of cells costs more than testing it on every query, so those go in
  * an [oversized] list that every query scans. Real documents hold very few of them.
  *
- * Bounds are taken from [CanvasItem.paintBounds], not [CanvasItem.bounds], so a neon glow's
- * overflow is culled with the item that casts it rather than clipped at the viewport edge.
+ * Bounds are taken from [CanvasItem.cullBounds], which defaults to [CanvasItem.paintBounds] and
+ * is at least as large: a stroke boxes its samples and style without meshing its ribbon, while
+ * still accounting for overflow such as a neon glow.
  */
 class SpatialIndex(val cellSize: Double = DEFAULT_CELL_SIZE) {
 
@@ -40,10 +41,10 @@ class SpatialIndex(val cellSize: Double = DEFAULT_CELL_SIZE) {
         oversized.clear()
     }
 
-    /** File [item] under its current paint bounds. Re-filing an already-indexed item is a no-op. */
+    /** File [item] under its current cull bounds. Re-filing an already-indexed item is a no-op. */
     fun insert(item: CanvasItem) {
         if (spans.containsKey(item) || oversized.containsKey(item)) return
-        val span = spanOf(item.paintBounds())
+        val span = spanOf(item.cullBounds())
         if (span == null) {
             oversized[item] = Unit
             return
@@ -68,7 +69,7 @@ class SpatialIndex(val cellSize: Double = DEFAULT_CELL_SIZE) {
     /** Re-file [item] after its geometry moved. Cheap when the span is unchanged. */
     fun update(item: CanvasItem) {
         val old = spans[item]
-        val new = spanOf(item.paintBounds())
+        val new = spanOf(item.cullBounds())
         if (old != null && new != null && old.contentEquals(new)) return
         remove(item)
         insert(item)
@@ -84,20 +85,20 @@ class SpatialIndex(val cellSize: Double = DEFAULT_CELL_SIZE) {
      * linear scan is also what a query that hits the whole document pays anyway.
      */
     fun queryRaw(rect: Rect, out: MutableList<CanvasItem>) {
-        for (item in oversized.keys) if (item.paintBounds().intersects(rect)) out.add(item)
+        for (item in oversized.keys) if (item.cullBounds().intersects(rect)) out.add(item)
         val span = cellRange(rect)
         val cellsWide = span[2].toLong() - span[0] + 1L
         val cellsHigh = span[3].toLong() - span[1] + 1L
         if (cellsWide > MAX_QUERY_CELLS || cellsHigh > MAX_QUERY_CELLS ||
             cellsWide * cellsHigh > MAX_QUERY_CELLS
         ) {
-            for (item in spans.keys) if (item.paintBounds().intersects(rect)) out.add(item)
+            for (item in spans.keys) if (item.cullBounds().intersects(rect)) out.add(item)
             return
         }
         for (cy in span[1]..span[3]) {
             for (cx in span[0]..span[2]) {
                 val bucket = cells[key(cx, cy)] ?: continue
-                for (item in bucket) if (item.paintBounds().intersects(rect)) out.add(item)
+                for (item in bucket) if (item.cullBounds().intersects(rect)) out.add(item)
             }
         }
     }

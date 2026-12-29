@@ -3,7 +3,12 @@ package com.xnotes.core.infinite
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.Stroke
+import com.xnotes.core.stroke.Sample
+import com.xnotes.core.tools.Tool
+import com.xnotes.core.tools.ToolConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -175,6 +180,41 @@ class SpatialIndexTest {
         val union = HashSet<Int>()
         for (m in made) union.addAll(ids(ix.query(Rect(m.rect.x, m.rect.y, m.rect.w, m.rect.h))))
         assertEquals(ids(made), union)
+    }
+
+    @Test fun indexingAndQueryingAStrokeDoesNotMeshIt() {
+        val ix = SpatialIndex(cellSize = 100.0)
+        val stroke = Stroke(
+            Tool.PEN,
+            ToolConfig(baseWidth = 4.0),
+            listOf(Sample(10.0, 10.0, 1.0), Sample(80.0, 20.0, 1.0)),
+        )
+        ix.insert(stroke)
+        assertFalse("indexing must use the geometry-free cull box", stroke.hasGeometry)
+        assertSame(stroke, ix.query(Rect(0.0, 0.0, 100.0, 100.0)).single())
+        assertFalse("querying must not build ribbon geometry either", stroke.hasGeometry)
+    }
+
+    @Test fun queryingTheNeonGlowRegionFindsTheStroke() {
+        val ix = SpatialIndex(cellSize = 100.0)
+        val neon = Stroke(
+            Tool.PEN,
+            ToolConfig(baseWidth = 4.0, neon = true, neonStrength = 1.0),
+            listOf(Sample(0.0, 0.0, 1.0), Sample(10.0, 0.0, 1.0)),
+        )
+        ix.insert(neon)
+        // The ink itself is only a few pixels wide around y=0; this rect sits in the glow.
+        val glowRect = Rect(0.0, 40.0, 10.0, 10.0)
+        assertSame("glow must be indexed as part of the stroke", neon, ix.query(glowRect).single())
+
+        val plain = Stroke(
+            Tool.PEN,
+            ToolConfig(baseWidth = 4.0),
+            listOf(Sample(0.0, 0.0, 1.0), Sample(10.0, 0.0, 1.0)),
+        )
+        ix.insert(plain)
+        val hits = ix.query(glowRect)
+        assertTrue("the plain stroke has no glow to hit", hits.size == 1 && hits[0] === neon)
     }
 
     @Test fun oversizedInsertAndRemoveStayIdentityBased() {

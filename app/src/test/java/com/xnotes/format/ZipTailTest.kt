@@ -61,7 +61,8 @@ class ZipTailTest {
     /** The editor's in-place path, verbatim enough to be worth testing. */
     private fun splice(file: File, doc: Document): Long {
         val assets = codec.imageAssets(doc)
-        val keepCount = assets.size + if (doc.pdfFile != null) 1 else 0
+        val audio = codec.audioAssets(doc)
+        val keepCount = codec.storedEntries(doc, assets, audio).size
         val dir = FileInputStream(file).use { ZipTail.read(it.channel) } ?: return -1
         val ordered = dir.entries.sortedBy { it.localOffset }
         val tailStart = ordered[keepCount].localOffset
@@ -69,7 +70,7 @@ class ZipTailTest {
         FileOutputStream(tmp).use { out ->
             ZipOutputStream(out).use { zos ->
                 zos.setLevel(Deflater.BEST_SPEED)
-                codec.writeTail(zos, doc, assets)
+                codec.writeTail(zos, doc, assets, audio = audio)
             }
         }
         return FileInputStream(tmp).use { tail ->
@@ -167,6 +168,44 @@ class ZipTailTest {
 
         assertEquals(entriesOf(whole), entriesOf(spliced))
         assertEquals(readBack(whole).pages[0].items.size, readBack(spliced).pages[0].items.size)
+    }
+
+    @Test fun anAssetlessNoteSplicesFromTheStart() {
+        val plain = Document.blank(count = 1)
+        repeat(2) { i ->
+            plain.pages[0].items.add(
+                Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), listOf(Sample(i + 1.0, 2.0, 1.0))),
+            )
+        }
+        val file = File.createTempFile("plain", ".pnote").apply { deleteOnExit() }
+        write(plain, file)
+
+        val edited = Document.blank(count = 1)
+        repeat(5) { i ->
+            edited.pages[0].items.add(
+                Stroke(Tool.PEN, ToolDefaults.configFor(Tool.PEN), listOf(Sample(i + 1.0, 3.0, 1.0))),
+            )
+        }
+        val length = splice(file, edited)
+
+        assertTrue(length > 0)
+        assertEquals(length, file.length())
+        assertEquals(listOf("manifest.json"), entriesOf(file))
+        assertEquals(5, readBack(file).pages[0].items.size)
+    }
+
+    @Test fun aSmallBundleWithTinyAssetsSplicesInPlace() {
+        val image = imageFile(ByteArray(32) { it.toByte() })
+        val file = File.createTempFile("tiny", ".pnote").apply { deleteOnExit() }
+        write(docWith(strokes = 1, image = image), file)
+        val before = FileInputStream(file).use { ZipTail.read(it.channel) }!!
+        val tailStart = before.entries.sortedBy { it.localOffset }[1].localOffset
+        assertTrue("test bundle should stay well under the old 1 MiB threshold", tailStart < 1024 * 1024)
+
+        val length = splice(file, docWith(strokes = 4, image = image))
+        assertTrue(length > 0)
+        assertEquals(length, file.length())
+        assertEquals(5, readBack(file).pages[0].items.size)
     }
 
     @Test fun readRefusesWhatItDidNotWrite() {

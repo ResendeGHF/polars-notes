@@ -95,7 +95,45 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
     /** Thrown out of [write] when [isCancelled] turns true mid-copy, so the caller can discard the partial file. */
     class WriteCancelled : Exception()
 
-    fun write(doc: InfiniteDocument, out: OutputStream, isCancelled: () -> Boolean = { false }) {
+    /** Where a canvas [write] spent its time, mirroring [DocumentCodec.WriteTiming]. */
+    class WriteTiming {
+        var manifestMs = 0L
+        var assetsMs = 0L
+        var deflateMs = 0L
+        var manifestBytes = 0L
+    }
+
+    /** Times what the manifest spends being compressed; never closes the zip entry it wraps. */
+    private class DeflateProbe(private val out: OutputStream) : OutputStream() {
+        var nanos = 0L
+        var bytes = 0L
+
+        override fun write(b: Int) {
+            val t = System.nanoTime()
+            out.write(b)
+            nanos += System.nanoTime() - t
+            bytes++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            val t = System.nanoTime()
+            out.write(b, off, len)
+            nanos += System.nanoTime() - t
+            bytes += len
+        }
+
+        override fun flush() = out.flush()
+
+        override fun close() = Unit
+    }
+
+    fun write(
+        doc: InfiniteDocument,
+        out: OutputStream,
+        timing: WriteTiming? = null,
+        isCancelled: () -> Boolean = { false },
+    ) {
+        val started = System.nanoTime()
         // Named up front by the same walk the manifest makes, so the entries can go in before it.
         val assets = imageAssets(doc)
         val audio = audioAssets(doc)
@@ -106,15 +144,47 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             // Assets first and the manifest LAST, matching [DocumentCodec.write]: nothing behind
             // the manifest means it can be replaced in place later without moving the assets.
             // Each image streams straight from its temp file into the bundle, never as a byte[].
-            for ((name, file) in assets + audio) zos.putStored(name, file, isCancelled)
-            // The manifest streams straight into the deflater, so a dense canvas's JSON is never
-            // materialized as a DOM, a String, or a byte[].
-            zos.putNextEntry(ZipEntry("manifest.json").apply { method = ZipEntry.DEFLATED })
-            val w = java.io.BufferedWriter(java.io.OutputStreamWriter(zos, Charsets.UTF_8), 32 * 1024)
-            writeManifest(JsonWrite(w), doc, assets, audio)
-            w.flush()
-            zos.closeEntry()
+            for ((name, file) in storedEntries(doc, assets, audio)) zos.putStored(name, file, isCancelled)
+            val assetsDone = System.nanoTime()
+            writeTail(zos, doc, assets, audio, timing)
+            timing?.assetsMs = (assetsDone - started) / 1_000_000L
+            timing?.manifestMs = (System.nanoTime() - assetsDone) / 1_000_000L
         }
+    }
+
+    /**
+     * The manifest tail, split out so [ZipTail] can rewrite exactly this part of an existing
+     * canvas in place and both paths produce the same entries.
+     */
+    internal fun writeTail(
+        zos: ZipOutputStream,
+        doc: InfiniteDocument,
+        assets: List<Pair<String, File>>,
+        audio: List<Pair<String, File>> = audioAssets(doc),
+        timing: WriteTiming? = null,
+    ) {
+        // The manifest streams straight into the deflater, so a dense canvas's JSON is never
+        // materialized as a DOM, a String, or a byte[].
+        zos.putNextEntry(ZipEntry("manifest.json").apply { method = ZipEntry.DEFLATED })
+        val probe = DeflateProbe(zos)
+        val w = java.io.BufferedWriter(java.io.OutputStreamWriter(probe, Charsets.UTF_8), 32 * 1024)
+        writeManifest(JsonWrite(w), doc, assets, audio)
+        w.flush()
+        zos.closeEntry()
+        timing?.deflateMs = probe.nanos / 1_000_000L
+        timing?.manifestBytes = probe.bytes
+    }
+
+    /** Every STORED entry ahead of the manifest, in the order [write] emits them. */
+    internal fun storedEntries(
+        doc: InfiniteDocument,
+        images: List<Pair<String, File>>,
+        audio: List<Pair<String, File>> = audioAssets(doc),
+    ): List<Pair<String, File>> {
+        val out = ArrayList<Pair<String, File>>(images.size + audio.size)
+        out.addAll(images)
+        out.addAll(audio)
+        return out
     }
 
     // --- model -> streaming json ---
@@ -124,7 +194,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
      * walks the same items and takes the names from this list positionally, so there is one naming
      * walk rather than two that could drift apart.
      */
-    private fun imageAssets(doc: InfiniteDocument): List<Pair<String, File>> {
+    internal fun imageAssets(doc: InfiniteDocument): List<Pair<String, File>> {
         val out = ArrayList<Pair<String, File>>()
         for (item in doc.items) {
             if (item is ImageItem) {
@@ -142,7 +212,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
     }
 
     /** The recordings' entries, walked and named like [imageAssets]', each with its own format's extension. */
-    private fun audioAssets(doc: InfiniteDocument): List<Pair<String, File>> {
+    internal fun audioAssets(doc: InfiniteDocument): List<Pair<String, File>> {
         val out = ArrayList<Pair<String, File>>()
         for (item in doc.items) {
             if (item !is AudioItem) continue
@@ -338,7 +408,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         // content px and 0.001 pressure are far below anything visible. Rounding is idempotent,
         // so re-saving an untouched canvas stays byte-stable.
         j.name("samples").beginArray()
-        for (sm in s.samples) j.samplePoint(sm.x, sm.y, sm.pressure, if (withTime) sm.t else null, sm.widthFactor.takeIf { withTime && it > 0.0 })
+        s.forEachSample { x, y, p, t, w ->
+            j.samplePoint(x, y, p, if (withTime) t else null, if (withTime && w > 0.0) w else null)
+        }
         j.endArray()
         if (withTime) j.name("speed_scale").value(s.speedScale)
         // The zoom the stroke was drawn at, as the scale on the ink low-pass lengths, so it
@@ -634,7 +706,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (s.config.opacityEnabled) j.name("opacity").value(s.config.opacity)
         j.endObject()
         j.name("samples").beginArray()
-        for (sm in s.samples) j.samplePoint(sm.x, sm.y, sm.pressure, if (withTime) sm.t else null)
+        s.forEachSample { x, y, p, t, _ ->
+            j.samplePoint(x, y, p, if (withTime) t else null)
+        }
         j.endArray()
         if (withTime) j.name("speed_scale").value(s.speedScale)
         if (s.smoothScale != 1.0) j.name("smooth_scale").value(s.smoothScale)

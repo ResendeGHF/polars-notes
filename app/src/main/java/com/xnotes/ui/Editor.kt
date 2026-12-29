@@ -1131,10 +1131,6 @@ class Editor(
 
     private val PDF_MIME = "application/pdf"
 
-    /** Below this much ahead of the manifest, a note is rebuilt whole rather than spliced: writing
-     *  in place is only worth its (brief) window of an invalid file when the assets are the save. */
-    private val MIN_SPLICE_BYTES = 1024L * 1024L
-
     var tool by mutableStateOf(Tool.DEFAULT)
         private set
 
@@ -2151,16 +2147,26 @@ class Editor(
     private fun bomWriteCanvasSafely(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean =
         synchronized(saveLock) {
             when (writeSealed(uri) { canvasCodec.write(doc, it) }) {
-                SealedWrite.DONE -> { rememberStamp(uri); return true }
+                SealedWrite.DONE -> {
+                    rememberStamp(uri)
+                    state.lastSaveBytes = fileSizeOf(uri)
+                    return true
+                }
                 SealedWrite.FAILED -> return false
                 SealedWrite.NOT_VAULT -> Unit
             }
+            // Replace only the manifest when every asset ahead of it is already right. As with
+            // notes, a failed splice can leave a torn zip, so the full rewrite below is the repair.
+            if (writeCanvasInPlace(uri, doc)) return true
             runCatching {
                 val tmp = java.io.File.createTempFile("save", ".pcanva", saveTmpDir)
                 try {
-                    java.io.FileOutputStream(tmp).use { canvasCodec.write(doc, it) }
+                    val encodeStart = System.nanoTime()
+                    val timing = com.xnotes.format.CanvasCodec.WriteTiming()
+                    java.io.FileOutputStream(tmp).use { canvasCodec.write(doc, it, timing = timing) }
                     if (!tmpCanvasValidates(tmp)) return@runCatching false
                     val backup = backupCurrent(uri)
+                    val copyStart = System.nanoTime()
                     if (!copyFileToUri(tmp, uri)) {
                         restoreBackup(uri, backup)
                         backup?.delete()
@@ -2174,6 +2180,13 @@ class Editor(
                         }
                     }
                     backup?.delete()
+                    state.lastSaveEncodeMs = msBetween(encodeStart, copyStart)
+                    state.lastSaveCopyMs = msSince(copyStart)
+                    state.lastSaveManifestMs = timing.manifestMs
+                    state.lastSaveAssetsMs = timing.assetsMs
+                    state.lastSaveDeflateMs = timing.deflateMs
+                    state.lastSaveManifestBytes = timing.manifestBytes
+                    state.lastSaveBytes = tmp.length()
                     rememberStamp(uri, entriesIn(tmp))
                     true
                 } finally {
@@ -2206,7 +2219,9 @@ class Editor(
         title: String,
         onDone: (() -> Unit)? = null,
     ) {
+        val startNs = System.nanoTime()
         val snapshot = doc.snapshotForWrite()
+        state.lastSaveSnapshotMs = msSince(startNs)
         val wasDirty = doc.dirty
         doc.dirty = false // the snapshot holds these edits; see [startNoteWrite]
         canvasWriteJob = autosaveScope.launch {
@@ -2221,6 +2236,16 @@ class Editor(
             } else if (wasDirty) {
                 doc.dirty = true // nothing was written; the edits are still unsaved, on screen or set aside
             }
+            state.lastSaveTotalMs = msSince(startNs)
+            android.util.Log.i(
+                "xnotes.save",
+                "canvas save ${state.lastSaveTotalMs}ms = snapshot ${state.lastSaveSnapshotMs}" +
+                    " + encode ${state.lastSaveEncodeMs} (json ${state.lastSaveManifestMs}" +
+                    " of which deflate ${state.lastSaveDeflateMs} over" +
+                    " ${state.lastSaveManifestBytes} raw bytes, assets ${state.lastSaveAssetsMs})" +
+                    " + saf ${state.lastSaveCopyMs}" +
+                    ", ${state.lastSaveBytes} bytes, ${res != null}",
+            )
             onDone?.invoke()
         }
     }
@@ -11719,14 +11744,13 @@ class Editor(
      * from a PDF is nearly the whole file. See [com.xnotes.format.ZipTail].
      *
      * Returns false, having written nothing, when this is not a bundle it can patch: a different
-     * set of assets, a provider that will not hand out a writable handle, a zip with anything
-     * unexpected in it, or too little ahead of the manifest for the splice to be worth its risk.
+     * set of assets, a provider that will not hand out a writable handle, or a zip with anything
+     * unexpected in it.
      */
     private fun writeNoteInPlace(uri: String, doc: Document): Boolean = runCatching {
         val assets = codec.imageAssets(doc)
         val audio = codec.audioAssets(doc)
         val expected = codec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
-        if (expected.isEmpty()) return@runCatching false
 
         val target = android.net.Uri.parse(uri)
         val existing = entriesOf(uri) ?: return@runCatching false
@@ -11778,8 +11802,8 @@ class Editor(
 
     /**
      * Where a save can splice into a bundle whose directory is [existing]: the entries it keeps,
-     * and where its tail starts. Null when [expected], the assets the note holds now, are not what
-     * leads the bundle, or when too little leads it for a splice to be worth its risk.
+     * and where its tail starts. Null when [expected], the assets the bundle holds now, are not
+     * what leads the bundle. An assetless bundle keeps nothing and starts its tail at the manifest.
      */
     private fun splicePoint(
         existing: com.xnotes.format.ZipTail.Directory,
@@ -11795,8 +11819,78 @@ class Editor(
             if (e.method != java.util.zip.ZipEntry.STORED) return null
         }
         val tailStart = ordered[expected.size].localOffset
-        if (tailStart < MIN_SPLICE_BYTES) return null
         return ordered.subList(0, expected.size) to tailStart
+    }
+
+    /** Save a canvas by replacing only its manifest tail, mirroring [writeNoteInPlace]. */
+    private fun writeCanvasInPlace(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean = runCatching {
+        val assets = canvasCodec.imageAssets(doc)
+        val audio = canvasCodec.audioAssets(doc)
+        val expected = canvasCodec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
+        val target = android.net.Uri.parse(uri)
+        val existing = entriesOf(uri) ?: return@runCatching false
+        val (keep, tailStart) = splicePoint(existing, expected) ?: return@runCatching false
+
+        val encodeStart = System.nanoTime()
+        val timing = com.xnotes.format.CanvasCodec.WriteTiming()
+        val tmp = canvasTailZip(doc, assets, audio, timing)
+        try {
+            val spliceStart = System.nanoTime()
+            var entries: com.xnotes.format.ZipTail.Directory? = null
+            val length = java.io.FileInputStream(tmp).use { tail ->
+                val tailDir = com.xnotes.format.ZipTail.read(tail.channel)
+                    ?: return@runCatching false
+                // As in [entriesOf], the streams built on the provider's descriptor are never closed.
+                appContext.contentResolver.openFileDescriptor(target, "rw")?.use { pfd ->
+                    val written = com.xnotes.format.ZipTail.splice(
+                        java.io.FileOutputStream(pfd.fileDescriptor).channel,
+                        tailStart,
+                        keep,
+                        tail.channel,
+                        tailDir,
+                    )
+                    if (written >= 0L) entries = runCatching {
+                        com.xnotes.format.ZipTail.read(java.io.FileInputStream(pfd.fileDescriptor).channel)
+                    }.getOrNull()
+                    written
+                } ?: -1L
+            }
+            if (length < 0L) return@runCatching false
+            if (!verifyCanvasUri(uri)) return@runCatching false
+            state.lastSaveEncodeMs = msBetween(encodeStart, spliceStart)
+            state.lastSaveCopyMs = msSince(spliceStart)
+            state.lastSaveManifestMs = msBetween(encodeStart, spliceStart)
+            state.lastSaveAssetsMs = 0L
+            state.lastSaveDeflateMs = timing.deflateMs
+            state.lastSaveManifestBytes = timing.manifestBytes
+            state.lastSaveBytes = length
+            rememberStamp(uri, entries)
+            true
+        } finally {
+            tmp.delete()
+        }
+    }.getOrDefault(false)
+
+    /** A canvas's manifest tail as an ordinary little zip, for [writeCanvasInPlace]. */
+    private fun canvasTailZip(
+        doc: com.xnotes.core.infinite.InfiniteDocument,
+        assets: List<Pair<String, java.io.File>>,
+        audio: List<Pair<String, java.io.File>>,
+        timing: com.xnotes.format.CanvasCodec.WriteTiming,
+    ): java.io.File {
+        val tmp = java.io.File.createTempFile("tail", ".zip", saveTmpDir)
+        try {
+            java.io.FileOutputStream(tmp).use { out ->
+                java.util.zip.ZipOutputStream(out).use { zos ->
+                    zos.setLevel(java.util.zip.Deflater.BEST_SPEED)
+                    canvasCodec.writeTail(zos, doc, assets, audio, timing)
+                }
+            }
+            return tmp
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
     }
 
     /**
@@ -11939,7 +12033,6 @@ class Editor(
         val assets = codec.imageAssets(doc)
         val audio = codec.audioAssets(doc)
         val expected = codec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
-        if (expected.isEmpty()) return null
         val existing = com.xnotes.format.ZipTail.read(tail.window(ch)) ?: return null
         val (keep, tailStart) = splicePoint(existing, expected) ?: return null
         val tmp = tailZip(doc, assets, audio, timing)
