@@ -5845,14 +5845,13 @@ class Editor(
         state.sideMargin = p.sideMargin
         state.pageBorders = !p.hidePageBorders
         state.maxCachePx = p.maxCacheResolution.toDouble()
+        state.cacheBudgetBytes = cacheBudget()
         state.minZoom = if (p.minZoomEnabled) p.minZoomPercent / 100.0 else CanvasState.MIN_ZOOM
         state.maxZoom = (if (p.maxZoomEnabled) p.maxZoomPercent / 100.0 else CanvasState.MAX_ZOOM)
             .coerceAtLeast(state.minZoom)
         state.clampZoomToLimits()
         state.relayout()
     }
-
-    private var cacheMemoryMb = settings.prefs.cacheMemoryMb
 
     /** What an automatic page-cache budget comes to in this window, in bytes. */
     fun automaticCacheBudget(): Long {
@@ -5887,7 +5886,8 @@ class Editor(
 
     /** This pane's page-cache budget in bytes: the user's figure or the automatic one, halved while two panes show. */
     private fun cacheBudget(): Long {
-        val whole = if (cacheMemoryMb > 0) cacheMemoryMb.toLong() shl 20 else automaticCacheBudget()
+        val mb = settings.prefs.cacheMemoryMb
+        val whole = if (mb > 0) mb.toLong() shl 20 else automaticCacheBudget()
         return if (noteOpen && sibling?.noteOpen == true) whole / 2 else whole
     }
 
@@ -20162,6 +20162,8 @@ class Editor(
 
     private fun nowShowing() {
         holding = true
+        state.cacheBudgetBytes = cacheBudget()
+        sibling?.let { it.state.cacheBudgetBytes = it.cacheBudget() }
         onShowing?.invoke(this)
         val fid = currentFileId
         val uri = shownUri

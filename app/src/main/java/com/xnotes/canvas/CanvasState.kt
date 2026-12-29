@@ -159,6 +159,9 @@ class CanvasState(
      */
     var maxCachePx: Double = 2048.0
 
+    /** Byte budget for live page ink/background/highlighter caches. Long.MAX_VALUE = unbounded. */
+    var cacheBudgetBytes: Long = Long.MAX_VALUE
+
     /**
      * Elastic overscroll past the document's **bottom** end (viewport px, already damped). Positive
      * lifts the whole content up, opening a gap below the last page where the "pull to add page"
@@ -2301,6 +2304,56 @@ class CanvasState(
             }
         }
         releaseGeometryExcept(visible)
+        trimCachesToBudget()
+    }
+
+    private fun surfaceBytes(surface: RasterSurface): Long =
+        surface.width.toLong() * surface.height.toLong() * 4L
+
+    /**
+     * Enforce [cacheBudgetBytes] after the band keep set has been pruned. Pages currently visible
+     * are never evicted here (blanking the screen is worse than a temporary overshoot); off-screen
+     * prefetched pages and highlighters are dropped until the budget is met.
+     */
+    private fun trimCachesToBudget() {
+        val budget = cacheBudgetBytes
+        if (budget <= 0L || budget == Long.MAX_VALUE) return
+        var total = 0L
+        for (e in caches.values) total += surfaceBytes(e.surface)
+        for (e in bgCaches.values) total += surfaceBytes(e.surface)
+        for (e in hlCaches.values) total += surfaceBytes(e.surface)
+        if (total <= budget) return
+        val range = visiblePageRange()
+        val visibleNow: Set<Page> = if (range == null) emptySet() else {
+            val set = HashSet<Page>(range.last - range.first + 1)
+            for (i in range) set.add(document.pages[i])
+            set
+        }
+        val hlIt = hlCaches.entries.iterator()
+        while (hlIt.hasNext() && total > budget) {
+            val e = hlIt.next()
+            if (e.value.page in visibleNow) continue
+            total -= surfaceBytes(e.value.surface)
+            e.value.surface.recycle()
+            hlIt.remove()
+        }
+        val bgIt = bgCaches.entries.iterator()
+        while (bgIt.hasNext() && total > budget) {
+            val e = bgIt.next()
+            if (e.key in visibleNow) continue
+            total -= surfaceBytes(e.value.surface)
+            e.value.surface.recycle()
+            bgIt.remove()
+        }
+        val inkIt = caches.entries.iterator()
+        while (inkIt.hasNext() && total > budget) {
+            val e = inkIt.next()
+            if (e.key in visibleNow) continue
+            total -= surfaceBytes(e.value.surface)
+            e.value.surface.recycle()
+            staleInk.remove(e.key)
+            inkIt.remove()
+        }
     }
 
     /** Pages to build ahead of the viewport ([prefetch], nearest first) and pages whose caches survive the frame ([keep]). */

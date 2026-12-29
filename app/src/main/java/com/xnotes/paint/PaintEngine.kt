@@ -2544,60 +2544,130 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun fill(x: Float, y: Float, color: Rgba): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
-        materializeLayer(layer)
         val ix = x.toInt().coerceIn(0, width - 1)
         val iy = y.toInt().coerceIn(0, height - 1)
-        val seed = layerPixel(layer, ix, iy)
         val target = Color.argb(color.a, color.r, color.g, color.b)
-        if (layer.alphaLock) {
-            if (Color.alpha(seed) == 0) return false
-        } else if (seed == target) return false
-        val n = width * height
-        val pixels = IntArray(n)
-        // Read the layer into one array: tiles copied row by row.
-        for (ty in 0 until tilesY) for (tx in 0 until tilesX) {
+
+        // Tile-local scanline fill: only visited tile rows are decoded/cached (bounded LRU),
+        // and COW tiles are captured as spans are written. Memory stays O(visited tiles + cache)
+        // instead of a full W*H IntArray / full-layer materialization.
+        val rowCache = java.util.LinkedHashMap<Long, IntArray>(64, 0.75f, true)
+        fun rowKey(yy: Int, tx: Int): Long = (yy.toLong() shl 32) xor (tx.toLong() and 0xffffffffL)
+
+        fun row(yy: Int, tx: Int): IntArray {
+            val key = rowKey(yy, tx)
+            rowCache[key]?.let { return it }
+            val ty = yy / TILE
+            val left = tx * TILE
+            val rw = min(TILE, width - left)
             val tile = layer.tiles[ty * tilesX + tx]
-            val left = tx * TILE; val top = ty * TILE
-            val rw = min(TILE, width - left); val rh = min(TILE, height - top)
-            val rows = IntArray(rw * rh)
-            if (tile != null && !tile.isRecycled) tile.getPixels(rows, 0, rw, 0, 0, rw, rh)
-            else java.util.Arrays.fill(rows, layer.baseColor)
-            for (row in 0 until rh) System.arraycopy(rows, row * rw, pixels, (top + row) * width + left, rw)
+                ?: if (layer.sourceFile != null) loadTileNow(layer, tx, ty) else null
+            val arr = IntArray(rw)
+            if (tile != null && !tile.isRecycled && yy - ty * TILE < tile.height) {
+                val localY = yy - ty * TILE
+                val cw = min(rw, tile.width)
+                tile.getPixels(arr, 0, rw, 0, localY, cw, 1)
+                if (cw < rw) java.util.Arrays.fill(arr, cw, rw, layer.baseColor)
+            } else if (layer.baseColor != 0) {
+                java.util.Arrays.fill(arr, layer.baseColor)
+            }
+            rowCache[key] = arr
+            if (rowCache.size > 128) {
+                val eldest = rowCache.entries.iterator()
+                if (eldest.hasNext()) { eldest.next(); eldest.remove() }
+            }
+            return arr
         }
+
+        // The seed must be the exact source pixel (not a sampled preview approximation).
+        val seedArr = row(iy, ix / TILE)
+        val seed = seedArr[ix % TILE]
         if (layer.alphaLock) {
             if (Color.alpha(seed) == 0) return false
             if ((seed and 0x00FFFFFF) == (target and 0x00FFFFFF)) return false
         } else if (seed == target) return false
         val fillColor = if (layer.alphaLock) (target and 0x00FFFFFF) or (seed and -0x1000000) else target
         if (fillColor == seed) return false
+        val fillRgb = fillColor and 0x00FFFFFF
+
+        fun matches(px: Int): Boolean = if (layer.alphaLock) {
+            Color.alpha(px) != 0 && (px and 0x00FFFFFF) != fillRgb
+        } else px == seed
+
+        fun writeSpan(yy: Int, xl: Int, xr: Int) {
+            val ty = yy / TILE
+            val localY = yy - ty * TILE
+            var tx = xl / TILE
+            val lastTx = xr / TILE
+            while (tx <= lastTx) {
+                val left = tx * TILE
+                val rw = min(TILE, width - left)
+                val start = max(xl, left)
+                val end = min(xr, left + rw - 1)
+                val tile = ensureTile(layer, tx, ty)
+                if (tile != null) {
+                    val arr = row(yy, tx)
+                    val localStart = start - left
+                    val localEnd = end - left
+                    if (layer.alphaLock) {
+                        for (i in localStart..localEnd) arr[i] = (arr[i] and -0x1000000) or fillRgb
+                    } else {
+                        java.util.Arrays.fill(arr, localStart, localEnd + 1, fillColor)
+                    }
+                    tile.setPixels(arr, localStart, rw, localStart, localY, localEnd - localStart + 1, 1)
+                }
+                tx++
+            }
+        }
+
         var minX = ix; var maxX = ix; var minY = iy; var maxY = iy
-        // Iterative scanline with a growable IntArray stack (x, y pairs).
         var stackArr = IntArray(1024)
         var top = 0
         fun push(xx: Int, yy: Int) {
             if (top + 2 >= stackArr.size) stackArr = stackArr.copyOf(stackArr.size * 2)
             stackArr[top++] = xx; stackArr[top++] = yy
         }
-        // After a pixel is written, match must stop seeing it as part of the region. Non-alpha-lock
-        // writes the target colour, which differs from seed; alpha-lock preserves each pixel's alpha,
-        // so compare the RGB channels against the fill RGB instead (seed RGB == target already returned).
-        val fillRgb = fillColor and 0x00FFFFFF
-        fun match(px: Int): Boolean = if (layer.alphaLock) {
-            Color.alpha(px) != 0 && (px and 0x00FFFFFF) != fillRgb
-        } else px == seed
+
         push(ix, iy)
         while (top > 0) {
             val yy = stackArr[--top]
             val xx = stackArr[--top]
-            val rowStart = yy * width
-            if (!match(pixels[rowStart + xx])) continue
-            var xl = xx
-            while (xl > 0 && match(pixels[rowStart + xl - 1])) xl--
-            var xr = xx
-            while (xr < width - 1 && match(pixels[rowStart + xr + 1])) xr++
-            for (k in xl..xr) {
-                pixels[rowStart + k] = if (layer.alphaLock) (fillColor and 0x00FFFFFF) or (pixels[rowStart + k] and -0x1000000) else fillColor
+            val seedTx = xx / TILE
+            val seedArr = row(yy, seedTx)
+            val seedIdx = xx - seedTx * TILE
+            if (seedIdx !in seedArr.indices || !matches(seedArr[seedIdx])) continue
+            // Expand left across tile boundaries using cached rows.
+            var curTx = seedTx
+            var arr = seedArr
+            var idx = seedIdx
+            while (true) {
+                while (idx > 0 && matches(arr[idx - 1])) idx--
+                if (idx == 0 && curTx > 0) {
+                    val prev = row(yy, curTx - 1)
+                    if (prev.isNotEmpty() && matches(prev[prev.size - 1])) {
+                        curTx--; arr = prev; idx = prev.size - 1; continue
+                    }
+                }
+                break
             }
+            val xl = curTx * TILE + idx
+            // Expand right across tile boundaries.
+            curTx = seedTx; arr = seedArr; idx = seedIdx
+            while (true) {
+                while (idx < arr.size - 1 && matches(arr[idx + 1])) idx++
+                if (idx == arr.size - 1) {
+                    val nextStart = (curTx + 1) * TILE
+                    if (nextStart < width) {
+                        val next = row(yy, curTx + 1)
+                        if (next.isNotEmpty() && matches(next[0])) {
+                            curTx++; arr = next; idx = 0; continue
+                        }
+                    }
+                }
+                break
+            }
+            val xr = curTx * TILE + idx
+            writeSpan(yy, xl, xr)
             if (xl < minX) minX = xl
             if (xr > maxX) maxX = xr
             if (yy < minY) minY = yy
@@ -2605,28 +2675,30 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             var ny = yy - 1
             while (ny <= yy + 1) {
                 if (ny in 0 until height) {
-                    val nr = ny * width
                     var k = xl
                     while (k <= xr) {
-                        if (match(pixels[nr + k])) {
-                            push(k, ny)
-                            // Skip the rest of this contiguous matching run; the span fill handles it.
-                            while (k <= xr && match(pixels[nr + k])) k++
-                        } else k++
+                        val tx = k / TILE
+                        val rowArr = row(ny, tx)
+                        val left = tx * TILE
+                        val startLocal = k - left
+                        val endLocal = min(xr, left + rowArr.size - 1) - left
+                        var i = startLocal
+                        var runStart = -1
+                        while (i <= endLocal) {
+                            if (matches(rowArr[i])) {
+                                if (runStart < 0) runStart = left + i
+                            } else if (runStart >= 0) {
+                                push(runStart, ny)
+                                runStart = -1
+                            }
+                            i++
+                        }
+                        if (runStart >= 0) push(runStart, ny)
+                        k = left + endLocal + 1
                     }
                 }
                 ny += 2
             }
-        }
-        // Write back only the bounding tile rectangle; copy-on-write captures previous tiles.
-        val tx0 = minX / TILE; val tx1 = maxX / TILE; val ty0 = minY / TILE; val ty1 = maxY / TILE
-        for (ty in ty0..ty1) for (tx in tx0..tx1) {
-            val tile = ensureTile(layer, tx, ty) ?: continue
-            val left = tx * TILE; val topY = ty * TILE
-            val rw = min(TILE, width - left); val rh = min(TILE, height - topY)
-            val rows = IntArray(rw * rh)
-            for (row in 0 until rh) System.arraycopy(pixels, (topY + row) * width + left, rows, row * rw, rw)
-            tile.setPixels(rows, 0, rw, 0, 0, rw, rh)
         }
         val cmd = commitCapture() ?: return false
         layer.revision++
