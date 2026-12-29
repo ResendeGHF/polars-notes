@@ -43,7 +43,7 @@ internal class PreparedShapeText(private val source: ShapeItem, val mesh: Meshed
                     offsets[i + 1] = sn * old.offsets[i] + cs * old.offsets[i + 1]
                 }
             }
-            MeshPart(MeshData(positions, offsets, old.indices, old.colors), part.color, part.pass, part.glow)
+            MeshPart(MeshData(positions, offsets, old.indices, old.colors), part.color, part.pass, part.glow, part.covers, part.pencil)
         }
         return MeshedItem(parts, next.paintBounds(), mesh.minHalfWidth)
     }

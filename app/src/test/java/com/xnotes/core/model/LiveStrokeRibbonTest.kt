@@ -50,7 +50,7 @@ class LiveStrokeRibbonTest {
         stroke.config.taperMinFactor,
         stroke.speedScale,
         smooth = !stroke.straight,
-        holdEnds = stroke.tool == Tool.PEN || stroke.tool == Tool.HIGHLIGHTER,
+        holdEnds = stroke.tool == Tool.PEN || stroke.tool == Tool.HIGHLIGHTER || stroke.tool == Tool.PENCIL,
         finished = finished,
         smoothScale = stroke.smoothScale,
         speedTop = stroke.config.speedTop,
@@ -70,7 +70,7 @@ class LiveStrokeRibbonTest {
     }
 
     @Test fun liveInkMatchesTheEngine() {
-        for (tool in listOf(Tool.PEN, Tool.CALLIGRAPHY, Tool.SPEED, Tool.DASHED)) {
+        for (tool in listOf(Tool.PEN, Tool.PENCIL, Tool.CALLIGRAPHY, Tool.SPEED, Tool.DASHED)) {
             assertSameInk(tool, finished = false)
         }
     }
@@ -78,7 +78,7 @@ class LiveStrokeRibbonTest {
     @Test fun penUpGoesBackThroughTheEngine() {
         // The lift-time rules (the nib's tail cap, the calligraphy dot) only exist in the batch
         // build, so a finished stroke must not still be reading a ribbon.
-        for (tool in listOf(Tool.PEN, Tool.CALLIGRAPHY, Tool.SPEED, Tool.DASHED)) {
+        for (tool in listOf(Tool.PEN, Tool.PENCIL, Tool.CALLIGRAPHY, Tool.SPEED, Tool.DASHED)) {
             assertSameInk(tool, finished = true)
         }
     }
@@ -142,7 +142,7 @@ class LiveStrokeRibbonTest {
         for (far in listOf(0.0, 3.0e6)) {
             val samples = path(80).map { Sample(it.x + far, it.y - far, it.pressure, it.t) }
             val end = samples.last()
-            for (tool in listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER)) {
+            for (tool in listOf(Tool.PEN, Tool.PENCIL, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER)) {
                 val live = draw(tool, samples)
                 live.setTip(Sample(end.x + 9.0, end.y + 7.0, 0.95, end.t + 30.0))
                 live.setTip(Sample(end.x + 3.3000001, end.y + 1.7000003, 0.7123456, end.t + 11.3))

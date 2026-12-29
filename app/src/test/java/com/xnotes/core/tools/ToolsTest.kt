@@ -170,7 +170,7 @@ class ToolsTest {
     }
 
     @Test fun defaultWidthsSitOnStops() {
-        for (tool in listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.TAPE)) {
+        for (tool in listOf(Tool.PEN, Tool.PENCIL, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER, Tool.TAPE)) {
             val w = ToolDefaults.configFor(tool).baseWidth
             assertEquals(tool.name, w, ToolConversions.snapWidth(tool, w), 0.0)
         }
@@ -225,6 +225,17 @@ class ToolsTest {
 
     @Test fun toolIdRoundTrip() {
         for (t in Tool.entries) assertEquals(t, Tool.fromId(t.id))
-        assertEquals(17, Tool.wheelOrder.size)
+        assertEquals(18, Tool.wheelOrder.size)
+    }
+
+    @Test fun pencilDefaultsAndRanges() {
+        val p = ToolDefaults.configFor(Tool.PENCIL)
+        assertEquals(3.0, p.baseWidth, 1e-9)
+        assertTrue(p.pressureEnabled)
+        assertEquals(0.72, p.pressureMinFactor, 1e-9)
+        assertEquals(1.0..20.0, ToolConversions.widthRange(Tool.PENCIL))
+        assertTrue(Tool.PENCIL.isStroke)
+        assertTrue(Tool.PENCIL in Tool.wheelOrder && Tool.PENCIL in ToolDefaults.persistedTools)
+        assertEquals(1.0, Tool.PENCIL.alphaScale, 1e-9)
     }
 }

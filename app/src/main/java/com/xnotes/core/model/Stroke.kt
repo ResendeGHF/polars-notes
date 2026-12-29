@@ -7,7 +7,10 @@ import com.xnotes.core.geometry.Rect
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.FillRule
 import com.xnotes.core.pal.Pen
+import com.xnotes.core.pal.RIBBON_JOIN_DISC_ANGLE
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.stroke.PencilStyle
+import com.xnotes.core.stroke.PencilTexture
 import com.xnotes.core.stroke.RibbonPoints
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.SquareTip
@@ -303,6 +306,14 @@ class Stroke(
             invalidate()
         }
 
+    /**
+     * This pencil stroke's look: deterministic grain phase from the first sample. Stable from
+     * live ribbon through committed geometry and save/load, so pen-up never shifts the tooth and
+     * separate strokes layer independently.
+     */
+    fun pencilStyle(): PencilStyle =
+        if (pts.n > 0) PencilStyle.of(xAt(0), yAt(0)) else PencilStyle.of(0.0, 0.0)
+
     /** Ink colour with its alpha applied: [ToolConfig.highlighterAlpha], or [ToolConfig.opacity] when enabled. */
     val renderColor get() = config.rgba.scaleAlpha(
         when {
@@ -362,7 +373,7 @@ class Stroke(
             config.taperMinFactor,
             speedScale,
             smooth = !straight,
-            holdEnds = tool == Tool.PEN || tool == Tool.HIGHLIGHTER,
+            holdEnds = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || tool == Tool.PENCIL,
             finished = finished,
             smoothScale = smoothScale,
             speedTop = config.speedTop,
@@ -531,7 +542,7 @@ class Stroke(
             speedStrength = config.speedStrength,
             speedScale = speedScale,
             smooth = !straight,
-            holdEnds = tool == Tool.PEN || tool == Tool.HIGHLIGHTER,
+            holdEnds = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || tool == Tool.PENCIL,
             smoothScale = smoothScale,
             speedTop = config.speedTop,
             speedSmoothing = config.speedSmoothing,
@@ -566,7 +577,7 @@ class Stroke(
 
     /** What a cut stroke may paint into: its whole paint area cut down by its edges, or null when none of it shows. */
     private fun clipRegion(): List<Pt>? {
-        val area = if (config.neon && tool != Tool.HIGHLIGHTER) ribbonBounds().outset(neonGlowRadius() * 2 + 4) else ribbonBounds()
+        val area = if (config.neon && tool != Tool.HIGHLIGHTER && tool != Tool.PENCIL) ribbonBounds().outset(neonGlowRadius() * 2 + 4) else ribbonBounds()
         return CutEdges.clip(area.outset(2.0), cuts).takeIf { it.size >= 3 }
     }
 
@@ -574,12 +585,14 @@ class Stroke(
         val g = geometry()
         val color = renderColor
         when {
+            // Pencil: grainy graphite tone driven by pressure, stencilled/banded so it paints once.
+            tool == Tool.PENCIL -> paintPencil(r, g, color)
             // The dashed pen draws its (uniform-width) centreline as a dashed, round-capped
             // line rather than a solid ribbon; the full ribbon geometry is still used for
             // bounds/hit-testing/erasing, so the whole line stays selectable through the gaps.
             tool == Tool.DASHED -> paintDashed(r, g, color)
             // The highlighter never glows (a translucent marker; glow is meaningless there).
-            config.neon && tool != Tool.HIGHLIGHTER -> paintNeon(r, g, color)
+            config.neon && tool != Tool.HIGHLIGHTER && tool != Tool.PENCIL -> paintNeon(r, g, color)
             color.a >= 255 -> {
                 // Opaque ink: draw ribbon + caps directly.
                 paintFills(r, g, color)
@@ -629,6 +642,107 @@ class Stroke(
     }
 
     /**
+     * The pencil, for the page renderer and the wet cache: the swept ribbon toned in graphite
+     * pressure bands, painted into an isolating layer with replacing fills so self-overlaps and
+     * folds never darken — the same exact-once rule as the live stencil cover. Band cuts are pure
+     * functions of per-station pressure, so baking settled runs once lands where a full repaint
+     * would.
+     */
+    private fun paintPencil(r: Renderer, g: StrokeGeometry, color: Rgba, ox: Double = 0.0, oy: Double = 0.0) {
+        if (color.a < 255) {
+            r.saveLayerBlended(bounds().outset(2.0), color.a / 255.0, BlendMode.SRC_OVER)
+            paintPencilRuns(r, g, 0, g.pointCount, color.withAlpha(255), ox, oy)
+            r.restore()
+            return
+        }
+        paintPencilRuns(r, g, 0, g.pointCount, color, ox, oy)
+    }
+
+    /** Paint note-local ink shifted onto the page; pencil grain follows the paper offset. */
+    fun paintWithFieldOrigin(r: Renderer, ox: Double, oy: Double) {
+        if (tool == Tool.PENCIL) {
+            val g = geometry()
+            paintPencil(r, g, renderColor, ox, oy)
+        } else paint(r)
+    }
+
+    internal fun paintPencilRuns(
+        r: Renderer,
+        ribbon: RibbonPoints,
+        from: Int,
+        count: Int,
+        color: Rgba,
+        ox: Double = 0.0,
+        oy: Double = 0.0,
+    ) {
+        if (count <= 0) return
+        val base = color.withAlpha(255)
+        val capStart = from == 0
+        val capEnd = from + count == ribbon.pointCount
+        val centers = FloatArray(2 * count)
+        val radii = FloatArray(count)
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        for (k in 0 until count) {
+            val i = from + k
+            val x = ribbon.cx(i)
+            val y = ribbon.cy(i)
+            val h = ribbon.hw(i)
+            centers[2 * k] = x.toFloat()
+            centers[2 * k + 1] = y.toFloat()
+            radii[k] = h.toFloat()
+            if (x - h < minX) minX = x - h
+            if (x + h > maxX) maxX = x + h
+            if (y - h < minY) minY = y - h
+            if (y + h > maxY) maxY = y + h
+        }
+        if (minX > maxX) return
+        val layerBounds = Rect(minX - 2.0, minY - 2.0, (maxX - minX) + 4.0, (maxY - minY) + 4.0)
+        r.saveLayerBlended(layerBounds, 1.0, BlendMode.SRC_OVER)
+        val runEndJoin = !capEnd && count >= 2 && ribbonTurnAt(ribbon, from + count - 1) > RIBBON_JOIN_DISC_ANGLE
+        val style = pencilStyle()
+        val span = PencilTexture.TILE_CONTENT_PX
+        val gx = ox + style.phaseX * span
+        val gy = oy + style.phaseY * span
+        fun bandEnd(start: Int): Int {
+            val band = PencilStyle.bandOf(ribbon.pw(from + start))
+            var j = start + 1
+            while (j < count && PencilStyle.bandOf(ribbon.pw(from + j)) == band) j++
+            return j
+        }
+        fun bandJoin(e: Int): Boolean =
+            if (e < count) ribbonTurnAt(ribbon, from + e - 1) > RIBBON_JOIN_DISC_ANGLE else runEndJoin
+        var k = 0
+        while (k < count) {
+            val band = PencilStyle.bandOf(ribbon.pw(from + k))
+            val end = bandEnd(k).let { j -> if (j < count) j + 1 else j }
+            r.fillRibbonUnion(
+                centers, radii, k, end - k, base, 1f,
+                capStart && k == 0, capEnd && end == count, overwrite = true,
+                endJoin = bandJoin(end), ox = gx, oy = gy,
+                density = PencilStyle.bandDensity(band),
+                shade = PencilStyle.bandShade(band),
+                grainSize = 1.0,
+            )
+            k = if (end < count) end - 1 else end
+        }
+        r.restore()
+    }
+
+
+    /** Turn angle at global ribbon station [i], in radians; a stall counts as a full turn. */
+    private fun ribbonTurnAt(ribbon: RibbonPoints, i: Int): Double {
+        val ux = ribbon.cx(i) - ribbon.cx(i - 1)
+        val uy = ribbon.cy(i) - ribbon.cy(i - 1)
+        val vx = ribbon.cx(i + 1) - ribbon.cx(i)
+        val vy = ribbon.cy(i + 1) - ribbon.cy(i)
+        if (kotlin.math.hypot(ux, uy) < 1e-9 || kotlin.math.hypot(vx, vy) < 1e-9) return kotlin.math.PI
+        return kotlin.math.abs(kotlin.math.atan2(ux * vy - uy * vx, ux * vx + uy * vy))
+    }
+
+    /**
      * Paint [count] points of the live ribbon starting at [from]. The wet cache draws a stroke in
      * two runs — the settled one baked into a raster once, the moving one over it every frame — and
      * a growing ribbon's arrays are over-allocated, so neither run is describable by array length.
@@ -655,6 +769,8 @@ class Stroke(
                     dashPhase = dashPhase,
                 ),
             )
+        } else if (tool == Tool.PENCIL) {
+            paintPencilRuns(r, ribbon, from, count, color)
         } else if (squareTip) {
             paintSquare(r, ribbon, from, count, color)
         } else {
@@ -664,9 +780,11 @@ class Stroke(
 
     /** Whether the wet cache may bake this stroke's settled ink into a raster. Neon stacks blurred
      *  layers composited at an alpha, and translucent ink compounds where it overlaps itself, so
-     *  neither survives being painted in two runs; both keep the plain every-frame redraw. */
+     *  neither survives being painted in two runs; both keep the plain every-frame redraw. The
+     *  pencil's banded runs tile the ribbon exactly once with deterministic per-station tone
+     *  (neon never applies to it), so they bake exactly as well. */
     val wetCacheable: Boolean
-        get() = renderColor.a >= 255 && !config.neon
+        get() = renderColor.a >= 255 && (!config.neon || tool == Tool.PENCIL)
 
     /**
      * The dashed pen: a constant-width, round-capped dashed line traced down the smoothed
@@ -711,7 +829,7 @@ class Stroke(
     }
 
     override fun paintBounds(): Rect =
-        if (config.neon && tool != Tool.HIGHLIGHTER) bounds().outset(neonGlowRadius() * 2 + 4)
+        if (config.neon && tool != Tool.HIGHLIGHTER && tool != Tool.PENCIL) bounds().outset(neonGlowRadius() * 2 + 4)
         else bounds()
 
     private fun paintNeon(r: Renderer, g: StrokeGeometry, color: Rgba) {

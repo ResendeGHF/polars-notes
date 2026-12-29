@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Grainy Pencil pen in notes and infinite canvas
+
+- Added **Pencil** to the pen group on both the paged note toolbar and the infinite canvas toolbar, with its own pencil icon, pen-group settings entry, thickness following, pencilcase slot, Sdocx pencil mapping, sync wire support and English/Brazilian Portuguese/Simplified Chinese labels.
+- Pencil strokes draw graphite grain modelled on the pixel-paint **Gyrfalcon** brush: pressure gently varies width plus the grain density and shade, and a deterministic per-stroke phase keeps separate strokes layered while live and committed ink share the same tooth.
+- Both rendering engines are built for fast live drawing: the infinite canvas stencils each pencil run as a union and covers it once in a fragment shader sampling the shared grain texture, batched across the settled runs and moving tail of a live stroke, while notes and thumbnails fill pressure-banded union paths with cached repeating grain tiles.
+- Translucent pencil opacity, colour inversion, cut edges, sticky-note ink with page-anchored grain, selection drag/lift, audio fade and the live wet cache all preserve the exact-once graphite look; old pencil entries saved before the feature's earlier removal load again as pencil.
+
 ### Reliable, instant-saving high-DPI paintings
 
 - Fixed high-DPI painting edits disappearing when an autosave raced a newer stroke: cleanup of superseded layer files now deletes only files created by that save, never live source PNGs reused by unchanged layers. Reopening a painting now waits for any background save to finish first.

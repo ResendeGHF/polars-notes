@@ -18,7 +18,7 @@ data class PencilcaseItem(
     val shownColor: Rgba get() = config.colorOverride ?: color
 
     companion object {
-        private val PENS = listOf(Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER)
+        private val PENS = listOf(Tool.PEN, Tool.PENCIL, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER, Tool.HIGHLIGHTER)
 
         /** Tools that can go in the pencilcase. */
         val TOOLS: Set<Tool> = (PENS + listOf(Tool.ERASER, Tool.TAPE, Tool.SHAPE, Tool.TABLE, Tool.MARKUP)).toSet()

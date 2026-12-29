@@ -2,6 +2,7 @@
 <resources>
 
     <string name="tool_pen">Caneta</string>
+    <string name="tool_pencil">Lápis</string>
     <string name="tool_dashed">Tracejada</string>
     <string name="tool_calligraphy">Caligrafia</string>
     <string name="tool_speed">Velocidade</string>

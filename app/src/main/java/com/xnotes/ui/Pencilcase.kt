@@ -460,7 +460,7 @@ private enum class Mode { USE, REMOVE, REORDER, RENAME, EDIT }
 
 /** Saved tools whose setup the usual tool popup can edit in place. */
 private val EDITABLE: Set<Tool> = listOf(
-    Tool.PEN, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER,
+    Tool.PEN, Tool.PENCIL, Tool.DASHED, Tool.CALLIGRAPHY, Tool.SPEED, Tool.TAPER,
     Tool.HIGHLIGHTER, Tool.ERASER, Tool.TAPE,
 ).toSet()
 
@@ -677,6 +677,7 @@ private fun pencilcaseIcon(item: PencilcaseItem): ImageVector = when (val tool =
         ?: XnotesIcons.shape
     else -> ImageVector.vectorResource(
         when (tool) {
+            Tool.PENCIL -> R.drawable.ic_stroke_pencil
             Tool.DASHED -> R.drawable.ic_stroke_dashed
             Tool.CALLIGRAPHY -> R.drawable.ic_stroke_calligraphy
             Tool.SPEED -> R.drawable.ic_stroke_speed

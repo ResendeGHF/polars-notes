@@ -39,6 +39,7 @@ import com.xnotes.core.infinite.CanvasSelection
 import com.xnotes.core.infinite.CanvasViewport
 import com.xnotes.core.infinite.EraseCanvasItems
 import com.xnotes.core.infinite.InsertCanvasItem
+import com.xnotes.core.infinite.MeshData
 import com.xnotes.core.infinite.MeshPart
 import com.xnotes.core.infinite.MeshedItem
 import com.xnotes.core.infinite.Minimap
@@ -958,13 +959,26 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** lightness-invert a meshed run for the inversion display mode (alpha untouched, glow with it). */
     private fun MeshPart.inverted(): MeshPart = MeshPart(
-        mesh, color.inverted(), pass,
+        if (pencil != null) invertPencilMesh(mesh) else mesh,
+        color.inverted(), pass,
         glow?.let {
             GlowSpec(it.wideRadius, it.wideAlpha, it.tightRadius, it.tightAlpha,
                 it.bodyColor.inverted(), it.coreColor.inverted(), it.coreScale)
         },
         covers,
+        pencil,
     )
+
+    /** Invert pencil vertex RGB while preserving the pressure stored in the alpha channel. */
+    private fun invertPencilMesh(mesh: MeshData): MeshData {
+        val src = mesh.colors ?: return mesh
+        val cols = IntArray(src.size) { i ->
+            val c = src[i]
+            val inv = com.xnotes.core.model.Rgba((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, 255).inverted()
+            ((c.toLong() and 0xFF000000L).toInt()) or (inv.r shl 16) or (inv.g shl 8) or inv.b
+        }
+        return MeshData(mesh.positions, mesh.offsets, mesh.indices, cols)
+    }
 
     private fun invertParts(parts: List<MeshPart>): List<MeshPart> =
         if (!invertInk) parts else parts.map { it.inverted() }
@@ -3157,6 +3171,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             val dashLen = stroke.config.dashLength
             val dashGap = stroke.config.dashGap
             val baseW = stroke.config.baseWidth
+            val pencil = if (strokeTool == Tool.PENCIL) stroke.pencilStyle() else null
             val useCapsules = strokeTool != Tool.DASHED && !ribbon.hasRails
             if (settled - wetMeshed >= runPoints) {
                 val from = (wetMeshed - 1).coerceAtLeast(0)
@@ -3166,7 +3181,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 } else {
                     val runArc = wetArc
                     pad.appendRunAsync {
-                        val part = ItemMesher.meshSlice(runSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, runArc, wetTol)
+                        val part = ItemMesher.meshSlice(runSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, runArc, wetTol, pencil)
                         if (part != null) listOf(part) else emptyList()
                     }
                 }
@@ -3185,7 +3200,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                 } else {
                     val tailArc = wetArc
                     val work: () -> List<MeshPart> = {
-                        val part = ItemMesher.meshSlice(tailSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, tailArc, wetTol)
+                        val part = ItemMesher.meshSlice(tailSlice, strokeTool, strokeColor, strokePass, dashLen, dashGap, baseW, tailArc, wetTol, pencil)
                         if (part != null) listOf(part) else emptyList()
                     }
                     wetTailSettle = { pad.appendRunAsync(work) }
@@ -4553,6 +4568,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
                     g.bodyColor.scaledAlpha(alpha), g.coreColor.scaledAlpha(alpha), g.coreScale,
                 )
             },
+            pencil = part.pencil,
         )
     }
 

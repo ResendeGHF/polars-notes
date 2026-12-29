@@ -835,7 +835,7 @@ internal enum class ToolbarItemCategory(val label: String) {
 }
 
 internal fun toolbarItemCategory(item: ToolbarItem): ToolbarItemCategory = when (item) {
-    ToolbarItem.PEN, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
+    ToolbarItem.PEN, ToolbarItem.PENCIL, ToolbarItem.DASHED, ToolbarItem.CALLIGRAPHY, ToolbarItem.SPEED,
     ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER -> ToolbarItemCategory.WRITING
     ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.SCREENSHOT, ToolbarItem.WAND,
     ToolbarItem.MARKUP -> ToolbarItemCategory.SELECTION
@@ -858,6 +858,7 @@ internal fun toolbarItemDescription(item: ToolbarItem): String = when (item) {
     ToolbarItem.SIDEBAR -> "Show or hide the side panel."
     ToolbarItem.TABS -> "Show or hide the open tabs strip."
     ToolbarItem.PEN -> "Write with a pressure-sensitive pen."
+    ToolbarItem.PENCIL -> "Sketch with grainy graphite."
     ToolbarItem.DASHED -> "Draw dashed strokes."
     ToolbarItem.CALLIGRAPHY -> "Write with a broad calligraphy nib."
     ToolbarItem.SPEED -> "Vary stroke width with writing speed."
@@ -910,6 +911,7 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.SIDEBAR -> XnotesIcons.sidebar
     ToolbarItem.TABS -> Icons.Outlined.Tab
     ToolbarItem.PEN -> ImageVector.vectorResource(R.drawable.ic_stroke_regular)
+    ToolbarItem.PENCIL -> ImageVector.vectorResource(R.drawable.ic_stroke_pencil)
     ToolbarItem.DASHED -> ImageVector.vectorResource(R.drawable.ic_stroke_dashed)
     ToolbarItem.CALLIGRAPHY -> ImageVector.vectorResource(R.drawable.ic_stroke_calligraphy)
     ToolbarItem.SPEED -> ImageVector.vectorResource(R.drawable.ic_stroke_speed)

@@ -118,6 +118,55 @@ class WetInkCacheTest {
         assertTrue("neither should have taken a surface", factory.created.isEmpty())
     }
 
+    @Test fun aPencilStrokeBakesItsSettledBands() {
+        val stroke = liveStroke(Tool.PENCIL, 300)
+        val (took, screen) = frame(stroke)
+        assertTrue("pencil should bake like any other opaque ink", took)
+        assertEquals("one raster blit for the baked run", 1, screen.rasterDests.size)
+        val ribbon = stroke.wetRibbon!!
+        val settled = ribbon.settledCount
+        val n = ribbon.pointCount
+        // The baked run tiles the settled slice [0, settled); the live tail tiles
+        // [settled - 1, n) — locals, since each run packs its own slice. The tail
+        // starts one point into the baked run, so bands meet on a shared station.
+        val bakedPainter = factory.created.last().painter
+        assertTrue("nothing baked", bakedPainter.unionRuns.isNotEmpty())
+        assertTrue("no live tail", screen.unionRuns.isNotEmpty())
+        assertEquals(settled, bakedPainter.unionRuns.maxOf { it.from + it.count })
+        assertEquals(n - settled + 1, screen.unionRuns.maxOf { it.from + it.count })
+    }
+
+    @Test fun bakedPencilBandsMatchTheWholeStrokeStationByStation() {
+        val stroke = liveStroke(Tool.PENCIL, 300)
+        val ribbon = stroke.wetRibbon!!
+        val n = ribbon.pointCount
+        val split = n / 2
+        fun tones(runs: List<FakeRenderer.UnionRun>, base: Int): Map<Int, Pair<Double, Double>> {
+            val out = mutableMapOf<Int, Pair<Double, Double>>()
+            for (run in runs) {
+                for (i in run.from until run.from + run.count) {
+                    out[base + i] = run.density to run.shade
+                }
+            }
+            return out
+        }
+        val whole = FakeRenderer()
+        stroke.paintPencilRuns(whole, ribbon, 0, n, stroke.renderColor)
+        val wholeMap = tones(whole.unionRuns, 0)
+        assertEquals((0 until n).toSet(), wholeMap.keys)
+        assertTrue("expected several pressure bands", whole.unionRuns.map { it.density to it.shade }.toSet().size > 1)
+        val head = FakeRenderer()
+        stroke.paintPencilRuns(head, ribbon, 0, split, stroke.renderColor)
+        val tail = FakeRenderer()
+        stroke.paintPencilRuns(tail, ribbon, split - 1, n - (split - 1), stroke.renderColor)
+        val cached = tones(head.unionRuns, 0) + tones(tail.unionRuns, split - 1)
+        assertEquals(wholeMap.keys, cached.keys)
+        for ((station, tone) in wholeMap) {
+            assertEquals("density at $station", tone.first, cached.getValue(station).first, 0.0)
+            assertEquals("shade at $station", tone.second, cached.getValue(station).second, 0.0)
+        }
+    }
+
     @Test fun theTaperPenKeepsThePlainRedraw() {
         assertFalse(frame(liveStroke(Tool.TAPER, 300)).first)
         assertTrue(factory.created.isEmpty())

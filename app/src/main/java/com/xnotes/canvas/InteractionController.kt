@@ -3018,6 +3018,10 @@ class InteractionController(
      *  variation survives the reduction. */
     private fun simplifyForCommit(stroke: Stroke) {
         stroke.freezeSpeedWidths()
+        if (stroke.tool == Tool.PENCIL) {
+            stroke.trimToSize()
+            return
+        }
         if (StrokeSimplify.enabled && !stroke.straight) {
             val eps = (SIMPLIFY_EPS / state.zoom).coerceAtMost(SIMPLIFY_EPS)
             val keep = StrokeSimplify.simplifyStroke(

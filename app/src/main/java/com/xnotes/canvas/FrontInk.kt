@@ -302,6 +302,7 @@ class FrontInk(
                 it.bodyColor.inverted(), it.coreColor.inverted(), it.coreScale)
         },
         covers,
+        pencil,
     )
 
     /**

@@ -5,9 +5,12 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
@@ -24,6 +27,8 @@ import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
 import com.xnotes.core.pal.TextFlags
+import com.xnotes.core.pal.ribbonJoinStations
+import com.xnotes.core.stroke.PencilTexture
 import com.xnotes.core.vector.VectorContour
 import com.xnotes.core.vector.VectorSeg
 import kotlin.math.atan2
@@ -55,6 +60,16 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         strokeCap = Paint.Cap.ROUND
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
+    /** Dedicated pencil fill paint: grain shader, ink tint and overwrite mode never leak. */
+    private val pencilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        isFilterBitmap = true
+    }
+    private val pencilPath = Path()
+    private val grainMatrix = Matrix()
+    private val srcXfer = PorterDuffXfermode(PorterDuff.Mode.SRC)
+    /** Small per-renderer tint cache; capped so a rainbow of pencil colours cannot grow it. */
+    private val pencilTints = HashMap<Int, PorterDuffColorFilter>()
     private val animBadgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL; color = android.graphics.Color.argb(210, 20, 22, 28)
     }
@@ -256,6 +271,125 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             addCapsule(path, centers[2 * i], centers[2 * i + 1], radii[i], centers[2 * i + 2], centers[2 * i + 3], radii[i + 1])
         }
         canvas.drawPath(path, fillPaint)
+    }
+
+    /**
+     * A pencil run as one WINDING union path with discs only where the run needs them. The
+     * pre-thresholded grain tile supplies the tooth (binary alpha), the tint supplies the ink
+     * shade, and the repeating shader is aligned to content coordinates so committed strokes
+     * wear the same tooth as the live GL cover. Opaque grains mean overlaps never darken; the
+     * caller paints inside an isolating layer so overwrite fills cannot clear the page.
+     */
+    override fun fillRibbonUnion(
+        centers: FloatArray,
+        radii: FloatArray,
+        from: Int,
+        count: Int,
+        color: Rgba,
+        radiusScale: Float,
+        capStart: Boolean,
+        capEnd: Boolean,
+        overwrite: Boolean,
+        endJoin: Boolean,
+        ox: Double,
+        oy: Double,
+        density: Double,
+        shade: Double,
+        grainSize: Double,
+    ) {
+        if (count <= 0) return
+        val end = from + count
+        val path = pencilPath
+        path.rewind()
+        path.fillType = Path.FillType.WINDING
+        appendPencilRibbon(path, centers, radii, from, end, radiusScale)
+        fun disc(i: Int) {
+            val r = radii[i] * radiusScale
+            if (r > 0f) path.addCircle(centers[2 * i], centers[2 * i + 1], r, Path.Direction.CW)
+        }
+        if (count == 1) {
+            if (capStart || capEnd) disc(from)
+        } else {
+            if (capStart) disc(from)
+            if (capEnd) disc(end - 1)
+            for (i in ribbonJoinStations(centers, from, count)) disc(i)
+            if (endJoin && !capEnd) disc(end - 1)
+        }
+        val span = PencilTexture.TILE_CONTENT_PX * grainSize.coerceIn(0.1, 8.0)
+        val s = 1f / span.toFloat()
+        grainMatrix.setScale(s, s)
+        if (ox != 0.0 || oy != 0.0) grainMatrix.preTranslate(ox.toFloat(), oy.toFloat())
+        val shader = PencilTexture.tileShader(density)
+        shader.setLocalMatrix(grainMatrix)
+        pencilPaint.color = color.toArgb()
+        pencilPaint.shader = shader
+        pencilPaint.colorFilter = tintFor(shadedInk(color, shade).toArgb())
+        pencilPaint.xfermode = if (overwrite) srcXfer else null
+        canvas.drawPath(path, pencilPaint)
+        pencilPaint.shader = null
+        pencilPaint.colorFilter = null
+        pencilPaint.xfermode = null
+    }
+
+    private fun tintFor(argb: Int): PorterDuffColorFilter {
+        if (pencilTints.size > 64) pencilTints.clear()
+        return pencilTints.getOrPut(argb) { PorterDuffColorFilter(argb, PorterDuff.Mode.SRC_IN) }
+    }
+
+    /** Ink mixed toward white by [shade]. */
+    private fun shadedInk(color: Rgba, shade: Double): Rgba {
+        val s = shade.coerceIn(0.0, 1.0)
+        return Rgba(
+            (255.0 + (color.r - 255.0) * s).toInt().coerceIn(0, 255),
+            (255.0 + (color.g - 255.0) * s).toInt().coerceIn(0, 255),
+            (255.0 + (color.b - 255.0) * s).toInt().coerceIn(0, 255),
+            255,
+        )
+    }
+
+    /** Swept-disc quads over `[from, end)`, consistently wound so overlaps union under WINDING. */
+    private fun appendPencilRibbon(
+        path: Path,
+        centers: FloatArray,
+        radii: FloatArray,
+        from: Int,
+        end: Int,
+        radiusScale: Float,
+    ) {
+        for (i in from until end - 1) {
+            val x0 = centers[2 * i]
+            val y0 = centers[2 * i + 1]
+            val x1 = centers[2 * i + 2]
+            val y1 = centers[2 * i + 3]
+            val dx = x1 - x0
+            val dy = y1 - y0
+            val len = kotlin.math.hypot(dx, dy)
+            if (len < 1e-9f) continue
+            val nx = -dy / len
+            val ny = dx / len
+            val r0 = radii[i] * radiusScale
+            val r1 = radii[i + 1] * radiusScale
+            val ax = x0 + nx * r0
+            val ay = y0 + ny * r0
+            val bx = x1 + nx * r1
+            val by = y1 + ny * r1
+            val cx = x1 - nx * r1
+            val cy = y1 - ny * r1
+            val ex = x0 - nx * r0
+            val ey = y0 - ny * r0
+            if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) >= 0f) {
+                path.moveTo(ax, ay)
+                path.lineTo(bx, by)
+                path.lineTo(cx, cy)
+                path.lineTo(ex, ey)
+            } else {
+                path.moveTo(ex, ey)
+                path.lineTo(cx, cy)
+                path.lineTo(bx, by)
+                path.lineTo(ax, ay)
+            }
+            path.close()
+        }
     }
 
     private val tangents = DoubleArray(4) // scratch, so a dense page allocates nothing per point
