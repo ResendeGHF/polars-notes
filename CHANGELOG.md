@@ -4,6 +4,11 @@
 
 Version code: `109`
 
+### Renamed tab buttons and panels
+
+- Renamed the **Compute & processes** tab-bar button and its floating panel/modal to **Python engine** (English) / **Motor Python** (Brazilian Portuguese).
+- Renamed the **Current context TODOs** tab-bar button and its floating pane/bottom-sheet modal to **Note TODOs** (English) / **TODOs da nota** (Brazilian Portuguese).
+
 ### Floating action bar styling
 
 - Restyled the floating **Go Back / Forget** link-history bar and the floating **Cancel / Apply** crop bar to match the app's dialog sheet and `SheetButton` theme from the New encrypted folder dialog: panel sheet surface with rounded large corners and hairline border, 44 dp rounded buttons with 14 sp medium labels and leading icons, accent-filled primary actions and plain card secondary actions.

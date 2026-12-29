@@ -2313,7 +2313,7 @@ private fun FlowGraph(
     }
 }
 
-/** Bottom-sheet overlay for the customizable "Current Context TODOs" tab-bar action. */
+/** Bottom-sheet overlay for the customizable "Note TODOs" tab-bar action. */
 @Composable
 internal fun CurrentContextTodosSheet(
     editor: Editor,

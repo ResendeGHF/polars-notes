@@ -130,9 +130,9 @@ data class Preferences(
     val transcriptXFraction: Float = TRANSCRIPT_X_DEFAULT,
     /** Floating transcript pane vertical travel: 0 is the top edge, 1 the bottom edge. */
     val transcriptYFraction: Float = TRANSCRIPT_Y_DEFAULT,
-    /** Share of the editor pane width used by the floating Current Context TODOs pane. */
+    /** Share of the editor pane width used by the floating Note TODOs pane. */
     val taskPaneWidthFraction: Float = TASK_PANE_WIDTH_DEFAULT,
-    /** Share of the editor pane height used by the floating Current Context TODOs pane. */
+    /** Share of the editor pane height used by the floating Note TODOs pane. */
     val taskPaneHeightFraction: Float = TASK_PANE_HEIGHT_DEFAULT,
     /** Floating task pane horizontal travel: 0 is the left edge, 1 the right edge. */
     val taskPaneXFraction: Float = TASK_PANE_X_DEFAULT,
@@ -520,7 +520,7 @@ data class Preferences(
         /** Default top-left placement so chat (top-right) and transcript can sit side by side. */
         const val TRANSCRIPT_X_DEFAULT = 0.0f
         const val TRANSCRIPT_Y_DEFAULT = 0.0f
-        /** Bounds and default for the floating Current Context TODOs pane. */
+        /** Bounds and default for the floating Note TODOs pane. */
         const val TASK_PANE_WIDTH_MIN = 0.30f
         const val TASK_PANE_WIDTH_MAX = 1.0f
         const val TASK_PANE_WIDTH_DEFAULT = 0.44f

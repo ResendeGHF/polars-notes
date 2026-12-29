@@ -1613,7 +1613,7 @@
     <string name="python_compute_channel">Python compute</string>
     <string name="python_compute_running_title">Python Notebook running</string>
     <string name="python_compute_running_text">Executing in background · %1$s</string>
-    <string name="compute_title">Compute &amp; processes</string>
+    <string name="compute_title">Python 引擎</string>
     <string name="compute_subtitle">One shared scientific Python runtime with isolated kernels per note</string>
     <string name="compute_state_off">Engine off</string>
     <string name="compute_state_starting">Starting</string>

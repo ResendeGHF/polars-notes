@@ -48,7 +48,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
     /** The Preferences sheet is open over the note. */
     var preferencesOpen by mutableStateOf(false)
 
-    /** The Current Context TODOs bottom sheet is open. */
+    /** The Note TODOs bottom sheet is open. */
     var taskContextOpen by mutableStateOf(false)
 
     /** The wall clock as the tray last read it, so its cells move on as it does. */
@@ -189,7 +189,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             ordered = ordered.filter { it !in tail } + tail
             items = ordered.filter { it in items }
         }
-        // Files saved before Compute & Processes joined the tray keep the badge visible once,
+        // Files saved before Python engine joined the tray keep the badge visible once,
         // at the far end so it can then be hidden in the + menu or Tab bar tools settings.
         if (!o.optBoolean("hasCompute", false) && TrayItem.COMPUTE !in items) {
             items = items + TrayItem.COMPUTE

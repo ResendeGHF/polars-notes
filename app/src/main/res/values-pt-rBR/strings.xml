@@ -3017,7 +3017,7 @@
     <string name="python_compute_channel">Python compute</string>
     <string name="python_compute_running_title">Python Notebook running</string>
     <string name="python_compute_running_text">Executing in background · %1$s</string>
-    <string name="compute_title">Compute &amp; processes</string>
+    <string name="compute_title">Motor Python</string>
     <string name="compute_subtitle">One shared scientific Python runtime with isolated kernels per note</string>
     <string name="compute_state_off">Engine off</string>
     <string name="compute_state_starting">Starting</string>
@@ -3109,7 +3109,7 @@
     <string name="task_linked_note_label">Nota: %1$s</string>
     <string name="task_dashboard_title">Calendário</string>
     <string name="task_dashboard">Calendário</string>
-    <string name="task_current_context">TODOs do contexto atual</string>
+    <string name="task_current_context">TODOs da nota</string>
     <string name="task_context_empty">Sem TODOs nesta nota ou para hoje.</string>
     <string name="task_current_note">Esta nota</string>
     <string name="task_dashboard_section">Tarefas de hoje</string>
@@ -3229,7 +3229,7 @@
     <string name="task_context_open_dashboard">Abrir calendário</string>
     <string name="task_composer_collapse">Ocultar editor</string>
     <string name="task_composer_expand">Nova tarefa</string>
-    <string name="tray_todos">TODOs do contexto atual</string>
+    <string name="tray_todos">TODOs da nota</string>
     <string name="task_sync_note_required">Abra ou vincule uma nota para anexar TODOs ao arquivo.</string>
     <string name="task_locked_hidden">Tarefas em pastas criptografadas bloqueadas ficam ocultas até você desbloqueá-las.</string>
     <string name="task_checklist_add_item">Adicionar checkbox</string>

@@ -65,7 +65,7 @@ import java.time.ZoneId
 import java.util.UUID
 
 /**
- * The Current Context TODOs pane floating over the note, matching the LLM chat and transcript
+ * The Note TODOs pane floating over the note, matching the LLM chat and transcript
  * panes: drag the header to move it, drag the edges or corners to resize. Its geometry is stored
  * as fractions of the editor pane so it survives rotation and screen size changes.
  */
@@ -279,7 +279,7 @@ internal fun FloatingTaskPane(
 
 private fun floatingTaskId(): String = "task_" + UUID.randomUUID().toString()
 
-/** Content of the floating Current Context TODOs pane. */
+/** Content of the floating Note TODOs pane. */
 @Composable
 internal fun CurrentContextTodosPanel(
     editor: Editor,

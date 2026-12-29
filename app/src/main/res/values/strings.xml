@@ -3175,7 +3175,7 @@
     <string name="python_packages_busy">Working…</string>
     <string name="python_packages_no_updates">All installed packages are up to date.</string>
     <string name="python_packages">Packages</string>
-    <string name="compute_title">Compute &amp; processes</string>
+    <string name="compute_title">Python engine</string>
     <string name="compute_subtitle">One shared scientific Python runtime with isolated kernels per note</string>
     <string name="compute_state_off">Engine off</string>
     <string name="compute_state_starting">Starting</string>
@@ -3261,7 +3261,7 @@
     <string name="task_linked_note_label">Note: %1$s</string>
     <string name="task_dashboard_title">Calendar</string>
     <string name="task_dashboard">Calendar</string>
-    <string name="task_current_context">Current context TODOs</string>
+    <string name="task_current_context">Note TODOs</string>
     <string name="task_context_empty">No TODOs in this note or today.</string>
     <string name="task_current_note">This note</string>
     <string name="task_dashboard_section">Today\'s tasks</string>
@@ -3381,7 +3381,7 @@
     <string name="task_context_open_dashboard">Open calendar</string>
     <string name="task_composer_collapse">Hide composer</string>
     <string name="task_composer_expand">New task</string>
-    <string name="tray_todos">Current context TODOs</string>
+    <string name="tray_todos">Note TODOs</string>
     <string name="task_sync_note_required">Open or link a note to attach file TODOs.</string>
     <string name="task_locked_hidden">Tasks in locked encrypted folders stay hidden until you unlock them.</string>
     <string name="task_checklist_add_item">Add checkbox item</string>

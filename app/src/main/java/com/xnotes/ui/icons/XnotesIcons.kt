@@ -68,7 +68,7 @@ object XnotesIcons {
     /** Lucide "merge": several notes joined into one. */
     val merge = icon("m8 6 4-4 4 4", "M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22", "m20 22-5-5")
 
-    /** Compute & processes: a terminal prompt in a frame. */
+    /** Python engine: a terminal prompt in a frame. */
     val compute = icon(
         roundRect(3.0, 4.0, 18.0, 16.0, 2.5),
         "M7 9l2.6 3L7 15",

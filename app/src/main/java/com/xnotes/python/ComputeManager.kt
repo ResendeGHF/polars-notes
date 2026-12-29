@@ -21,7 +21,7 @@ import java.util.concurrent.Executors
 
 enum class KernelStatus { DORMANT, QUEUED, RUNNING, READY, STOPPING, ERROR }
 
-/** One row in the Compute & Process Manager: a note's logical kernel session. */
+/** One row in the Python engine manager: a note's logical kernel session. */
 data class KernelSessionState(
     val key: String,
     val sessionId: String,

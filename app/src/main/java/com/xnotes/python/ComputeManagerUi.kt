@@ -89,7 +89,7 @@ internal fun formatRam(ramKb: Long): String =
     if (ramKb <= 0L) "0 MB" else String.format(Locale.US, "%.1f MB", ramKb / 1024.0)
 
 /**
- * Compute & Process Manager content: the shared engine's state/RAM, master power switch and
+ * Python engine manager content: the shared engine's state/RAM, master power switch and
  * one row per note kernel. Shown in a popover on tablets and a bottom sheet on phones.
  */
 @OptIn(ExperimentalLayoutApi::class)
