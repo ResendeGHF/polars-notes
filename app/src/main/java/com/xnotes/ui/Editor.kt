@@ -8885,6 +8885,7 @@ class Editor(
         return com.xnotes.core.model.PaintItem(
             com.xnotes.core.geometry.Rect(source.rect.left, source.rect.top, source.rect.w, source.rect.h),
             source.width, source.height, out, source.angle,
+            com.xnotes.paint.PaintReferences.normalize(source.reference), source.referenceVisible,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
     }
 
@@ -9025,14 +9026,17 @@ class Editor(
         return ok
     }
 
+    /** What the New Painting screen chose: pixel dimensions and an optional drawing reference preset. */
+    class NewPaintingSetup(val width: Int, val height: Int, val reference: String?)
+
     /**
      * Creates a new painting stored in our normal `.pcanva` bundle: one [PaintItem] sized to
-     * [width] x [height] pixels with a white background layer and an empty transparent layer.
-     * Returns its URI, or null. IO.
+     * [setup]'s width x height pixels with a white background layer, an empty transparent layer
+     * and an optional on-screen drawing reference. Returns its URI, or null. IO.
      */
-    fun createBlankPaintFile(treeUri: String, parentDocId: String, rawName: String, width: Int, height: Int): String? {
-        val w = width.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
-        val h = height.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+    fun createBlankPaintFile(treeUri: String, parentDocId: String, rawName: String, setup: NewPaintingSetup): String? {
+        val w = setup.width.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val h = setup.height.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
         val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.CANVAS)
         val white = runCatching {
             java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.WHITE)) }
@@ -9046,6 +9050,8 @@ class Editor(
         )
         val item = com.xnotes.core.model.PaintItem(
             com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()), w, h, layers,
+            reference = com.xnotes.paint.PaintReferences.normalize(setup.reference),
+            referenceVisible = true,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
         val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = FileIdentity.newId())
         doc.background = doc.background.copy(
@@ -9055,6 +9061,10 @@ class Editor(
         doc.add(item)
         return createNoteFile(treeUri, parentDocId, name, stableId = doc.fileId) { canvasCodec.write(doc, it) }
     }
+
+    /** Creates a blank painting of [width] x [height] pixels without a drawing reference. IO. */
+    fun createBlankPaintFile(treeUri: String, parentDocId: String, rawName: String, width: Int, height: Int): String? =
+        createBlankPaintFile(treeUri, parentDocId, rawName, NewPaintingSetup(width, height, null))
 
     /** Creates a blank `.pcanva` under [parentDocId]; returns its URI, or null. IO — call off-thread. */
     fun createBlankCanvasFile(treeUri: String, parentDocId: String, rawName: String): String? {

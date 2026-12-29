@@ -2775,6 +2775,38 @@ private fun ExplorerSection(
             onClose = { fieldError = null; onCreateMode(CreateMode.NONE) },
         )
     }
+    // A new painting gets the full-screen New Painting setup (paper size/shape, orientation and
+    // drawing reference); it opens once it is made.
+    if (vaultResolved && !vaultLocked && createMode == CreateMode.PAINT && pendingImport == null && !editor.importing) {
+        var busy by remember { mutableStateOf(false) }
+        NewPaintingScreen(
+            editor = editor,
+            folderName = stack.lastOrNull()?.second ?: rootName ?: stringResource(R.string.folder),
+            initialName = remember { nextUntitled(editor, editor.cachedChildren(root, createDocId)) },
+            error = fieldError,
+            busy = busy,
+            onCreate = { n, setup ->
+                busy = true
+                scope.launch {
+                    val uri = withContext(Dispatchers.IO) { editor.createBlankPaintFile(root, createDocId, n, setup) }
+                    busy = false
+                    if (uri != null) {
+                        fieldError = null
+                        onCreateMode(CreateMode.NONE)
+                        refreshKey++
+                        val display = com.xnotes.core.util.DocumentKind.withSuffix(
+                            if (n.isBlank()) nextUntitled(editor, editor.cachedChildren(root, createDocId)) else n,
+                            com.xnotes.core.util.DocumentKind.CANVAS,
+                        )
+                        calls.openPainting(uri, display)
+                    } else {
+                        fieldError = context.getString(R.string.err_create_painting)
+                    }
+                }
+            },
+            onClose = { fieldError = null; onCreateMode(CreateMode.NONE) },
+        )
+    }
     // Picking a saved note/canvas template creates a copy in the folder on screen (or in Templates).
     if (vaultResolved && !vaultLocked && createMode == CreateMode.TEMPLATE) {
         NoteTemplateDialog(editor, root, onDismiss = { onCreateMode(CreateMode.NONE) }) { t ->
@@ -2793,15 +2825,14 @@ private fun ExplorerSection(
     // Name entry for a new canvas, new folder, or a pending PDF import. Hidden while an import is
     // actually being written, so only the "Importing…" dialog shows. Also hidden in a locked
     // folder: nothing can be created there until it is unlocked.
-    if (vaultResolved && !vaultLocked && (createMode == CreateMode.CANVAS || createMode == CreateMode.PAINT || createMode == CreateMode.FOLDER || pendingImport != null) && !editor.importing) {
+    if (vaultResolved && !vaultLocked && (createMode == CreateMode.CANVAS || createMode == CreateMode.FOLDER || pendingImport != null) && !editor.importing) {
         val isFolder = pendingImport == null && createMode == CreateMode.FOLDER
         // A PDF coming in is asked whether it stays a PDF unless Preferences already says; text only ever becomes a note.
         val pdfIn = pendingImport != null && !pendingImport.markdown
         val keepPdf = pdfIn && prefs.importPdfAs == "pdf"
-        var paintSize by remember { mutableStateOf(screenPaintSize(context)) }
         val default = when {
             pendingImport != null -> pendingImport.defaultName // import names default to the source file
-            createMode == CreateMode.FILE || createMode == CreateMode.CANVAS || createMode == CreateMode.PAINT ->
+            createMode == CreateMode.FILE || createMode == CreateMode.CANVAS ->
                 nextUntitled(editor, editor.cachedChildren(root, createDocId))
             else -> "" // new folder
         }
@@ -2810,7 +2841,6 @@ private fun ExplorerSection(
                 pendingImport != null -> pendingImport.title ?: stringResource(R.string.import_title)
                 isFolder -> stringResource(R.string.new_folder)
                 createMode == CreateMode.CANVAS -> stringResource(R.string.new_canvas)
-                createMode == CreateMode.PAINT -> stringResource(R.string.new_painting)
                 else -> stringResource(R.string.new_note)
             },
             initial = default,
@@ -2835,9 +2865,6 @@ private fun ExplorerSection(
             placeholder = if (isFolder) stringResource(R.string.folder_name) else null,
             allowEmpty = !isFolder, // a folder needs a name; a blank note name becomes "untitled_N"
             error = fieldError,
-            extra = if (pendingImport == null && createMode == CreateMode.PAINT) {
-                { PaintSizeChips(paintSize) { paintSize = it } }
-            } else null,
             onConfirm = { n ->
                 when {
                     pendingImport != null -> scope.launch {
@@ -2859,21 +2886,6 @@ private fun ExplorerSection(
                     createMode == CreateMode.CANVAS -> scope.launch {
                         val uri = withContext(Dispatchers.IO) { editor.createBlankCanvasFile(root, createDocId, n) }
                         if (uri != null) { onCreateMode(CreateMode.NONE); refreshKey++; calls.openFile(uri) } else fieldError = context.getString(R.string.err_create_canvas)
-                    }
-                    createMode == CreateMode.PAINT -> scope.launch {
-                        val (w, h) = paintSize
-                        val uri = withContext(Dispatchers.IO) { editor.createBlankPaintFile(root, createDocId, n, w, h) }
-                        if (uri != null) {
-                            onCreateMode(CreateMode.NONE)
-                            refreshKey++
-                            val display = com.xnotes.core.util.DocumentKind.withSuffix(
-                                if (n.isBlank()) nextUntitled(editor, editor.cachedChildren(root, createDocId)) else n,
-                                com.xnotes.core.util.DocumentKind.CANVAS,
-                            )
-                            calls.openPainting(uri, display)
-                        } else {
-                            fieldError = context.getString(R.string.err_create_painting)
-                        }
                     }
                 }
             },

@@ -53,6 +53,7 @@ import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.text.CharStyle
 import com.xnotes.core.text.TextFlow
 import com.xnotes.core.pdf.PdfPageGeometry
+import com.xnotes.paint.PaintReferences
 import com.xnotes.core.stroke.Sample
 import com.xnotes.core.stroke.StrokeEngine
 import com.xnotes.core.stroke.StrokeSimplify
@@ -552,6 +553,8 @@ class DocumentCodec(
         j.name("paint_w").value(item.width)
         j.name("paint_h").value(item.height)
         if (item.angle != 0.0) j.name("angle").value(item.angle)
+        PaintReferences.normalize(item.reference)?.let { j.name("reference").value(it) }
+        if (!item.referenceVisible) j.name("reference_visible").value(false)
         PaintJson.writeLayers(j, item, assets, nextAsset)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
@@ -1315,6 +1318,8 @@ class DocumentCodec(
         val group: Int?,
         val uid: String?,
         val omittedBy: Int,
+        val reference: String? = null,
+        val referenceVisible: Boolean = true,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1606,6 +1611,8 @@ class DocumentCodec(
         var part: Rect? = null
         var paintW = 0
         var paintH = 0
+        var paintReference: String? = null
+        var paintReferenceVisible = true
         var paintLayers: List<PaintLayerSpec> = emptyList()
     }
 
@@ -1741,6 +1748,8 @@ class DocumentCodec(
                 "paper" -> s.paper = boolOr(p, false)
                 "paint_w" -> s.paintW = intOr(p, 0)
                 "paint_h" -> s.paintH = intOr(p, 0)
+                "reference" -> s.paintReference = stringOrNull(p)
+                "reference_visible" -> s.paintReferenceVisible = boolOr(p, true)
                 "layers" -> s.paintLayers = PaintJson.readLayers(p)
                 else -> p.skipValue()
             }
@@ -1770,6 +1779,7 @@ class DocumentCodec(
                         PendingPaint(
                             items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
                             s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid, s.omittedBy,
+                            s.paintReference, s.paintReferenceVisible,
                         ),
                     )
                 }
@@ -2416,7 +2426,10 @@ class DocumentCodec(
         if (layers.isEmpty()) return null
         val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
             ?: Rect(0.0, 0.0, spec.width.toDouble(), spec.height.toDouble())
-        return PaintItem(rect, spec.width, spec.height, layers, spec.angle).also {
+        return PaintItem(
+            rect, spec.width, spec.height, layers, spec.angle,
+            PaintReferences.normalize(spec.reference), spec.referenceVisible,
+        ).also {
             it.uid = spec.uid ?: legacyUid("paint", it, spec.index)
             it.locked = spec.locked
             it.link = spec.link

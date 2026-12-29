@@ -9,10 +9,13 @@ import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PaintItem
 import com.xnotes.core.model.PaintLayer
+import com.xnotes.core.model.deepCopy
 import com.xnotes.paint.PaintEngine
+import com.xnotes.paint.PaintReferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -38,6 +41,8 @@ class PaintFormatTest {
             it.layer = 2
             it.locked = true
             it.link = "https://example.org"
+            it.reference = com.xnotes.paint.PaintReferences.PERSPECTIVE_2
+            it.referenceVisible = false
         }
 
     private fun canvasBytes(doc: InfiniteDocument): ByteArray =
@@ -75,6 +80,10 @@ class PaintFormatTest {
         assertTrue(text.contains("\"format\":\"pcanva\""))
         assertTrue(text.contains("\"kind\":\"paint\""))
         assertTrue(text.contains("\"paint_w\":320"))
+        assertTrue(text.contains("\"reference\":\"perspective_2\""))
+        assertTrue(text.contains("\"reference_visible\":false"))
+        // A drawing reference is metadata only: no extra asset/pixels are stored for it.
+        assertEquals(2, Regex("image-[0-9]+\\.png").findAll(text).count())
         assertTrue(text.contains("\"blend\":\"multiply\""))
         assertTrue(text.contains("\"alpha_lock\":true"))
         assertTrue(canvasCodec.looksLikePaint(ByteArrayInputStream(bytes)))
@@ -84,6 +93,8 @@ class PaintFormatTest {
         val paint = back.items.single() as PaintItem
         assertEquals(320, paint.width)
         assertEquals(480, paint.height)
+        assertEquals(com.xnotes.paint.PaintReferences.PERSPECTIVE_2, paint.reference)
+        assertFalse(paint.referenceVisible)
         assertEquals(Rect(10.0, 20.0, 320.0, 480.0), paint.rect)
         assertEquals(0.25, paint.angle, 0.0)
         assertEquals(2, paint.layer)
@@ -116,6 +127,34 @@ class PaintFormatTest {
         assertEquals(320, paint.width)
         assertEquals("Base", paint.layers.single().name)
         assertEquals("paint-uid", paint.uid)
+        assertEquals(com.xnotes.paint.PaintReferences.PERSPECTIVE_2, paint.reference)
+        assertFalse(paint.referenceVisible)
+    }
+
+    @Test fun plainPaintingsDefaultToNoReferenceAndDeepCopyPreservesReference() {
+        val plain = PaintItem(
+            Rect(0.0, 0.0, 10.0, 10.0), 16, 16,
+            mutableListOf(PaintLayer(1, "Base", image = ImageData(png(1, 2, 3), 64, 48))),
+        ).also { it.uid = "plain" }
+        val doc = InfiniteDocument().apply {
+            layers.layers.clear()
+            add(plain)
+        }
+        val bytes = canvasBytes(doc)
+        val text = manifest(bytes)
+        assertFalse(text.contains("\"reference\""))
+        assertFalse(text.contains("reference_visible"))
+        val back = canvasCodec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("paint-plain").toFile())
+        val read = back.items.single() as PaintItem
+        assertNull(read.reference)
+        assertTrue(read.referenceVisible)
+        // Deep copies keep the reference and the eye toggle; unknown ids are ignored by the model.
+        val src = item(PaintLayer(1, "Base", image = ImageData(png(4, 5), 64, 48)))
+        val copy = src.deepCopy(FakeTextMeasurer()) as PaintItem
+        assertEquals(src.reference, copy.reference)
+        assertEquals(src.referenceVisible, copy.referenceVisible)
+        src.reference = "future-guide"
+        assertEquals(null, PaintReferences.normalize(src.reference))
     }
 
     @Test fun normalNotesAndCanvasesStayUntouchedAndAreNotPaintDocuments() {

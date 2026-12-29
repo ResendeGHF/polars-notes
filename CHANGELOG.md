@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Painting paper, orientation and drawing references
+
+- **New Painting** now opens a full-screen setup matching New note without a cover (paintings are one page): a live paper preview, name, **Portrait/Landscape** orientation, and a broad paper size/shape menu covering every normal note size (A4, A5, Letter, Legal, Slide 16:9, Slide 4:3, Samsung Notes and custom millimetres) plus every ProCraft canvas preset (Screen, Square 2048 × 2048, 4K, Screen Size 2560 × 1600, 4 × 6 Photo, Paper 11 × 8.5 in and Comic 6 × 9.5 in), with extra common papers (A3, A6, B4, B5, Tabloid, Executive, Postcard) and a large 4096 × 4096 square.
+- Added a gallery of **drawing reference page presets** with live thumbnails: Grid, Dot grid, Graph paper, Triangle grid, Hexagons, Diamond grid, Isometric grid, Isometric dots, One-point / Two-point / Three-point perspective, Polar grid, Golden ratio (Euler), Golden spiral, Semi-log paper, Log-log paper and Rule of thirds, plus None.
+- References are non-destructive **on-screen guides only** and never become paint layers: they are omitted from saved layer pixels, painting thumbnails, note/canvas rendering, PDF/image exports and inserted copies. The paint toolbar now has an **eye button** (shown when the painting has a reference) to hide or show the guides, and the chosen preset and visibility state persist in `.pcanva` and `.pnote` paint metadata.
+- Added English and Brazilian Portuguese strings and unit tests for every paper preset, reference geometry, metadata round-trips and reference exclusion from stored layer assets.
+
 ### Thickness tool
 
 - Added a customisable **Thickness** toolbar item (beside the colour swatches by default, on both the note and canvas bars) with four editable presets (2, 4, 7 and 12 dp) and a follow toggle. Re-tapping the armed preset opens a slider to edit it; changing the armed preset applies it immediately when following.

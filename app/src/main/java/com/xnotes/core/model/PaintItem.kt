@@ -51,6 +51,13 @@ class PaintItem(
     val layers: MutableList<PaintLayer>,
     /** Free rotation about [rect]'s centre, radians clockwise. */
     var angle: Double = 0.0,
+    /**
+     * Drawing-reference preset id shown only as an editor overlay (never painted into layers or
+     * included in exports/previews). Null means plain paper.
+     */
+    var reference: String? = null,
+    /** Whether the eye button currently shows [reference] in the paint editor. */
+    var referenceVisible: Boolean = true,
 ) : CanvasItem, Resizable {
     override val kind: String get() = KIND
     override var layer: Int = 0

@@ -53,6 +53,7 @@ import com.xnotes.core.shapes.Head
 import com.xnotes.core.shapes.ShapeKind
 import com.xnotes.core.tools.InkPalette
 import com.xnotes.core.tools.Tool
+import com.xnotes.paint.PaintReferences
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.core.tools.ToolDefaults
 import com.xnotes.core.util.Svg
@@ -392,6 +393,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         j.name("paint_w").value(item.width)
         j.name("paint_h").value(item.height)
         if (item.angle != 0.0) j.name("angle").value(item.angle)
+        PaintReferences.normalize(item.reference)?.let { j.name("reference").value(it) }
+        if (!item.referenceVisible) j.name("reference_visible").value(false)
         PaintJson.writeLayers(j, item, assets, nextAsset)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
@@ -953,6 +956,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val sync: SyncMark?,
         val group: Int?,
         val uid: String? = null,
+        val reference: String? = null,
+        val referenceVisible: Boolean = true,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1153,6 +1158,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var part: Rect? = null
         var paintW = 0
         var paintH = 0
+        var paintReference: String? = null
+        var paintReferenceVisible = true
         var paintLayers: List<PaintLayerSpec> = emptyList()
     }
 
@@ -1274,6 +1281,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "paint_w" -> s.paintW = intOr(p, 0)
                 "paint_h" -> s.paintH = intOr(p, 0)
+                "reference" -> s.paintReference = stringOrNull(p)
+                "reference_visible" -> s.paintReferenceVisible = boolOr(p, true)
                 "layers" -> s.paintLayers = PaintJson.readLayers(p)
                 else -> p.skipValue()
             }
@@ -1302,6 +1311,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         PendingPaint(
                             items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
                             s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid,
+                            s.paintReference, s.paintReferenceVisible,
                         ),
                     )
                 }
@@ -1815,7 +1825,10 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (layers.isEmpty()) return null
         val rect = spec.rect?.takeIf { it.w.isFinite() && it.h.isFinite() && it.w > 0.0 && it.h > 0.0 }
             ?: Rect(0.0, 0.0, spec.width.toDouble(), spec.height.toDouble())
-        return PaintItem(rect, spec.width, spec.height, layers, spec.angle).also {
+        return PaintItem(
+            rect, spec.width, spec.height, layers, spec.angle,
+            PaintReferences.normalize(spec.reference), spec.referenceVisible,
+        ).also {
             it.locked = spec.locked
             it.link = spec.link
             it.sync = spec.sync

@@ -95,7 +95,10 @@ import com.xnotes.paint.PaintBrush
 import com.xnotes.paint.PaintBrushes
 import com.xnotes.paint.PaintEngine
 import com.xnotes.paint.PaintLayerInfo
+import com.xnotes.paint.PaintReferences
 import com.xnotes.paint.PaintStrokeKind
+import com.xnotes.paint.RefWeight
+import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -290,6 +293,7 @@ internal fun PaintScreen(
     var viewRef by remember { mutableStateOf<PaintCanvasView?>(null) }
     var insertMenu by remember { mutableStateOf(false) }
     var insertBusy by remember { mutableStateOf(false) }
+    var referenceVisible by remember { mutableStateOf(true) }
     var layerThumbs by remember { mutableStateOf<Map<Int, Bitmap>>(emptyMap()) }
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
 
@@ -414,6 +418,7 @@ internal fun PaintScreen(
         eng.onChange = { tick++ }
         eng.onDirty = { l, t, r, b, full -> viewRef?.dirtyCanvas(l, t, r, b, full) }
         holder = loaded
+        referenceVisible = loaded.item.referenceVisible
         tick++
     }
 
@@ -546,6 +551,34 @@ internal fun PaintScreen(
                 trailing = {
                     val engine = h?.engine
                     if (h != null) {
+                        val hasReference = h.item.reference != null
+                        if (hasReference) {
+                            ToolbarIcon(
+                                if (referenceVisible) XnotesIcons.eye else XnotesIcons.eyeOff,
+                                stringResource(if (referenceVisible) R.string.paint_reference_hide else R.string.paint_reference_show),
+                                active = referenceVisible,
+                                enabled = !ui.moving,
+                            ) {
+                                val next = !referenceVisible
+                                referenceVisible = next
+                                h.item.referenceVisible = next
+                                viewRef?.invalidate()
+                                val doc = h.doc
+                                if (doc == null) {
+                                    editor.paintingChanged(h.item)
+                                } else {
+                                    editor.paintScope.launch {
+                                        saveLock.withLock {
+                                            withContext(NonCancellable) {
+                                                withContext(Dispatchers.IO) {
+                                                    editor.savePaintDocument((h.target as PaintTarget.File).file.uri, doc)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         ToolbarIcon(XnotesIcons.fit, stringResource(R.string.paint_fit_canvas), enabled = !ui.moving) {
                             viewRef?.fitCanvas()
                         }
@@ -707,6 +740,8 @@ internal fun PaintScreen(
                                 lassoOf = { lasso },
                                 shapeOf = { editor.hostShapeConfig },
                                 snapOf = { editor.snapHeldToShapes },
+                                referenceOf = { h.item.reference },
+                                showReferenceOf = { referenceVisible },
                                 onPicked = { color = it },
                                 onEdit = { tick++ },
                             ).also { viewRef = it }
@@ -1347,6 +1382,8 @@ private class PaintCanvasView(
     private val lassoOf: () -> Boolean,
     private val shapeOf: () -> ShapeConfig,
     private val snapOf: () -> Boolean,
+    private val referenceOf: () -> String?,
+    private val showReferenceOf: () -> Boolean,
     private val onPicked: (Rgba) -> Unit,
     private val onEdit: () -> Unit,
 ) : View(context) {
@@ -1435,8 +1472,33 @@ private class PaintCanvasView(
     }
     private val shapePath = Path()
     private val outlinePath = Path()
+    private val referencePath = Path()
     private var outlineScratch = FloatArray(0)
     private val drawClip = RectF()
+    private var refCacheId: String? = null
+    private var refCacheGeo: ReferenceGeometry? = null
+    // Reference guides are an editor overlay only (never painted into layers or exports).
+    private val refThinStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = Color.argb(95, 45, 105, 165)
+    }
+    private val refStrongStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = Color.argb(150, 45, 105, 165)
+    }
+    private val refAccentStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        color = Color.argb(180, 190, 60, 60)
+    }
+    private val refThinFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL; color = Color.argb(120, 45, 105, 165)
+    }
+    private val refStrongFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL; color = Color.argb(165, 45, 105, 165)
+    }
+    private val refAccentFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL; color = Color.argb(195, 190, 60, 60)
+    }
 
     init { isClickable = true }
 
@@ -1566,6 +1628,15 @@ private class PaintCanvasView(
             drawClip.set(clipL, clipT, clipR, clipB)
             engine.drawLayers(canvas, drawClip)
         }
+        // Drawing references: an on-screen guide over the artwork, omitted from every save/export.
+        val refId = referenceOf()
+        if (refId != null && showReferenceOf()) {
+            val geo = if (refCacheId == refId) refCacheGeo else PaintReferences.geometry(refId, cw, ch).also {
+                refCacheId = refId
+                refCacheGeo = it
+            }
+            if (geo != null && !geo.isEmpty) drawReference(canvas, geo, density / z)
+        }
         // Lifted selection bitmap being moved/scaled.
         val lifted = ui.lifted
         val liftM = ui.liftedMatrix
@@ -1618,6 +1689,37 @@ private class PaintCanvasView(
             canvas.drawCircle(centerX, centerY, radius, sizePreviewOuterPaint)
             canvas.drawCircle(centerX, centerY, radius, sizePreviewInnerPaint)
             canvas.restore()
+        }
+    }
+
+    private fun drawReference(canvas: Canvas, geo: ReferenceGeometry, unit: Float) {
+        refThinStroke.strokeWidth = 1.05f * unit
+        refStrongStroke.strokeWidth = 1.55f * unit
+        refAccentStroke.strokeWidth = 1.95f * unit
+        fun stroke(w: RefWeight) = when (w) {
+            RefWeight.THIN -> refThinStroke
+            RefWeight.STRONG -> refStrongStroke
+            RefWeight.ACCENT -> refAccentStroke
+        }
+        fun fill(w: RefWeight) = when (w) {
+            RefWeight.THIN -> refThinFill
+            RefWeight.STRONG -> refStrongFill
+            RefWeight.ACCENT -> refAccentFill
+        }
+        for (l in geo.lines) canvas.drawLine(l.x1, l.y1, l.x2, l.y2, stroke(l.weight))
+        for (c in geo.circles) canvas.drawCircle(c.cx, c.cy, c.r, stroke(c.weight))
+        for (d in geo.dots) canvas.drawCircle(d.cx, d.cy, d.r, fill(d.weight))
+        for (p in geo.polylines) {
+            if (p.points.size < 4) continue
+            referencePath.rewind()
+            var i = 0
+            while (i + 1 < p.points.size) {
+                if (i == 0) referencePath.moveTo(p.points[i], p.points[i + 1])
+                else referencePath.lineTo(p.points[i], p.points[i + 1])
+                i += 2
+            }
+            if (p.closed) referencePath.close()
+            canvas.drawPath(referencePath, stroke(p.weight))
         }
     }
 
