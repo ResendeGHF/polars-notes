@@ -450,8 +450,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     var onChange: (() -> Unit)? = null
 
     // --- reusable draw scratch (engine state is main-thread except explicit snapshot/encode) ---
-    private val tileCanvases = java.util.IdentityHashMap<Bitmap, Canvas>()
-    private fun tileCanvas(bmp: Bitmap): Canvas = tileCanvases.getOrPut(bmp) { Canvas(bmp) }
+    // Never cache tile bitmaps in a map: old COW tiles move through undo history and must be
+    // collectable as soon as history drops them. A short-lived Canvas per touched tile is cheap.
     private fun previewCanvas(pv: Bitmap): Canvas {
         val existing = previewCanvas
         if (previewCanvasBitmap === pv && existing != null) return existing
@@ -1029,8 +1029,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    private fun materializeAllLayers() {
-        for (layer in layers) materializeLayer(layer)
+    /** Materialize only the layers an export/flatten will actually draw. */
+    private fun materializeVisibleArtwork() {
+        for (layer in layers) {
+            if (layer.visible && layer.opacity > 0f && !layer.reference) materializeLayer(layer)
+        }
     }
 
     /**
@@ -1410,9 +1413,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         copy.previewStale = true
         copy.preview = source.preview?.let { runCatching { it.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() }
         copy.previewRemoved.addAll(source.previewRemoved)
+        // Tile bitmaps are immutable by convention: every edit goes through ensureTile(), which
+        // COW-copies the tile first. Sharing them makes duplicating a full 8K layer O(1) memory
+        // instead of another 256 MiB copy. The preview stays private because it is patched in place.
         for ((key, bmp) in source.tiles) {
-            if (bmp.isRecycled) continue
-            copy.tiles[key] = bmp.copy(Bitmap.Config.ARGB_8888, true)
+            if (!bmp.isRecycled) copy.tiles[key] = bmp
         }
         val at = layers.indexOfFirst { it.id == id } + 1
         val cmd = InsertLayerCmd(copy, at)
@@ -1798,15 +1803,27 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    /** Pixels of one layer at a point (unpremultiplied interpretation of Android's ARGB int). */
+    /**
+     * Pixels of one layer at a point (unpremultiplied interpretation of Android's ARGB int).
+     * Never synchronously decodes a lazy tile: callers on the UI path (picking, fill seed) use
+     * the loaded tile when present, otherwise the sampled preview or flat base colour.
+     */
     private fun layerPixel(layer: PLayer, x: Int, y: Int): Int {
         if (x !in 0 until width || y !in 0 until height) return 0
         val tx = x / TILE; val ty = y / TILE
         val key = ty * tilesX + tx
-        val tile = layer.tiles[key] ?: if (layer.sourceFile != null) loadTileNow(layer, tx, ty) else null
-        if (tile == null || tile.isRecycled) return layer.baseColor
-        val px = x - tx * TILE; val py = y - ty * TILE
-        return tile.getPixel(px, py)
+        val tile = layer.tiles[key]
+        if (tile != null && !tile.isRecycled) {
+            val px = x - tx * TILE; val py = y - ty * TILE
+            return tile.getPixel(px, py)
+        }
+        val pv = layer.preview
+        if (pv != null && !pv.isRecycled) {
+            val px = ((x.toLong() * pv.width) / width.toInt()).toInt().coerceIn(0, pv.width - 1)
+            val py = ((y.toLong() * pv.height) / height.toInt()).toInt().coerceIn(0, pv.height - 1)
+            return pv.getPixel(px, py)
+        }
+        return layer.baseColor
     }
 
     /** Applies a drawn dab on limited tiles: native Canvas drawing clipped to each intersecting tile. */
@@ -1819,7 +1836,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val b = floor(y1 / TILE).toInt().coerceIn(0, tilesY - 1)
         for (ty in t..b) for (tx in l..r) {
             val tile = ensureTile(layer, tx, ty) ?: continue
-            val canvas = tileCanvas(tile)
+            val canvas = Canvas(tile)
             canvas.save()
             canvas.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
             block(layer, tx, ty, canvas)
@@ -3062,7 +3079,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
      */
     @Synchronized
     fun renderCompositeBitmap(maxSide: Int, paperColor: Int = Color.WHITE): Bitmap? {
-        materializeAllLayers()
+        materializeVisibleArtwork()
         val cap = maxSide.coerceAtLeast(1)
         val longSide = maxOf(width, height).coerceAtLeast(1)
         val scale = minOf(1.0, cap.toDouble() / longSide.toDouble())

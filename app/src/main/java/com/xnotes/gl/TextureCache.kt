@@ -34,11 +34,12 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
         val bytes: Long get() = width.toLong() * height * 4
     }
 
-    private class Pending(val image: ImageData, val bitmap: Bitmap, val decodedFor: Int)
+    private class Pending(val image: ImageData, val bitmap: Bitmap, val decodedFor: Int, val token: Long)
 
     private val entries = IdentityHashMap<ImageData, Entry>()
     private val ready = ConcurrentLinkedQueue<Pending>()
-    private val decoding = IdentityHashMap<ImageData, Int>()
+    /** In-flight decode target per image, tag = (contextGen << 32) | targetEdge. */
+    private val decoding = IdentityHashMap<ImageData, Long>()
 
     private var contextGen = -1
     private var frame = 0L
@@ -48,7 +49,7 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
         private set
 
     /** Images whose decode has been asked for and not yet arrived. */
-    val pendingCount: Int get() = decoding.size
+    val pendingCount: Int get() = synchronized(decoding) { decoding.size }
 
     val textureCount: Int get() = entries.size
 
@@ -56,7 +57,7 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
     fun onContextCreated(gen: Int) {
         contextGen = gen
         entries.clear()
-        decoding.clear()
+        synchronized(decoding) { decoding.clear() }
         while (true) (ready.poll() ?: break).bitmap.recycle()
         residentBytes = 0
     }
@@ -65,7 +66,9 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
     fun uploadPending() {
         while (true) {
             val next = ready.poll() ?: return
-            decoding.remove(next.image)
+            synchronized(decoding) {
+                if (decoding[next.image] == next.token) decoding.remove(next.image)
+            }
             if (next.bitmap.isRecycled) continue
             val existing = entries.remove(next.image)
             if (existing != null) {
@@ -110,14 +113,28 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
     fun beginFrame() {
         frame++
         if (residentBytes <= budgetBytes) return
-        // Least recently drawn first: what is off screen goes before what is on it.
+        // Least recently drawn first: what is off screen goes before what is on it. Textures
+        // drawn on the previous frame are protected (the draw hasn't happened yet this frame),
+        // so a pair of large visible images isn't evicted and re-decoded every frame. Only a
+        // hard over-budget condition forces eviction of recent textures.
         val ordered = entries.entries.sortedBy { it.value.lastUsedFrame }
+        val protectFrom = frame - 1
         for ((image, entry) in ordered) {
             if (residentBytes <= budgetBytes) break
-            if (entry.lastUsedFrame == frame) continue // in this very frame, so still needed
+            if (entry.lastUsedFrame >= protectFrom) continue
             GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
             residentBytes -= entry.bytes
             entries.remove(image)
+        }
+        if (residentBytes > budgetBytes * 2L) {
+            for ((image, entry) in ordered) {
+                if (residentBytes <= budgetBytes) break
+                if (!entries.containsKey(image)) continue
+                if (entry.lastUsedFrame >= frame) continue
+                GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
+                residentBytes -= entry.bytes
+                entries.remove(image)
+            }
         }
     }
 
@@ -129,19 +146,27 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
     }
 
     private fun request(image: ImageData, target: Int, decodeOn: (Runnable) -> Unit) {
-        val already = decoding[image]
-        if (already != null && already >= target) return
-        decoding[image] = target
         val gen = contextGen
+        val token = (gen.toLong() shl 32) or (target.toLong() and 0xffffffffL)
+        synchronized(decoding) {
+            val already = decoding[image] ?: -1L
+            val sameGen = (already ushr 32).toInt() == gen
+            val alreadyTarget = (already and 0xffffffffL).toInt()
+            if (sameGen && alreadyTarget >= target) return
+            decoding[image] = token
+        }
         decodeOn(
             Runnable {
                 val edge = target.coerceAtMost(maxEdge(image))
                 val bitmap = runCatching { ImageDecoder.decodeSampledFile(image.file.path, edge, edge) }.getOrNull()
                 if (bitmap == null || gen != contextGen) {
                     bitmap?.recycle()
+                    synchronized(decoding) {
+                        if (decoding[image] == token) decoding.remove(image)
+                    }
                     return@Runnable
                 }
-                ready.add(Pending(image, bitmap, target))
+                ready.add(Pending(image, bitmap, target, token))
             },
         )
     }

@@ -194,7 +194,9 @@ class CanvasView @JvmOverloads constructor(
     private class HlPlanEntry(
         val index: Int,
         val item: Stroke,
-        val tapesAfter: List<TapeItem>,
+        /** Shared page tape list (item index + tape), and the first tape after this highlighter. */
+        val tapes: List<Pair<Int, TapeItem>>,
+        val tapeStart: Int,
         val stickies: List<StickyNoteItem>,
     )
     private var hlPlanGen = -1L
@@ -212,15 +214,21 @@ class CanvasView @JvmOverloads constructor(
         return hlPlans.getOrPut(page) {
             val items = page.items
             val stickies = items.filterIsInstance<StickyNoteItem>().filter { it.omittedBy == 0 }
-            val out = ArrayList<HlPlanEntry>()
+            val tapes = ArrayList<Pair<Int, TapeItem>>()
+            val highlights = ArrayList<Pair<Int, Stroke>>()
             for (i in items.indices) {
-                val item = items[i]
-                if (item is Stroke && item.omittedBy == 0 && item.isHighlighterInk()) {
-                    val tapes = if (i + 1 < items.size) {
-                        items.subList(i + 1, items.size).filterIsInstance<TapeItem>()
-                    } else emptyList()
-                    out.add(HlPlanEntry(i, item, tapes, stickies))
+                when (val item = items[i]) {
+                    is TapeItem -> tapes.add(i to item)
+                    is Stroke -> if (item.omittedBy == 0 && item.isHighlighterInk()) highlights.add(i to item)
                 }
+            }
+            // One forward pass builds every highlighter's suffix position in O(items) instead of
+            // rescanning all following items (and copying tape lists) per highlighter.
+            val out = ArrayList<HlPlanEntry>(highlights.size)
+            var tapeStart = 0
+            for ((i, item) in highlights) {
+                while (tapeStart < tapes.size && tapes[tapeStart].first <= i) tapeStart++
+                out.add(HlPlanEntry(i, item, tapes, tapeStart, stickies))
             }
             out
         }
@@ -638,7 +646,13 @@ class CanvasView @JvmOverloads constructor(
                     paintUnderInk(r, st, page, st.displayRectToPage(page, visible.translate(-pr.left, -pr.top)))
                 }
             }
-            st.cacheForOrSchedule(page)?.let { blitPageSurface(r, st, page, pr, it.surface) }
+            if (!sharpExact) {
+                st.cacheForOrSchedule(page)?.let { blitPageSurface(r, st, page, pr, it.surface) }
+            } else {
+                // Still schedule the soft cache for the strip the next pan reveals; the opaque
+                // sharp frame already covers the viewport, so blitting soft ink here is pure overdraw.
+                st.cacheForOrSchedule(page)
+            }
         }
         r.restore()
 
@@ -949,7 +963,8 @@ class CanvasView @JvmOverloads constructor(
      */
     private fun coveringTapes(st: CanvasState, plan: HlPlanEntry, bounds: Rect): List<List<Pt>>? {
         var out: ArrayList<List<Pt>>? = null
-        for (t in plan.tapesAfter) {
+        for (k in plan.tapeStart until plan.tapes.size) {
+            val t = plan.tapes[k].second
             if (t.omittedBy != 0 || t.peeled || st.isLiftedItem(t) || !st.document.layers.shows(t) || !t.bounds().intersects(bounds)) continue
             (out ?: ArrayList<List<Pt>>().also { out = it }).addAll(t.shape.body)
         }

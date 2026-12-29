@@ -790,6 +790,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val height = item.height
         val layers = item.layers.take(com.xnotes.core.model.PaintItem.MAX_LAYERS).map { it.copyForPaint() }
         paintExecutor.execute {
+            // Skip work that was already superseded while waiting in the single-thread queue.
+            val queued = paintRasters[item]
+            if (queued == null || queued.generation != generation) return@execute
             val bmp = flattenPainting(width, height, layers)
             mainHandler.post {
                 val live = paintRasters[item]
@@ -3157,10 +3160,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             val dashLen = stroke.config.dashLength
             val dashGap = stroke.config.dashGap
             val baseW = stroke.config.baseWidth
-            val useCapsules = strokeTool != Tool.DASHED && !ribbon.hasRails
+            val useCapsules = strokeTool != Tool.DASHED && !stroke.squareTip
             if (settled - wetMeshed >= runPoints) {
                 val from = (wetMeshed - 1).coerceAtLeast(0)
-                val runSlice = ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+                val runSlice = if (useCapsules) {
+                    ItemMesher.RibbonSlice.copyCenters(ribbon, from, settled - from)
+                } else {
+                    ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+                }
                 if (useCapsules) {
                     pad.appendCapsules(runSlice, strokeColor)
                 } else {
@@ -3178,7 +3185,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             val tailFrom = (wetMeshed - 1).coerceAtLeast(0)
             val tailCount = ribbon.pointCount - tailFrom
             if (tailCount > 0) {
-                val tailSlice = ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+                val tailSlice = if (useCapsules) {
+                    ItemMesher.RibbonSlice.copyCenters(ribbon, tailFrom, tailCount)
+                } else {
+                    ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+                }
                 if (useCapsules) {
                     wetTailSettle = { pad.appendCapsules(tailSlice, strokeColor) }
                     pad.setTailCapsules(tailSlice, strokeColor)

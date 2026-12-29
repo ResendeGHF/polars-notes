@@ -5,6 +5,7 @@ import android.opengl.GLSurfaceView
 import android.util.Log
 import com.xnotes.core.infinite.BackgroundPattern
 import com.xnotes.core.infinite.CanvasBackground
+import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.Rgba
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -167,9 +168,13 @@ class GlRenderer : GLSurfaceView.Renderer {
         val f = frame
         if (f.widthPx <= 0 || f.heightPx <= 0) return
         // Taken before the frame, not after: something added while this one draws is waiting on
-        // the next frame, not on this one.
-        val after = ArrayList<() -> Unit>(afterFrame.size)
-        while (true) after.add(afterFrame.poll() ?: break)
+        // the next frame, not on this one. Avoid allocating when no callback is queued (and avoid
+        // ConcurrentLinkedQueue.size(), which walks the queue).
+        var after: ArrayList<() -> Unit>? = null
+        while (true) {
+            val action = afterFrame.poll() ?: break
+            (after ?: ArrayList<() -> Unit>(4).also { after = it }).add(action)
+        }
         val started = System.nanoTime()
         // The clear is the paper itself, so it inverts with everything else. The shader
         // inverts what it is given, so it always receives the original paper (inverting
@@ -182,12 +187,15 @@ class GlRenderer : GLSurfaceView.Renderer {
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
         GLES30.glClearColor(clear.r / 255f, clear.g / 255f, clear.b / 255f, 1f)
         GLES30.glClearStencil(0)
-        GLES30.glDepthMask(true)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
 
-        background?.let { shader ->
-            val resolved = BackgroundPattern.resolve(f.background, f.zoom, f.scrollX, f.scrollY)
-            shader.draw(f.background, resolved, f.paper, f.widthPx, f.heightPx)
+        // A plain paper canvas was already filled by the clear above; running the fullscreen
+        // pattern shader for NONE just rewrites every pixel with the same paper colour.
+        if (f.background.pattern != PagePattern.NONE) {
+            background?.let { shader ->
+                val resolved = BackgroundPattern.resolve(f.background, f.zoom, f.scrollX, f.scrollY)
+                shader.draw(f.background, resolved, f.paper, f.widthPx, f.heightPx)
+            }
         }
 
         scene?.drawContent(f)
@@ -197,7 +205,7 @@ class GlRenderer : GLSurfaceView.Renderer {
         sampleFrame(started)
         // After the draw and before the swap, which is the earliest point at which this frame's
         // pixels are certain to be the next thing the compositor latches for this layer.
-        for (action in after) action()
+        after?.let { for (action in it) action() }
         frameStamp++
     }
 

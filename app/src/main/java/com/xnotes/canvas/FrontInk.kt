@@ -211,11 +211,17 @@ class FrontInk(
         val dashLen = strokeDashLen
         val dashGap = strokeDashGap
         val baseW = strokeBaseWidth
-        val useCapsules = tool != com.xnotes.core.tools.Tool.DASHED && !ribbon.hasRails
+        // Capsules render any solid, non-dashed round-nib stroke; rails are irrelevant to the
+        // analytic SDF and are absent only for a one-point dot.
+        val useCapsules = tool != com.xnotes.core.tools.Tool.DASHED && !stroke.squareTip
         val settled = ribbon.settledCount
         if (settled - meshed >= runPoints) {
             val from = (meshed - 1).coerceAtLeast(0)
-            val runSlice = ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+            val runSlice = if (useCapsules) {
+                ItemMesher.RibbonSlice.copyCenters(ribbon, from, settled - from)
+            } else {
+                ItemMesher.RibbonSlice.copyOf(ribbon, from, settled - from)
+            }
             if (useCapsules) {
                 pad.appendCapsules(runSlice, color)
             } else {
@@ -234,7 +240,11 @@ class FrontInk(
         val tailFrom = (meshed - 1).coerceAtLeast(0)
         val tailCount = ribbon.pointCount - tailFrom
         if (tailCount > 0) {
-            val tailSlice = ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+            val tailSlice = if (useCapsules) {
+                ItemMesher.RibbonSlice.copyCenters(ribbon, tailFrom, tailCount)
+            } else {
+                ItemMesher.RibbonSlice.copyOf(ribbon, tailFrom, tailCount)
+            }
             if (useCapsules) {
                 tailSettle = { pad.appendCapsules(tailSlice, color) }
                 tailPointCount = ribbon.pointCount

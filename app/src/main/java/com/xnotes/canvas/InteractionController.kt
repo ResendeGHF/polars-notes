@@ -3185,7 +3185,9 @@ class InteractionController(
         }
         if (taken.isEmpty()) return false
         simplifyForCommit(stroke)
-        val items = taken.filterIsInstance<CanvasItem>().sortedBy { item -> page.items.indexOfFirst { it === item } }
+        val order = java.util.IdentityHashMap<CanvasItem, Int>(page.items.size * 2 + 1)
+        for (i in page.items.indices) order[page.items[i]] = i
+        val items = taken.filterIsInstance<CanvasItem>().sortedBy { order[it] ?: Int.MAX_VALUE }
         var dirty: Rect? = null
         for (item in items) {
             page.items.remove(item)
@@ -3232,7 +3234,9 @@ class InteractionController(
         init {
             for (item in items) {
                 if (item.omittedBy != 0) continue
-                val b = item.paintBounds()
+                // cullBounds() is a conservative superset that never forces StrokeEngine geometry
+                // construction; the erase hit tests still use the exact ribbon afterwards.
+                val b = item.cullBounds()
                 val x0 = cellIndex(b.left)
                 val x1 = cellIndex(b.right)
                 val y0 = cellIndex(b.top)
@@ -3255,7 +3259,7 @@ class InteractionController(
                 for (item in bucket) {
                     val s = seen ?: java.util.IdentityHashMap<CanvasItem, Boolean>().also { seen = it }
                     if (s.put(item, true) != null) continue
-                    if (item.paintBounds().intersects(box)) {
+                    if (item.cullBounds().intersects(box)) {
                         (out ?: ArrayList<CanvasItem>().also { out = it }).add(item)
                     }
                 }

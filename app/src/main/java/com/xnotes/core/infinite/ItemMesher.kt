@@ -499,6 +499,22 @@ object ItemMesher {
         override fun rightY(i: Int): Double = rys?.get(i) ?: ys[i]
 
         companion object {
+            /** Centreline + radii only, for analytic capsule rendering that never needs rails. */
+            fun copyCenters(ribbon: RibbonPoints, from: Int, count: Int): RibbonSlice {
+                val xs = DoubleArray(count)
+                val ys = DoubleArray(count)
+                val hws = DoubleArray(count)
+                val pws = DoubleArray(count)
+                for (i in 0 until count) {
+                    val k = from + i
+                    xs[i] = ribbon.cx(k)
+                    ys[i] = ribbon.cy(k)
+                    hws[i] = ribbon.hw(k)
+                    pws[i] = ribbon.pw(k)
+                }
+                return RibbonSlice(xs, ys, hws, pws, false, null, null, null, null)
+            }
+
             fun copyOf(ribbon: RibbonPoints, from: Int, count: Int): RibbonSlice {
                 val xs = DoubleArray(count)
                 val ys = DoubleArray(count)

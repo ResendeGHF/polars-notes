@@ -61,7 +61,8 @@ class MsaaConfigChooser(
         attrs += listOf(EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT)
         attrs += listOf(EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT)
         attrs += listOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8)
-        attrs += listOf(EGL10.EGL_DEPTH_SIZE, 16)
+        // No depth buffer is used anywhere on the GL canvases; skipping it avoids allocating and
+        // clearing depth tile storage on tile-based mobile GPUs.
         if (stencil) attrs += listOf(EGL10.EGL_STENCIL_SIZE, 8)
         if (samples >= 2) attrs += listOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, samples)
         attrs += EGL10.EGL_NONE

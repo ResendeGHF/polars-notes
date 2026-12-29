@@ -24,6 +24,11 @@ class InkShader(contextGen: Int) {
     val attribColor = program.attrib("aColor")
     val attribOffset = program.attrib("aOffset")
 
+    private var staticUniformsSet = false
+    private var widthScale = 1.0
+    private var liftActive = false
+    private var overrideActive = false
+
     fun release() = program.release()
 
     /**
@@ -43,17 +48,24 @@ class InkShader(contextGen: Int) {
         originY: Double = 0.0,
     ) {
         program.use()
+        if (!staticUniformsSet) {
+            program.set("uChunkSize", GeometryStore.CHUNK_SIZE.toFloat())
+            program.set("uOffsetScale", (1.0 / GeometryStore.OFFSET_SCALE).toFloat())
+            program.set("uMinHalfPx", MIN_HALF_WIDTH_PX)
+            program.set("uWidthScale", 1f)
+            program.set("uLifted", 0f)
+            program.set("uTranslate", 0f, 0f)
+            program.set("uOverrideMix", 0f)
+            staticUniformsSet = true
+        }
         program.set("uOrigin", originX.toFloat(), originY.toFloat())
         program.set("uCamChunk", camChunkX.toFloat(), camChunkY.toFloat())
-        program.set("uChunkSize", GeometryStore.CHUNK_SIZE.toFloat())
         program.set("uLocalScroll", localScrollX.toFloat(), localScrollY.toFloat())
         program.set("uZoom", zoom.toFloat())
         program.set("uViewport", viewportW.toFloat(), viewportH.toFloat())
-        program.set("uOffsetScale", (1.0 / GeometryStore.OFFSET_SCALE).toFloat())
-        program.set("uMinHalfPx", MIN_HALF_WIDTH_PX)
-        setWidthScale(1.0)
-        clearLift()
-        clearOverride()
+        if (widthScale != 1.0) setWidthScale(1.0)
+        if (liftActive) clearLift()
+        if (overrideActive) clearOverride()
     }
 
     /**
@@ -82,11 +94,14 @@ class InkShader(contextGen: Int) {
         program.set("uLinScale", linearScale.toFloat())
         program.set("uLifted", 1f)
         program.set("uTranslate", dx.toFloat(), dy.toFloat())
+        liftActive = true
     }
 
     fun clearLift() {
+        if (!liftActive) return
         program.set("uLifted", 0f)
         program.set("uTranslate", 0f, 0f)
+        liftActive = false
     }
 
     /**
@@ -95,17 +110,22 @@ class InkShader(contextGen: Int) {
      * same vertices rather than from a second tessellation and a second copy in the buffer.
      */
     fun setWidthScale(scale: Double) {
+        if (widthScale == scale) return
         program.set("uWidthScale", scale.toFloat())
+        widthScale = scale
     }
 
     /** Draw with [color] instead of the baked vertex colour, for neon's body and core layers. */
     fun setOverride(color: Rgba) {
         program.set("uOverride", color.r / 255f, color.g / 255f, color.b / 255f, color.a / 255f)
         program.set("uOverrideMix", 1f)
+        overrideActive = true
     }
 
     fun clearOverride() {
+        if (!overrideActive) return
         program.set("uOverrideMix", 0f)
+        overrideActive = false
     }
 
     fun disableAttributes() {

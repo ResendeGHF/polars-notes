@@ -40,7 +40,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     /** Rebind this renderer to [target] for a new frame, resetting per-frame state. */
     fun bind(target: Canvas) {
         canvas = target
-        scaleStack.clear()
+        scaleDepth = 0
         scaleX = 1f
         scaleY = 1f
         invertImageContent = false
@@ -116,23 +116,33 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     private val scratchSrc = android.graphics.Rect()
     private val scratchDst = RectF()
     private val scratchPath = Path()
-    private val scaleStack = ArrayDeque<Float>()
+    private var scaleStack = FloatArray(64)
+    private var scaleDepth = 0
     private var scaleX = 1f
     private var scaleY = 1f
     private val avgScale get() = ((scaleX + scaleY) / 2f).coerceAtLeast(1e-4f)
 
+    private fun pushScale() {
+        if (scaleDepth + 2 > scaleStack.size) scaleStack = scaleStack.copyOf(scaleStack.size * 2)
+        scaleStack[scaleDepth++] = scaleX
+        scaleStack[scaleDepth++] = scaleY
+    }
+
+    private fun popScale() {
+        if (scaleDepth >= 2) {
+            scaleY = scaleStack[--scaleDepth]
+            scaleX = scaleStack[--scaleDepth]
+        }
+    }
+
     override fun save() {
         canvas.save()
-        scaleStack.addLast(scaleX)
-        scaleStack.addLast(scaleY)
+        pushScale()
     }
 
     override fun restore() {
         canvas.restore()
-        if (scaleStack.isNotEmpty()) {
-            scaleY = scaleStack.removeLast()
-            scaleX = scaleStack.removeLast()
-        }
+        popScale()
     }
 
     override fun saveLayerAlpha(bounds: Rect, alpha: Double) {
@@ -140,8 +150,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(),
             (alpha.coerceIn(0.0, 1.0) * 255).toInt(),
         )
-        scaleStack.addLast(scaleX)
-        scaleStack.addLast(scaleY)
+        pushScale()
     }
 
     // MULTIPLY and SCREEN use the W3C separable blends (BlendMode, API 29+), which over a
@@ -157,8 +166,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(),
             layerPaint,
         )
-        scaleStack.addLast(scaleX)
-        scaleStack.addLast(scaleY)
+        pushScale()
     }
 
     override fun translate(dx: Double, dy: Double) {
@@ -618,7 +626,11 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     }
 
     private fun buildPath(points: List<Pt>, close: Boolean, rule: FillRule): Path {
-        val path = Path()
+        // Every call site consumes the path immediately (draw/clip), and scratchPath is otherwise
+        // only used by fillDiskRibbon on the same render thread, so reuse it instead of allocating
+        // a native Path for every immediate polygon/polyline/selection outline draw.
+        val path = scratchPath
+        path.rewind()
         path.fillType = if (rule == FillRule.EVEN_ODD) Path.FillType.EVEN_ODD else Path.FillType.WINDING
         path.moveTo(points[0].x.toFloat(), points[0].y.toFloat())
         for (i in 1 until points.size) path.lineTo(points[i].x.toFloat(), points[i].y.toFloat())
@@ -644,7 +656,8 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     }
 
     private fun buildPath(pts: FloatArray, close: Boolean, rule: FillRule): Path {
-        val path = Path()
+        val path = scratchPath
+        path.rewind()
         path.fillType = if (rule == FillRule.EVEN_ODD) Path.FillType.EVEN_ODD else Path.FillType.WINDING
         path.moveTo(pts[0], pts[1])
         for (i in 1 until pts.size / 2) path.lineTo(pts[2 * i], pts[2 * i + 1])
