@@ -1243,6 +1243,7 @@ private fun HomePane(
     onShowSidebar: () -> Unit,
     explorer: ExplorerState,
 ) {
+    val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1251,7 +1252,7 @@ private fun HomePane(
     // (children like tiles and buttons consume their own taps, so this only fires "outside").
     // A swipe right brings in the sidebar; scrolling children claim their own horizontal drags first.
     Box(
-        Modifier.fillMaxSize()
+        Modifier.fillMaxSize().background(palette.desk.toComposeColor())
             .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
             .pointerInput(onShowSidebar) {
                 val trigger = SIDEBAR_SWIPE.toPx()
@@ -1298,6 +1299,7 @@ private fun CreateButton(
     modifier: Modifier = Modifier,
     folders: Boolean = true,
 ) {
+    val palette = LocalPalette.current
     val tutorial = LocalTutorialEditor.current
     var menuOpen by remember { mutableStateOf(false) }
     // The tour opens the create menu for the encrypted-folder stop and closes it on every other stop.
@@ -1322,7 +1324,9 @@ private fun CreateButton(
                 },
                 onClick = { if (exporting) onExport() else menuOpen = true },
                 expanded = exporting,
-                shape = CircleShape,
+                shape = MaterialTheme.shapes.large,
+                containerColor = palette.accent.toComposeColor(),
+                contentColor = palette.onAccent.toComposeColor(),
             )
         }
         val tutorialOpen = tutorial?.tutorialOpen == true
@@ -2200,7 +2204,7 @@ private fun ExplorerSection(
         snapshotFlow { liftSource.value?.canScrollBackward == true }.collectLatest { headerLift.animateTo(if (it) 1f else 0f, tween(180)) }
     }
     val liftNow: () -> Float = remember(headerLift) { { headerLift.value } }
-    val floatFill = palette.surface.toComposeColor()
+    val floatFill = panelColors().sheet
     val floatEdge = palette.border.toComposeColor()
     // The chip row is the files' first row, so it scrolls away with them; under the pinned selection bar it stays empty.
     val chipRow: @Composable (Dp) -> Unit = { height ->
@@ -2273,7 +2277,9 @@ private fun ExplorerSection(
                         val size = if (layout == ExplorerLayout.LIST) arranged.orEmpty().filterNot { it.isDir }.sumOf { it.size }.takeIf { it > 0 }?.let { formatSize(it) } else null
                         listOfNotNull(countsLabel(words, folders, files).ifEmpty { null }, size).joinToString(" · ")
                     }
-                    Text(label, color = palette.textDim.toComposeColor(), fontSize = 12.5.sp, maxLines = 1, modifier = Modifier.padding(end = 4.dp))
+                    Box(Modifier.padding(end = 2.dp).clip(CircleShape).background(panelColors().card).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(label, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
             }
         }
@@ -3309,8 +3315,9 @@ internal fun ExplorerSearchField(query: String, onQueryChange: (String) -> Unit,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "searchOpen",
     )
-    val surface = palette.surface.toComposeColor()
+    val surface = panelColors().sheet
     val border = palette.border.toComposeColor()
+    val shape = MaterialTheme.shapes.large
     LaunchedEffect(active) { if (active) runCatching { focus.requestFocus() } }
     // Back exits the search
     BackHandler(enabled = expanded) { focusManager.clearFocus() }
@@ -3319,8 +3326,8 @@ internal fun ExplorerSearchField(query: String, onQueryChange: (String) -> Unit,
             .width(lerp(SEARCH_HEIGHT, expandedWidth, open))
             .height(SEARCH_HEIGHT)
             // The pill's backing shows once it opens, or while files scroll under it; the shadow only for the latter.
-            .floatingBacking({ maxOf(open, lift()) }, CircleShape, surface, border, shadow = lift)
-            .clip(CircleShape)
+            .floatingBacking({ maxOf(open, lift()) }, shape, surface, border, shadow = lift)
+            .clip(shape)
             .clickable(enabled = !expanded, role = Role.Button) { active = true }
             .padding(horizontal = lerp(10.dp, 12.dp, open)),
         verticalAlignment = Alignment.CenterVertically,
@@ -3817,8 +3824,11 @@ private fun LockedVaultPane(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            val sheetShape = MaterialTheme.shapes.large
             Column(
-                Modifier.widthIn(max = 360.dp),
+                Modifier.widthIn(max = 380.dp).clip(sheetShape).background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), sheetShape)
+                    .padding(horizontal = 22.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -3879,24 +3889,33 @@ private fun LockedVaultPane(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EmptyPane(text: String, art: EmptyArt? = null, actions: (@Composable FlowRowScope.() -> Unit)? = null) {
+    val palette = LocalPalette.current
+    val sheetShape = MaterialTheme.shapes.large
     BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            if (art != null) {
-                EmptyIllustration(art)
-                Spacer(Modifier.height(20.dp))
-            }
-            Text(text, color = LocalPalette.current.textDim.toComposeColor(), fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
-            if (actions != null) {
-                Spacer(Modifier.height(20.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    content = actions,
-                )
+            Column(
+                Modifier.widthIn(max = 440.dp).clip(sheetShape).background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), sheetShape)
+                    .padding(horizontal = 24.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (art != null) {
+                    EmptyIllustration(art)
+                    Spacer(Modifier.height(18.dp))
+                }
+                Text(text, color = palette.textDim.toComposeColor(), fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 360.dp))
+                if (actions != null) {
+                    Spacer(Modifier.height(20.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        content = actions,
+                    )
+                }
             }
         }
     }

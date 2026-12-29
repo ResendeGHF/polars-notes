@@ -119,21 +119,22 @@ private fun ChipBody(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val shape = MaterialTheme.shapes.medium
     val fg = (if (on) palette.selectionForeground else palette.text).toComposeColor()
     val iconTint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor()
     Row(
         modifier
-            .height(32.dp)
-            .clip(MaterialTheme.shapes.small)
-            .background(if (on) palette.selectionBackground.toComposeColor() else palette.surface.toComposeColor())
-            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor(), MaterialTheme.shapes.small)
-            .clickable(onClick = onClick)
-            .padding(start = if (icon != null) 8.dp else 12.dp, end = if (trailing != null || !labelled) 8.dp else 12.dp),
+            .height(34.dp)
+            .clip(shape)
+            .background(if (on) palette.selectionBackground.toComposeColor() else panelColors().card)
+            .border(1.dp, if (on) palette.accent.toComposeColor() else palette.border.toComposeColor().copy(alpha = 0.55f), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = if (icon != null) 9.dp else 12.dp, end = if (trailing != null || !labelled) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) Icon(icon, if (labelled) null else label, tint = iconTint, modifier = Modifier.size(16.dp))
-        if (labelled) Text(label, color = fg, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+        if (labelled) Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         if (trailing != null) Icon(trailing, null, tint = iconTint, modifier = Modifier.size(14.dp))
     }
 }
@@ -199,21 +200,24 @@ internal fun LayoutSwitcher(layouts: List<ExplorerLayout>, current: ExplorerLayo
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
     Row(
-        Modifier.height(40.dp).floatingBacking(lift, shape, palette.surface.toComposeColor(), Color.Transparent)
-            .clip(shape).border(1.dp, palette.border.toComposeColor(), shape),
+        Modifier.height(40.dp).floatingBacking(lift, shape, panelColors().sheet, palette.border.toComposeColor())
+            .clip(shape).background(panelColors().card)
+            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.65f), shape)
+            .padding(3.dp),
     ) {
         layouts.forEach { l ->
             val on = l == current
             Tooltip(stringResource(l.labelRes)) {
                 Box(
                     Modifier
-                        .width(42.dp)
-                        .height(40.dp)
+                        .width(38.dp)
+                        .height(34.dp)
+                        .clip(MaterialTheme.shapes.small)
                         .background(if (on) palette.selectionBackground.toComposeColor() else Color.Transparent)
-                        .clickable { onPick(l) },
+                        .clickable(role = Role.Tab) { onPick(l) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(layoutIcon(l), stringResource(l.labelRes), tint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(), modifier = Modifier.size(20.dp))
+                    Icon(layoutIcon(l), stringResource(l.labelRes), tint = (if (on) palette.selectionForeground else palette.textDim).toComposeColor(), modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -239,10 +243,12 @@ internal fun ExplorerIcon(icon: ImageVector, desc: String, tint: Color? = null, 
 @Composable
 internal fun GroupHeader(label: String, count: Int, color: Rgba? = null, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    Row(modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (color != null) Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(color, palette)))
-        Text(label, color = palette.text.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp)
-        Text("$count", color = palette.textDim.toComposeColor(), fontSize = 13.sp)
+    Row(modifier.height(32.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (color != null) Box(Modifier.size(9.dp).clip(CircleShape).background(codeTint(color, palette)))
+        Text(label, color = palette.text.toComposeColor(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.clip(CircleShape).background(panelColors().card).padding(horizontal = 7.dp, vertical = 2.dp)) {
+            Text("$count", color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -259,12 +265,12 @@ internal fun SelectionBar(
     actions: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
+    val shape = MaterialTheme.shapes.large
     val fg = palette.selectionForeground.toComposeColor()
     Row(
         // Opaque under its fill, since it stays put while files scroll beneath it, and edged so the
         // pinned bar reads as a surface rather than a tint over the ones sliding past.
-        Modifier.fillMaxWidth().height(44.dp).shadow(3.dp, shape)
+        Modifier.fillMaxWidth().height(46.dp).shadow(2.dp, shape)
             .clip(shape).background(palette.bg.toComposeColor())
             .background(palette.selectionBackground.toComposeColor())
             .border(1.dp, fg.copy(alpha = 0.25f), shape)
@@ -318,13 +324,13 @@ internal fun SelectionDivider() {
 @Composable
 internal fun TileBadge(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    val shape = MaterialTheme.shapes.medium
+    val shape = CircleShape
     Row(
         modifier
             .height(22.dp)
             .clip(shape)
-            .background(palette.bg.withAlpha(if (palette.isDark) 200 else 235).toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), shape)
+            .background(panelColors().sheet.copy(alpha = if (palette.isDark) 0.88f else 0.94f))
+            .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.55f), shape)
             .padding(start = 6.dp, end = if (text.isEmpty()) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),

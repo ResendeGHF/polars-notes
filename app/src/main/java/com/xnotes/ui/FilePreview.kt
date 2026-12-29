@@ -124,8 +124,13 @@ internal fun FilePreview(b: ExplorerBody, e: BrowseEntry, where: String?, action
                 }
             }
             val page: @Composable () -> Unit = {
-                val shape = RoundedCornerShape(3.dp)
-                ThumbImage(img, whole = true, Modifier.size(pageW, pageH).clip(shape).border(1.dp, palette.paperBorder.toComposeColor(), shape))
+                val shape = MaterialTheme.shapes.small
+                ThumbImage(
+                    img, whole = true,
+                    Modifier.size(pageW, pageH).clip(shape)
+                        .background(palette.paper.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor().copy(alpha = 0.65f), shape),
+                )
             }
             if (stacked) {
                 Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { page(); details() }
@@ -198,8 +203,8 @@ private fun PreviewButton(icon: ImageVector, label: String, filled: Boolean, ena
             .fillMaxWidth()
             .height(44.dp)
             .clip(shape)
-            .background(if (filled) palette.accent.toComposeColor() else Color.Transparent)
-            .then(if (filled) Modifier else Modifier.border(1.dp, palette.border.toComposeColor(), shape))
+            .background(if (filled) palette.accent.toComposeColor() else panelColors().card)
+            .then(if (filled) Modifier else Modifier.border(1.dp, palette.border.toComposeColor().copy(alpha = 0.65f), shape))
             .clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -222,7 +227,7 @@ internal fun FilePreviewDialog(b: ExplorerBody, e: BrowseEntry, where: String?, 
                 .widthIn(max = 720.dp)
                 .heightIn(max = 760.dp)
                 .clip(shape)
-                .background(palette.menuBg.toComposeColor())
+                .background(panelColors().sheet)
                 .border(1.dp, palette.border.toComposeColor(), shape),
         ) {
             FilePreview(b, e, where, actions)

@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Modernised Home and Browse explorer views
+
+- Reworked the Home and file-browsing surfaces across **Grid, Gallery, List, Columns and Timeline** in the same flat sheet/card theming as the New encrypted folder dialog: rounded large sheet panels, quiet bordered card tiles, pill-like folder chips and filter controls, consistent typography and spacing, softer selection states, and subtle divider-free list rows.
+- Modernised **Home shelves** (Recent, Pinned notes, pinned folders and folder heading), the folder header, breadcrumb/search pill, layout switcher, selection bar, empty states and the locked-vault gate with sheet-styled cards and rounded controls.
+- Kept scrolling and rendering lightweight: flat surfaces instead of heavy shadows, fewer per-row hairline nodes, explicit lazy grids/rows with stable keys, and the existing thumbnail prefetch/caching pipeline untouched.
+
 ### Renamed tab buttons and panels
 
 - Renamed the **Compute & processes** tab-bar button and its floating panel/modal to **Python engine** (English) / **Motor Python** (Brazilian Portuguese).

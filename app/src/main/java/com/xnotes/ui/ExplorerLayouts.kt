@@ -105,9 +105,9 @@ internal fun GridBody(b: ExplorerBody, state: LazyGridState, columns: Int, chips
         columns = GridCells.Fixed(columns),
         state = state,
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 88.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 96.dp),
     ) {
         item(key = "chips", span = { GridItemSpan(maxLineSpan) }, contentType = "chips") { chips(48.dp) }
         top?.invoke(this)
@@ -116,7 +116,7 @@ internal fun GridBody(b: ExplorerBody, state: LazyGridState, columns: Int, chips
         }
         if (b.folders.isNotEmpty()) {
             items(b.folders, key = { it.documentUri }, contentType = { "folder" }) { FolderChipTile(b, it) }
-            item(span = { GridItemSpan(maxLineSpan) }, contentType = "gap") { Spacer(Modifier.height(4.dp)) }
+            item(span = { GridItemSpan(maxLineSpan) }, contentType = "gap") { Spacer(Modifier.height(2.dp)) }
         }
         b.groups.forEach { g ->
             if (g.label.isNotEmpty()) {
@@ -142,15 +142,15 @@ internal fun ListBody(
     top: (LazyListScope.() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val inset = 8.dp + (if (b.view.compactRows) 28.dp else 40.dp) + 14.dp + (if (b.host.selecting()) 32.dp else 0.dp)
-    LazyColumn(state = state, modifier = modifier, contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 88.dp)) {
+    val inset = (if (b.view.compactRows) 28.dp else 38.dp) + 12.dp + (if (b.host.selecting()) 30.dp else 0.dp)
+    LazyColumn(state = state, modifier = modifier, contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 96.dp)) {
         item(key = "chips", contentType = "chips") { chips(48.dp) }
         top?.invoke(this)
         if (b.pinned.isNotEmpty()) {
             item(key = "pinned", contentType = "pinned") { PinnedShelf(b, whole = false, Modifier.padding(top = 4.dp, bottom = 8.dp)) }
         }
         item(key = "columnHeads", contentType = "columnHeads") {
-            Row(Modifier.fillMaxWidth().height(36.dp).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(38.dp).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 ColumnHead(stringResource(R.string.sort_name), ExplorerSortKey.NAME, b, onSort, Modifier.weight(1f).padding(start = inset))
                 if (wide) {
                     ColumnHead(stringResource(R.string.group_kind), null, b, null, Modifier.width(LIST_KIND_W))
@@ -159,13 +159,11 @@ internal fun ListBody(
                     val byCreated = b.view.sortKey == ExplorerSortKey.CREATED
                     ColumnHead(if (byCreated) stringResource(R.string.created) else stringResource(R.string.modified), if (byCreated) ExplorerSortKey.CREATED else ExplorerSortKey.MODIFIED, b, onSort, Modifier.width(LIST_WHEN_W).padding(start = 28.dp))
                 }
-                Spacer(Modifier.width(40.dp))
+                Spacer(Modifier.width(38.dp))
             }
-            Hairline()
         }
         items(b.folders, key = { it.documentUri }, contentType = { "row" }) { e ->
             ListRow(b, e, wide)
-            Hairline()
         }
         b.groups.forEach { g ->
             if (g.label.isNotEmpty()) {
@@ -175,7 +173,6 @@ internal fun ListBody(
             }
             items(g.items, key = { it.documentUri }, contentType = { "row" }) { e ->
                 ListRow(b, e, wide)
-                Hairline()
             }
         }
     }
@@ -198,7 +195,7 @@ private fun ColumnHead(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (align == TextAlign.End) Arrangement.End else Arrangement.Start,
     ) {
-        Text(label, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (active) {
             Spacer(Modifier.width(4.dp))
             Icon(if (b.view.descending) XnotesIcons.arrowDown else XnotesIcons.arrowUp, null, tint = tint, modifier = Modifier.size(14.dp))
@@ -220,7 +217,7 @@ internal fun GalleryBody(b: ExplorerBody, state: LazyGridState, columns: Int, ch
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(GALLERY_GAP),
             verticalArrangement = Arrangement.spacedBy(22.dp),
-            contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 88.dp),
+            contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 96.dp),
         ) {
             // Shorter than elsewhere since the shelves' wider row spacing already follows it.
             item(key = "chips", span = { GridItemSpan(maxLineSpan) }, contentType = "chips") { chips(40.dp) }
@@ -249,16 +246,17 @@ internal fun GalleryBody(b: ExplorerBody, state: LazyGridState, columns: Int, ch
     }
 }
 
-/** A gallery shelf's or a section's heading: its icon or colour, label and count over a hairline running to the edge. */
+/** A gallery shelf's or a section's heading: its icon or colour, label and count. */
 @Composable
 private fun SectionHeader(label: String, count: Int, color: com.xnotes.core.model.Rgba? = null, icon: ImageVector? = null) {
     val palette = LocalPalette.current
-    Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.height(30.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (icon != null) Icon(icon, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(16.dp))
-        if (color != null) Box(Modifier.size(10.dp).clip(CircleShape).background(codeTint(color, palette)))
-        Text(label, color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text("$count", color = palette.textDim.toComposeColor(), fontSize = 13.sp)
-        Hairline(Modifier.weight(1f).padding(start = 6.dp))
+        if (color != null) Box(Modifier.size(9.dp).clip(CircleShape).background(codeTint(color, palette)))
+        Text(label, color = palette.text.toComposeColor(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.clip(CircleShape).background(panelColors().card).padding(horizontal = 7.dp, vertical = 2.dp)) {
+            Text("$count", color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -267,11 +265,11 @@ private fun SectionHeader(label: String, count: Int, color: com.xnotes.core.mode
 private fun PinnedShelf(b: ExplorerBody, whole: Boolean, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         SectionHeader(stringResource(R.string.pinned), b.pinned.size, icon = XnotesIcons.pin)
-        Spacer(Modifier.height(12.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Spacer(Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(b.pinned, key = { it.documentUri }) { PinnedCard(b, it, whole) }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         SectionHeader(b.restLabel, b.restCount)
     }
 }
@@ -299,35 +297,42 @@ internal fun ColumnsBody(
     // Keep the deepest column in view as the path grows; the new width lands a frame after the change.
     LaunchedEffect(levels.size, picked?.documentUri) { snapshotFlow { scroll.maxValue }.collect { scroll.animateScrollTo(it) } }
     Column(modifier) {
-        Hairline()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columnW = 272.dp
             val previewMin = 360.dp
             val columnsW = (maxWidth - previewMin).coerceAtLeast(columnW)
-            Row(Modifier.fillMaxSize()) {
-                Row(Modifier.width(minOf(columnsW, columnW * levels.size)).fillMaxHeight().horizontalScroll(scroll)) {
+            val panelShape = MaterialTheme.shapes.large
+            Row(
+                Modifier.fillMaxSize().padding(top = 2.dp).clip(panelShape)
+                    .background(panelColors().sheet)
+                    .border(1.dp, palette.border.toComposeColor(), panelShape),
+            ) {
+                Row(Modifier.width(minOf(columnsW, columnW * levels.size)).fillMaxHeight().horizontalScroll(scroll).padding(vertical = 4.dp)) {
                     levels.forEachIndexed { i, (docId, name) -> key(docId) {
                         val entries by produceState(b.editor.cachedChildren(root, docId), root, docId, refreshKey) {
                             value = withContext(Dispatchers.IO) { b.editor.browseChildren(root, docId) }
                         }
                         val shown = remember(entries, arrange) { entries?.let(arrange) }
                         val next = levels.getOrNull(i + 1)?.first
-                        Column(
-                            Modifier.width(columnW).fillMaxHeight().padding(horizontal = 6.dp),
-                        ) {
+                        Column(Modifier.width(columnW).fillMaxHeight().padding(horizontal = 4.dp)) {
                             Text(
                                 if (shown == null) name else "$name · ${shown.size}",
-                                color = palette.textDim.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp,
+                                color = palette.textDim.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.height(36.dp).padding(start = 12.dp, top = 11.dp),
+                                modifier = Modifier.height(40.dp).padding(start = 10.dp, top = 13.dp),
                             )
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 88.dp, start = 2.dp, end = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 items(shown.orEmpty(), key = { it.documentUri }) { e ->
                                     val onPath = e.isDir && next != null && b.editor.browseDocId(e.documentUri) == next
                                     val on = !e.isDir && picked?.documentUri == e.documentUri
                                     val sel = on || b.host.isSelected(e)
                                     val code = b.colorOf(e)?.let { codeTint(it, palette) }
-                                    val shape = MaterialTheme.shapes.small
+                                    val shape = MaterialTheme.shapes.medium
+                                    val fg = (if (sel) palette.selectionForeground else palette.text).toComposeColor()
                                     Row(
                                         Modifier
                                             .fillMaxWidth()
@@ -336,37 +341,46 @@ internal fun ColumnsBody(
                                             .background(
                                                 when {
                                                     sel -> palette.selectionBackground.toComposeColor()
-                                                    // A lift on the desk: lighter in dark, white in light.
-                                                    onPath -> (if (palette.isDark) palette.surfaceHi else palette.surface).toComposeColor()
+                                                    onPath -> panelColors().card
                                                     else -> Color.Transparent
                                                 },
                                             )
+                                            .then(if (sel) Modifier.border(1.dp, palette.accent.toComposeColor(), shape) else Modifier)
                                             .combinedClickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                                 onClick = { if (e.isDir) onOpenFolder(i, e) else onPickFile(i, e) },
                                                 onLongClick = { b.host.onLongClick(e) },
                                             )
-                                            .padding(start = 12.dp, end = 8.dp),
+                                            .padding(start = 8.dp, end = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        val fg = (if (sel) palette.selectionForeground else palette.text).toComposeColor()
-                                        Icon(
-                                            kindIcon(b.kind(e)), null,
-                                            tint = if (sel) fg else (code ?: palette.textDim.toComposeColor()),
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                        Box(
+                                            Modifier.size(28.dp).clip(MaterialTheme.shapes.small)
+                                                .background(if (sel) fg.copy(alpha = 0.15f) else panelColors().well),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                kindIcon(b.kind(e)), null,
+                                                tint = if (sel) fg else (code ?: palette.textDim.toComposeColor()),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                            OpenMark(b, e)
-                                            Text(b.label(e), color = fg, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            OpenMark(b, e, gap = 5.dp)
+                                            Text(
+                                                b.label(e), color = fg, fontSize = 13.5.sp,
+                                                fontWeight = if (onPath || sel) FontWeight.Medium else FontWeight.Normal,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                         if (e.isDir) Icon(XnotesIcons.next, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
                         }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+                        Box(Modifier.padding(vertical = 6.dp).width(1.dp).fillMaxHeight().background(palette.border.toComposeColor().copy(alpha = 0.55f)))
                     } }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -411,54 +425,63 @@ internal fun TimelineBody(
     LazyColumn(state = listState, modifier = modifier, contentPadding = PaddingValues(top = EXPLORER_HEADER, bottom = 88.dp)) {
         item(key = "chips", contentType = "chips") { chips(48.dp) }
         item(key = "month", contentType = "month") {
-            Row(Modifier.fillMaxWidth().height(70.dp).padding(top = 4.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.width(164.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ExplorerIcon(XnotesIcons.prev, stringResource(R.string.previous_month), palette.textDim.toComposeColor()) { onMonth(month.minusMonths(1)) }
-                    Text(
-                        if (month.year == today.year) b.words.month(month.month) else b.words.monthYear(month.month, month.year),
-                        color = palette.text.toComposeColor(), fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f),
-                    )
-                    ExplorerIcon(XnotesIcons.next, stringResource(R.string.next_month), palette.textDim.toComposeColor(), enabled = month < YearMonth.from(today)) { onMonth(month.plusMonths(1)) }
-                }
-                Spacer(Modifier.width(16.dp))
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val counts = remember(items, month, view.timelineByCreated) {
-                        items.filter { view.timelineTime(it) > 0 }.groupingBy { Instant.ofEpochMilli(view.timelineTime(it)).atZone(zone).toLocalDate() }.eachCount()
+            val panelShape = MaterialTheme.shapes.large
+            Box(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clip(panelShape)
+                        .background(panelColors().sheet)
+                        .border(1.dp, palette.border.toComposeColor(), panelShape)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(Modifier.width(154.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ExplorerIcon(XnotesIcons.prev, stringResource(R.string.previous_month), palette.textDim.toComposeColor()) { onMonth(month.minusMonths(1)) }
+                        Text(
+                            if (month.year == today.year) b.words.month(month.month) else b.words.monthYear(month.month, month.year),
+                            color = palette.text.toComposeColor(), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f),
+                        )
+                        ExplorerIcon(XnotesIcons.next, stringResource(R.string.next_month), palette.textDim.toComposeColor(), enabled = month < YearMonth.from(today)) { onMonth(month.plusMonths(1)) }
                     }
-                    for (d in 1..month.lengthOfMonth()) {
-                        val date = month.atDay(d)
-                        val ahead = date.isAfter(today)
-                        val n = counts[date] ?: 0
-                        val shape = RoundedCornerShape(3.dp)
-                        val fill = when {
-                            ahead -> Color.Transparent
-                            n == 0 -> palette.surface.toComposeColor()
-                            n <= 2 -> palette.accentAlpha(72).toComposeColor()
-                            n == 3 -> palette.accentAlpha(140).toComposeColor()
-                            else -> palette.accent.toComposeColor()
+                    Spacer(Modifier.width(8.dp))
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val counts = remember(items, month, view.timelineByCreated) {
+                            items.filter { view.timelineTime(it) > 0 }.groupingBy { Instant.ofEpochMilli(view.timelineTime(it)).atZone(zone).toLocalDate() }.eachCount()
                         }
-                        Box(
-                            Modifier
-                                .size(24.dp)
-                                .then(if (date == today) Modifier.border(1.5.dp, palette.text.toComposeColor(), shape) else Modifier)
-                                .clip(shape)
-                                .background(fill)
-                                .then(if (ahead) Modifier.border(1.dp, palette.border.toComposeColor(), shape) else Modifier)
-                                .clickable(enabled = n > 0) {
-                                    val index = byDay.keys.indexOf(date)
-                                    if (index >= 0) scope.launch { listState.animateScrollToItem(lead + index) }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "$d", fontSize = 10.5.sp,
-                                color = when {
-                                    ahead -> palette.textDim.toComposeColor()
-                                    n >= 4 -> palette.onAccent.toComposeColor()
-                                    else -> palette.text.toComposeColor()
-                                },
-                            )
+                        for (d in 1..month.lengthOfMonth()) {
+                            val date = month.atDay(d)
+                            val ahead = date.isAfter(today)
+                            val n = counts[date] ?: 0
+                            val shape = RoundedCornerShape(7.dp)
+                            val fill = when {
+                                ahead -> Color.Transparent
+                                n == 0 -> panelColors().card
+                                n <= 2 -> palette.accentAlpha(72).toComposeColor()
+                                n == 3 -> palette.accentAlpha(140).toComposeColor()
+                                else -> palette.accent.toComposeColor()
+                            }
+                            Box(
+                                Modifier
+                                    .size(26.dp)
+                                    .then(if (date == today) Modifier.border(1.5.dp, palette.accent.toComposeColor(), shape) else Modifier)
+                                    .clip(shape)
+                                    .background(fill)
+                                    .then(if (ahead) Modifier.border(1.dp, palette.border.toComposeColor().copy(alpha = 0.6f), shape) else Modifier)
+                                    .clickable(enabled = n > 0) {
+                                        val index = byDay.keys.indexOf(date)
+                                        if (index >= 0) scope.launch { listState.animateScrollToItem(lead + index) }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "$d", fontSize = 10.5.sp, fontWeight = if (date == today) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        ahead -> palette.textDim.toComposeColor()
+                                        n >= 4 -> palette.onAccent.toComposeColor()
+                                        else -> palette.text.toComposeColor()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -477,23 +500,28 @@ internal fun TimelineBody(
 @Composable
 private fun TimelineDay(b: ExplorerBody, date: LocalDate, today: LocalDate, files: List<BrowseEntry>, card: Dp) {
     val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().height(card + 64.dp)) {
-        Column(Modifier.width(84.dp)) {
-            Text("${date.dayOfMonth}", color = palette.text.toComposeColor(), fontSize = 28.sp, fontWeight = FontWeight.Medium, lineHeight = 28.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(b.words.shortWeekday(date.dayOfWeek), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth().height(card + 66.dp).padding(bottom = 4.dp)) {
+        Column(Modifier.width(78.dp).padding(start = 4.dp)) {
+            Text("${date.dayOfMonth}", color = palette.text.toComposeColor(), fontSize = 25.sp, fontWeight = FontWeight.SemiBold, lineHeight = 27.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(b.words.shortWeekday(date.dayOfWeek), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
             val rel = when (date) {
                 today -> b.words.today
                 today.minusDays(1) -> b.words.yesterday
                 else -> null
             }
-            if (rel != null) Text(rel, color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+            if (rel != null) {
+                Spacer(Modifier.height(3.dp))
+                Box(Modifier.clip(CircleShape).background(panelColors().card).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                    Text(rel, color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
-        Box(Modifier.width(28.dp).fillMaxHeight()) {
-            Box(Modifier.offset(x = 4.dp, y = 12.dp).width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
-            Box(Modifier.offset(y = 8.dp).size(9.dp).clip(CircleShape).background(palette.accent.toComposeColor()))
+        Box(Modifier.width(24.dp).fillMaxHeight()) {
+            Box(Modifier.offset(x = 6.dp, y = 10.dp).width(1.dp).fillMaxHeight().background(palette.border.toComposeColor().copy(alpha = 0.65f)))
+            Box(Modifier.offset(x = 2.dp, y = 8.dp).size(9.dp).clip(CircleShape).background(palette.accent.toComposeColor()))
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.weight(1f)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).padding(vertical = 2.dp)) {
             items(files.sortedByDescending { b.view.timelineTime(it) }, key = { it.documentUri }) { TimelineCard(b, it, card) }
         }
     }
