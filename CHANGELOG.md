@@ -4,6 +4,11 @@
 
 Version code: `109`
 
+### Pixel paint clipping mask and crop fixes
+
+- Added the missing **Clipping mask** action to each paint layer's menu: it clips the layer to the alpha of the nearest unclipped layer below, shows a check when active and a "Clipping mask" tag on the row, and is disabled for the bottom layer with no layer beneath to clip to.
+- Fixed **Crop layer to selection** so it copies tiles through the undo capture before clearing pixels, records one undoable edit, refreshes the layer revision/canvas and clears the selection after cropping.
+
 ### Stroke tool settings popup crash fix
 
 - Fixed the crash when opening the settings popup for a pen, dashed pen, calligraphy pen, speed pen, taper pen or highlighter. The Expand range switch was accidentally added to the already-frozen menu group list from inside a group lambda, throwing `UnsupportedOperationException` during composition; it is now added as a proper sibling menu group, so all six stroke tool popups open and edit width normally.

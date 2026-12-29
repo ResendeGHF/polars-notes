@@ -1508,6 +1508,7 @@ private fun LayersMenu(
                     selected = l.id == active?.id,
                     canMergeDown = i < top.size - 1,
                     canDelete = layers.size > 1,
+                    canClip = l.clipped || i < top.size - 1,
                     engine = engine,
                     onRename = { renaming = l },
                     onChanged = onChanged,
@@ -1557,6 +1558,7 @@ private fun PaintLayerRow(
     selected: Boolean,
     canMergeDown: Boolean,
     canDelete: Boolean,
+    canClip: Boolean,
     engine: PaintEngine,
     onRename: () -> Unit,
     onChanged: () -> Unit,
@@ -1592,7 +1594,7 @@ private fun PaintLayerRow(
             ToolbarIcon(if (l.visible) XnotesIcons.eye else XnotesIcons.eyeOff, stringResource(R.string.paint_visible)) {
                 if (engine.setLayerVisible(l.id, !l.visible)) onChanged()
             }
-            PaintLayerActions(l, canMergeDown, canDelete, engine, onRename, onChanged)
+            PaintLayerActions(l, canMergeDown, canDelete, canClip, engine, onRename, onChanged)
         }
         if (selected) {
             MenuSlider(
@@ -1608,6 +1610,7 @@ private fun PaintLayerActions(
     l: PaintLayerInfo,
     canMergeDown: Boolean,
     canDelete: Boolean,
+    canClip: Boolean,
     engine: PaintEngine,
     onRename: () -> Unit,
     onChanged: () -> Unit,
@@ -1641,6 +1644,13 @@ private fun PaintLayerActions(
                 MenuItem(stringResource(R.string.paint_blend), XnotesIcons.contrast, more = true) { blends = true }
                 MenuItem(stringResource(R.string.paint_alpha_lock), if (l.alphaLock) XnotesIcons.check else XnotesIcons.lock) {
                     act { engine.setLayerAlphaLock(l.id, !l.alphaLock) }
+                }
+                MenuItem(
+                    stringResource(R.string.paint_clipping),
+                    if (l.clipped) XnotesIcons.check else XnotesIcons.link,
+                    enabled = canClip,
+                ) {
+                    act { engine.setLayerClipped(l.id, !l.clipped) }
                 }
                 MenuDivider()
                 MenuItem(stringResource(R.string.paint_move_up), XnotesIcons.arrowUp) { act { engine.moveLayer(l.id, 1) } }
@@ -2502,6 +2512,10 @@ private class PaintCanvasView(
         val bounds = ui.selectionBounds ?: return false
         val ok = engine.cropLayerToSelection(path, bounds)
         if (ok) {
+            ui.selectionActive = false
+            ui.selectionPath = null
+            ui.selectionBounds = null
+            ui.outline = null
             onEdit()
             invalidate()
         }

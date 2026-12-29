@@ -648,7 +648,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
 
     fun setLayerAlphaLock(id: Int, on: Boolean): Boolean = changeMeta(id) { it.alphaLock = on }
 
-    fun setLayerClipped(id: Int, on: Boolean): Boolean = changeMeta(id) { it.clipped = on }
+    fun setLayerClipped(id: Int, on: Boolean): Boolean {
+        if (on) {
+            val index = layers.indexOfFirst { it.id == id }
+            // The bottom layer has nothing below to clip to; a clipped layer needs an unclipped base.
+            if (index <= 0 || layers.subList(0, index).none { !it.clipped }) return false
+        }
+        return changeMeta(id) { it.clipped = on }
+    }
 
     /** Clear a layer's pixels as one undoable edit. */
     fun clearLayer(id: Int): Boolean {
@@ -1906,17 +1913,19 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun cropLayerToSelection(path: Path, bounds: RectF): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
-        val r = clippedSelectionBounds(bounds) ?: return false
+        clippedSelectionBounds(bounds) ?: return false
         // A flat background colour lives outside tiles; materialize it first so crop can punch holes.
         if (layer.baseColor != 0) {
             for (ty in 0 until tilesY) for (tx in 0 until tilesX) ensureTile(layer, tx, ty)
             noteBase(layer)
             layer.baseColor = 0
         }
-        for ((key, tile) in layer.tiles.toList()) {
-            if (tile.isRecycled) continue
+        // Copy-on-write each tile before clearing it so the crop is one undoable edit.
+        for (key in layer.tiles.keys.toList()) {
             val tx = key % tilesX
             val ty = key / tilesX
+            val tile = ensureTile(layer, tx, ty) ?: continue
+            if (tile.isRecycled) continue
             val c = Canvas(tile)
             c.save()
             c.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
@@ -1925,9 +1934,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             c.restore()
         }
         val cmd = commitCapture() ?: return false
-        layer.revision++
-        push(cmd)
-        onDirty?.invoke(0, 0, width, height, true)
+        commitPixel(layer, cmd)
         return true
     }
 
