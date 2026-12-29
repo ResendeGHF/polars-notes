@@ -4,6 +4,14 @@
 
 Version code: `109`
 
+### Painting custom canvas size, DPI, colour profiles and background
+
+- **New Painting** custom canvas now accepts **mm, cm, in or px**, converts between units through DPI, and validates that the resulting canvas fits the 1–8192 px engine limit; the chosen unit, dimensions and DPI are remembered for the next painting.
+- Added an editable **DPI** field with 72 / 150 / 300 / 600 presets (1–9999 range). DPI scales physical paper presets and physical custom sizes, leaves pixel presets fixed, and is stored on the painting (`paint_dpi`) and canvas document.
+- Added an **RGB / CMYK colour profile** picker on the creation page. RGB profiles include Display P3, sRGB IEC61966-2.1, the sRGB v4 ICC Appearance/Preference/Preference Display Class profiles and Adobe RGB (1998); CMYK profiles include ProCraft-style Generic CMYK, U.S. Web Coated (SWOP) v2, Coated FOGRA39, GRACoL 2006 Coated and Japan Color 2001 Coated. The selection persists in painting metadata (`paint_profile`).
+- Added **canvas background** colour swatches and a **Show background** switch. A hidden background previews as transparent checkerboard in the creation sheet, keeps the background layer hidden, and exports with alpha in PNG/WebP/SVG (other formats flatten onto white as before).
+- Added backward-compatible `paint_dpi` / `paint_profile` manifest fields in both paint codecs, clone/insert copying, English and Brazilian Portuguese strings, and unit tests for units, DPI, profiles and metadata persistence.
+
 ### Pixel paint selection, clipping, transforms and textures
 
 - Added multi-shape **selection modes** (New, Add, Subtract, Intersect), plus **Select all** and **Invert**, so multiple areas can be selected together or clipped/cut against one another; rectangle and lasso shapes can be combined.

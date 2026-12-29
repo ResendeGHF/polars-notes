@@ -47,8 +47,20 @@ object PaintExporter {
         size: SignatureSize,
         title: String,
     ): Result? {
-        val bitmap = engine.renderCompositeBitmap(MAX_SIDE, Color.WHITE) ?: return null
+        val rendered = engine.renderCompositeBitmap(MAX_SIDE, Color.TRANSPARENT) ?: return null
+        val supportsAlpha = format == PaintExportFormat.PNG ||
+            format == PaintExportFormat.WEBP_LOSSLESS ||
+            format == PaintExportFormat.WEBP_LOSSY ||
+            format == PaintExportFormat.SVG
+        var bitmap = rendered
         try {
+            if (!supportsAlpha) {
+                val opaque = Bitmap.createBitmap(rendered.width, rendered.height, Bitmap.Config.ARGB_8888)
+                val c = Canvas(opaque)
+                c.drawColor(Color.WHITE)
+                c.drawBitmap(rendered, 0f, 0f, null)
+                bitmap = opaque
+            }
             if (signature != null && !signature.isEmpty) {
                 PaintSignatureRenderer.draw(Canvas(bitmap), bitmap.width, bitmap.height, signature, position, size)
             }
@@ -62,7 +74,8 @@ object PaintExporter {
         } catch (_: Throwable) {
             return null
         } finally {
-            if (!bitmap.isRecycled) bitmap.recycle()
+            if (bitmap !== rendered && !bitmap.isRecycled) bitmap.recycle()
+            if (!rendered.isRecycled) rendered.recycle()
         }
     }
 

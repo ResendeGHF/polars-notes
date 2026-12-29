@@ -47,6 +47,34 @@ class PaintCreationTest {
         assertTrue(PaintPapers.millimetres(PaintPapers.A4, Orientation.LANDSCAPE) == (297.0 to 210.0))
     }
 
+    @Test fun customUnitsDpiAndProfilesWork() {
+        // Units: cm, in and px convert through DPI; changing unit keeps the same physical size.
+        assertEquals(1181 to 2362, PaintPapers.pixels(PaintPapers.CUSTOM, Orientation.PORTRAIT, screen, 10.0, 20.0, 300, PaintPaperUnit.CENTIMETRES))
+        assertEquals(300 to 600, PaintPapers.pixels(PaintPapers.CUSTOM, Orientation.PORTRAIT, screen, 2.0, 4.0, 150, PaintPaperUnit.INCHES))
+        assertEquals(1200 to 1800, PaintPapers.pixels(PaintPapers.CUSTOM, Orientation.PORTRAIT, screen, 1200.0, 1800.0, 72, PaintPaperUnit.PIXELS))
+        assertEquals(1.0, PaintPapers.convertUnit(25.4, PaintPaperUnit.MILLIMETRES, PaintPaperUnit.INCHES, 150), 1e-6)
+        assertEquals(2.54, PaintPapers.convertUnit(1.0, PaintPaperUnit.INCHES, PaintPaperUnit.CENTIMETRES, 150), 1e-6)
+        assertEquals(300.0, PaintPapers.convertUnit(1.0, PaintPaperUnit.INCHES, PaintPaperUnit.PIXELS, 300), 1e-6)
+        // DPI scales physical presets but not pixel presets.
+        assertEquals(2480 to 3508, PaintPapers.pixels(PaintPapers.A4, Orientation.PORTRAIT, screen, dpi = 300))
+        assertEquals(2048 to 2048, PaintPapers.pixels(PaintPapers.SQUARE, Orientation.PORTRAIT, screen, dpi = 600))
+        assertTrue(PaintPapers.isCustomSizeValid(100.0, 150.0, PaintPaperUnit.MILLIMETRES, 150))
+        assertFalse(PaintPapers.isCustomSizeValid(99999.0, 10.0, PaintPaperUnit.PIXELS, 150))
+        assertFalse(PaintPapers.isCustomSizeValid(0.0, 10.0, PaintPaperUnit.PIXELS, 150))
+        assertFalse(PaintPapers.isCustomSizeValid(100.0, 100.0, PaintPaperUnit.MILLIMETRES, 0))
+        // RGB and CMYK profiles (ProCraft/Krita-style catalogues) are present and normalised.
+        assertTrue(PaintProfiles.RGB.any { it.name == "sRGB IEC61966-2.1" })
+        assertTrue(PaintProfiles.RGB.any { it.name == "Display P3" })
+        assertTrue(PaintProfiles.RGB.any { it.name == "Adobe RGB (1998)" })
+        assertTrue(PaintProfiles.CMYK.any { it.name == "Generic CMYK" })
+        assertTrue(PaintProfiles.CMYK.size >= 4)
+        assertTrue(PaintProfiles.CMYK.all { it.space == PaintProfileSpace.CMYK })
+        assertEquals("generic_cmyk", PaintProfiles.normalizedId("generic_cmyk"))
+        assertEquals(PaintProfiles.DEFAULT_ID, PaintProfiles.normalizedId("unknown"))
+        assertTrue(PaintProfiles.isCmyk("fogra39"))
+        assertFalse(PaintProfiles.isCmyk("display_p3"))
+    }
+
     @Test fun everyDrawingReferenceProducesFiniteGeometry() {
         for (id in PaintReferences.PRESETS) {
             val g = PaintReferences.geometry(id, 1000f, 1400f)

@@ -23,6 +23,8 @@ import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
 import com.xnotes.core.model.PaintItem
 import com.xnotes.core.model.PaintLayer
+import com.xnotes.core.model.PaintPapers
+import com.xnotes.core.model.PaintProfiles
 import com.xnotes.core.model.PagePattern
 import com.xnotes.core.model.PageTemplates
 import com.xnotes.core.model.PageSize
@@ -555,6 +557,8 @@ class DocumentCodec(
         if (item.angle != 0.0) j.name("angle").value(item.angle)
         PaintReferences.normalize(item.reference)?.let { j.name("reference").value(it) }
         if (!item.referenceVisible) j.name("reference_visible").value(false)
+        if (item.dpi != PaintPapers.DPI) j.name("paint_dpi").value(item.dpi)
+        if (item.colorProfile != PaintProfiles.DEFAULT_ID) j.name("paint_profile").value(item.colorProfile)
         PaintJson.writeLayers(j, item, assets, nextAsset)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
@@ -1320,6 +1324,8 @@ class DocumentCodec(
         val omittedBy: Int,
         val reference: String? = null,
         val referenceVisible: Boolean = true,
+        val dpi: Int = PaintPapers.DPI,
+        val colorProfile: String = PaintProfiles.DEFAULT_ID,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1613,6 +1619,8 @@ class DocumentCodec(
         var paintH = 0
         var paintReference: String? = null
         var paintReferenceVisible = true
+        var paintDpi = PaintPapers.DPI
+        var paintProfile = PaintProfiles.DEFAULT_ID
         var paintLayers: List<PaintLayerSpec> = emptyList()
     }
 
@@ -1750,6 +1758,8 @@ class DocumentCodec(
                 "paint_h" -> s.paintH = intOr(p, 0)
                 "reference" -> s.paintReference = stringOrNull(p)
                 "reference_visible" -> s.paintReferenceVisible = boolOr(p, true)
+                "paint_dpi" -> s.paintDpi = intOr(p, PaintPapers.DPI)
+                "paint_profile" -> s.paintProfile = stringOr(p, PaintProfiles.DEFAULT_ID)
                 "layers" -> s.paintLayers = PaintJson.readLayers(p)
                 else -> p.skipValue()
             }
@@ -1779,7 +1789,7 @@ class DocumentCodec(
                         PendingPaint(
                             items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
                             s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid, s.omittedBy,
-                            s.paintReference, s.paintReferenceVisible,
+                            s.paintReference, s.paintReferenceVisible, s.paintDpi, s.paintProfile,
                         ),
                     )
                 }
@@ -2429,6 +2439,8 @@ class DocumentCodec(
         return PaintItem(
             rect, spec.width, spec.height, layers, spec.angle,
             PaintReferences.normalize(spec.reference), spec.referenceVisible,
+            spec.dpi.coerceIn(PaintPapers.MIN_DPI, PaintPapers.MAX_DPI),
+            PaintProfiles.normalizedId(spec.colorProfile),
         ).also {
             it.uid = spec.uid ?: legacyUid("paint", it, spec.index)
             it.locked = spec.locked

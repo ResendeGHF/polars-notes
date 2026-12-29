@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import android.content.Context
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,11 +83,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.xnotes.R
 import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.PaintItem
 import com.xnotes.core.model.PaintPaperPreset
 import com.xnotes.core.model.PaintPaperUnit
 import com.xnotes.core.model.PaintPapers
+import com.xnotes.core.model.PaintProfileSpace
+import com.xnotes.core.model.PaintProfiles
 import com.xnotes.core.model.Rgba
 import com.xnotes.paint.PaintReferences
+import com.xnotes.settings.SwatchRole
 import com.xnotes.paint.RefWeight
 import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.ui.icons.XnotesIcons
@@ -100,6 +106,20 @@ private const val PAINT_DPI = PaintPapers.DPI
 
 private fun paintMmText(v: Double): String =
     if (v == Math.floor(v)) v.toInt().toString() else String.format(java.util.Locale.ROOT, "%.1f", v)
+
+private fun paintNumText(v: Double): String {
+    if (!v.isFinite()) return ""
+    if (v == Math.floor(v)) return v.toInt().toString()
+    return String.format(java.util.Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.')
+}
+
+@Composable
+private fun paintUnitLabel(unit: PaintPaperUnit): String = when (unit) {
+    PaintPaperUnit.MILLIMETRES -> stringResource(R.string.paint_unit_mm)
+    PaintPaperUnit.CENTIMETRES -> stringResource(R.string.paint_unit_cm)
+    PaintPaperUnit.INCHES -> stringResource(R.string.paint_unit_in)
+    PaintPaperUnit.PIXELS -> stringResource(R.string.paint_unit_px)
+}
 
 @Composable
 private fun paintPaperLabel(id: String): String = when (id) {
@@ -153,10 +173,10 @@ private fun paintReferenceLabel(id: String): String = when (id) {
 }
 
 @Composable
-private fun paintPaperDimsLabel(id: String, orientation: Orientation, screen: Pair<Int, Int>): String {
+private fun paintPaperDimsLabel(id: String, orientation: Orientation, screen: Pair<Int, Int>, dpi: Int): String {
     if (id == PaintPapers.CUSTOM) return ""
-    val preset = PaintPapers.preset(id)
-    if (preset?.unit == PaintPaperUnit.MILLIMETRES) {
+    val unit = PaintPapers.preset(id)?.unit
+    if (unit != null && unit != PaintPaperUnit.PIXELS) {
         val (a, b) = PaintPapers.millimetres(id, orientation) ?: return ""
         return stringResource(
             R.string.page_size_mm,
@@ -164,7 +184,7 @@ private fun paintPaperDimsLabel(id: String, orientation: Orientation, screen: Pa
             paintMmText(b.roundToInt().toDouble()),
         )
     }
-    val (w, h) = PaintPapers.pixels(id, orientation, screen)
+    val (w, h) = PaintPapers.pixels(id, orientation, screen, dpi = dpi)
     return stringResource(R.string.paint_size_px, w, h)
 }
 
@@ -176,10 +196,29 @@ internal fun ReferenceSheet(
     ink: Rgba = Rgba(56, 104, 148, 255),
     accent: Rgba = Rgba(190, 70, 70, 255),
     paper: Color = Color.White,
+    checker: Boolean = false,
 ) {
     val inkColor = ink.toComposeColor()
     val accentColor = accent.toComposeColor()
-    ComposeCanvas(modifier.background(paper)) {
+    ComposeCanvas(modifier) {
+        if (checker) {
+            val cell = 12f
+            var y = 0f
+            var row = 0
+            while (y < size.height) {
+                var x = if ((row and 1) == 0) 0f else cell
+                var col = 0
+                while (x < size.width) {
+                    drawRect(if (((row + col) and 1) == 0) Color(0xFFF5F5F5) else Color(0xFFE1E1E1), Offset(x, y), androidx.compose.ui.geometry.Size(minOf(cell, size.width - x), minOf(cell, size.height - y)))
+                    x += cell
+                    col++
+                }
+                y += cell
+                row++
+            }
+        } else {
+            drawRect(paper)
+        }
         val geo = PaintReferences.geometry(id, size.width, size.height)
         if (geo.isEmpty) return@ComposeCanvas
         val u = minOf(size.width, size.height).coerceAtLeast(1f)
@@ -224,12 +263,11 @@ internal fun ReferenceSheet(
 }
 
 @Composable
-private fun PaintMmField(value: String, label: String, range: ClosedFloatingPointRange<Double>, onChange: (String) -> Unit) {
+private fun PaintNumberField(value: String, label: String, ok: Boolean, onChange: (String) -> Unit) {
     val palette = LocalPalette.current
     val panel = panelColors()
     val text = palette.text.toComposeColor()
     val accent = palette.accent.toComposeColor()
-    val ok = value.toDoubleOrNull()?.let { it in range } == true
     var focused by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     BasicTextField(
@@ -241,7 +279,7 @@ private fun PaintMmField(value: String, label: String, range: ClosedFloatingPoin
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { }),
         modifier = Modifier
-            .width(72.dp)
+            .width(76.dp)
             .height(40.dp)
             .semantics { contentDescription = label }
             .onFocusChanged { focused = it.isFocused }
@@ -284,30 +322,39 @@ internal fun NewPaintingScreen(
         val border = palette.border.toComposeColor()
         val selFg = palette.selectionForeground.toComposeColor()
         val prefs = editor.preferences
+        val paintPrefs = remember { context.getSharedPreferences("paint_tools", Context.MODE_PRIVATE) }
         val screen = remember { screenPaintSize(context) }
         val focusManager = LocalFocusManager.current
 
         var name by remember { mutableStateOf(TextFieldValue(initialName, TextRange(initialName.length))) }
         var size by remember { mutableStateOf(PaintPapers.fromPageSize(prefs.defaultPageSize)) }
         var orientation by remember { mutableStateOf(prefs.defaultPageOrientation) }
-        var customW by remember { mutableStateOf(paintMmText(prefs.customPageWidthMm)) }
-        var customH by remember { mutableStateOf(paintMmText(prefs.customPageHeightMm)) }
+        var customW by remember { mutableStateOf(paintPrefs.getString("new_width", null) ?: paintMmText(prefs.customPageWidthMm)) }
+        var customH by remember { mutableStateOf(paintPrefs.getString("new_height", null) ?: paintMmText(prefs.customPageHeightMm)) }
+        var customUnit by remember {
+            mutableStateOf(paintPrefs.getString("new_unit", null)?.let(PaintPaperUnit::fromId) ?: PaintPaperUnit.MILLIMETRES)
+        }
+        var dpiText by remember { mutableStateOf(paintPrefs.getInt("new_dpi", PaintPapers.DPI).toString()) }
+        var colorProfileId by remember { mutableStateOf(PaintProfiles.normalizedId(paintPrefs.getString("new_profile", null))) }
+        var profileSpace by remember { mutableStateOf(PaintProfiles.profile(colorProfileId).space) }
+        var background by remember { mutableStateOf(Rgba(255, 255, 255, 255)) }
+        var backgroundHidden by remember { mutableStateOf(false) }
         var reference by remember { mutableStateOf(PaintReferences.NONE) }
 
         val custom = size == PaintPapers.CUSTOM
-        val range = PaintPapers.CUSTOM_MIN_MM..PaintPapers.CUSTOM_MAX_MM
-        val cw = customW.toDoubleOrNull()?.takeIf { it in range }
-        val ch = customH.toDoubleOrNull()?.takeIf { it in range }
-        val customPortrait = (cw ?: prefs.customPageWidthMm) <= (ch ?: prefs.customPageHeightMm)
+        val dpi = dpiText.trim().toIntOrNull()?.takeIf { it in PaintPapers.MIN_DPI..PaintPapers.MAX_DPI }
+        val dpiOk = dpi != null
+        val effectiveDpi = dpi ?: PaintPapers.DPI
+        val cw = customW.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        val ch = customH.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+        val customSizeOk = !custom || PaintPapers.isCustomSizeValid(cw, ch, customUnit, effectiveDpi)
+        val customPortrait = (cw ?: 1.0) <= (ch ?: 1.0)
         val portrait = if (custom) customPortrait else orientation == Orientation.PORTRAIT
-        val sizeOk = !custom || (cw != null && ch != null)
-        val canCreate = !busy && sizeOk
-        val previewWmm = cw ?: prefs.customPageWidthMm
-        val previewHmm = ch ?: prefs.customPageHeightMm
+        val canCreate = !busy && dpiOk && customSizeOk
         val previewPx = if (custom) {
-            PaintPapers.pixels(PaintPapers.CUSTOM, orientation, screen, previewWmm, previewHmm)
+            PaintPapers.pixels(PaintPapers.CUSTOM, orientation, screen, cw ?: 100.0, ch ?: 100.0, effectiveDpi, customUnit)
         } else {
-            PaintPapers.pixels(size, orientation, screen)
+            PaintPapers.pixels(size, orientation, screen, dpi = effectiveDpi)
         }
         val aspect = (previewPx.second.toFloat() / previewPx.first.toFloat().coerceAtLeast(1f)).coerceIn(0.45f, 2.2f)
 
@@ -320,14 +367,40 @@ internal fun NewPaintingScreen(
             orientation = o
         }
 
+        fun switchCustomUnit(to: PaintPaperUnit) {
+            if (to == customUnit) return
+            cw?.let { customW = paintNumText(PaintPapers.convertUnit(it, customUnit, to, effectiveDpi)) }
+            ch?.let { customH = paintNumText(PaintPapers.convertUnit(it, customUnit, to, effectiveDpi)) }
+            customUnit = to
+        }
+
         fun create() {
             if (!canCreate) return
+            val useDpi = dpi ?: return
             val (w, h) = if (custom) {
-                PaintPapers.pixels(PaintPapers.CUSTOM, orientation, screen, cw ?: prefs.customPageWidthMm, ch ?: prefs.customPageHeightMm)
+                PaintPapers.pixels(PaintPapers.CUSTOM, orientation, screen, cw ?: 1.0, ch ?: 1.0, useDpi, customUnit)
             } else {
-                PaintPapers.pixels(size, orientation, screen)
+                PaintPapers.pixels(size, orientation, screen, dpi = useDpi)
             }
-            onCreate(name.text, Editor.NewPaintingSetup(w, h, reference))
+            paintPrefs.edit()
+                .putInt("new_dpi", useDpi)
+                .putString("new_profile", colorProfileId)
+                .putString("new_unit", customUnit.id)
+                .putString("new_width", customW)
+                .putString("new_height", customH)
+                .apply()
+            onCreate(
+                name.text,
+                Editor.NewPaintingSetup(
+                    width = w,
+                    height = h,
+                    reference = reference,
+                    dpi = useDpi,
+                    colorProfile = PaintProfiles.normalizedId(colorProfileId),
+                    backgroundColor = background,
+                    backgroundHidden = backgroundHidden,
+                ),
+            )
         }
 
         @Composable
@@ -349,7 +422,7 @@ internal fun NewPaintingScreen(
                             Text(paintPaperLabel(size), color = text, fontSize = 14.sp, maxLines = 1)
                             if (!custom) {
                                 Text(
-                                    paintPaperDimsLabel(size, orientation, screen),
+                                    paintPaperDimsLabel(size, orientation, screen, effectiveDpi),
                                     color = dim, fontSize = 12.sp, maxLines = 1,
                                 )
                             }
@@ -357,12 +430,20 @@ internal fun NewPaintingScreen(
                         }
                         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                             for (id in PaintPapers.ORDER) {
-                                val dims = paintPaperDimsLabel(id, orientation, screen)
+                                val dims = paintPaperDimsLabel(id, orientation, screen, effectiveDpi)
                                 ChoiceMenuItem(id == size, onClick = {
                                     if (id == PaintPapers.CUSTOM && !custom) {
-                                        val (curW, curH) = PaintPapers.pixels(size, orientation, screen)
-                                        customW = paintMmText(PageSize.pxToMm(curW.toDouble(), PAINT_DPI))
-                                        customH = paintMmText(PageSize.pxToMm(curH.toDouble(), PAINT_DPI))
+                                        val (curW, curH) = PaintPapers.pixels(size, orientation, screen, dpi = effectiveDpi)
+                                        val isPx = PaintPapers.preset(size)?.unit == PaintPaperUnit.PIXELS
+                                        if (isPx) {
+                                            customUnit = PaintPaperUnit.PIXELS
+                                            customW = curW.toString()
+                                            customH = curH.toString()
+                                        } else {
+                                            customUnit = PaintPaperUnit.MILLIMETRES
+                                            customW = paintNumText(PaintPaperUnit.MILLIMETRES.fromPixels(curW.toDouble(), effectiveDpi))
+                                            customH = paintNumText(PaintPaperUnit.MILLIMETRES.fromPixels(curH.toDouble(), effectiveDpi))
+                                        }
                                     }
                                     size = id
                                     open = false
@@ -394,17 +475,133 @@ internal fun NewPaintingScreen(
                 }
                 if (custom) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PaintMmField(customW, stringResource(R.string.width_mm), range) { customW = it }
+                        PaintNumberField(customW, stringResource(R.string.paint_width, paintUnitLabel(customUnit)), cw != null) { customW = it }
                         Text("×", color = dim, fontSize = 13.sp)
-                        PaintMmField(customH, stringResource(R.string.height_mm), range) { customH = it }
-                        Text("mm", color = dim, fontSize = 13.sp)
+                        PaintNumberField(customH, stringResource(R.string.paint_height, paintUnitLabel(customUnit)), ch != null) { customH = it }
+                        Text(paintUnitLabel(customUnit), color = dim, fontSize = 13.sp)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.widthIn(max = 312.dp),
+                    ) {
+                        for (unit in PaintPaperUnit.entries) {
+                            ModeChip(paintUnitLabel(unit), selected = customUnit == unit) { switchCustomUnit(unit) }
+                        }
+                    }
+                    if (!customSizeOk) {
+                        Text(
+                            stringResource(R.string.paint_custom_size_px_range, PaintItem.MAX_SIDE),
+                            color = palette.danger.toComposeColor(), fontSize = 12.sp,
+                            textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.paint_size_px, previewPx.first, previewPx.second),
+                            color = dim, fontSize = 12.sp,
+                        )
                     }
                 }
-                if (custom && (cw == null || ch == null)) {
+            }
+        }
+
+        @Composable
+        fun CanvasSettings() {
+            Column(
+                Modifier.widthIn(max = 312.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.paint_dpi), color = text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    PaintNumberField(
+                        value = dpiText,
+                        label = stringResource(R.string.paint_dpi),
+                        ok = dpiOk,
+                        onChange = { dpiText = it.filter { c -> c.isDigit() }.take(4) },
+                    )
+                    Text(stringResource(R.string.paint_dpi_unit), color = dim, fontSize = 12.sp)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (presetDpi in listOf(72, 150, 300, 600)) {
+                        ModeChip(presetDpi.toString(), selected = dpiText.trim() == presetDpi.toString()) { dpiText = presetDpi.toString() }
+                    }
+                }
+                if (!dpiOk) {
                     Text(
-                        stringResource(R.string.custom_size_range, paintMmText(range.start), paintMmText(range.endInclusive)),
+                        stringResource(R.string.paint_dpi_range, PaintPapers.MIN_DPI, PaintPapers.MAX_DPI),
                         color = palette.danger.toComposeColor(), fontSize = 12.sp,
                     )
+                } else if (!custom) {
+                    Text(
+                        stringResource(R.string.paint_size_px, previewPx.first, previewPx.second),
+                        color = dim, fontSize = 12.sp,
+                    )
+                }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            stringResource(R.string.paint_color_profile),
+                            color = text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(Modifier.width(128.dp)) {
+                            PanelSegmented(
+                                options = listOf(stringResource(R.string.paint_profile_rgb), stringResource(R.string.paint_profile_cmyk)),
+                                selected = if (profileSpace == PaintProfileSpace.CMYK) 1 else 0,
+                                onSelect = { index ->
+                                    val space = if (index == 1) PaintProfileSpace.CMYK else PaintProfileSpace.RGB
+                                    profileSpace = space
+                                    if (PaintProfiles.profile(colorProfileId).space != space) {
+                                        colorProfileId = PaintProfiles.defaultForSpace(space).id
+                                    }
+                                },
+                                height = 30.dp,
+                                sunken = false,
+                            )
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth()) {
+                        var open by remember { mutableStateOf(false) }
+                        val currentProfile = PaintProfiles.profile(colorProfileId)
+                        Row(
+                            Modifier.fillMaxWidth().height(38.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(panel.card)
+                                .clickable(role = Role.DropdownList) { open = true }
+                                .padding(start = 12.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                currentProfile.name,
+                                color = text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(XnotesIcons.chevronDown, null, tint = dim, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                            for (p in PaintProfiles.forSpace(profileSpace)) {
+                                ChoiceMenuItem(p.id == colorProfileId, onClick = { colorProfileId = p.id; open = false }) { fg ->
+                                    Text(p.name, color = fg, fontSize = 13.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                PanelCard(padding = PaddingValues(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
+                    PanelSwitch(stringResource(R.string.paint_background_show), !backgroundHidden) { backgroundHidden = !it }
+                    if (!backgroundHidden) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(start = 8.dp, top = 2.dp),
+                        ) {
+                            CompositionLocalProvider(LocalEyedropper provides false) {
+                                SwatchCircles(editor, SwatchRole.PAPER, background) { background = it }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -423,7 +620,10 @@ internal fun NewPaintingScreen(
                     .clip(RoundedCornerShape(4.dp))
                     .border(1.dp, edge, RoundedCornerShape(4.dp)),
             ) {
-                ReferenceSheet(reference, Modifier.fillMaxSize())
+                ReferenceSheet(
+                    reference, Modifier.fillMaxSize(),
+                    paper = background.toComposeColor(), checker = backgroundHidden,
+                )
             }
         }
 
@@ -446,7 +646,10 @@ internal fun NewPaintingScreen(
                             .clip(RoundedCornerShape(3.dp))
                             .border(1.dp, border, RoundedCornerShape(3.dp)),
                     ) {
-                        ReferenceSheet(id, Modifier.fillMaxSize())
+                        ReferenceSheet(
+                            id, Modifier.fillMaxSize(),
+                            paper = background.toComposeColor(), checker = backgroundHidden,
+                        )
                     }
                 }
                 Spacer(Modifier.size(4.dp))
@@ -537,6 +740,7 @@ internal fun NewPaintingScreen(
                             ) {
                                 PreviewSheet(220.dp, 300.dp)
                                 SizeRow()
+                                CanvasSettings()
                                 Text(
                                     stringResource(R.string.paint_reference_hint),
                                     color = dim, fontSize = 12.sp, lineHeight = 17.sp,
@@ -590,6 +794,7 @@ internal fun NewPaintingScreen(
                                 ) {
                                     PreviewSheet(130.dp, 190.dp)
                                     SizeRow()
+                                    CanvasSettings()
                                     Text(
                                         stringResource(R.string.paint_reference_hint),
                                         color = dim, fontSize = 12.sp, lineHeight = 17.sp,

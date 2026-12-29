@@ -58,6 +58,10 @@ class PaintItem(
     var reference: String? = null,
     /** Whether the eye button currently shows [reference] in the paint editor. */
     var referenceVisible: Boolean = true,
+    /** Canvas resolution chosen for this painting (used for physical dimensions/export metadata). */
+    var dpi: Int = PageSize.DEFAULT_DPI,
+    /** Colour profile id from [PaintProfiles] (RGB or CMYK). */
+    var colorProfile: String = PaintProfiles.DEFAULT_ID,
 ) : CanvasItem, Resizable {
     override val kind: String get() = KIND
     override var layer: Int = 0

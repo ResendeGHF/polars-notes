@@ -8886,6 +8886,7 @@ class Editor(
             com.xnotes.core.geometry.Rect(source.rect.left, source.rect.top, source.rect.w, source.rect.h),
             source.width, source.height, out, source.angle,
             com.xnotes.paint.PaintReferences.normalize(source.reference), source.referenceVisible,
+            source.dpi, source.colorProfile,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
     }
 
@@ -9026,37 +9027,59 @@ class Editor(
         return ok
     }
 
-    /** What the New Painting screen chose: pixel dimensions and an optional drawing reference preset. */
-    class NewPaintingSetup(val width: Int, val height: Int, val reference: String?)
+    /** What the New Painting screen chose: size, DPI, colour profile, background and reference. */
+    class NewPaintingSetup(
+        val width: Int,
+        val height: Int,
+        val reference: String?,
+        val dpi: Int = com.xnotes.core.model.PaintPapers.DPI,
+        val colorProfile: String = com.xnotes.core.model.PaintProfiles.DEFAULT_ID,
+        val backgroundColor: com.xnotes.core.model.Rgba = com.xnotes.core.model.Rgba(255, 255, 255, 255),
+        val backgroundHidden: Boolean = false,
+    )
 
     /**
      * Creates a new painting stored in our normal `.pcanva` bundle: one [PaintItem] sized to
-     * [setup]'s width x height pixels with a white background layer, an empty transparent layer
-     * and an optional on-screen drawing reference. Returns its URI, or null. IO.
+     * [setup]'s width x height pixels with the chosen background layer (visible or hidden), an
+     * empty transparent layer, DPI/colour-profile metadata and an optional drawing reference.
+     * Returns its URI, or null. IO.
      */
     fun createBlankPaintFile(treeUri: String, parentDocId: String, rawName: String, setup: NewPaintingSetup): String? {
         val w = setup.width.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
         val h = setup.height.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val dpi = setup.dpi.coerceIn(com.xnotes.core.model.PaintPapers.MIN_DPI, com.xnotes.core.model.PaintPapers.MAX_DPI)
+        val profile = com.xnotes.core.model.PaintProfiles.normalizedId(setup.colorProfile)
+        val bg = setup.backgroundColor
+        val bgArgb = android.graphics.Color.argb(bg.a.coerceIn(0, 255), bg.r.coerceIn(0, 255), bg.g.coerceIn(0, 255), bg.b.coerceIn(0, 255))
         val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.CANVAS)
-        val white = runCatching {
-            java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.WHITE)) }
+        val backgroundFile = runCatching {
+            java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(bgArgb)) }
         }.getOrNull() ?: return null
         val clear = runCatching {
             java.io.File.createTempFile("paint", ".png", imageDir).apply { writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.TRANSPARENT)) }
-        }.getOrNull() ?: run { white.delete(); return null }
+        }.getOrNull() ?: run { backgroundFile.delete(); return null }
         val layers = mutableListOf(
-            com.xnotes.core.model.PaintLayer(1, appContext.getString(R.string.paint_layer_background), true, 1.0, "normal", com.xnotes.core.model.ImageData(white, 1, 1)),
+            com.xnotes.core.model.PaintLayer(
+                1, appContext.getString(R.string.paint_layer_background), !setup.backgroundHidden, 1.0, "normal",
+                com.xnotes.core.model.ImageData(backgroundFile, 1, 1),
+            ),
             com.xnotes.core.model.PaintLayer(2, appContext.getString(R.string.layer_n, 1), true, 1.0, "normal", com.xnotes.core.model.ImageData(clear, 1, 1)),
         )
         val item = com.xnotes.core.model.PaintItem(
             com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()), w, h, layers,
             reference = com.xnotes.paint.PaintReferences.normalize(setup.reference),
             referenceVisible = true,
+            dpi = dpi,
+            colorProfile = profile,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
-        val doc = com.xnotes.core.infinite.InfiniteDocument(created = System.currentTimeMillis(), fileId = FileIdentity.newId())
+        val doc = com.xnotes.core.infinite.InfiniteDocument(
+            dpi = dpi,
+            created = System.currentTimeMillis(),
+            fileId = FileIdentity.newId(),
+        )
         doc.background = doc.background.copy(
             pattern = com.xnotes.core.model.PagePattern.NONE,
-            paperColor = com.xnotes.core.model.Rgba(255, 255, 255, 255),
+            paperColor = if (setup.backgroundHidden) com.xnotes.core.model.Rgba(0, 0, 0, 0) else bg,
         )
         doc.add(item)
         return createNoteFile(treeUri, parentDocId, name, stableId = doc.fileId) { canvasCodec.write(doc, it) }

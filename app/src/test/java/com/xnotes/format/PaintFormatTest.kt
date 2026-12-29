@@ -43,6 +43,8 @@ class PaintFormatTest {
             it.link = "https://example.org"
             it.reference = com.xnotes.paint.PaintReferences.PERSPECTIVE_2
             it.referenceVisible = false
+            it.dpi = 300
+            it.colorProfile = "generic_cmyk"
         }
 
     private fun canvasBytes(doc: InfiniteDocument): ByteArray =
@@ -82,6 +84,8 @@ class PaintFormatTest {
         assertTrue(text.contains("\"paint_w\":320"))
         assertTrue(text.contains("\"reference\":\"perspective_2\""))
         assertTrue(text.contains("\"reference_visible\":false"))
+        assertTrue(text.contains("\"paint_dpi\":300"))
+        assertTrue(text.contains("\"paint_profile\":\"generic_cmyk\""))
         // A drawing reference is metadata only: no extra asset/pixels are stored for it.
         assertEquals(2, Regex("image-[0-9]+\\.png").findAll(text).count())
         assertTrue(text.contains("\"blend\":\"multiply\""))
@@ -95,6 +99,8 @@ class PaintFormatTest {
         assertEquals(480, paint.height)
         assertEquals(com.xnotes.paint.PaintReferences.PERSPECTIVE_2, paint.reference)
         assertFalse(paint.referenceVisible)
+        assertEquals(300, paint.dpi)
+        assertEquals("generic_cmyk", paint.colorProfile)
         assertEquals(Rect(10.0, 20.0, 320.0, 480.0), paint.rect)
         assertEquals(0.25, paint.angle, 0.0)
         assertEquals(2, paint.layer)
@@ -129,6 +135,8 @@ class PaintFormatTest {
         assertEquals("paint-uid", paint.uid)
         assertEquals(com.xnotes.paint.PaintReferences.PERSPECTIVE_2, paint.reference)
         assertFalse(paint.referenceVisible)
+        assertEquals(300, paint.dpi)
+        assertEquals("generic_cmyk", paint.colorProfile)
     }
 
     @Test fun plainPaintingsDefaultToNoReferenceAndDeepCopyPreservesReference() {
@@ -144,10 +152,14 @@ class PaintFormatTest {
         val text = manifest(bytes)
         assertFalse(text.contains("\"reference\""))
         assertFalse(text.contains("reference_visible"))
+        assertFalse(text.contains("\"paint_dpi\""))
+        assertFalse(text.contains("\"paint_profile\""))
         val back = canvasCodec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("paint-plain").toFile())
         val read = back.items.single() as PaintItem
         assertNull(read.reference)
         assertTrue(read.referenceVisible)
+        assertEquals(150, read.dpi)
+        assertEquals("srgb", read.colorProfile)
         // Deep copies keep the reference and the eye toggle; unknown ids are ignored by the model.
         val src = item(PaintLayer(1, "Base", image = ImageData(png(4, 5), 64, 48)))
         val copy = src.deepCopy(FakeTextMeasurer()) as PaintItem
