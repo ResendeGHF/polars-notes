@@ -694,6 +694,13 @@ class CanvasState(
     var contentH: Double = 2 * MARGIN
         private set
 
+    // Row bounds cached alongside pageRects so hit-testing, visible-page selection and cache-band
+    // queries binary-search rows instead of scanning every page/row in a long document.
+    private var rowLeftArr = DoubleArray(0)
+    private var rowTopArr = DoubleArray(0)
+    private var rowRightArr = DoubleArray(0)
+    private var rowBottomArr = DoubleArray(0)
+
     // --- layout ---
 
     /**
@@ -750,6 +757,10 @@ class CanvasState(
         val pages = document.pages
         if (pages.isEmpty()) {
             pageRects = emptyList()
+            rowLeftArr = DoubleArray(0)
+            rowTopArr = DoubleArray(0)
+            rowRightArr = DoubleArray(0)
+            rowBottomArr = DoubleArray(0)
             contentW = 2 * sideMargin
             contentH = 2 * vertMargin
             currentRow = 0
@@ -761,16 +772,25 @@ class CanvasState(
         val rowWidths = rows.map { r -> r.sumOf { displayW(pages[it]) } + (r.last - r.first) * pageGap }
         val rowHeights = rows.map { r -> r.maxOf { displayH(pages[it]) } }
         val rects = arrayOfNulls<Rect>(pages.size)
+        val rowLeft = DoubleArray(rows.size)
+        val rowTop = DoubleArray(rows.size)
+        val rowRight = DoubleArray(rows.size)
+        val rowBottom = DoubleArray(rows.size)
         if (verticalScroll) {
             // Rows stack top-down, centred against the widest row.
             val maxW = rowWidths.max()
             var y = vertMargin // vertical top margin (keeps the page below the toolbar)
             for ((ri, row) in rows.withIndex()) {
-                var x = sideMargin + (maxW - rowWidths[ri]) / 2.0
+                val left = sideMargin + (maxW - rowWidths[ri]) / 2.0
+                var x = left
                 for (i in row) {
                     rects[i] = Rect(x, y + (rowHeights[ri] - displayH(pages[i])) / 2.0, displayW(pages[i]), displayH(pages[i]))
                     x += displayW(pages[i]) + pageGap
                 }
+                rowLeft[ri] = left
+                rowTop[ri] = y
+                rowRight[ri] = left + rowWidths[ri]
+                rowBottom[ri] = y + rowHeights[ri]
                 y += rowHeights[ri] + pageGap
             }
             contentW = maxW + 2 * sideMargin
@@ -780,17 +800,26 @@ class CanvasState(
             val maxH = rowHeights.max()
             var x = sideMargin
             for ((ri, row) in rows.withIndex()) {
+                val left = x
                 var rx = x
                 for (i in row) {
                     rects[i] = Rect(rx, vertMargin + (rowHeights[ri] - displayH(pages[i])) / 2.0, displayW(pages[i]), displayH(pages[i]))
                     rx += displayW(pages[i]) + pageGap
                 }
+                rowLeft[ri] = left
+                rowTop[ri] = vertMargin
+                rowRight[ri] = left + rowWidths[ri]
+                rowBottom[ri] = vertMargin + rowHeights[ri]
                 x += rowWidths[ri] + pageGap
             }
             contentW = (x - pageGap) + sideMargin
             contentH = maxH + 2 * vertMargin
         }
         pageRects = rects.map { it!! }
+        rowLeftArr = rowLeft
+        rowTopArr = rowTop
+        rowRightArr = rowRight
+        rowBottomArr = rowBottom
         currentRow = currentRow.coerceIn(0, rows.lastIndex)
         clampScroll()
     }
@@ -939,9 +968,22 @@ class CanvasState(
         }
         val out = ArrayList<Int>()
         if (pageRects.isNotEmpty()) {
-            for (i in range) {
-                if (i !in pageRects.indices) continue
-                if (pageRects[i].intersects(visible)) out.add(i)
+            if (verticalScroll && rowTopArr.size == rowRanges().size) {
+                // Rows are stacked in y order, so binary-search to the first row reaching the
+                // viewport and walk only the handful of rows it actually intersects.
+                val rows = rowRanges()
+                var ri = firstRowBottomAtLeast(visible.top)
+                while (ri < rows.size && rowTopArr[ri] <= visible.bottom) {
+                    for (i in rows[ri]) {
+                        if (i in pageRects.indices && pageRects[i].intersects(visible)) out.add(i)
+                    }
+                    ri++
+                }
+            } else {
+                for (i in range) {
+                    if (i !in pageRects.indices) continue
+                    if (pageRects[i].intersects(visible)) out.add(i)
+                }
             }
         }
         lastVisiblePagesRect = visible
@@ -949,6 +991,28 @@ class CanvasState(
         lastVisiblePagesRange = range
         lastVisiblePages = out
         return out
+    }
+
+    /** First row whose cached bottom reaches [y], or the row count when none does. */
+    private fun firstRowBottomAtLeast(y: Double): Int {
+        var lo = 0
+        var hi = rowBottomArr.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (rowBottomArr[mid] < y) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    /** First row whose cached top is greater than [y], or the row count when none is. */
+    private fun firstRowTopAbove(y: Double): Int {
+        var lo = 0
+        var hi = rowTopArr.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (rowTopArr[mid] <= y) lo = mid + 1 else hi = mid
+        }
+        return lo
     }
 
     private fun freeVertical(): Boolean = freeMovement && verticalScroll && pageRects.isNotEmpty()
@@ -1070,8 +1134,24 @@ class CanvasState(
     /** Index of the page whose rect contains a content-space point, or null. Hidden paginated
      *  neighbours never hit, so ink/erases/taps can't land on a page that isn't shown. */
     fun pageIndexAtContent(p: Pt): Int? {
-        val drawable = drawablePageRange()
-        for (i in pageRects.indices) if (i in drawable && pageRects[i].contains(p)) return i
+        if (pageRects.isEmpty()) return null
+        if (!verticalScroll) {
+            // Paginated rows show only one row; test its one/two pages instead of scanning the document.
+            for (i in drawablePageRange()) {
+                val r = pageRects.getOrNull(i) ?: continue
+                if (r.contains(p)) return i
+            }
+            return null
+        }
+        val rows = rowRanges()
+        if (rowTopArr.size != rows.size) return pageRects.indices.firstOrNull { pageRects[it].contains(p) }
+        var ri = firstRowBottomAtLeast(p.y)
+        while (ri < rows.size && rowTopArr[ri] <= p.y) {
+            for (i in rows[ri]) {
+                if (pageRects[i].contains(p)) return i
+            }
+            ri++
+        }
         return null
     }
 
@@ -1112,6 +1192,17 @@ class CanvasState(
             return row.last
         }
         val centerY = viewportToContent(Pt(viewportW / 2.0, viewportH / 2.0)).y
+        val rows = rowRanges()
+        if (rowBottomArr.size == rows.size) {
+            var ri = firstRowBottomAtLeast(centerY - pageGap / 2.0)
+            while (ri < rows.size) {
+                for (i in rows[ri]) {
+                    if (pageRects[i].bottom + pageGap / 2.0 > centerY) return i
+                }
+                ri++
+            }
+            return pageRects.size - 1
+        }
         for (i in pageRects.indices) {
             if (pageRects[i].bottom + pageGap / 2.0 > centerY) return i
         }
@@ -2427,7 +2518,16 @@ class CanvasState(
         var last: Int
         var lo: Int
         var hi: Int
-        if (verticalScroll) {
+        if (verticalScroll && rowTopArr.size == rows.size) {
+            first = firstRowBottomAtLeast(v.top)
+            last = firstRowTopAbove(v.bottom) - 1
+            hi = last + 1
+            val downEnd = firstRowTopAbove(v.bottom + v.h) - 1
+            if (downEnd > hi) hi = downEnd
+            lo = first - 1
+            val upStart = firstRowBottomAtLeast(v.top - v.h)
+            if (upStart < lo) lo = upStart
+        } else if (verticalScroll) {
             fun top(r: Int) = rows[r].minOf { pageRects[it].top }
             fun bottom(r: Int) = rows[r].maxOf { pageRects[it].bottom }
             first = 0
