@@ -311,6 +311,7 @@ object XnotesIcons {
     val convertText = icon("M2 15c1.5-3 2.5-3 3.5 0s2 3 3.5 0", "M11 12h3", "m12.5 10 2 2-2 2", "M16 7h6", "M19 7v10")
     val scanText = icon("M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M7 8h8", "M7 12h10", "M7 16h6")
     val sigma = icon("M18 7V4H6l6 8-6 8h12v-3")
+    val lambda = icon("M8 20h5", "M13 20 8 4", "M8 4h8")
     val caption = icon(roundRect(3.0, 3.0, 18.0, 12.0, 2.0), "M7 20h10")
     val tag = icon(
         "M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z",

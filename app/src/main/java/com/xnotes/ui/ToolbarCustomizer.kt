@@ -840,7 +840,7 @@ internal fun toolbarItemCategory(item: ToolbarItem): ToolbarItemCategory = when 
     ToolbarItem.PAN, ToolbarItem.SELECT, ToolbarItem.SCREENSHOT, ToolbarItem.WAND,
     ToolbarItem.MARKUP -> ToolbarItemCategory.SELECTION
     ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.TABLE, ToolbarItem.SHAPE,
-    ToolbarItem.IMAGE, ToolbarItem.MATH, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT,
+    ToolbarItem.IMAGE, ToolbarItem.MATH, ToolbarItem.LEAN, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT,
     ToolbarItem.TAPE -> ToolbarItemCategory.INSERT
     ToolbarItem.READER, ToolbarItem.RULER, ToolbarItem.STYLES, ToolbarItem.LAYERS, ToolbarItem.MARGINS,
     ToolbarItem.VIEW, ToolbarItem.ZOOM, ToolbarItem.FIT, ToolbarItem.ZOOM_LOCK,
@@ -899,6 +899,7 @@ internal fun toolbarItemDescription(item: ToolbarItem): String = when (item) {
     ToolbarItem.WAYPOINTS -> "Canvas only: saved views and bookmarks."
     ToolbarItem.MINIMAP -> "Canvas only: overview map of the canvas."
     ToolbarItem.MATH -> "Open the Math Studio workspace."
+    ToolbarItem.LEAN -> "Open the floating Lean 4 proof studio over the note."
     ToolbarItem.INSERT_SPACE -> "Open or close blank space on the page."
     ToolbarItem.OMIT -> "Collapse a page range behind a marker, or reveal it again."
 }
@@ -953,4 +954,5 @@ internal fun toolbarItemIcon(item: ToolbarItem): ImageVector = when (item) {
     ToolbarItem.WAYPOINTS -> XnotesIcons.bookmark
     ToolbarItem.MINIMAP -> XnotesIcons.map
     ToolbarItem.MATH -> Icons.Outlined.Functions
+    ToolbarItem.LEAN -> XnotesIcons.lambda
 }

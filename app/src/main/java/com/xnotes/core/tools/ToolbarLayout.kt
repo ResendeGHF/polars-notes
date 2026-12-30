@@ -78,6 +78,9 @@ enum class ToolbarItem(val id: String) {
     /** The full maths workspace, on both the note bar and the canvas bar. */
     MATH("math"),
 
+    /** Opens the floating Lean 4 proof studio over a paged note. */
+    LEAN("lean"),
+
     /** Opens and closes room on a note page, or on the canvas. Kept late, so a stored bar missing older items too still gets it right after the lasso. */
     INSERT_SPACE("insert_space"),
 
@@ -406,6 +409,7 @@ data class ToolbarLayout(
             ToolbarItem.READER to ToolbarItem.PAN,
             ToolbarItem.PENCILCASE to ToolbarItem.PAN,
             ToolbarItem.MATH to ToolbarItem.SHAPE,
+            ToolbarItem.LEAN to ToolbarItem.MATH,
         )
 
         /** Later-added items that join a stored bar as a section of their own at its end. */
@@ -442,7 +446,7 @@ data class ToolbarLayout(
                 ToolbarItem.TAPER, ToolbarItem.HIGHLIGHTER, ToolbarItem.UNIFIED_PEN, ToolbarItem.ERASER,
             ),
             listOf(ToolbarItem.PAN, ToolbarItem.PENCILCASE, ToolbarItem.READER, ToolbarItem.SELECT, ToolbarItem.INSERT_SPACE, ToolbarItem.OMIT, ToolbarItem.SCREENSHOT),
-            listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
+            listOf(ToolbarItem.WAND, ToolbarItem.TAPE, ToolbarItem.SHAPE, ToolbarItem.MATH, ToolbarItem.LEAN, ToolbarItem.RULER, ToolbarItem.TEXT, ToolbarItem.TEXT_BOX, ToolbarItem.MARKUP),
             listOf(ToolbarItem.IMAGE, ToolbarItem.TABLE),
             listOf(ToolbarItem.COLORS, ToolbarItem.WIDTH),
             listOf(ToolbarItem.UNDO, ToolbarItem.REDO),

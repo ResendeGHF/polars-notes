@@ -64,6 +64,7 @@ fun InfiniteToolbar(
     onScanPages: () -> Unit = {},
     onClosePane: (() -> Unit)? = null,
     onOpenMathStudio: () -> Unit = {},
+    onOpenLeanStudio: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onConfigureToolbars: () -> Unit = {},

@@ -3680,4 +3680,45 @@
     <string name="model_viewer_failed">Could not open the 3D model</string>
     <string name="model_preview_updated">Preview updated</string>
     <string name="model_preview_failed">Could not update the preview</string>
+
+    <!-- Lean 4 Math Studio overlay -->
+    <string name="lean_toolbar">Lean 4 studio</string>
+    <string name="lean_requires_note">Open a note page to use the floating Lean 4 studio</string>
+    <string name="lean_title">Lean 4</string>
+    <string name="lean_code">Code</string>
+    <string name="lean_infoview">Infoview</string>
+    <string name="lean_new_project">New project</string>
+    <string name="lean_new_file">New file</string>
+    <string name="lean_minimize">Minimize studio</string>
+    <string name="lean_restore">Restore studio</string>
+    <string name="lean_close">Close studio</string>
+    <string name="lean_connect">Connect</string>
+    <string name="lean_disconnect">Disconnect</string>
+    <string name="lean_server_url">Lean LSP WebSocket URL (wss://…)</string>
+    <string name="lean_server_hint">Remote/self-hosted Lean 4 LSP bridge; leave blank for offline editing</string>
+    <string name="lean_offline_hint">Offline: connect a Lean 4 LSP WebSocket bridge for live goals and diagnostics</string>
+    <string name="lean_viewer_failed">Lean connection failed</string>
+    <string name="lean_connecting">Connecting…</string>
+    <string name="lean_connected">Connected</string>
+    <string name="lean_disconnected">Disconnected</string>
+    <string name="lean_no_goals">No goals at the cursor</string>
+    <string name="lean_goals">Goals</string>
+    <string name="lean_diagnostics">Diagnostics</string>
+    <string name="lean_insert_markdown">Insert Markdown</string>
+    <string name="lean_insert_snapshot">Insert snapshot</string>
+    <string name="lean_update_blocks">Update canvas blocks</string>
+    <string name="lean_share_project">Share .lean project</string>
+    <string name="lean_inserted">Inserted into note</string>
+    <string name="lean_insert_failed">Could not insert into note</string>
+    <string name="lean_blocks_updated">Canvas blocks updated</string>
+    <string name="lean_no_blocks">No linked canvas blocks to update</string>
+    <string name="lean_export_pdf_title">Lean 4 proof appendices</string>
+    <string name="lean_export_pdf_message">Include the full Lean 4 source files as an appendix at the end of this export?</string>
+    <string name="lean_export_include">Include Lean code appendix</string>
+    <string name="lean_export_include_hint">Append the bundled .lean sources after the note pages.</string>
+    <string name="lean_export_skip">Omit Lean code appendix</string>
+    <string name="lean_export_skip_hint">Export only the canvas pages, Markdown blocks and snapshots.</string>
+    <string name="lean_share_failed">Could not share the Lean project</string>
+    <string name="lean_status_unchecked">Unchecked</string>
+    <string name="lean_symbols">Unicode symbols</string>
 </resources>

@@ -174,6 +174,7 @@ val ToolbarItem.labelRes: Int
         ToolbarItem.WAYPOINTS -> R.string.toolbar_waypoints
         ToolbarItem.MINIMAP -> R.string.toolbar_minimap
         ToolbarItem.MATH -> R.string.math_toolbar
+        ToolbarItem.LEAN -> R.string.lean_toolbar
     }
 
 @get:StringRes

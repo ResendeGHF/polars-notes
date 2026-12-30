@@ -30,7 +30,7 @@ object EraseRule {
     /** True when the eraser takes [item] whole rather than cutting it, in either mode: anything that is not a line. */
     fun whole(item: CanvasItem): Boolean = (item is ShapeItem && item.isFill) ||
         item is TapeItem || item is TextItem || item is ImageItem || item is PaintItem || item is TableItem || item is AudioItem ||
-        item is StickyNoteItem || item is MathStudioInstanceItem
+        item is StickyNoteItem || item is MathStudioInstanceItem || item is LeanAnchorItem
 
     /** True when an eraser with [kinds] may take [item]. Both canvases use it. A fill follows its shape's kind. */
     fun erasable(item: CanvasItem, kinds: Set<SelectKind> = SelectKind.ERASER_DEFAULT): Boolean =

@@ -113,6 +113,7 @@ fun Toolbar(
     onInsertHtmlPage: () -> Unit = {},
     onInsertModel3D: () -> Unit = {},
     onOpenMathStudio: () -> Unit = {},
+    onOpenLeanStudio: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onInsertNoteLink: () -> Unit = {},
@@ -199,6 +200,7 @@ fun Toolbar(
         onImportTemplate = onImportTemplate,
         fullscreen = fullscreen,
         onOpenMathStudio = onOpenMathStudio,
+        onOpenLeanStudio = onOpenLeanStudio,
         onInsertAudio = onInsertAudio,
         onRecordAudio = onRecordAudio,
         onInsertNoteLink = onInsertNoteLink,
@@ -281,6 +283,7 @@ private fun ToolbarItemView(
     onImportTemplate: () -> Unit,
     fullscreen: Boolean,
     onOpenMathStudio: () -> Unit,
+    onOpenLeanStudio: () -> Unit = {},
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
     onInsertNoteLink: () -> Unit = {},
@@ -304,6 +307,11 @@ private fun ToolbarItemView(
             icon = Icons.Outlined.Functions,
             contentDescription = stringResource(R.string.math_toolbar),
             onClick = onOpenMathStudio,
+        )
+        ToolbarItem.LEAN -> ToolbarIcon(
+            icon = XnotesIcons.lambda,
+            contentDescription = stringResource(R.string.lean_toolbar),
+            onClick = onOpenLeanStudio,
         )
 
         ToolbarItem.HOME -> ToolbarIcon(XnotesIcons.prev, stringResource(R.string.toolbar_home)) { onOpenBackstage() }

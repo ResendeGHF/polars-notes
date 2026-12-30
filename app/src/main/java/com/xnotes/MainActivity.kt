@@ -589,6 +589,8 @@ private fun EditorScreen(
         var shareFormat by remember { mutableStateOf(ShareFormat.PDF) }
         // How interactive HTML pages are treated in the export currently being confirmed.
         var htmlExportRequest by remember { mutableStateOf<HtmlExportRequest?>(null) }
+        // Whether the export currently being confirmed should append bundled Lean 4 sources.
+        var leanExportRequest by remember { mutableStateOf<LeanExportRequest?>(null) }
         var pendingSavePdfMode by remember { mutableStateOf(com.xnotes.core.model.HtmlExportMode.IMAGE) }
         // Creating a note link: the pane (and canvas point) it goes to, plus the picked target.
         var noteLinkRequest by remember { mutableStateOf<NoteLinkRequest?>(null) }
@@ -648,6 +650,23 @@ private fun EditorScreen(
                     runCatching { editor.storedNotePeek(uri) }.getOrNull()
                 }
                 requestHtmlExportMode(peek?.pages ?: 0, peek?.htmlPages ?: 0, proceed)
+            }
+        }
+        fun requestLeanAppendix(hasLean: Boolean, proceed: (Boolean) -> Unit) {
+            if (!hasLean) { proceed(false); return }
+            leanExportRequest = LeanExportRequest { include ->
+                leanExportRequest = null
+                proceed(include)
+            }
+        }
+        fun askLeanAppendixForDoc(from: Editor, proceed: (Boolean) -> Unit) =
+            requestLeanAppendix(from.hasLeanProjects(), proceed)
+        fun askLeanAppendixForUri(uri: String, proceed: (Boolean) -> Unit) {
+            scope.launch {
+                val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { editor.storedNoteLeanProjects(uri) }.getOrDefault(0)
+                }
+                requestLeanAppendix(n > 0, proceed)
             }
         }
         val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -1761,10 +1780,12 @@ private fun EditorScreen(
             }
             val stem = stemOf(uriStr)
             askHtmlExportModeForUri(uriStr) { mode ->
-                runSdocxExport(stem, ext = "tex", errorRes = R.string.err_export_latex, titleRes = R.string.exporting_latex,
-                    render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode) },
-                    onReady = { temp -> pendingTexTemp = temp; saveTexLauncher.launch("$stem.tex") },
-                    errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_latex) })
+                askLeanAppendixForUri(uriStr) { lean ->
+                    runSdocxExport(stem, ext = "tex", errorRes = R.string.err_export_latex, titleRes = R.string.exporting_latex,
+                        render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode, leanAppendix = lean) },
+                        onReady = { temp -> pendingTexTemp = temp; saveTexLauncher.launch("$stem.tex") },
+                        errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_latex) })
+                }
             }
         }
 
@@ -1777,10 +1798,12 @@ private fun EditorScreen(
             }
             val stem = stemOf(uriStr)
             askHtmlExportModeForUri(uriStr) { mode ->
-                runSdocxExport(stem, ext = "md", errorRes = R.string.err_export_markdown, titleRes = R.string.exporting_markdown,
-                    render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode) },
-                    onReady = { temp -> pendingMdTemp = temp; saveMdLauncher.launch("$stem.md") },
-                    errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_markdown) })
+                askLeanAppendixForUri(uriStr) { lean ->
+                    runSdocxExport(stem, ext = "md", errorRes = R.string.err_export_markdown, titleRes = R.string.exporting_markdown,
+                        render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode, leanAppendix = lean) },
+                        onReady = { temp -> pendingMdTemp = temp; saveMdLauncher.launch("$stem.md") },
+                        errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_markdown) })
+                }
             }
         }
 
@@ -1840,9 +1863,11 @@ private fun EditorScreen(
             if (fmt == ShareFormat.PDF) {
                 // Render with progress, then share the finished PDF (writes into cache/share for FileProvider).
                 askHtmlExportModeForUri(uriStr) { mode ->
-                    runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
-                        render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos, htmlMode = mode) },
-                        onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                    askLeanAppendixForUri(uriStr) { lean ->
+                        runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
+                            render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos, htmlMode = mode, leanAppendix = lean) },
+                            onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                    }
                 }
             } else if (fmt == ShareFormat.SDOCX) {
                 // A Samsung Notes bundle, self-contained when links are inlined below their link.
@@ -1917,9 +1942,11 @@ private fun EditorScreen(
             val stem = from.title
             if (asPdf) {
                 askHtmlExportModeForEditor(from, pages) { mode ->
-                    runPdfExport(stem, shareDir = true,
-                        render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode) },
-                        onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_pages) } })
+                    askLeanAppendixForDoc(from) { lean ->
+                        runPdfExport(stem, shareDir = true,
+                            render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode, leanAppendix = lean) },
+                            onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_pages) } })
+                    }
                 }
                 return
             }
@@ -1952,9 +1979,11 @@ private fun EditorScreen(
         fun savePagesAsPdf(from: Editor, pages: List<Int>) {
             if (pages.isEmpty()) return
             askHtmlExportModeForEditor(from, pages) { mode ->
-                runPdfExport(from.title, shareDir = false,
-                    render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode) },
-                    onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                askLeanAppendixForDoc(from) { lean ->
+                    runPdfExport(from.title, shareDir = false,
+                        render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode, leanAppendix = lean) },
+                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                }
             }
         }
 
@@ -1978,9 +2007,11 @@ private fun EditorScreen(
                 exportPdf = {
                     val from = editor.active
                     askHtmlExportModeForEditor(from) { mode ->
-                        runPdfExport(from.title, shareDir = false,
-                            render = { o, prog, cancel -> from.exportPdf(o, prog, cancel, exportWithLinks, mode) },
-                            onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                        askLeanAppendixForDoc(from) { lean ->
+                            runPdfExport(from.title, shareDir = false,
+                                render = { o, prog, cancel -> from.exportPdf(o, prog, cancel, exportWithLinks, mode, leanAppendix = lean) },
+                                onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                        }
                     }
                 },
                 preferences = { backstageView = com.xnotes.ui.BackstageView.PREFERENCES; guardedAll { editor.goHomeAll() } },
@@ -2156,9 +2187,11 @@ private fun EditorScreen(
                         onExportFilePdf = { uri ->
                             askTodoExport(uri) { include ->
                                 askHtmlExportModeForUri(uri) { mode ->
-                                    runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
-                                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks, includeTodos = include, htmlMode = mode) },
-                                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                                    askLeanAppendixForUri(uri) { lean ->
+                                        runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                                            render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks, includeTodos = include, htmlMode = mode, leanAppendix = lean) },
+                                            onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                                    }
                                 }
                             }
                         },
@@ -2339,6 +2372,7 @@ private fun EditorScreen(
                             htmlPageLauncher.launch(arrayOf("*/*"))
                         },
                         onOpenMathStudio = { openMathStudio() },
+                        onOpenLeanStudio = { pane -> pane.openLeanStudio() },
                         onInsertNoteLink = { pane, at ->
                             noteLinkTargetUri = null
                             noteLinkTargetName = ""
@@ -2656,6 +2690,28 @@ private fun EditorScreen(
                 ) { req.proceed(com.xnotes.core.model.HtmlExportMode.PLACEHOLDER) }
             }
         }
+        leanExportRequest?.let { req ->
+            com.xnotes.ui.SheetDialog(
+                title = stringResource(R.string.lean_export_pdf_title),
+                onDismiss = { leanExportRequest = null },
+                text = stringResource(R.string.lean_export_pdf_message),
+                foot = {
+                    com.xnotes.ui.SheetButton(
+                        stringResource(R.string.cancel),
+                        Modifier.fillMaxWidth(),
+                    ) { leanExportRequest = null }
+                },
+            ) {
+                com.xnotes.ui.DialogChoice(
+                    stringResource(R.string.lean_export_include),
+                    stringResource(R.string.lean_export_include_hint),
+                ) { req.proceed(true) }
+                com.xnotes.ui.DialogChoice(
+                    stringResource(R.string.lean_export_skip),
+                    stringResource(R.string.lean_export_skip_hint),
+                ) { req.proceed(false) }
+            }
+        }
         todoExportPrompt?.let { (uri, proceed) ->
             com.xnotes.ui.AlertDialog(
                 onDismissRequest = { todoExportPrompt = null },
@@ -2946,6 +3002,11 @@ private class HtmlExportRequest(
     val proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit,
 )
 
+/** The export waiting on whether to append bundled Lean 4 sources. */
+private class LeanExportRequest(
+    val proceed: (Boolean) -> Unit,
+)
+
 /**
  * A running PDF export's progress: [done] of [total], and what those are. [counting] exists because
  * a canvas has no pages to count — it exports as one, and reports the items it is drawing instead —
@@ -3036,6 +3097,8 @@ private class PaneActions(
     val onInsertModel3D: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
     /** Open the maths workspace over the current note or canvas. */
     val onOpenMathStudio: () -> Unit,
+    /** Open the floating Lean 4 proof studio over the focused note. */
+    val onOpenLeanStudio: (Editor) -> Unit = {},
     /** Open the note-link dialog for [Editor], placing at [com.xnotes.core.geometry.Pt] when set. */
     val onInsertNoteLink: (Editor, com.xnotes.core.geometry.Pt?) -> Unit,
     /** Leave the note and show the task dashboard/calendar backstage view. */
@@ -3312,6 +3375,7 @@ private fun WorkspaceToolbar(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         onInsertAudio = { actions.onInsertAudio(editor) },
@@ -3334,6 +3398,7 @@ private fun WorkspaceToolbar(
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         onInsertAudio = { actions.onInsertAudio(editor) },
@@ -3528,6 +3593,7 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         layout = primary?.layout ?: nativeLayout,
@@ -3559,6 +3625,7 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         layout = extraBar.layout,
@@ -3640,6 +3707,7 @@ private fun EditorPane(
                         }
                         com.xnotes.ui.HtmlPageHost(editor)
                         com.xnotes.ui.Model3DViewerDialog(editor)
+                            com.xnotes.ui.LeanStudioOverlay(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,
@@ -3724,6 +3792,7 @@ private fun EditorPane(
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
@@ -3760,6 +3829,7 @@ private fun EditorPane(
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
+                        onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
@@ -3784,6 +3854,7 @@ private fun EditorPane(
                             }
                             com.xnotes.ui.HtmlPageHost(editor)
                             com.xnotes.ui.Model3DViewerDialog(editor)
+                            com.xnotes.ui.LeanStudioOverlay(editor)
                             floatingBar()
                             WorkspaceFloatingBars(
                                 workspace = activeWorkspace,

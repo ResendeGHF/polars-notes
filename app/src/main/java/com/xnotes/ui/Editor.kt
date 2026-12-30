@@ -2894,6 +2894,14 @@ class Editor(
     var mathInstanceEditTarget by mutableStateOf<com.xnotes.core.model.MathStudioInstanceItem?>(null)
         private set
 
+    /** The Lean 4 project whose floating studio window is open, if any. */
+    var leanStudioProjectId by mutableStateOf<String?>(null)
+        private set
+
+    /** Whether the floating Lean studio is collapsed to its header strip. */
+    var leanStudioMinimized by mutableStateOf(false)
+        private set
+
     var onMathInstanceOpen: ((item: com.xnotes.core.model.MathStudioInstanceItem) -> Unit)? = null
 
     /** Opens the pixel paint editor on an embedded painting selected in the note or canvas. */
@@ -3739,6 +3747,10 @@ class Editor(
         }
         controller.onMathInstanceTap = { item, _ ->
             openMathInstance(item)
+            true
+        }
+        controller.onLeanAnchorTap = { item, _ ->
+            openLeanStudio(item.projectId)
             true
         }
         controller.onUserMovedView = { AudioPlayback.userMoved(this) }
@@ -4944,6 +4956,12 @@ class Editor(
 
     /** Open a clickable link: a coordinate inside this document, or an external web/mail URL. */
     private fun openUrl(url: String) {
+        if (url.startsWith("xnotes-lean://")) {
+            val rest = url.removePrefix("xnotes-lean://")
+            val id = rest.substringBefore('/').substringBefore('?')
+            if (id.isNotBlank()) openLeanStudio(id)
+            return
+        }
         val target = com.xnotes.core.links.DocLink.parse(url)
         if (target is com.xnotes.core.links.LinkTarget.Point) {
             jumpToPoint(target)
@@ -5517,6 +5535,347 @@ class Editor(
      * [atContent] from a long-press), expanded and selected so text/ink lands at
      * once. Tap its × to collapse it to a small icon; tap the icon to reopen it.
      */
+    // --- Lean 4 studio projects and canvas integration ---
+
+    fun hasLeanProjects(doc: Document = state.document): Boolean = doc.leanProjects.isNotEmpty()
+
+    /** Header count of Lean projects in the stored note at [uri], read without unpacking it. IO. */
+    fun storedNoteLeanProjects(uri: String): Int {
+        val name = queryDisplayName(android.net.Uri.parse(uri)).orEmpty()
+        if (com.xnotes.core.util.DocumentKind.ofName(name) != com.xnotes.core.util.DocumentKind.NOTE) return 0
+        return runCatching {
+            val peek = withBundleZip(uri) { ch -> codec.peek(ch) } ?: openDocumentStream(uri)?.use { codec.peek(it) }
+            peek?.leanProjects ?: 0
+        }.getOrDefault(0)
+    }
+
+    /** Export-only copy of [doc] with Lean `.lean` sources appended as readable code pages. */
+    private fun appendLeanAppendixPages(doc: Document): Document {
+        if (doc.leanProjects.isEmpty()) return doc
+        val ref = doc.pages.lastOrNull() ?: return doc
+        val pageW = ref.width
+        val pageH = ref.height
+        val margin = 48.0
+        val width = (pageW - margin * 2.0).coerceAtLeast(120.0)
+        val point = 8.5
+        val linePx = point * doc.dpi / 72.0 * 1.45
+        val perPage = ((pageH - margin * 2.0) / linePx).toInt().coerceAtLeast(8)
+        val pages = ArrayList<Page>(doc.pages.size + 4)
+        pages.addAll(doc.pages)
+        for (project in doc.leanProjects) {
+            for (file in project.files) {
+                val header = "Lean 4 appendix · ${project.name} · ${file.name} · ${project.toolchain}\n"
+                val lines = (header + file.source).replace("\r\n", "\n").split('\n')
+                var from = 0
+                while (from < lines.size) {
+                    val to = (from + perPage).coerceAtMost(lines.size)
+                    val chunk = lines.subList(from, to).joinToString("\n")
+                    val page = Page(pageW, pageH, style = doc.style, margins = doc.margins)
+                    val item = TextItem(
+                        com.xnotes.core.geometry.Pt(margin, margin), width,
+                        text = chunk, rgba = Rgba(28, 32, 40, 255), pointSize = point,
+                        face = com.xnotes.core.pal.FontFace.MONO, measurer = textMeasurer, math = false,
+                    )
+                    page.items.add(item)
+                    pages.add(page)
+                    from = to
+                }
+            }
+        }
+        if (pages.size == doc.pages.size) return doc
+        return Document(
+            pages = pages, dpi = doc.dpi, path = doc.path, displayName = doc.displayName, dirty = doc.dirty,
+            pdfFile = doc.pdfFile,
+            bookmarks = doc.bookmarks.mapTo(mutableListOf()) { Bookmark(it.page, it.label) },
+            style = doc.style, margins = doc.margins, flow = doc.flow, created = doc.created,
+            templates = doc.templates, templatePackages = doc.templatePackages, newPageSize = doc.newPageSize,
+            mathStudioJson = doc.mathStudioJson, layers = doc.layers, fileId = doc.fileId,
+            formatVersion = doc.formatVersion,
+        )
+    }
+
+    /** Plain-text Lean appendix for Markdown/LaTeX conversion exports. */
+    private fun leanAppendixMarkup(doc: Document, markdown: Boolean): String {
+        if (doc.leanProjects.isEmpty()) return ""
+        val sb = StringBuilder()
+        if (markdown) {
+            sb.append("\n\n## Lean 4 appendix\n\n")
+            for (project in doc.leanProjects) {
+                for (file in project.files) {
+                    sb.append("### ").append(project.name).append(" · ").append(file.name).append("\n\n")
+                    sb.append("```lean\n").append(file.source.take(120_000)).append("\n```\n\n")
+                }
+            }
+        } else {
+            sb.append("\n\n\\appendix\n\\section*{Lean 4 appendix}\n")
+            for (project in doc.leanProjects) {
+                for (file in project.files) {
+                    sb.append("\\subsection*{").append(latexEscapeLean(project.name + " · " + file.name)).append("}\n")
+                    sb.append("\\begin{verbatim}\n").append(file.source.take(120_000)).append("\n\\end{verbatim}\n")
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun latexEscapeLean(s: String): String = s
+        .replace("\\", "\\textbackslash{}").replace("_", "\\_").replace("%", "\\%")
+        .replace("#", "\\#").replace("&", "\\&").replace("{", "\\{").replace("}", "\\}")
+
+    fun leanProject(id: String?): com.xnotes.core.model.LeanProject? =
+        id?.let { key -> state.document.leanProjects.firstOrNull { it.id == key } }
+
+    /** Open the floating Lean 4 studio on [projectId] or the latest project, creating one if needed. */
+    fun openLeanStudio(projectId: String? = null) {
+        if (canvasOpen) {
+            message = appContext.getString(R.string.lean_requires_note)
+            return
+        }
+        val doc = state.document
+        val existing = projectId?.let { id -> doc.leanProjects.firstOrNull { it.id == id } }
+        val project = existing ?: doc.leanProjects.lastOrNull() ?: newLeanProject() ?: return
+        leanStudioProjectId = project.id
+        leanStudioMinimized = false
+    }
+
+    /** Create a new Lean project and pin its status card on the current page. */
+    fun newLeanProject(
+        name: String = "Untitled.lean",
+        source: String? = null,
+        toolchain: String = com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN,
+    ): com.xnotes.core.model.LeanProject? {
+        if (canvasOpen || layerBlocked()) return null
+        val doc = state.document
+        val base = name.substringBeforeLast('.').ifBlank { "Untitled" }
+        var candidate = name.ifBlank { "Main.lean" }
+        var n = 2
+        while (doc.leanProjects.any { p -> p.files.any { it.name == candidate } }) {
+            candidate = "${base}_${n++}.lean"
+        }
+        val project = com.xnotes.core.model.LeanProject(
+            name = candidate,
+            files = mutableListOf(com.xnotes.core.model.LeanFile("Main.lean", source ?: com.xnotes.core.model.LeanTemplates.EXAMPLE)),
+            toolchain = toolchain,
+            updatedAt = System.currentTimeMillis(),
+        )
+        doc.leanProjects.add(project)
+        insertLeanAnchor(project)
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        return project
+    }
+
+    /** Place or refresh the canvas status card for [project] on the current paged note. */
+    fun insertLeanAnchor(
+        project: com.xnotes.core.model.LeanProject,
+        atContent: com.xnotes.core.geometry.Pt? = null,
+    ): com.xnotes.core.model.LeanAnchorItem? {
+        if (canvasOpen || layerBlocked()) return null
+        val doc = state.document
+        if (doc.pages.isEmpty()) return null
+        val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val local = state.toPageSpace(index, centre)
+        val w = com.xnotes.core.model.LeanAnchorItem.WIDTH
+        val h = com.xnotes.core.model.LeanAnchorItem.HEIGHT
+        val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
+        val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
+        val item = com.xnotes.core.model.LeanAnchorItem(
+            com.xnotes.core.geometry.Rect(x, y, w, h), project.id, project.displayTitle(), project.status,
+        )
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+        return item
+    }
+
+    private fun leanAnchorPages(projectId: String): List<Page> =
+        state.document.pages.filter { p -> p.items.any { it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId } }
+
+    private fun markLeanTouched(pages: List<Page>) {
+        for (p in pages) state.invalidatePage(p)
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+    }
+
+    /** Update a project's file source and mark the note dirty (called by the studio's debounced save). */
+    fun saveLeanFileSource(projectId: String, fileIndex: Int, source: String) {
+        val project = leanProject(projectId) ?: return
+        val file = project.files.getOrNull(fileIndex.coerceIn(0, project.files.lastIndex)) ?: return
+        if (file.source == source) return
+        file.source = source.take(200_000)
+        project.updatedAt = System.currentTimeMillis()
+        val pages = leanAnchorPages(projectId)
+        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
+            it.title = project.displayTitle()
+        }
+        markLeanTouched(pages)
+    }
+
+    fun setLeanActiveFile(projectId: String, index: Int) {
+        val project = leanProject(projectId) ?: return
+        val target = index.coerceIn(0, project.files.lastIndex)
+        if (project.activeFile == target) return
+        project.activeFile = target
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+    }
+
+    fun addLeanFile(projectId: String, name: String = "New.lean"): com.xnotes.core.model.LeanFile? {
+        val project = leanProject(projectId) ?: return null
+        var candidate = name.ifBlank { "New.lean" }.let { if (it.endsWith(".lean")) it else "$it.lean" }
+        var n = 2
+        while (project.files.any { it.name == candidate }) candidate = candidate.removeSuffix(".lean") + "_${n++}.lean"
+        val file = com.xnotes.core.model.LeanFile(candidate, "import Mathlib\n\n")
+        project.files.add(file)
+        project.activeFile = project.files.lastIndex
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return file
+    }
+
+    fun updateLeanProjectMeta(
+        projectId: String,
+        name: String? = null,
+        toolchain: String? = null,
+        serverUrl: String? = null,
+        status: String? = null,
+        goal: String? = null,
+    ) {
+        val project = leanProject(projectId) ?: return
+        name?.takeIf { it.isNotBlank() }?.let { project.name = it.take(120) }
+        toolchain?.takeIf { it.isNotBlank() }?.let { project.toolchain = it.take(120) }
+        serverUrl?.let { project.serverUrl = it.trim().take(2048) }
+        status?.let { project.status = it }
+        goal?.let { project.cachedGoal = it.take(20_000) }
+        project.updatedAt = System.currentTimeMillis()
+        val pages = leanAnchorPages(projectId)
+        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
+            it.title = project.displayTitle()
+            it.status = project.status
+        }
+        markLeanTouched(pages)
+    }
+
+    fun minimizeLeanStudio() { leanStudioMinimized = true }
+    fun restoreLeanStudio() { leanStudioMinimized = false }
+    fun closeLeanStudio() { leanStudioProjectId = null; leanStudioMinimized = false }
+
+    /** Insert generated Lean Markdown + LaTeX as a native rich text block linked to its project. */
+    fun placeLeanMarkdown(projectId: String, fileName: String, markdown: String): Boolean {
+        if (canvasOpen || layerBlocked()) return false
+        val doc = state.document
+        if (doc.pages.isEmpty() || markdown.isBlank()) return false
+        val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val w = ((cover.right - cover.left) * 0.78).coerceAtLeast(TextItem.MIN_TEXT_WIDTH)
+        val item = PythonOutputFormat.markdownItem(
+            markdown, w, controller.inkColor, controller.textPointSize, controller.textFace, textMeasurer, newTableDefaults.style,
+        )
+        val cw = item.content.w
+        val ch = item.content.h
+        val minX = cover.left + TextItem.PAD_X
+        val maxX = (cover.right - TextItem.PAD_X - cw).coerceAtLeast(minX)
+        val minY = cover.top + TextItem.PAD_Y
+        val maxY = (cover.bottom - TextItem.PAD_Y - ch).coerceAtLeast(minY)
+        val local = state.toPageSpace(index, centre)
+        item.pos = com.xnotes.core.geometry.Pt(
+            (local.x - cw / 2.0).coerceIn(minX, maxX),
+            (local.y - ch / 2.0).coerceIn(minY, maxY),
+        )
+        item.link = com.xnotes.core.model.LeanAnchorItem.anchorLink(projectId, fileName)
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        doc.dirty = true
+        refreshContent()
+        controller.selectPlaced(index, listOf(item))
+        view.requestRender()
+        return true
+    }
+
+    /** Insert a goal/infoview or proof-snippet snapshot as a linked image for stylus annotation. */
+    fun placeLeanSnapshot(
+        projectId: String,
+        fileName: String,
+        title: String,
+        text: String,
+        kind: String = "goal",
+    ): Boolean {
+        if (canvasOpen || layerBlocked()) return false
+        val bytes = com.xnotes.platform.LeanSnapshotPainter.png(title, text, kind) ?: return false
+        val file = runCatching {
+            java.io.File.createTempFile("leansnap", ".png", imageDir).apply { writeBytes(bytes) }
+        }.getOrNull() ?: return false
+        val size = imageCodec.probeFile(file.path)
+        if (size == null || size.width <= 0 || size.height <= 0) { file.delete(); return false }
+        val doc = state.document
+        if (doc.pages.isEmpty()) { file.delete(); return false }
+        val centre = state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val maxW = page.width * 0.72
+        val maxH = page.height * 0.6
+        val scale = minOf(1.0, maxW / size.width, maxH / size.height)
+        val w = size.width * scale
+        val h = size.height * scale
+        val pr = state.pageRects.getOrNull(index)
+        val rect = Rect(
+            (centre.x - (pr?.left ?: 0.0) - w / 2 + cover.left).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left)),
+            (centre.y - (pr?.top ?: 0.0) - h / 2 + cover.top).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top)),
+            w, h,
+        )
+        val item = ImageItem(com.xnotes.core.model.ImageData(file, size.width, size.height), rect)
+        item.link = com.xnotes.core.model.LeanAnchorItem.anchorLink(projectId, fileName)
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        doc.dirty = true
+        refreshContent()
+        controller.selectPlaced(index, listOf(item))
+        view.requestRender()
+        return true
+    }
+
+    /** Optionally regenerate inserted Lean Markdown blocks linked to [projectId], one undoable step. */
+    fun updateLeanCanvasBlocks(projectId: String): Int {
+        if (canvasOpen) return 0
+        val project = leanProject(projectId) ?: return 0
+        val markdown = com.xnotes.core.model.LeanText.toMarkdown(project)
+        val cmds = ArrayList<Command>()
+        for (page in state.document.pages) {
+            for (item in page.items) {
+                if (item !is TextItem) continue
+                val link = item.link ?: continue
+                if (!link.startsWith("xnotes-lean://")) continue
+                val id = link.removePrefix("xnotes-lean://").substringBefore('/').substringBefore('?')
+                if (id != projectId || item.text == markdown) continue
+                cmds.add(com.xnotes.core.history.EditText(item, item.text, markdown))
+            }
+        }
+        if (cmds.isEmpty()) return 0
+        val composite = if (cmds.size == 1) cmds[0] else com.xnotes.core.history.CompositeCommand(cmds)
+        composite.redo()
+        history.push(composite)
+        for (page in state.document.pages) {
+            if (page.items.any { it is TextItem && it.link?.startsWith("xnotes-lean://$projectId") == true }) state.invalidatePage(page)
+        }
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        return cmds.size
+    }
+
     fun insertStickyNote(
         atContent: com.xnotes.core.geometry.Pt? = null,
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.StickyNoteItem.DEFAULT_COLOR,
@@ -6076,10 +6435,12 @@ class Editor(
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) {
         // A private PdfSource, not the live [pdfSource], which a note switch mid-export would
         // close. A plain note has no PDF and renders identically.
-        val doc = prepareHtmlExport(docForExport(withLinks), htmlMode) ?: throw IllegalStateException("No pages to export")
+        val base = prepareHtmlExport(docForExport(withLinks), htmlMode) ?: throw IllegalStateException("No pages to export")
+        val doc = if (leanAppendix) appendLeanAppendixPages(base) else base
         val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
@@ -15437,6 +15798,7 @@ class Editor(
         withLinks: Boolean = false,
         includeTodos: Boolean = false,
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         val title = com.xnotes.core.util.Paths.stem(name)
@@ -15475,7 +15837,8 @@ class Editor(
                 }
             }
         }
-        val exportDoc = prepareHtmlExport(doc, htmlMode) ?: throw IllegalStateException("No pages to export")
+        val baseExportDoc = prepareHtmlExport(doc, htmlMode) ?: throw IllegalStateException("No pages to export")
+        val exportDoc = if (leanAppendix) appendLeanAppendixPages(baseExportDoc) else baseExportDoc
         val src = exportDoc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
@@ -16344,10 +16707,11 @@ class Editor(
         isCancelled: () -> Boolean = { false },
         includeTodos: Boolean = false,
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.LATEX,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode,
+        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode, leanAppendix,
     )
 
     /**
@@ -16363,10 +16727,11 @@ class Editor(
         isCancelled: () -> Boolean = { false },
         includeTodos: Boolean = false,
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode,
+        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode, leanAppendix,
     )
 
     /**
@@ -16385,6 +16750,7 @@ class Editor(
         isCancelled: () -> Boolean,
         includeTodos: Boolean = false,
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) error("a canvas has no pages")
@@ -16400,6 +16766,9 @@ class Editor(
             if (todos.isNotEmpty()) {
                 markup += if (format == com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN) todoAppendixMarkdown(todos) else todoAppendixLatex(todos)
             }
+        }
+        if (leanAppendix) {
+            markup += leanAppendixMarkup(loaded, format == com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN)
         }
         out.write(markup.toByteArray(Charsets.UTF_8))
     }
@@ -18521,7 +18890,8 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
-    ) = exportPagesToPdfFrom(state.document, title, indices, out, onProgress, isCancelled, htmlMode)
+        leanAppendix: Boolean = false,
+    ) = exportPagesToPdfFrom(state.document, title, indices, out, onProgress, isCancelled, htmlMode, leanAppendix)
 
     /** Flatten [indices] of [doc] to PDF, independent of whichever document the pane switched to since. */
     private fun exportPagesToPdfFrom(
@@ -18532,6 +18902,7 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+        leanAppendix: Boolean = false,
     ) {
         val pages = indices.distinct().sorted().mapNotNull { doc.pages.getOrNull(it) }
         if (pages.isEmpty()) return
@@ -18540,7 +18911,8 @@ class Editor(
         sub.style = doc.style // carry the note's "all pages" style into the subset export
         sub.templates = doc.templates
         sub.templatePackages = doc.templatePackages
-        val exportSub = prepareHtmlExport(sub, htmlMode) ?: throw IllegalStateException("No pages to export")
+        val baseSub = prepareHtmlExport(sub, htmlMode) ?: throw IllegalStateException("No pages to export")
+        val exportSub = if (leanAppendix) appendLeanAppendixPages(baseSub) else baseSub
         // A private source per export, see [exportPdf]. The shared PDF file is read-only and owned
         // by the open document, so closing src won't delete it.
         val src = exportSub.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }

@@ -4,6 +4,13 @@
 
 Version code: `109`
 
+### Floating Lean 4 Math Studio overlay
+
+- Added a movable, resizable, minimizable floating Lean 4 studio over the active note canvas (new toolbar `λ` button), with a native Lean 4 syntax-highlighted editor, Unicode math shortcuts (`\to` → `→`, `\forall` → `∀`, `\in` → `∈`, quick-symbol strip) and an adaptive Code/Infoview split (side-by-side on wide windows, stacked on phones).
+- Added live Infoview with a secure remote WebSocket LSP client: `wss://` endpoints (plus `ws://localhost` for local port-forwarded toolchains), TLS hostname verification, JSON-RPC `initialize`, `textDocument/didOpen`/`didChange`, `$/lean/plainGoal` at the cursor and `textDocument/publishDiagnostics`. Minimizing or closing the window closes the LSP socket and unloads the editor/LSP state to save RAM and battery; offline editing still works with local `sorry`/status feedback.
+- Added persisted Lean projects (`lean_projects` in the note manifest), `.lean` files, toolchain metadata and optional server URL. Each project can be anchored by a movable canvas status card (✅ Verified / ⚠ sorry / ❌ Error / ○ Unchecked) that reopens it on tap. Canvas actions insert generated Markdown + LaTeX theorem blocks (with `xnotes-lean://` two-way links and optional “Update canvas blocks”) and syntax-highlighted proof or goal snapshots as linked images for stylus annotation.
+- Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
+
 ### Qiskit and expanded trusted scientific Python catalog
 
 - Bundled a pure-Python Qiskit-compatible layer (`qiskit` 1.3.0) and Qiskit Aer-compatible statevector simulator (`qiskit-aer` 0.15.0) by default, installed read-only offline like Polars/Manim. It covers QuantumCircuit/registers/parameters, the standard gate set, Statevector/Operator/DensityMatrix, AerSimulator/Aer/BasicAer/execute/transpile, OpenQASM 2 import/export, QFT/RealAmplitudes/EfficientSU2, Sampler/Estimator primitives, counts/results, and Matplotlib plotting helpers; native upstream Qiskit/Aer wheels remain unavailable on Android.

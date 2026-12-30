@@ -60,6 +60,8 @@ class Document(
     var mathStudioJson: String? = null,
     /** User layers shared across pages; items name theirs through [CanvasItem.layer]. */
     val layers: LayerStack = LayerStack(),
+    /** Lean 4 proof projects stored in the note bundle and opened by the floating Lean studio. */
+    val leanProjects: MutableList<LeanProject> = mutableListOf(),
     /** Stable unique file identity, persisted in the bundle manifest once assigned. */
     var fileId: String = "",
     /** Schema version read from the bundle manifest (or the current version for a new note). */

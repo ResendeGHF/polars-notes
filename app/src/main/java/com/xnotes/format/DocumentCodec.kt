@@ -20,6 +20,9 @@ import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
 import com.xnotes.core.model.Model3D
 import com.xnotes.core.model.Layer
+import com.xnotes.core.model.LeanFile
+import com.xnotes.core.model.LeanProject
+import com.xnotes.core.model.deepCopyLean
 import com.xnotes.core.model.LayerStack
 import com.xnotes.core.model.NoteLinkItem
 import com.xnotes.core.model.Orientation
@@ -368,6 +371,7 @@ class DocumentCodec(
         // Header-only counts let export dialogs know about interactive HTML pages without unpacking.
         val htmlPages = doc.pages.count { it.htmlPage != null }
         if (htmlPages > 0) j.name("html_pages").value(htmlPages)
+        if (doc.leanProjects.isNotEmpty()) j.name("lean_count").value(doc.leanProjects.size)
         j.name("bookmarks").beginArray()
         for (b in doc.bookmarks) {
             j.beginObject()
@@ -386,10 +390,97 @@ class DocumentCodec(
         j.endArray()
         writeStyle(j, doc.style)
         writeMargins(j, doc.margins)
+        if (doc.leanProjects.isNotEmpty()) writeLeanProjects(j, doc.leanProjects)
         doc.newPageSize?.let { writeNewPageSize(j, it) }
         doc.mathStudioJson?.takeIf { it.isNotEmpty() }?.let { j.name("math_studio").value(it) }
         LayerJson.write(j, doc.layers)
         j.endObject()
+    }
+
+    private fun writeLeanProjects(j: JsonWrite, projects: List<LeanProject>) {
+        j.name("lean_projects").beginArray()
+        for (p in projects.take(MAX_LEAN_PROJECTS)) {
+            j.beginObject()
+            j.name("id").value(p.id.take(120))
+            j.name("name").value(p.name.take(120))
+            j.name("toolchain").value(p.toolchain.take(120))
+            j.name("active_file").value(p.activeFile.coerceAtLeast(0))
+            if (p.serverUrl.isNotBlank()) j.name("server_url").value(p.serverUrl.take(2048))
+            j.name("status").value(p.status.take(32))
+            if (p.cachedGoal.isNotBlank()) j.name("goal").value(p.cachedGoal.take(MAX_LEAN_GOAL_CHARS))
+            if (p.updatedAt > 0L) j.name("updated_at").value(p.updatedAt.toDouble())
+            j.name("files").beginArray()
+            for (f in p.files.take(MAX_LEAN_FILES)) {
+                j.beginObject()
+                j.name("name").value(f.name.take(120))
+                j.name("source").value(f.source.take(MAX_LEAN_SOURCE_CHARS))
+                j.endObject()
+            }
+            j.endArray()
+            j.endObject()
+        }
+        j.endArray()
+    }
+
+    private fun parseLeanProjects(p: JsonPull, into: MutableList<LeanProject>) {
+        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); return }
+        p.beginArray()
+        while (p.hasNext()) {
+            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+            var id = ""
+            var name = "Untitled.lean"
+            var toolchain = LeanProject.DEFAULT_TOOLCHAIN
+            var active = 0
+            var serverUrl = ""
+            var status = "unchecked"
+            var goal = ""
+            var updatedAt = 0L
+            val files = ArrayList<LeanFile>()
+            p.beginObject()
+            while (p.hasNext()) {
+                when (p.nextName()) {
+                    "id" -> id = stringOr(p, "").take(120)
+                    "name" -> name = stringOr(p, name).take(120).ifBlank { "Untitled.lean" }
+                    "toolchain" -> toolchain = stringOr(p, toolchain).take(120).ifBlank { LeanProject.DEFAULT_TOOLCHAIN }
+                    "active_file" -> active = intOr(p, 0).coerceAtLeast(0)
+                    "server_url" -> serverUrl = stringOrNull(p)?.take(2048).orEmpty()
+                    "status" -> status = stringOr(p, "unchecked").take(32)
+                    "goal" -> goal = stringOr(p, "").take(MAX_LEAN_GOAL_CHARS)
+                    "updated_at" -> updatedAt = doubleOr(p, 0.0).toLong()
+                    "files" -> {
+                        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
+                        p.beginArray()
+                        while (p.hasNext()) {
+                            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+                            var fn = "Main.lean"
+                            var src = ""
+                            p.beginObject()
+                            while (p.hasNext()) {
+                                when (p.nextName()) {
+                                    "name" -> fn = stringOr(p, "Main.lean").take(120).ifBlank { "Main.lean" }
+                                    "source" -> src = stringOr(p, "").take(MAX_LEAN_SOURCE_CHARS)
+                                    else -> p.skipValue()
+                                }
+                            }
+                            p.endObject()
+                            if (files.size < MAX_LEAN_FILES) files.add(LeanFile(fn, src))
+                        }
+                        p.endArray()
+                    }
+                    else -> p.skipValue()
+                }
+            }
+            p.endObject()
+            if (files.isEmpty()) files.add(LeanFile("Main.lean", ""))
+            if (into.size < MAX_LEAN_PROJECTS) {
+                into.add(LeanProject(
+                    id = id.ifBlank { java.util.UUID.randomUUID().toString() },
+                    name = name, files = files, activeFile = active.coerceIn(0, files.lastIndex),
+                    toolchain = toolchain, serverUrl = serverUrl, status = status, cachedGoal = goal, updatedAt = updatedAt,
+                ))
+            }
+        }
+        p.endArray()
     }
 
     private fun writePage(
@@ -439,6 +530,7 @@ class DocumentCodec(
                 is NoteLinkItem -> writeNoteLink(j, item, ids[item])
                 is StickyNoteItem -> writeSticky(j, item, ids[item])
                 is com.xnotes.core.model.MathStudioInstanceItem -> writeMathInstance(j, item, ids[item])
+                is com.xnotes.core.model.LeanAnchorItem -> writeLeanAnchor(j, item, ids[item])
                 else -> {} // unrecognized kind: not written
             }
         }
@@ -910,6 +1002,24 @@ class DocumentCodec(
         item.group?.let { j.name("group").value(it) }
         if (item.layer != 0) j.name("layer").value(item.layer)
         item.sync?.let { writeSync(j, it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
+        j.endObject()
+    }
+
+    private fun writeLeanAnchor(j: JsonWrite, item: com.xnotes.core.model.LeanAnchorItem, id: Int?) {
+        j.beginObject()
+        j.name("kind").value(com.xnotes.core.model.LeanAnchorItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("lean_project").value(item.projectId)
+        j.name("lean_title").value(item.title)
+        j.name("lean_status").value(item.status)
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
+        item.sync?.let { writeSync(j, it) }
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         j.endObject()
     }
@@ -1480,6 +1590,7 @@ class DocumentCodec(
         doc.margins = m.margins
         doc.newPageSize = m.newPageSize
         doc.mathStudioJson = m.mathStudio
+        doc.leanProjects.addAll(m.leanProjects.deepCopyLean())
         doc.layers.restore(LayerStack(m.layers).also { stack -> m.activeLayer?.let { stack.active = it } })
 
         if (m.hasPdf) {
@@ -1566,6 +1677,7 @@ class DocumentCodec(
 
     private class ParsedManifest {
         var formatOk = false
+        val leanProjects = ArrayList<LeanProject>()
         var version = 1
         var layers: List<Layer> = emptyList()
         var activeLayer: Int? = null
@@ -1692,6 +1804,7 @@ class DocumentCodec(
         var writer = 0
         var fileId: String? = null
         var htmlPages = 0
+        var leanProjects = 0
         p.beginObject()
         while (p.hasNext()) {
             when (p.nextName()) {
@@ -1701,6 +1814,7 @@ class DocumentCodec(
                 "created" -> created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 "has_pdf" -> hasPdf = boolOr(p, false)
                 "html_pages" -> htmlPages = intOr(p, 0).coerceAtLeast(0)
+                "lean_count" -> leanProjects = intOr(p, 0).coerceAtLeast(0)
                 "pages" -> {
                     if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
                     p.beginArray()
@@ -1712,7 +1826,7 @@ class DocumentCodec(
                 else -> p.skipValue()
             }
         }
-        return if (isNote) NotePeek(pages, hasPdf, created, writer, fileId, htmlPages) else null
+        return if (isNote) NotePeek(pages, hasPdf, created, writer, fileId, htmlPages, leanProjects) else null
     }
 
     private fun parseManifest(p: JsonPull): ParsedManifest {
@@ -1738,6 +1852,7 @@ class DocumentCodec(
                 "layers" -> m.layers = LayerJson.read(p)
                 "active_layer" -> m.activeLayer = LayerJson.activeOrNull(p)
                 "pages" -> parsePages(p, m)
+                "lean_projects" -> parseLeanProjects(p, m.leanProjects)
                 else -> p.skipValue()
             }
         }
@@ -1985,6 +2100,9 @@ class DocumentCodec(
         var paintProfile = PaintProfiles.DEFAULT_ID
         var paintLayers: List<PaintLayerSpec> = emptyList()
         var model: Model3DSpec? = null
+        var leanProject: String? = null
+        var leanTitle: String? = null
+        var leanStatus: String? = null
     }
 
     /** Stroke config fields as written; null = absent, so defaults resolve exactly as before. */
@@ -2119,6 +2237,9 @@ class DocumentCodec(
                 "omitted_by" -> s.omittedBy = intOr(p, 0)
                 "paper" -> s.paper = boolOr(p, false)
                 "model" -> s.model = parseModelSpec(p)
+                "lean_project" -> s.leanProject = stringOr(p, "")
+                "lean_title" -> s.leanTitle = stringOr(p, "")
+                "lean_status" -> s.leanStatus = stringOr(p, "unchecked")
                 "paint_w" -> s.paintW = intOr(p, 0)
                 "paint_h" -> s.paintH = intOr(p, 0)
                 "reference" -> s.paintReference = stringOrNull(p)
@@ -2191,6 +2312,7 @@ class DocumentCodec(
             NoteLinkItem.KIND -> buildNoteLink(s)?.let { items.add(it) }
             StickyNoteItem.KIND -> buildSticky(s)?.let { items.add(it) }
             com.xnotes.core.model.MathStudioInstanceItem.KIND -> buildMathInstance(s)?.let { items.add(it) }
+            com.xnotes.core.model.LeanAnchorItem.KIND -> buildLeanAnchor(s)?.let { items.add(it) }
             else -> {} // unrecognized kind: skipped (forgiving)
         }
         if (items.size > before) glue.named(items[before], s.id)
@@ -2517,6 +2639,23 @@ class DocumentCodec(
             ink = (s.stickyInk ?: mutableListOf()).mapTo(mutableListOf()) { Stroke(it) },
             measurer = textMeasurer,
         )
+    }
+
+    private fun buildLeanAnchor(s: ItemScratch): com.xnotes.core.model.LeanAnchorItem? {
+        val pid = s.leanProject?.takeIf { it.isNotBlank() } ?: return null
+        val rect = s.rect ?: com.xnotes.core.geometry.Rect(0.0, 0.0, com.xnotes.core.model.LeanAnchorItem.WIDTH, com.xnotes.core.model.LeanAnchorItem.HEIGHT)
+        return com.xnotes.core.model.LeanAnchorItem(
+            rect, pid, s.leanTitle?.takeIf { it.isNotBlank() } ?: "Untitled.lean",
+            s.leanStatus?.takeIf { it.isNotBlank() } ?: "unchecked",
+        ).also {
+            it.locked = s.locked
+            it.link = s.link
+            it.sync = s.rec?.let { r -> SyncMark(r, s.recMs) }
+            it.group = s.group
+            it.uid = s.uid ?: ""
+            it.omittedBy = s.omittedBy
+            it.layer = s.layer
+        }
     }
 
     private fun buildMathInstance(s: ItemScratch): com.xnotes.core.model.MathStudioInstanceItem? {
@@ -3321,6 +3460,10 @@ class DocumentCodec(
     }
 
     companion object {
+        private const val MAX_LEAN_PROJECTS = 64
+        private const val MAX_LEAN_FILES = 32
+        private const val MAX_LEAN_SOURCE_CHARS = 200_000
+        private const val MAX_LEAN_GOAL_CHARS = 20_000
         const val FORMAT = "pnote"
         /** Manifest formats this build reads: what it writes, plus the legacy `.xnote` mark. */
         private val NOTE_FORMATS = setOf(FORMAT, "xnote")
@@ -3361,6 +3504,8 @@ class NotePeek(
     val fileId: String? = null,
     /** How many pages are interactive HTML pages (0 for older writers). */
     val htmlPages: Int = 0,
+    /** How many Lean 4 projects are bundled in the note (0 for older writers). */
+    val leanProjects: Int = 0,
 )
 
 /** Up to [limit] bytes of [input], or null when it holds more (the rest is left unread). */

@@ -49,6 +49,8 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
         StickyNoteItem(Rect(rect.x, rect.y, rect.w, rect.h), color, collapsed, text, ink.mapTo(mutableListOf()) { Stroke(it) }, measurer)
     is MathStudioInstanceItem ->
         MathStudioInstanceItem(Rect(rect.x, rect.y, rect.w, rect.h), name, color, studioJson)
+    is LeanAnchorItem ->
+        LeanAnchorItem(Rect(rect.x, rect.y, rect.w, rect.h), projectId, title, status)
     else -> this
     // Carried, not reset: autosave snapshots the document through this, so dropping the lock here
     // would quietly unlock everything on the next save.
@@ -76,6 +78,16 @@ fun List<CanvasItem>.deepCopyAll(measurer: TextMeasurer): List<CanvasItem> {
         c.end = regluedTo(c.end)
     }
     return out
+}
+
+/** Deep copies of note-level Lean projects. */
+fun List<LeanProject>.deepCopyLean(): MutableList<LeanProject> = mapTo(mutableListOf()) { p ->
+    LeanProject(
+        id = p.id, name = p.name,
+        files = p.files.mapTo(mutableListOf()) { f -> LeanFile(f.name, f.source) },
+        activeFile = p.activeFile, toolchain = p.toolchain, serverUrl = p.serverUrl,
+        status = p.status, cachedGoal = p.cachedGoal, updatedAt = p.updatedAt,
+    )
 }
 
 /** A deep copy of a page — its items cloned ([deepCopyAll]) — keeping the size, PDF link, style, margins, markups and room. */
@@ -108,6 +120,7 @@ fun Document.deepCopy(measurer: TextMeasurer): Document = Document(
     newPageSize = newPageSize,
     mathStudioJson = mathStudioJson,
     layers = layers.copy(),
+    leanProjects = leanProjects.deepCopyLean(),
     fileId = fileId,
 )
 
@@ -147,5 +160,6 @@ fun Document.snapshot(): Document = Document(
     newPageSize = newPageSize,
     mathStudioJson = mathStudioJson,
     layers = layers.copy(),
+    leanProjects = leanProjects.deepCopyLean(),
     fileId = fileId,
 )
