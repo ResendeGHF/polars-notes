@@ -7,7 +7,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.zip.CRC32
 
 /** Pure-Kotlin checks for the Share as formats, metadata writers and stored signatures. */
@@ -186,6 +188,73 @@ class PaintShareTest {
         val plainSvg = String(PaintExportCodec.encodeSvg(png, 2, 1, null), Charsets.UTF_8)
         assertFalse(plainSvg.contains("<metadata>"))
         assertFalse(plainSvg.contains("Ada Lovelace"))
+    }
+
+    @Test fun streamingEncodersMatchBufferedEncoders() {
+        val png = pngHeaderOnly()
+        val pngStream = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writePngWithMetadata(chunked(png), out, meta)
+        }.toByteArray()
+        assertArrayEquals(PaintExportCodec.embedPngMetadata(png, meta), pngStream)
+        val pngPlain = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writePngWithMetadata(ByteArrayInputStream(png), out, null)
+        }.toByteArray()
+        assertArrayEquals(png, pngPlain)
+
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x02, 0xFF.toByte(), 0xD9.toByte())
+        val jpegStream = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writeJpegWithMetadata(chunked(jpeg), out, meta)
+        }.toByteArray()
+        assertArrayEquals(PaintExportCodec.embedJpegMetadata(jpeg, meta), jpegStream)
+        val notJpeg = byteArrayOf(1, 2, 3)
+        val notJpegOut = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writeJpegWithMetadata(ByteArrayInputStream(notJpeg), out, meta)
+        }.toByteArray()
+        assertArrayEquals(notJpeg, notJpegOut)
+
+        val pixels = intArrayOf(0xFFFF0000.toInt(), 0xFF0000FF.toInt())
+        val tiffStream = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writeTiff(out, 2, 1, meta) { y, row ->
+                row[0] = pixels[y * 2]
+                row[1] = pixels[y * 2 + 1]
+            }
+        }.toByteArray()
+        assertArrayEquals(PaintExportCodec.encodeTiff(pixels, 2, 1, meta), tiffStream)
+
+        val bmpStream = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writeBmp(out, 2, 1) { y, row ->
+                row[0] = pixels[y * 2]
+                row[1] = pixels[y * 2 + 1]
+            }
+        }.toByteArray()
+        assertArrayEquals(PaintExportCodec.encodeBmp(pixels, 2, 1), bmpStream)
+
+        // Row callback receives rows in top-down order even though BMP writes bottom-up.
+        val seen = ArrayList<Int>()
+        val multiRow = intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt())
+        PaintExportCodec.writeBmp(ByteArrayOutputStream(), 2, 2) { y, row ->
+            seen += y
+            row[0] = multiRow[y * 2]
+            row[1] = multiRow[y * 2 + 1]
+        }
+        assertEquals(listOf(1, 0), seen)
+
+        val svgStream = ByteArrayOutputStream().also { out ->
+            PaintExportCodec.writeSvg(out, 2, 1, meta, chunked(png))
+        }.toByteArray()
+        assertArrayEquals(PaintExportCodec.encodeSvg(png, 2, 1, meta), svgStream)
+    }
+
+    private fun chunked(bytes: ByteArray): InputStream = object : InputStream() {
+        private var pos = 0
+        override fun read(): Int = if (pos < bytes.size) bytes[pos++].toInt() and 0xFF else -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (pos >= bytes.size) return -1
+            val n = minOf(len, 3, bytes.size - pos)
+            bytes.copyInto(b, off, pos, pos + n)
+            pos += n
+            return n
+        }
     }
 
     @Test fun formatsCoverRasterDocumentAndVectorExports() {

@@ -21,6 +21,8 @@ import com.xnotes.paint.SignaturePosition
 import com.xnotes.paint.SignatureSize
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.time.Instant
 import java.util.Calendar
 import java.util.TimeZone
@@ -65,17 +67,132 @@ object PaintExporter {
                 PaintSignatureRenderer.draw(Canvas(bitmap), bitmap.width, bitmap.height, signature, position, size)
             }
             val meta = metadata?.withSize(bitmap.width, bitmap.height)
-            val bytes = encode(bitmap, format, meta) ?: return null
             val dir = File(context.cacheDir, "share").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val file = File(dir, "${safeFileStem(title)}.${format.extension}")
-            file.writeBytes(bytes)
-            return Result(file, format.mime, bitmap.width, bitmap.height)
+            val tmp = File.createTempFile("export", ".tmp", dir)
+            try {
+                if (!writeExportFile(bitmap, format, meta, tmp)) return null
+                val file = File(dir, "${safeFileStem(title)}.${format.extension}")
+                dir.listFiles()?.filter { it != tmp }?.forEach { it.delete() }
+                if (!tmp.renameTo(file)) {
+                    // Same-directory rename should succeed; copy as a fallback on odd storage.
+                    tmp.inputStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+                }
+                return Result(file, format.mime, bitmap.width, bitmap.height)
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
         } catch (_: Throwable) {
             return null
         } finally {
             if (bitmap !== rendered && !bitmap.isRecycled) bitmap.recycle()
             if (!rendered.isRecycled) rendered.recycle()
+        }
+    }
+
+    /** Write [format] straight to [file], streaming compressed/row data instead of building full byte arrays. */
+    private fun writeExportFile(bitmap: Bitmap, format: PaintExportFormat, meta: PaintExportMetadata?, file: File): Boolean {
+        return try {
+            val w = bitmap.width
+            val h = bitmap.height
+            when (format) {
+                PaintExportFormat.PNG -> writeCompressed(bitmap, Bitmap.CompressFormat.PNG, 100, PaintExportFormat.PNG, meta, file)
+                PaintExportFormat.JPEG -> writeCompressed(bitmap, Bitmap.CompressFormat.JPEG, 95, PaintExportFormat.JPEG, meta, file)
+                PaintExportFormat.WEBP_LOSSLESS -> writeWebp(bitmap, lossless = true, meta, file)
+                PaintExportFormat.WEBP_LOSSY -> writeWebp(bitmap, lossless = false, meta, file)
+                PaintExportFormat.PDF -> {
+                    val bytes = exportPdf(bitmap, meta) ?: return false
+                    file.writeBytes(bytes)
+                    true
+                }
+                PaintExportFormat.TIFF -> {
+                    FileOutputStream(file).buffered().use { out ->
+                        PaintExportCodec.writeTiff(out, w, h, meta) { y, row ->
+                            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+                        }
+                    }
+                    true
+                }
+                PaintExportFormat.BMP -> {
+                    FileOutputStream(file).buffered().use { out ->
+                        PaintExportCodec.writeBmp(out, w, h) { y, row ->
+                            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+                        }
+                    }
+                    true
+                }
+                PaintExportFormat.SVG -> writeSvg(bitmap, meta, file)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun writeCompressed(
+        bitmap: Bitmap,
+        compressFormat: Bitmap.CompressFormat,
+        quality: Int,
+        format: PaintExportFormat,
+        meta: PaintExportMetadata?,
+        file: File,
+    ): Boolean {
+        if (meta == null) {
+            val ok = FileOutputStream(file).buffered().use { bitmap.compress(compressFormat, quality, it) }
+            if (!ok) return false
+            return true
+        }
+        val tmp = File.createTempFile("meta", ".img", file.parentFile)
+        try {
+            val ok = FileOutputStream(tmp).buffered().use { bitmap.compress(compressFormat, quality, it) }
+            if (!ok) return false
+            FileInputStream(tmp).buffered().use { input ->
+                FileOutputStream(file).buffered().use { out ->
+                    when (format) {
+                        PaintExportFormat.PNG -> PaintExportCodec.writePngWithMetadata(input, out, meta)
+                        PaintExportFormat.JPEG -> PaintExportCodec.writeJpegWithMetadata(input, out, meta)
+                        else -> return false
+                    }
+                }
+            }
+            return true
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun compressWebpFormat(lossless: Boolean): Bitmap.CompressFormat =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (lossless) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.WEBP
+        }
+
+    private fun writeWebp(bitmap: Bitmap, lossless: Boolean, meta: PaintExportMetadata?, file: File): Boolean {
+        val cf = compressWebpFormat(lossless)
+        val quality = if (lossless) 100 else 92
+        if (meta == null) {
+            val ok = FileOutputStream(file).buffered().use { bitmap.compress(cf, quality, it) }
+            return ok
+        }
+        val raw = compressWebp(bitmap, lossless) ?: return false
+        val out = PaintExportCodec.embedWebpMetadata(raw, meta.withSize(bitmap.width, bitmap.height))
+        file.writeBytes(out)
+        return true
+    }
+
+    private fun writeSvg(bitmap: Bitmap, meta: PaintExportMetadata?, file: File): Boolean {
+        val png = File.createTempFile("svg", ".png", file.parentFile)
+        try {
+            val ok = FileOutputStream(png).buffered().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (!ok) return false
+            FileInputStream(png).buffered().use { input ->
+                FileOutputStream(file).buffered().use { out ->
+                    PaintExportCodec.writeSvg(out, bitmap.width, bitmap.height, meta, input)
+                }
+            }
+            return true
+        } finally {
+            png.delete()
         }
     }
 

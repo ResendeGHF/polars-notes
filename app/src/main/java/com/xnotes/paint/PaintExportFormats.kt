@@ -1,6 +1,10 @@
 package com.xnotes.paint
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -52,9 +56,7 @@ object PaintExportCodec {
 
     // --- PNG text chunks (iTXt, UTF-8) ---
 
-    fun embedPngMetadata(png: ByteArray, meta: PaintExportMetadata?): ByteArray {
-        if (meta == null || !isPng(png)) return png
-        val ihdrEnd = pngIhdrEnd(png) ?: return png
+    private fun pngMetadataChunks(meta: PaintExportMetadata): List<ByteArray> {
         val chunks = ArrayList<ByteArray>()
         fun text(key: String, value: String) {
             val v = value.trim()
@@ -66,12 +68,55 @@ object PaintExportCodec {
         text("Copyright", meta.copyright)
         text("Software", meta.software)
         text("Creation Time", Instant.ofEpochMilli(meta.createdAtMs).toString())
+        return chunks
+    }
+
+    fun embedPngMetadata(png: ByteArray, meta: PaintExportMetadata?): ByteArray {
+        if (meta == null || !isPng(png)) return png
+        val ihdrEnd = pngIhdrEnd(png) ?: return png
+        val chunks = pngMetadataChunks(meta)
         if (chunks.isEmpty()) return png
         val out = ByteArrayOutputStream(png.size + chunks.sumOf { it.size })
         out.write(png, 0, ihdrEnd)
         for (c in chunks) out.write(c)
         out.write(png, ihdrEnd, png.size - ihdrEnd)
         return out.toByteArray()
+    }
+
+    /** Stream a PNG from [input] to [output], inserting standard iTXt metadata chunks after IHDR. */
+    fun writePngWithMetadata(input: InputStream, output: OutputStream, meta: PaintExportMetadata?) {
+        if (meta == null) {
+            copyStream(input, output)
+            return
+        }
+        val signature = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)
+        val head = ByteArray(16)
+        val got = readUpTo(input, head)
+        if (got < head.size) {
+            output.write(head, 0, got)
+            copyStream(input, output)
+            return
+        }
+        if (!head.copyOfRange(0, 8).contentEquals(signature) ||
+            String(head, 12, 4, Charsets.US_ASCII) != "IHDR"
+        ) {
+            output.write(head, 0, got)
+            copyStream(input, output)
+            return
+        }
+        val ihdrLen = getBe32(head, 8)
+        if (ihdrLen < 0 || ihdrLen > 1 shl 20) {
+            output.write(head, 0, got)
+            copyStream(input, output)
+            return
+        }
+        val ihdrTail = ByteArray(ihdrLen + 4)
+        val tailGot = readUpTo(input, ihdrTail)
+        output.write(head)
+        output.write(ihdrTail, 0, tailGot)
+        if (tailGot < ihdrTail.size) return
+        for (c in pngMetadataChunks(meta)) output.write(c)
+        copyStream(input, output)
     }
 
     private fun pngTextChunk(keyword: String, text: String): ByteArray {
@@ -131,6 +176,35 @@ object PaintExportCodec {
         payload.copyInto(out, 6)
         jpeg.copyInto(out, 6 + payload.size, 2, jpeg.size)
         return out
+    }
+
+    /** Stream a JPEG from [input] to [output], inserting an EXIF APP1 segment after SOI. */
+    fun writeJpegWithMetadata(input: InputStream, output: OutputStream, meta: PaintExportMetadata?) {
+        if (meta == null) {
+            copyStream(input, output)
+            return
+        }
+        val soi = ByteArray(2)
+        val got = readUpTo(input, soi)
+        if (got < 2 || (soi[0].toInt() and 0xFF) != 0xFF || (soi[1].toInt() and 0xFF) != 0xD8) {
+            output.write(soi, 0, got)
+            copyStream(input, output)
+            return
+        }
+        val exif = exifTiff(meta)
+        val segLen = 2 + 6 + exif.size
+        if (segLen > 0xFFFF) {
+            output.write(soi)
+            copyStream(input, output)
+            return
+        }
+        output.write(soi)
+        output.write(0xFF); output.write(0xE1)
+        output.write((segLen ushr 8) and 0xFF); output.write(segLen and 0xFF)
+        output.write("Exif".toByteArray(Charsets.US_ASCII))
+        output.write(0); output.write(0)
+        output.write(exif)
+        copyStream(input, output)
     }
 
     // --- WebP EXIF chunk (extended VP8X container) ---
@@ -267,11 +341,93 @@ object PaintExportCodec {
         return out
     }
 
+    /**
+     * Stream a 24-bit bottom-up BMP from a row callback (`row(y, dst)` fills [dst] with width
+     * ARGB pixels), avoiding a full-image IntArray and output ByteArray.
+     */
+    fun writeBmp(out: OutputStream, width: Int, height: Int, row: (y: Int, dst: IntArray) -> Unit) {
+        require(width > 0 && height > 0) { "invalid image size" }
+        val rowSize = (width * 3 + 3) and 3.inv()
+        val imageSize = rowSize.toLong() * height.toLong()
+        require(imageSize <= Int.MAX_VALUE - 54) { "image too large" }
+        val header = ByteArray(54)
+        header[0] = 'B'.code.toByte(); header[1] = 'M'.code.toByte()
+        putLe32(header, 2, 54 + imageSize.toInt())
+        putLe32(header, 10, 54)
+        putLe32(header, 14, 40)
+        putLe32(header, 18, width)
+        putLe32(header, 22, height)
+        putLe16(header, 26, 1)
+        putLe16(header, 28, 24)
+        putLe32(header, 30, 0)
+        putLe32(header, 34, imageSize.toInt())
+        putLe32(header, 38, 2835)
+        putLe32(header, 42, 2835)
+        out.write(header)
+        val rowBuf = ByteArray(rowSize)
+        val pixels = IntArray(width)
+        for (y in height - 1 downTo 0) {
+            row(y, pixels)
+            var at = 0
+            for (x in 0 until width) {
+                val c = pixels[x]
+                rowBuf[at++] = (c and 0xFF).toByte()
+                rowBuf[at++] = ((c shr 8) and 0xFF).toByte()
+                rowBuf[at++] = ((c shr 16) and 0xFF).toByte()
+            }
+            out.write(rowBuf)
+        }
+    }
+
+    /**
+     * Stream an uncompressed RGB TIFF from a row callback, avoiding the full-resolution RGB pixel
+     * array and output array that [encodeTiff] built in memory.
+     */
+    fun writeTiff(out: OutputStream, width: Int, height: Int, meta: PaintExportMetadata?, row: (y: Int, dst: IntArray) -> Unit) {
+        require(width > 0 && height > 0) { "invalid image size" }
+        val pixelBytes = width.toLong() * height.toLong() * 3L
+        require(pixelBytes <= Int.MAX_VALUE - 1024) { "image too large" }
+        val entries = ArrayList<TiffEntry>()
+        entries += TiffEntry.long(256, width)
+        entries += TiffEntry.long(257, height)
+        entries += TiffEntry.shorts(258, intArrayOf(8, 8, 8))
+        entries += TiffEntry.short(259, 1)
+        entries += TiffEntry.short(262, 2)
+        entries += TiffEntry.long(273, 0)
+        entries += TiffEntry.short(277, 3)
+        entries += TiffEntry.long(278, height)
+        entries += TiffEntry.long(279, pixelBytes.toInt())
+        entries += TiffEntry.rational(282, 150, 1)
+        entries += TiffEntry.rational(283, 150, 1)
+        entries += TiffEntry.short(284, 1)
+        entries += TiffEntry.short(296, 2)
+        entries += TiffEntry.short(274, 1)
+        if (meta != null) metadataEntries(meta).forEach { entries += it }
+        val sorted = entries.sortedBy { it.tag }
+        val layout = tiffLayout(sorted)
+        val stripIndex = sorted.indexOfFirst { it.tag == 273 }
+        val patched = sorted.toMutableList()
+        patched[stripIndex] = TiffEntry.long(273, layout.extraOffset)
+        out.write(buildTiffHeader(patched, layout))
+        val pixels = IntArray(width)
+        val rowBuf = ByteArray(width * 3)
+        for (y in 0 until height) {
+            row(y, pixels)
+            var at = 0
+            for (x in 0 until width) {
+                val c = pixels[x]
+                rowBuf[at++] = ((c shr 16) and 0xFF).toByte()
+                rowBuf[at++] = ((c shr 8) and 0xFF).toByte()
+                rowBuf[at++] = (c and 0xFF).toByte()
+            }
+            out.write(rowBuf)
+        }
+    }
+
     // --- SVG wrapper around a lossless PNG, with metadata and standard RDF/Dublin Core ---
 
-    fun encodeSvg(png: ByteArray, width: Int, height: Int, meta: PaintExportMetadata?): ByteArray {
-        val b64 = Base64.getEncoder().encodeToString(png)
-        val sb = StringBuilder(b64.length + 768)
+    private fun svgPrefix(width: Int, height: Int, meta: PaintExportMetadata?): String {
+        val sb = StringBuilder(768)
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" ")
             .append("xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" ")
@@ -293,9 +449,26 @@ object PaintExportCodec {
             sb.append("/>\n    </rdf:RDF>\n  </metadata>\n")
         }
         sb.append("  <image x=\"0\" y=\"0\" width=\"").append(width).append("\" height=\"").append(height)
-            .append("\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,").append(b64).append("\"/>\n")
-        sb.append("</svg>\n")
-        return sb.toString().toByteArray(Charsets.UTF_8)
+            .append("\" preserveAspectRatio=\"none\" xlink:href=\"data:image/png;base64,")
+        return sb.toString()
+    }
+
+    fun encodeSvg(png: ByteArray, width: Int, height: Int, meta: PaintExportMetadata?): ByteArray {
+        val out = ByteArrayOutputStream(png.size * 4 / 3 + 1024)
+        writeSvg(out, width, height, meta, ByteArrayInputStream(png))
+        return out.toByteArray()
+    }
+
+    /** Stream an SVG wrapper around a losslessly compressed PNG read from [png]. */
+    fun writeSvg(out: OutputStream, width: Int, height: Int, meta: PaintExportMetadata?, png: InputStream) {
+        out.write(svgPrefix(width, height, meta).toByteArray(Charsets.UTF_8))
+        val nonClosing = object : FilterOutputStream(out) {
+            override fun close() { flush() }
+        }
+        val b64 = Base64.getEncoder().wrap(nonClosing)
+        copyStream(png, b64)
+        b64.close()
+        out.write("\"/>\n</svg>\n".toByteArray(Charsets.UTF_8))
     }
 
     private fun xml(s: String): String = buildString(s.length + 8) {
@@ -383,10 +556,8 @@ object PaintExportCodec {
         return TiffLayout(offsets, dataOffset)
     }
 
-    private fun buildTiff(unsorted: List<TiffEntry>, extra: ByteArray): ByteArray {
-        val entries = unsorted.sortedBy { it.tag }
-        val layout = tiffLayout(entries)
-        val out = ByteArray(layout.extraOffset + extra.size)
+    private fun buildTiffHeader(entries: List<TiffEntry>, layout: TiffLayout): ByteArray {
+        val out = ByteArray(layout.extraOffset)
         out[0] = 'I'.code.toByte(); out[1] = 'I'.code.toByte()
         putLe16(out, 2, 42)
         putLe32(out, 4, 8)
@@ -405,8 +576,35 @@ object PaintExportCodec {
             }
         }
         // next IFD = 0 (already zeroed)
-        extra.copyInto(out, layout.extraOffset)
         return out
+    }
+
+    private fun buildTiff(unsorted: List<TiffEntry>, extra: ByteArray): ByteArray {
+        val entries = unsorted.sortedBy { it.tag }
+        val layout = tiffLayout(entries)
+        val header = buildTiffHeader(entries, layout)
+        val out = header.copyOf(header.size + extra.size)
+        extra.copyInto(out, header.size)
+        return out
+    }
+
+    private fun readUpTo(input: InputStream, buf: ByteArray): Int {
+        var off = 0
+        while (off < buf.size) {
+            val n = input.read(buf, off, buf.size - off)
+            if (n < 0) break
+            off += n
+        }
+        return off
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream) {
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return
+            output.write(buf, 0, n)
+        }
     }
 
     // --- little/big endian helpers ---
