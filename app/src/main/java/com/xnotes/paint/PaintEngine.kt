@@ -1555,31 +1555,61 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         onDirty?.invoke(0, 0, width, height, true)
     }
 
-    /** Flip a layer about the canvas centre; one undo step. */
+    /**
+     * Flip a layer about the canvas centre; one undo step. Works tile-by-tile: each existing
+     * tile is mirrored straight into the destination tiles it overlaps, so a sparse layer (or a
+     * huge 8K layer) never allocates full-canvas source/destination bitmaps or a full tile grid.
+     */
     @Synchronized
     fun flipLayer(id: Int, horizontal: Boolean): Boolean {
         val layer = layerById(id) ?: return false
         if (layer.sourceFile == null && layer.tiles.isEmpty() && layer.baseColor == 0) return false
         materializeLayer(layer)
-        val src = renderLayerBitmap(layer) ?: return false
-        val m = Matrix().apply { if (horizontal) postScale(-1f, 1f, width / 2f, height / 2f) else postScale(1f, -1f, width / 2f, height / 2f) }
-        val dst = try { Bitmap.createBitmap(src, 0, 0, width, height, m, true) } catch (_: Throwable) { src.recycle(); return false }
-        if (dst !== src) src.recycle()
-        // Capture every grid tile's previous bitmap (null included) and install the flipped tiles.
         val oldTiles = HashMap(layer.tiles)
-        layer.tiles.clear()
-        noteBase(layer)
-        layer.baseColor = 0
-        for (ty in 0 until tilesY) for (tx in 0 until tilesX) {
-            val key = ty * tilesX + tx
-            capture[captureKey(layer.id, key)] = Swap(layer.id, key, oldTiles[key])
-            val tile = Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888)
-            Canvas(tile).drawBitmap(dst, (tx * TILE).toFloat(), (ty * TILE).toFloat(), null)
-            layer.tiles[key] = tile
+        // A uniform baseColor is unchanged by a canvas-centre flip; with no tiles there is nothing
+        // to mirror and no edit worth an undo step.
+        if (oldTiles.isEmpty()) return false
+        val m = Matrix().apply {
+            if (horizontal) postScale(-1f, 1f, width / 2f, height / 2f)
+            else postScale(1f, -1f, width / 2f, height / 2f)
         }
-        dst.recycle()
-        val cmd = commitCapture()
-        if (cmd == null) { layer.baseColor = 0; return false }
+        val newTiles = HashMap<Int, Bitmap>(oldTiles.size)
+        val bounds = RectF()
+        for ((key, srcTile) in oldTiles) {
+            if (srcTile.isRecycled) continue
+            val tx = key % tilesX
+            val ty = key / tilesX
+            val left = (tx * TILE).toFloat()
+            val top = (ty * TILE).toFloat()
+            bounds.set(left, top, left + srcTile.width, top + srcTile.height)
+            m.mapRect(bounds)
+            val dtx0 = floor(bounds.left / TILE).toInt().coerceIn(0, tilesX - 1)
+            val dtx1 = floor((bounds.right - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+            val dty0 = floor(bounds.top / TILE).toInt().coerceIn(0, tilesY - 1)
+            val dty1 = floor((bounds.bottom - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+            for (dty in dty0..dty1) for (dtx in dtx0..dtx1) {
+                val dkey = dty * tilesX + dtx
+                val dst = newTiles.getOrPut(dkey) {
+                    Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888).also { it.eraseColor(0) }
+                }
+                val c = Canvas(dst)
+                c.save()
+                c.translate(-(dtx * TILE).toFloat(), -(dty * TILE).toFloat())
+                c.concat(m)
+                c.drawBitmap(srcTile, left, top, null)
+                c.restore()
+            }
+        }
+        if (newTiles.isEmpty()) return false
+        val keys = LinkedHashSet<Int>(oldTiles.size + newTiles.size)
+        keys.addAll(oldTiles.keys)
+        keys.addAll(newTiles.keys)
+        for (key in keys) {
+            capture[captureKey(layer.id, key)] = Swap(layer.id, key, oldTiles[key])
+        }
+        layer.tiles.clear()
+        layer.tiles.putAll(newTiles)
+        val cmd = commitCapture() ?: return false
         commitPixel(layer, cmd)
         return true
     }
