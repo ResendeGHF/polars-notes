@@ -5722,6 +5722,151 @@ class Editor(
         markLeanTouched(pages)
     }
 
+    /**
+     * Identity-based save used by the editor's dispose/debounce paths, so deleting or reordering
+     * files mid-edit can never write one file's text into a different index.
+     */
+    fun saveLeanFileSource(projectId: String, file: com.xnotes.core.model.LeanFile, source: String) {
+        val project = leanProject(projectId) ?: return
+        val index = project.files.indexOfFirst { it === file }
+        if (index >= 0) saveLeanFileSource(projectId, index, source)
+    }
+
+    /** Rename a Lean file, keeping `.lean`, sanitizing and avoiding collisions. */
+    fun renameLeanFile(projectId: String, index: Int, rawName: String): Boolean {
+        val project = leanProject(projectId) ?: return false
+        val file = project.files.getOrNull(index.coerceIn(0, project.files.lastIndex)) ?: return false
+        val others = project.files.filterIndexed { i, _ -> i != index }.map { it.name }
+        val candidate = com.xnotes.core.model.LeanText.uniqueFileName(rawName, others)
+        if (candidate == file.name) return true
+        file.name = candidate
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return true
+    }
+
+    /** Delete a Lean file, keeping at least one file in the project. */
+    fun deleteLeanFile(projectId: String, index: Int): Boolean {
+        val project = leanProject(projectId) ?: return false
+        if (project.files.size <= 1) return false
+        val i = index.coerceIn(0, project.files.lastIndex)
+        project.files.removeAt(i)
+        project.activeFile = when {
+            project.activeFile == i -> i.coerceAtMost(project.files.lastIndex)
+            project.activeFile > i -> project.activeFile - 1
+            else -> project.activeFile
+        }.coerceIn(0, project.files.lastIndex)
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return true
+    }
+
+    /** Duplicate a Lean file right after its source and make the copy active. */
+    fun duplicateLeanFile(projectId: String, index: Int): com.xnotes.core.model.LeanFile? {
+        val project = leanProject(projectId) ?: return null
+        val i = index.coerceIn(0, project.files.lastIndex)
+        val source = project.files.getOrNull(i) ?: return null
+        val base = source.name.removeSuffix(".lean") + "_copy.lean"
+        val name = com.xnotes.core.model.LeanText.uniqueFileName(base, project.files.map { it.name })
+        val copy = com.xnotes.core.model.LeanFile(name, source.source)
+        project.files.add(i + 1, copy)
+        project.activeFile = i + 1
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return copy
+    }
+
+    /** Add an imported `.lean` file with its source, bounded and de-duplicated. */
+    fun importLeanFile(projectId: String, name: String, source: String): com.xnotes.core.model.LeanFile? {
+        val project = leanProject(projectId) ?: return null
+        if (source.length > 200_000) return null
+        val candidate = com.xnotes.core.model.LeanText.uniqueFileName(
+            com.xnotes.core.model.LeanText.normalizeFileName(name, "Imported.lean"),
+            project.files.map { it.name },
+        )
+        val file = com.xnotes.core.model.LeanFile(candidate, source)
+        project.files.add(file)
+        project.activeFile = project.files.lastIndex
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return file
+    }
+
+    /** Rename a Lean project and refresh its canvas anchor titles. */
+    fun renameLeanProject(projectId: String, rawName: String): Boolean {
+        val project = leanProject(projectId) ?: return false
+        val name = com.xnotes.core.model.LeanText.cleanProjectName(rawName) ?: return false
+        if (project.name == name) return true
+        project.name = name
+        project.updatedAt = System.currentTimeMillis()
+        val pages = leanAnchorPages(projectId)
+        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
+            it.title = project.displayTitle()
+            it.status = project.status
+        }
+        markLeanTouched(pages)
+        return true
+    }
+
+    /** Deep-copy a Lean project next to the original and pin a matching canvas anchor. */
+    fun duplicateLeanProject(projectId: String): com.xnotes.core.model.LeanProject? {
+        if (canvasOpen || layerBlocked()) return null
+        val doc = state.document
+        val original = leanProject(projectId) ?: return null
+        val stem = original.name.substringBeforeLast('.').ifBlank { "Untitled" }
+        var candidate = "${stem}_copy"
+        var n = 2
+        while (doc.leanProjects.any { it.name.equals(candidate, ignoreCase = true) ||
+                it.name.equals("$candidate.lean", ignoreCase = true) }) {
+            candidate = "${stem}_copy_${n++}"
+        }
+        val copy = com.xnotes.core.model.LeanProject(
+            name = candidate,
+            files = original.files.mapTo(mutableListOf()) { com.xnotes.core.model.LeanFile(it.name, it.source) },
+            activeFile = original.activeFile,
+            toolchain = original.toolchain,
+            serverUrl = original.serverUrl,
+            status = original.status,
+            cachedGoal = original.cachedGoal,
+            updatedAt = System.currentTimeMillis(),
+            backendMode = original.backendMode,
+        )
+        val at = (doc.leanProjects.indexOf(original) + 1).coerceIn(0, doc.leanProjects.size)
+        doc.leanProjects.add(at, copy)
+        insertLeanAnchor(copy)
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+        return copy
+    }
+
+    /** Delete a Lean project and its canvas anchors as one undoable step. */
+    fun deleteLeanProject(projectId: String): Boolean {
+        if (canvasOpen || layerBlocked()) return false
+        val doc = state.document
+        val project = leanProject(projectId) ?: return false
+        val index = doc.leanProjects.indexOf(project)
+        if (index < 0) return false
+        val anchors = ArrayList<Pair<Page, CanvasItem>>()
+        for (page in doc.pages) {
+            for (item in page.items) {
+                if (item is com.xnotes.core.model.LeanAnchorItem && item.projectId == projectId) anchors.add(page to item)
+            }
+        }
+        val cmd = com.xnotes.core.history.DeleteLeanProject(doc, project, index, anchors)
+        cmd.redo()
+        history.push(cmd)
+        if (leanStudioProjectId == projectId) {
+            leanStudioProjectId = doc.leanProjects.lastOrNull()?.id
+            if (leanStudioProjectId == null) leanStudioMinimized = false
+        }
+        for ((page, _) in anchors) state.invalidatePage(page)
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+        return true
+    }
+
     fun setLeanActiveFile(projectId: String, index: Int) {
         val project = leanProject(projectId) ?: return
         val target = index.coerceIn(0, project.files.lastIndex)
@@ -5731,12 +5876,17 @@ class Editor(
         markLeanTouched(emptyList())
     }
 
-    fun addLeanFile(projectId: String, name: String = "New.lean"): com.xnotes.core.model.LeanFile? {
+    fun addLeanFile(
+        projectId: String,
+        name: String = "New.lean",
+        source: String? = null,
+    ): com.xnotes.core.model.LeanFile? {
         val project = leanProject(projectId) ?: return null
-        var candidate = name.ifBlank { "New.lean" }.let { if (it.endsWith(".lean")) it else "$it.lean" }
-        var n = 2
-        while (project.files.any { it.name == candidate }) candidate = candidate.removeSuffix(".lean") + "_${n++}.lean"
-        val file = com.xnotes.core.model.LeanFile(candidate, "import Mathlib\n\n")
+        val candidate = com.xnotes.core.model.LeanText.uniqueFileName(
+            com.xnotes.core.model.LeanText.normalizeFileName(name, "New.lean"),
+            project.files.map { it.name },
+        )
+        val file = com.xnotes.core.model.LeanFile(candidate, (source ?: "import Mathlib\n\n").take(200_000))
         project.files.add(file)
         project.activeFile = project.files.lastIndex
         project.updatedAt = System.currentTimeMillis()
@@ -5751,11 +5901,13 @@ class Editor(
         serverUrl: String? = null,
         status: String? = null,
         goal: String? = null,
+        backendMode: String? = null,
     ) {
         val project = leanProject(projectId) ?: return
         name?.takeIf { it.isNotBlank() }?.let { project.name = it.take(120) }
         toolchain?.takeIf { it.isNotBlank() }?.let { project.toolchain = it.take(120) }
         serverUrl?.let { project.serverUrl = it.trim().take(2048) }
+        backendMode?.let { project.backendMode = com.xnotes.platform.LeanBackend.sanitizeMode(it).take(32) }
         status?.let { project.status = it }
         goal?.let { project.cachedGoal = it.take(20_000) }
         project.updatedAt = System.currentTimeMillis()

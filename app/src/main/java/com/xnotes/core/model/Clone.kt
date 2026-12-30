@@ -87,6 +87,7 @@ fun List<LeanProject>.deepCopyLean(): MutableList<LeanProject> = mapTo(mutableLi
         files = p.files.mapTo(mutableListOf()) { f -> LeanFile(f.name, f.source) },
         activeFile = p.activeFile, toolchain = p.toolchain, serverUrl = p.serverUrl,
         status = p.status, cachedGoal = p.cachedGoal, updatedAt = p.updatedAt,
+        backendMode = p.backendMode,
     )
 }
 

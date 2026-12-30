@@ -38,6 +38,7 @@ class LeanStudioBundleTest {
             status = LeanStatus.VERIFIED.id,
             cachedGoal = "⊢ 1 = 1",
             updatedAt = 123456789L,
+            backendMode = "companion",
         )
         val anchor = LeanAnchorItem(Rect(40.0, 50.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "proof-1", "foo", LeanStatus.VERIFIED.id)
         val doc = Document(pages = mutableListOf(Page(1000.0, 1400.0).apply { items.add(anchor) }))
@@ -59,6 +60,7 @@ class LeanStudioBundleTest {
         assertEquals("wss://lean.example.test/lsp", p1.serverUrl)
         assertEquals(LeanStatus.VERIFIED.id, p1.status)
         assertEquals("⊢ 1 = 1", p1.cachedGoal)
+        assertEquals("companion", p1.backendMode)
         val a1 = viaStream.pages.single().items.single() as LeanAnchorItem
         assertEquals("proof-1", a1.projectId)
         assertEquals("foo", a1.title)
@@ -73,6 +75,7 @@ class LeanStudioBundleTest {
         val a2 = viaChannel.pages.single().items.single() as LeanAnchorItem
         assertEquals("proof-1", a2.projectId)
         assertEquals("verified", a2.status)
+        assertEquals("companion", p2.backendMode)
 
         val peek = codec.peek(ByteArrayInputStream(bytes))
         assertNotNull(peek)

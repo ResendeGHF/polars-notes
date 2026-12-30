@@ -406,6 +406,7 @@ class DocumentCodec(
             j.name("toolchain").value(p.toolchain.take(120))
             j.name("active_file").value(p.activeFile.coerceAtLeast(0))
             if (p.serverUrl.isNotBlank()) j.name("server_url").value(p.serverUrl.take(2048))
+            if (p.backendMode.isNotBlank()) j.name("backend_mode").value(p.backendMode.take(32))
             j.name("status").value(p.status.take(32))
             if (p.cachedGoal.isNotBlank()) j.name("goal").value(p.cachedGoal.take(MAX_LEAN_GOAL_CHARS))
             if (p.updatedAt > 0L) j.name("updated_at").value(p.updatedAt.toDouble())
@@ -432,6 +433,7 @@ class DocumentCodec(
             var toolchain = LeanProject.DEFAULT_TOOLCHAIN
             var active = 0
             var serverUrl = ""
+            var backendMode = ""
             var status = "unchecked"
             var goal = ""
             var updatedAt = 0L
@@ -444,6 +446,7 @@ class DocumentCodec(
                     "toolchain" -> toolchain = stringOr(p, toolchain).take(120).ifBlank { LeanProject.DEFAULT_TOOLCHAIN }
                     "active_file" -> active = intOr(p, 0).coerceAtLeast(0)
                     "server_url" -> serverUrl = stringOrNull(p)?.take(2048).orEmpty()
+                    "backend_mode" -> backendMode = stringOr(p, "").take(32)
                     "status" -> status = stringOr(p, "unchecked").take(32)
                     "goal" -> goal = stringOr(p, "").take(MAX_LEAN_GOAL_CHARS)
                     "updated_at" -> updatedAt = doubleOr(p, 0.0).toLong()
@@ -477,6 +480,7 @@ class DocumentCodec(
                     id = id.ifBlank { java.util.UUID.randomUUID().toString() },
                     name = name, files = files, activeFile = active.coerceIn(0, files.lastIndex),
                     toolchain = toolchain, serverUrl = serverUrl, status = status, cachedGoal = goal, updatedAt = updatedAt,
+                    backendMode = backendMode,
                 ))
             }
         }

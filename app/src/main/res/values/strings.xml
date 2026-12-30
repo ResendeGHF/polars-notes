@@ -3697,7 +3697,6 @@
     <string name="lean_close">Close studio</string>
     <string name="lean_connect">Connect</string>
     <string name="lean_disconnect">Disconnect</string>
-    <string name="lean_server_url">Lean LSP WebSocket URL (wss://…)</string>
     <string name="lean_server_hint">Remote/self-hosted Lean 4 LSP bridge; leave blank for offline editing</string>
     <string name="lean_offline_hint">Offline: connect a Lean 4 LSP WebSocket bridge for live goals and diagnostics</string>
     <string name="lean_viewer_failed">Lean connection failed</string>
@@ -3724,4 +3723,51 @@
     <string name="lean_share_failed">Could not share the Lean project</string>
     <string name="lean_status_unchecked">Unchecked</string>
     <string name="lean_symbols">Unicode symbols</string>
+    <string name="lean_manage_files">Files &amp; project</string>
+    <string name="lean_done">Done</string>
+    <string name="lean_project_name">Project name</string>
+    <string name="lean_rename">Rename</string>
+    <string name="lean_duplicate">Duplicate</string>
+    <string name="lean_delete">Delete</string>
+    <string name="lean_cancel">Cancel</string>
+    <string name="lean_save">Save</string>
+    <string name="lean_open">Open</string>
+    <string name="lean_create">Create</string>
+    <string name="lean_active">Active</string>
+    <string name="lean_delete_project">Delete project</string>
+    <string name="lean_delete_project_confirm">Delete this project and its canvas anchor cards? Undo restores them.</string>
+    <string name="lean_delete_file_confirm">Delete %1$s?</string>
+    <string name="lean_new_file_name">New file name (e.g. Lemma.lean)</string>
+    <string name="lean_file_section">Files (%1$d)</string>
+    <string name="lean_file_stats">%1$d lines · %2$d chars</string>
+    <string name="lean_share_file">Share .lean</string>
+    <string name="lean_import_file">Import .lean…</string>
+    <string name="lean_import_failed">Could not import that .lean file</string>
+    <string name="lean_imported">Imported %1$s</string>
+    <string name="lean_file_manager_title">Lean project &amp; files</string>
+    <string name="lean_project_actions">Project actions</string>
+    <string name="lean_backend">Backend</string>
+    <string name="lean_backend_title">Lean 4 backend</string>
+    <string name="lean_backend_subtitle">Choose how the studio reaches a Lean 4 LSP server. Editing, snapshots, exports and canvas tools always work offline without one.</string>
+    <string name="lean_backend_offline">Offline only</string>
+    <string name="lean_backend_offline_hint">No server connection. Local sorry/error status and all file and canvas tools still work.</string>
+    <string name="lean_backend_companion">Companion PC / cloud</string>
+    <string name="lean_backend_companion_hint">Run lean4web or a Lean 4 WebSocket LSP bridge on your PC, university server or GitHub Codespace.</string>
+    <string name="lean_backend_companion_steps">lean4web endpoint: wss://host/websocket/&lt;project&gt;
+Over LAN/Tailscale use wss://. For plain ws:// forward the port to 127.0.0.1 with SSH or Tailscale.</string>
+    <string name="lean_backend_ondevice">On-device offline (Termux + proot)</string>
+    <string name="lean_backend_ondevice_hint">For high-RAM tablets (8 GB+): run Ubuntu ARM64 with proot-distro and a local Lean 4 server.</string>
+    <string name="lean_backend_ondevice_steps">In Termux (F-Droid):
+pkg install proot-distro
+proot-distro install ubuntu
+proot-distro login ubuntu
+Install elan + Lean 4 and lean4web, then start it on port 8080.
+Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
+    <string name="lean_backend_url">WebSocket endpoint URL</string>
+    <string name="lean_backend_use_companion">Use local forward :3000</string>
+    <string name="lean_backend_use_ondevice">Use on-device :8080</string>
+    <string name="lean_backend_apply">Apply &amp; connect</string>
+    <string name="lean_backend_clear">Disconnect</string>
+    <string name="lean_backend_lean4web_hint">lean4web URLs end with /websocket/&lt;project&gt;, for example /websocket/mathlib.</string>
+    <string name="lean_server_url">wss://… or ws://127.0.0.1:…/websocket/mathlib</string>
 </resources>

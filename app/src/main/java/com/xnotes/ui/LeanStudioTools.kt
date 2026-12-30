@@ -104,7 +104,12 @@ internal class EditorLeanToolBridge(private val editor: Editor) : LeanToolBridge
             }
         }
         if (normalizedServer.isNotEmpty()) {
-            editor.updateLeanProjectMeta(project.id, serverUrl = normalizedServer, toolchain = toolchain)
+            editor.updateLeanProjectMeta(
+                project.id,
+                serverUrl = normalizedServer,
+                toolchain = toolchain,
+                backendMode = com.xnotes.platform.LeanBackend.modeFor(normalizedServer, ""),
+            )
         } else if (!toolchain.isNullOrBlank()) {
             editor.updateLeanProjectMeta(project.id, toolchain = toolchain)
         }
@@ -134,9 +139,14 @@ internal class EditorLeanToolBridge(private val editor: Editor) : LeanToolBridge
 
     override fun setServer(projectId: String?, serverUrl: String): LeanProject? {
         val project = resolve(projectId) ?: return null
-        val url = serverUrl.trim()
+        val url = com.xnotes.platform.LeanBackend.normalizeEndpoint(serverUrl)
         if (url.isNotEmpty() && runCatching { LeanLspClient.parseEndpoint(url) }.isFailure) return null
-        editor.updateLeanProjectMeta(project.id, serverUrl = url)
+        editor.updateLeanProjectMeta(
+            project.id,
+            serverUrl = url,
+            backendMode = if (url.isEmpty()) com.xnotes.platform.LeanBackend.MODE_OFFLINE
+            else com.xnotes.platform.LeanBackend.modeFor(url, ""),
+        )
         return editor.leanProject(project.id)
     }
 

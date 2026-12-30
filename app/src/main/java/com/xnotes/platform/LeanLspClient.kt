@@ -74,16 +74,23 @@ class LeanLspClient(
     fun updateDocument(text: String, line: Int, character: Int) {
         if (closed) return
         synchronized(stateLock) {
+            val oldLine = lastLine
+            val oldChar = lastChar
+            val textChanged = text != pendingText
             pendingText = text
             lastLine = line
             lastChar = character
             if (initialized) {
-                documentVersion++
-                val params = JSONObject()
-                    .put("textDocument", JSONObject().put("uri", documentUri).put("version", documentVersion))
-                    .put("contentChanges", JSONArray().put(JSONObject().put("text", text)))
-                send(JSONObject().put("jsonrpc", "2.0").put("method", "textDocument/didChange").put("params", params))
-                requestGoalLocked(line, character)
+                if (textChanged) {
+                    documentVersion++
+                    val params = JSONObject()
+                        .put("textDocument", JSONObject().put("uri", documentUri).put("version", documentVersion))
+                        .put("contentChanges", JSONArray().put(JSONObject().put("text", text)))
+                    send(JSONObject().put("jsonrpc", "2.0").put("method", "textDocument/didChange").put("params", params))
+                    requestGoalLocked(line, character)
+                } else if (line != oldLine || character != oldChar) {
+                    requestGoalLocked(line, character)
+                }
             }
         }
     }
@@ -100,8 +107,19 @@ class LeanLspClient(
 
     fun close() {
         if (closed) return
-        closed = true
-        runCatching { send(JSONObject().put("jsonrpc", "2.0").put("method", "exit")) }
+        synchronized(stateLock) {
+            if (closed) return
+            if (initialized) {
+                runCatching {
+                    send(
+                        JSONObject().put("jsonrpc", "2.0").put("method", "textDocument/didClose")
+                            .put("params", JSONObject().put("textDocument", JSONObject().put("uri", documentUri))),
+                    )
+                }
+            }
+            runCatching { send(JSONObject().put("jsonrpc", "2.0").put("method", "exit")) }
+            closed = true
+        }
         runCatching { socket?.close() }
         socket = null
         out = null
@@ -266,6 +284,13 @@ class LeanLspClient(
     private fun handleMessage(text: String) {
         if (closed) return
         val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val incomingMethod = obj.optString("method", "")
+        // Server-to-client requests (workspace/configuration, registerCapability, ...) need a
+        // JSON-RPC response or Lean's LSP bridge stalls waiting for one.
+        if (incomingMethod.isNotEmpty() && obj.has("id") && !obj.isNull("id")) {
+            respondToServerRequest(obj.opt("id"), incomingMethod, obj.optJSONObject("params"))
+            return
+        }
         val id = if (obj.has("id") && !obj.isNull("id")) obj.optInt("id", -1) else -1
         if (id >= 0) {
             synchronized(stateLock) {
@@ -297,7 +322,7 @@ class LeanLspClient(
             }
             return
         }
-        val method = obj.optString("method", "")
+        val method = incomingMethod
         when (method) {
             "textDocument/publishDiagnostics" -> {
                 val arr = obj.optJSONObject("params")?.optJSONArray("diagnostics")
@@ -309,6 +334,24 @@ class LeanLspClient(
                 val msg = obj.optJSONObject("params")?.optString("message")
                 emit(LeanLspState(if (initialized) "connected" else "connecting", diagnostics, latestGoal, msg))
             }
+        }
+    }
+
+    private fun respondToServerRequest(id: Any?, method: String, params: JSONObject?) {
+        if (closed) return
+        val result: Any = when (method) {
+            "workspace/configuration" -> {
+                val arr = JSONArray()
+                val count = params?.optJSONArray("items")?.length() ?: 0
+                repeat(count.coerceAtMost(128)) { arr.put(JSONObject()) }
+                arr
+            }
+            "workspace/applyEdit" -> JSONObject().put("applied", false)
+            "window/showDocument" -> JSONObject().put("success", false)
+            else -> JSONObject.NULL
+        }
+        runCatching {
+            send(JSONObject().put("jsonrpc", "2.0").put("id", id ?: JSONObject.NULL).put("result", result))
         }
     }
 

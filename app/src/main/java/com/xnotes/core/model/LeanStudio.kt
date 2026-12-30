@@ -39,6 +39,8 @@ class LeanProject(
     var status: String = LeanStatus.UNCHECKED.id,
     var cachedGoal: String = "",
     var updatedAt: Long = 0L,
+    /** Backend tier chosen in the studio: offline, companion or on_device (empty = derive from URL). */
+    var backendMode: String = "",
 ) {
     val leanStatus: LeanStatus get() = LeanStatus.fromId(status)
 
@@ -52,6 +54,9 @@ class LeanProject(
 
     companion object {
         const val DEFAULT_TOOLCHAIN = "leanprover/lean4:stable"
+        const val BACKEND_OFFLINE = "offline"
+        const val BACKEND_COMPANION = "companion"
+        const val BACKEND_ON_DEVICE = "on_device"
     }
 }
 
@@ -117,6 +122,73 @@ object LeanText {
         }
         val out = text.replaceRange(start, end, symbol)
         return out to (start + symbol.length + suffix)
+    }
+
+    /** Normalize a user/imported Lean file name: basename only, safe characters, `.lean` suffix. */
+    fun normalizeFileName(raw: String?, fallback: String = "New.lean"): String {
+        val base = raw.orEmpty().trim().replace('\\', '/').substringAfterLast('/').trim()
+        val cleaned = base.replace(Regex("[^\\p{L}\\p{N}_.-]"), "_").trim('_', '.').take(96)
+        var name = cleaned.ifEmpty { fallback.substringAfterLast('/').ifBlank { "New.lean" } }
+        while (name.endsWith(".lean.lean", ignoreCase = true)) name = name.dropLast(5)
+        if (!name.endsWith(".lean", ignoreCase = true)) name += ".lean"
+        return name.take(100)
+    }
+
+    /** Pick a non-colliding `.lean` name in [existing], appending `_2`, `_3`, ... when needed. */
+    fun uniqueFileName(desired: String, existing: Collection<String>): String {
+        val name = normalizeFileName(desired)
+        if (existing.none { it.equals(name, ignoreCase = true) }) return name
+        val stem = name.removeSuffix(".lean").removeSuffix(".LEAN")
+        var n = 2
+        while (existing.any { it.equals("${stem}_$n.lean", ignoreCase = true) }) n++
+        return "${stem}_$n.lean"
+    }
+
+    /** Clean a project display name; null when blank. */
+    fun cleanProjectName(raw: String?): String? =
+        raw?.replace(Regex("\\s+"), " ")?.trim()?.take(80)?.takeIf { it.isNotEmpty() }
+
+    /** Offset in [text] for a 0-based LSP (line, UTF-16-ish character) position, clamped safely. */
+    fun offsetForLspPosition(text: String, line: Int, character: Int): Int {
+        if (text.isEmpty()) return 0
+        val targetLine = line.coerceAtLeast(0)
+        var current = 0
+        var lineStart = 0
+        while (current < targetLine && lineStart < text.length) {
+            val nl = text.indexOf('\n', lineStart)
+            if (nl < 0) return text.length
+            lineStart = nl + 1
+            current++
+        }
+        if (lineStart >= text.length) return text.length
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        return (lineStart + character.coerceAtLeast(0)).coerceIn(lineStart, lineEnd)
+    }
+
+    /**
+     * Auto-indent a single Enter keypress: keep the current line's indentation and add two spaces
+     * after block openers (`by`, `where`, `do`, `match`, `=>`, ...). Returns null when [after] is
+     * not exactly [before] with one newline inserted at the caret.
+     */
+    fun autoIndentAfterNewline(before: String, after: String, cursorAfter: Int): Pair<String, Int>? {
+        if (cursorAfter <= 0 || cursorAfter > after.length) return null
+        if (after.length != before.length + 1) return null
+        val at = cursorAfter - 1
+        if (after[at] != '\n') return null
+        if (at > before.length) return null
+        if (after.substring(0, at) != before.substring(0, at)) return null
+        if (after.substring(at + 1) != before.substring(at)) return null
+        val lineStart = before.lastIndexOf('\n', at - 1) + 1
+        val prefix = before.substring(lineStart, at)
+        val indent = prefix.takeWhile { it == ' ' || it == '\t' }
+        val trimmed = prefix.trimEnd()
+        val extra = if (
+            trimmed.endsWith("=>") ||
+            Regex("(^|\\s)(by|where|do|then|else|match|with|calc)$").containsMatchIn(trimmed)
+        ) "  " else ""
+        val insertion = "\n" + indent + extra
+        val result = before.replaceRange(at, at, insertion)
+        return result to (at + insertion.length)
     }
 
     fun theoremName(source: String): String? {

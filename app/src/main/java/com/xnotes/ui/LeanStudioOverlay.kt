@@ -1,8 +1,12 @@
 package com.xnotes.ui
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +63,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -73,6 +80,7 @@ import com.xnotes.core.model.LeanStatus
 import com.xnotes.core.model.LeanSyntax
 import com.xnotes.core.model.LeanText
 import com.xnotes.core.model.LeanTokenKind
+import com.xnotes.platform.LeanBackend
 import com.xnotes.platform.LeanDiagnostic
 import com.xnotes.platform.LeanLspClient
 import com.xnotes.platform.LeanLspState
@@ -256,48 +264,90 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    editor.contentVersion // observe file/project management and status updates
     val fileIndex = project.activeFile.coerceIn(0, project.files.lastIndex)
     val file = project.files[fileIndex]
-    var sourceField by remember(project.id, fileIndex) {
+    var showFiles by remember(project.id) { mutableStateOf(false) }
+    var showBackend by remember(project.id) { mutableStateOf(false) }
+    var sourceField by remember(project.id, file) {
         mutableStateOf(TextFieldValue(file.source, TextRange(file.source.length)))
     }
     val latestText by rememberUpdatedState(sourceField.text)
-    val savedText = remember(project.id, fileIndex) { arrayOf(file.source) }
+    val savedText = remember(project.id, file) { arrayOf(file.source) }
 
     fun flushSource() {
         val text = sourceField.text
         if (text != savedText[0]) {
-            editor.saveLeanFileSource(project.id, fileIndex, text)
+            editor.saveLeanFileSource(project.id, file, text)
             savedText[0] = text
         }
     }
-    DisposableEffect(project.id, fileIndex) {
+    DisposableEffect(project.id, file) {
         onDispose {
             val text = latestText
-            if (text != savedText[0]) editor.saveLeanFileSource(project.id, fileIndex, text)
+            if (text != savedText[0]) editor.saveLeanFileSource(project.id, file, text)
         }
     }
-    LaunchedEffect(sourceField.text, project.id, fileIndex) {
+    LaunchedEffect(sourceField.text, project.id, file) {
         val text = sourceField.text
         if (text == savedText[0]) return@LaunchedEffect
         delay(850)
         if (sourceField.text == text && text != savedText[0]) {
-            editor.saveLeanFileSource(project.id, fileIndex, text)
+            editor.saveLeanFileSource(project.id, file, text)
             savedText[0] = text
         }
     }
 
     var serverInput by remember(project.id) { mutableStateOf(project.serverUrl) }
     var connectGen by remember(project.id) { mutableIntStateOf(0) }
-    var lspState by remember(project.id, fileIndex, project.serverUrl) { mutableStateOf(LeanLspState("offline")) }
-    var lspClient by remember(project.id, fileIndex, project.serverUrl, connectGen) { mutableStateOf<LeanLspClient?>(null) }
-    var lspKey by remember(project.id, fileIndex, project.serverUrl) { mutableStateOf(project.serverUrl) }
+    var lspState by remember(project.id, file, project.serverUrl) { mutableStateOf(LeanLspState("offline")) }
+    var lspClient by remember(project.id, file, file.name, project.serverUrl, connectGen) { mutableStateOf<LeanLspClient?>(null) }
+    var lspKey by remember(project.id, file, file.name, project.serverUrl) { mutableStateOf(project.serverUrl) }
     val lspConnected = lspState.status == "connected"
     val docUri = remember(project.id, file.name) { LeanLspClient.documentUri(project.id, file.name) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            flushSource()
+            scope.launch {
+                val imported = withContext(Dispatchers.IO) { readLeanImport(context, uri) }
+                if (imported == null) {
+                    editor.message = context.getString(R.string.lean_import_failed)
+                } else {
+                    val added = editor.importLeanFile(project.id, imported.first, imported.second)
+                    if (added == null) editor.message = context.getString(R.string.lean_import_failed)
+                    else editor.message = context.getString(R.string.lean_imported, added.name)
+                }
+            }
+        }
+    }
+    fun connectBackend(raw: String, mode: String = "") {
+        val url = LeanBackend.normalizeEndpoint(raw)
+        if (url.isEmpty()) {
+            lspKey = ""
+            serverInput = ""
+            lspState = LeanLspState("offline")
+            editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
+            return
+        }
+        runCatching { LeanLspClient.parseEndpoint(url) }.onSuccess {
+            val chosen = mode.takeIf { it == LeanBackend.MODE_COMPANION || it == LeanBackend.MODE_ON_DEVICE }
+                ?: LeanBackend.modeFor(url, project.backendMode)
+            serverInput = url
+            lspKey = url
+            editor.updateLeanProjectMeta(project.id, serverUrl = url, backendMode = chosen)
+            connectGen++
+        }.onFailure { lspState = LeanLspState("error", message = it.message) }
+    }
+    fun disconnectBackend() {
+        lspKey = ""
+        serverInput = ""
+        lspState = LeanLspState("offline")
+        editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
+    }
 
     // Live LSP session; disposed/closed when the project/file changes, URL changes, or the window minimizes/closes.
-    LaunchedEffect(project.id, fileIndex, lspKey, connectGen) {
-        val url = lspKey.trim()
+    LaunchedEffect(project.id, file, file.name, lspKey, connectGen) {
+        val url = LeanBackend.normalizeEndpoint(lspKey)
         if (url.isEmpty()) {
             lspState = LeanLspState("offline")
             lspClient = null
@@ -343,14 +393,32 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         sourceField = TextFieldValue(text, TextRange(start + symbol.length))
     }
 
+    fun createProjectAndOpen() {
+        flushSource()
+        val created = editor.newLeanProject()
+        if (created != null) editor.openLeanStudio(created.id)
+    }
+    fun shareActiveLeanFile() {
+        flushSource()
+        val target = file
+        scope.launch {
+            val shared = withContext(Dispatchers.IO) { shareLeanFile(context, target.name, target.source) }
+            if (!shared) editor.message = context.getString(R.string.lean_share_failed)
+        }
+    }
+    fun jumpToDiagnostic(d: LeanDiagnostic) {
+        val offset = LeanText.offsetForLspPosition(sourceField.text, d.line, d.character)
+        sourceField = sourceField.copy(selection = TextRange(offset))
+    }
+
     Column(modifier) {
-        // Project and file switchers.
+        // Project switcher and project/file manager entry.
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (p in editor.state.document.leanProjects.take(12)) {
+            for (p in editor.state.document.leanProjects.take(50)) {
                 val selected = p.id == project.id
                 LeanChip(
                     label = p.name,
@@ -368,24 +436,59 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 label = "＋",
                 selected = false,
                 accent = palette,
-                onClick = {
-                    flushSource()
-                    val created = editor.newLeanProject()
-                    if (created != null) editor.openLeanStudio(created.id)
-                },
+                onClick = { createProjectAndOpen() },
             )
-            LeanChip(label = stringResource(R.string.lean_new_file), selected = false, accent = palette, onClick = {
-                flushSource()
-                editor.addLeanFile(project.id)
-            })
+            LeanChip(
+                label = stringResource(R.string.lean_manage_files),
+                selected = showFiles,
+                accent = palette,
+                onClick = { showFiles = true },
+            )
         }
 
-        // Server connection row.
+        // File tabs for the active project.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((i, f) in project.files.withIndex()) {
+                val selected = i == fileIndex
+                LeanChip(
+                    label = f.name,
+                    selected = selected,
+                    accent = palette,
+                    onClick = {
+                        if (!selected) {
+                            flushSource()
+                            editor.setLeanActiveFile(project.id, i)
+                        }
+                    },
+                )
+            }
+            LeanChip(
+                label = "＋ " + stringResource(R.string.lean_new_file),
+                selected = false,
+                accent = palette,
+                onClick = {
+                    flushSource()
+                    editor.addLeanFile(project.id)
+                },
+            )
+        }
+
+        // Backend row: tier settings, endpoint URL and connect/disconnect.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            LeanChip(
+                label = stringResource(R.string.lean_backend),
+                selected = showBackend || lspConnected,
+                accent = palette,
+                onClick = { showBackend = true },
+            )
             Box(
                 Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
                     .background(palette.surface.toComposeColor())
@@ -411,21 +514,8 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 selected = lspConnected,
                 accent = palette,
                 onClick = {
-                    if (lspConnected || lspState.status == "connecting") {
-                        lspKey = ""
-                        editor.updateLeanProjectMeta(project.id, serverUrl = "")
-                        serverInput = ""
-                        lspState = LeanLspState("offline")
-                    } else {
-                        val url = serverInput.trim()
-                        if (url.isNotEmpty()) {
-                            runCatching { LeanLspClient.parseEndpoint(url) }.onSuccess {
-                                lspKey = url
-                                editor.updateLeanProjectMeta(project.id, serverUrl = url)
-                                connectGen++
-                            }.onFailure { lspState = LeanLspState("error", message = it.message) }
-                        }
-                    }
+                    if (lspConnected || lspState.status == "connecting") disconnectBackend()
+                    else connectBackend(serverInput)
                 },
             )
             Text(
@@ -439,7 +529,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 130.dp),
+                modifier = Modifier.widthIn(max = 96.dp),
             )
         }
 
@@ -465,6 +555,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 val n = editor.updateLeanCanvasBlocks(project.id)
                 editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
             }
+            LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
             LeanActionChip(stringResource(R.string.lean_share_project), palette) {
                 flushSource()
                 scope.launch {
@@ -480,22 +571,53 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 Row(Modifier.fillMaxSize()) {
                     LeanCodePane(project, file, sourceField, palette, Modifier.weight(1.06f).fillMaxHeight(), onFieldChange = { sourceField = it }, onSymbol = ::insertAtCursor)
                     Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
-                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.weight(0.94f).fillMaxHeight()) { goalText ->
+                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.weight(0.94f).fillMaxHeight(), onSnapshotGoal = { goalText ->
                         val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
                         editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
-                    }
+                    }, onDiagnostic = ::jumpToDiagnostic)
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     LeanCodePane(project, file, sourceField, palette, Modifier.fillMaxWidth().weight(1.1f), onFieldChange = { sourceField = it }, onSymbol = ::insertAtCursor)
                     Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
-                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.fillMaxWidth().weight(0.9f)) { goalText ->
+                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.fillMaxWidth().weight(0.9f), onSnapshotGoal = { goalText ->
                         val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
                         editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
-                    }
+                    }, onDiagnostic = ::jumpToDiagnostic)
                 }
             }
         }
+    }
+    if (showFiles) {
+        LeanFileManagerDialog(
+            editor = editor,
+            project = project,
+            palette = palette,
+            onFlush = ::flushSource,
+            onDismiss = { showFiles = false },
+            onNewProject = {
+                createProjectAndOpen()
+                showFiles = false
+            },
+            onShareProject = {
+                scope.launch {
+                    val shared = withContext(Dispatchers.IO) { shareLeanProject(context, project) }
+                    if (!shared) editor.message = context.getString(R.string.lean_share_failed)
+                }
+            },
+            onShareActiveFile = { shareActiveLeanFile() },
+            onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+        )
+    }
+    if (showBackend) {
+        LeanBackendDialog(
+            currentUrl = serverInput,
+            currentMode = LeanBackend.modeFor(project.serverUrl, project.backendMode),
+            palette = palette,
+            onDisconnect = { disconnectBackend() },
+            onApply = { url, mode -> connectBackend(url, mode) },
+            onDismiss = { showBackend = false },
+        )
     }
 }
 
@@ -516,8 +638,9 @@ private fun LeanCodePane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val pos = LeanText.lspPosition(field.text, field.selection.start)
             Text("${file.name} · ${project.toolchain}", color = palette.textDim.toComposeColor(), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("Ln ${LeanText.lspPosition(field.text, field.selection.start).first + 1}", color = palette.textDim.toComposeColor(), fontSize = 10.sp)
+            Text("Ln ${pos.first + 1}:${pos.second + 1}", color = palette.textDim.toComposeColor(), fontSize = 10.sp)
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
@@ -541,7 +664,14 @@ private fun LeanCodePane(
                 value = field,
                 onValueChange = { next ->
                     val expanded = LeanText.expandUnicodeShortcut(next.text, next.selection.start)
-                    val v = if (expanded != null) TextFieldValue(expanded.first, TextRange(expanded.second)) else next
+                    val v = when {
+                        expanded != null -> TextFieldValue(expanded.first, TextRange(expanded.second))
+                        next.text.length == field.text.length + 1 -> {
+                            val indented = LeanText.autoIndentAfterNewline(field.text, next.text, next.selection.start)
+                            if (indented != null) TextFieldValue(indented.first, TextRange(indented.second)) else next
+                        }
+                        else -> next
+                    }
                     onFieldChange(v)
                 },
                 textStyle = TextStyle(
@@ -551,6 +681,10 @@ private fun LeanCodePane(
                     fontFamily = FontFamily.Monospace,
                 ),
                 cursorBrush = SolidColor(palette.accent.toComposeColor()),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    keyboardType = KeyboardType.Ascii,
+                ),
                 visualTransformation = transformation,
                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp),
             )
@@ -568,6 +702,7 @@ private fun LeanInfoviewPane(
     palette: Palette,
     modifier: Modifier = Modifier,
     onSnapshotGoal: (String) -> Unit,
+    onDiagnostic: (LeanDiagnostic) -> Unit,
 ) {
     val connected = lspState.status == "connected"
     val diagnostics = lspState.diagnostics
@@ -607,7 +742,7 @@ private fun LeanInfoviewPane(
             if (diagnostics.isNotEmpty()) {
                 Text(stringResource(R.string.lean_diagnostics), color = palette.accent.toComposeColor(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 for (d in diagnostics.take(24)) {
-                    DiagnosticCard(d, palette)
+                    DiagnosticCard(d, palette) { onDiagnostic(d) }
                 }
             } else if (connected) {
                 Text("No diagnostics", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
@@ -617,7 +752,7 @@ private fun LeanInfoviewPane(
 }
 
 @Composable
-private fun DiagnosticCard(d: LeanDiagnostic, palette: Palette) {
+private fun DiagnosticCard(d: LeanDiagnostic, palette: Palette, onClick: () -> Unit) {
     val color = when (d.severity) {
         1 -> palette.danger
         2 -> com.xnotes.core.model.Rgba(245, 158, 11, 255)
@@ -625,7 +760,8 @@ private fun DiagnosticCard(d: LeanDiagnostic, palette: Palette) {
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(palette.paper.toComposeColor())
-            .border(1.dp, color.toComposeColor().copy(alpha = 0.45f), RoundedCornerShape(7.dp)).padding(7.dp),
+            .border(1.dp, color.toComposeColor().copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(7.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("L${d.line + 1}:${d.character + 1}", color = color.toComposeColor(), fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
@@ -698,6 +834,52 @@ private class LeanSyntaxTransformation(private val palette: Palette) : VisualTra
         return TransformedText(styled, OffsetMapping.Identity)
     }
 }
+
+/** Read an imported `.lean` file (bounded) with its display name. IO. */
+private fun readLeanImport(context: Context, uri: Uri): Pair<String, String>? = runCatching {
+    val display = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: "Imported.lean"
+    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > 600_000) return null
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    } ?: return null
+    val source = String(bytes, Charsets.UTF_8)
+    if (source.length > 200_000) return null
+    display to source
+}.getOrNull()
+
+/** Share a single `.lean` source file through the system sheet. */
+private fun shareLeanFile(context: Context, name: String, source: String): Boolean = runCatching {
+    val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+    dir.listFiles()?.forEach { it.delete() }
+    val stem = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "Main" }
+    val file = java.io.File(dir, "$stem.lean")
+    file.writeText(source.take(200_000), Charsets.UTF_8)
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        putExtra(android.content.Intent.EXTRA_SUBJECT, file.name)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    context.startActivity(android.content.Intent.createChooser(send, file.name).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+}.getOrDefault(false)
 
 /** Write a standalone lake-project ZIP with the `.lean` files and share it through the system sheet. */
 private fun shareLeanProject(context: Context, project: LeanProject): Boolean = runCatching {

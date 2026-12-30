@@ -101,6 +101,66 @@ class LeanStudioTest {
         assertEquals("file:///lean/p-1/Main.lean", com.xnotes.platform.LeanLspClient.documentUri("p-1", "Main.lean"))
     }
 
+    @Test fun fileNamesAutoIndentAndLspOffsets() {
+        assertEquals("Lemma.lean", LeanText.normalizeFileName("  ../Lemma  "))
+        assertEquals("My_File.lean", LeanText.normalizeFileName("My File"))
+        assertEquals("Proof.lean", LeanText.normalizeFileName("Proof.lean.lean"))
+        assertEquals("Main_2.lean", LeanText.uniqueFileName("Main.lean", listOf("Main.lean", "Other.lean")))
+        assertEquals("Main_3.lean", LeanText.uniqueFileName("Main.lean", listOf("Main.lean", "Main_2.lean")))
+        assertEquals("New.lean", LeanText.normalizeFileName("   "))
+
+        val before = "theorem foo : True := by"
+        val after = before + "\n"
+        val indented = LeanText.autoIndentAfterNewline(before, after, after.length)
+        assertNotNull(indented)
+        assertEquals("theorem foo : True := by\n  ", indented!!.first)
+        assertEquals(indented.first.length, indented.second)
+        val nestedBefore = "  intro h\n  "
+        val nestedAfter = nestedBefore + "\n"
+        val nested = LeanText.autoIndentAfterNewline(nestedBefore, nestedAfter, nestedAfter.length)
+        assertEquals("  intro h\n  \n  ", nested!!.first)
+        assertEquals(null, LeanText.autoIndentAfterNewline("x", "y", 1))
+
+        val text = "abc\ndef\nghi"
+        assertEquals(0, LeanText.offsetForLspPosition(text, 0, 0))
+        assertEquals(3, LeanText.offsetForLspPosition(text, 0, 99))
+        assertEquals(4, LeanText.offsetForLspPosition(text, 1, 0))
+        assertEquals(6, LeanText.offsetForLspPosition(text, 1, 2))
+        assertEquals(text.length, LeanText.offsetForLspPosition(text, 99, 0))
+    }
+
+    @Test fun backendTiersNormalizeAndClassify() {
+        assertEquals("wss://host/websocket/mathlib", com.xnotes.platform.LeanBackend.normalizeEndpoint("https://host/websocket/mathlib"))
+        assertEquals("ws://127.0.0.1:8080/websocket/mathlib", com.xnotes.platform.LeanBackend.normalizeEndpoint("http://127.0.0.1:8080/websocket/mathlib"))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_OFFLINE, com.xnotes.platform.LeanBackend.modeFor(""))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor("ws://127.0.0.1:8080/websocket/mathlib"))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor("ws://localhost:8080/websocket/mathlib"))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_COMPANION, com.xnotes.platform.LeanBackend.modeFor("wss://lean.example.test/websocket/mathlib"))
+        assertEquals(
+            com.xnotes.platform.LeanBackend.MODE_COMPANION,
+            com.xnotes.platform.LeanBackend.modeFor("ws://127.0.0.1:3000/websocket/mathlib", com.xnotes.platform.LeanBackend.MODE_COMPANION),
+        )
+        assertNotNull(com.xnotes.platform.LeanBackend.validationError("ws://192.168.1.4:8080/lsp"))
+        assertEquals(null, com.xnotes.platform.LeanBackend.validationError("ws://127.0.0.1:8080/websocket/mathlib"))
+        assertEquals(null, com.xnotes.platform.LeanBackend.validationError(""))
+    }
+
+    @Test fun deleteLeanProjectCommandRestoresProjectAndAnchorsOnUndo() {
+        val page = Page(1000.0, 1400.0)
+        val doc = Document(pages = mutableListOf(page))
+        val project = LeanProject(id = "p1", name = "Proof.lean", files = mutableListOf(LeanFile("Main.lean", "theorem t : True := trivial\n")))
+        doc.leanProjects.add(project)
+        val anchor = LeanAnchorItem(Rect(10.0, 20.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "p1", "t", "unchecked")
+        page.items.add(anchor)
+        val cmd = com.xnotes.core.history.DeleteLeanProject(doc, project, 0, listOf(page to anchor))
+        cmd.redo()
+        assertFalse(doc.leanProjects.contains(project))
+        assertFalse(page.items.contains(anchor))
+        cmd.undo()
+        assertTrue(doc.leanProjects.single() === project)
+        assertTrue(page.items.single() === anchor)
+    }
+
     @Test fun anchorItemPaintsAndTransformsInsideBounds() {
         val a = LeanAnchorItem(Rect(10.0, 20.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "p1", "add_zero", "verified")
         assertEquals("p1", a.projectId)
