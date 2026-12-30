@@ -163,6 +163,7 @@ class PaintFormatTest {
         assertTrue(read.referenceVisible)
         assertEquals(150, read.dpi)
         assertEquals("srgb", read.colorProfile)
+        assertNull(read.preview)
         // Deep copies keep the reference and the eye toggle; unknown ids are ignored by the model.
         val src = item(PaintLayer(1, "Base", image = ImageData(png(4, 5), 64, 48)))
         val copy = src.deepCopy(FakeTextMeasurer()) as PaintItem
@@ -170,6 +171,88 @@ class PaintFormatTest {
         assertEquals(src.referenceVisible, copy.referenceVisible)
         src.reference = "future-guide"
         assertEquals(null, PaintReferences.normalize(src.reference))
+    }
+
+    @Test fun paintingRoundTripsItsFlattenedPreviewAndKeepsItOnDeepCopy() {
+        val previewBytes = byteArrayOf(11, 22, 33, 44)
+        val previewFile = File.createTempFile("paintpreview", ".png").apply {
+            writeBytes(previewBytes)
+            deleteOnExit()
+        }
+        val paint = item(PaintLayer(1, "Base", image = ImageData(png(1, 2, 3), 64, 48))).apply {
+            preview = ImageData(previewFile, 32, 24)
+        }
+        val doc = InfiniteDocument().apply {
+            layers.layers.clear()
+            add(paint)
+        }
+        val bytes = canvasBytes(doc)
+        val text = manifest(bytes)
+        assertTrue(text.contains("\"preview\":{"))
+        assertTrue(text.contains("\"w\":32"))
+        assertTrue(text.contains("\"h\":24"))
+        // The preview is an extra stored asset, alongside the editable layer PNG(s).
+        assertEquals(2, Regex("image-[0-9]+\\.png").findAll(text).count())
+
+        val back = canvasCodec.read(ByteArrayInputStream(bytes), imageDir = Files.createTempDirectory("paint-preview").toFile())
+        val read = back.items.single() as PaintItem
+        val preview = read.preview
+        assertNotNull(preview)
+        val pv = preview!!
+        assertEquals(32, pv.width)
+        assertEquals(24, pv.height)
+        assertTrue(pv.file.isFile)
+        assertTrue(pv.file.readBytes().contentEquals(previewBytes))
+
+        val copy = paint.deepCopy(FakeTextMeasurer()) as PaintItem
+        assertTrue(copy.preview === paint.preview)
+    }
+
+    @Test fun noteRoundTripsFlattenedJpegPreviewAsset() {
+        val previewBytes = byteArrayOf(7, 6, 5, 4)
+        val previewFile = File.createTempFile("paintpreview", ".jpg").apply {
+            writeBytes(previewBytes)
+            deleteOnExit()
+        }
+        val page = Page(400.0, 600.0).apply {
+            items.add(
+                item(PaintLayer(1, "Base", image = ImageData(png(4, 5), 64, 48))).apply {
+                    preview = ImageData(previewFile, 48, 32)
+                },
+            )
+        }
+        val doc = Document(pages = mutableListOf(page))
+        doc.layers.layers.clear()
+        val back = noteCodec.read(ByteArrayInputStream(noteBytes(doc)), imageDir = Files.createTempDirectory("paint-preview-note").toFile())
+        val read = back.pages.single().items.single() as PaintItem
+        val preview = read.preview
+        assertNotNull(preview)
+        val pv = preview!!
+        assertEquals(48, pv.width)
+        assertEquals(32, pv.height)
+        assertTrue(pv.file.name.endsWith(".jpg"))
+        assertTrue(pv.file.readBytes().contentEquals(previewBytes))
+    }
+
+    @Test fun placedPaintingDrawsFlattenedPreviewInsteadOfIndividualLayers() {
+        val previewFile = File.createTempFile("paintpreview", ".png").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+            deleteOnExit()
+        }
+        val layers = arrayOf(
+            PaintLayer(1, "Base", image = ImageData(png(1), 64, 48)),
+            PaintLayer(2, "Ink", image = ImageData(png(2), 64, 48)),
+        )
+        val flattened = item(*layers).apply { preview = ImageData(previewFile, 64, 48) }
+        val r1 = com.xnotes.core.FakeRenderer()
+        flattened.paint(r1)
+        assertEquals(listOf("drawImage"), r1.ops)
+
+        // Legacy items with no stored preview still composite their editable layers.
+        val legacy = item(*layers)
+        val r2 = com.xnotes.core.FakeRenderer()
+        legacy.paint(r2)
+        assertEquals(2, r2.ops.count { it == "drawImage" })
     }
 
     @Test fun normalNotesAndCanvasesStayUntouchedAndAreNotPaintDocuments() {

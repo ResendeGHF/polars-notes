@@ -732,7 +732,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         var loadingRevision: Long,
     )
 
-    private val paintRasters = java.util.IdentityHashMap<com.xnotes.core.model.PaintItem, PaintRasterState>()
+    private val paintRasters = java.util.concurrent.ConcurrentHashMap<com.xnotes.core.model.PaintItem, PaintRasterState>()
 
     /** Drop GL textures while hidden/under memory pressure; the GL thread re-uploads/re-decodes on demand. */
     fun trimMemory() {
@@ -754,7 +754,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         mainHandler.postDelayed({ runCatching { if (!bitmap.isRecycled) bitmap.recycle() } }, 900L)
     }
 
-    /** Flatten the layer stack into one preview bitmap for the GL canvas, off the main thread. */
+    /**
+     * Decode the stored flattened preview (normally one small PNG) off the main thread. Only
+     * legacy paint items without a preview need [flattenPainting]'s layer composite fallback.
+     */
+    private fun decodePaintPreview(path: String, width: Int, height: Int): android.graphics.Bitmap? =
+        runCatching { com.xnotes.platform.ImageDecoder.decodeSampledFile(path, width, height) }.getOrNull()
+
+    /** Flatten a legacy layer stack into one bitmap for the GL canvas (used when no preview is stored). */
     private fun flattenPainting(width: Int, height: Int, layers: List<com.xnotes.core.model.PaintLayer>): android.graphics.Bitmap? {
         val maxSide = 2048
         val long = maxOf(width, height).coerceAtLeast(1)
@@ -800,12 +807,17 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         current.bitmap?.takeIf { !it.isRecycled }?.let { scene.upsertPaint(item, it, bounds) }
         val width = item.width
         val height = item.height
+        val preview = item.preview?.takeIf { it.file.isFile }
+        val previewPath = preview?.file?.absolutePath
+        val previewW = preview?.width?.takeIf { it > 0 } ?: width
+        val previewH = preview?.height?.takeIf { it > 0 } ?: height
         val layers = item.layers.take(com.xnotes.core.model.PaintItem.MAX_LAYERS).map { it.copyForPaint() }
         paintExecutor.execute {
             // Skip work that was already superseded while waiting in the single-thread queue.
             val queued = paintRasters[item]
             if (queued == null || queued.generation != generation) return@execute
-            val bmp = flattenPainting(width, height, layers)
+            val bmp = previewPath?.let { decodePaintPreview(it, previewW, previewH) }
+                ?: flattenPainting(width, height, layers)
             mainHandler.post {
                 val live = paintRasters[item]
                 if (live == null || live.generation != generation) {
@@ -842,6 +854,15 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         item.rect = Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h)
         item.angle = 0.0
         return commitItem(item)
+    }
+
+    /** Redraw after a legacy item gained its flattened preview without changing document content. */
+    fun refreshPaintPreview(item: com.xnotes.core.model.PaintItem) {
+        if (!document.holds(item)) return
+        item.contentRevision++
+        pushPaint(item)
+        refresh()
+        view.publish()
     }
 
     /** Redraw after the paint editor replaced the item's layers. */

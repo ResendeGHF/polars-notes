@@ -336,6 +336,10 @@ class DocumentCodec(
                     for (layer in item.layers.take(PaintItem.MAX_LAYERS)) {
                         out.add("assets/image-%03d.png".format(out.size) to layer.image.file)
                     }
+                    item.preview?.takeIf { it.file.isFile }?.let { preview ->
+                        val ext = preview.file.extension.lowercase().takeIf { it == "jpg" || it == "jpeg" || it == "png" || it == "webp" } ?: "jpg"
+                        out.add("assets/image-%03d.%s".format(out.size, ext) to preview.file)
+                    }
                 }
             }
         }
@@ -518,7 +522,7 @@ class DocumentCodec(
                 }
                 is PaintItem -> {
                     val first = nextAsset[0]
-                    val count = minOf(item.layers.size, PaintItem.MAX_LAYERS)
+                    val count = minOf(item.layers.size, PaintItem.MAX_LAYERS) + if (item.preview?.file?.isFile == true) 1 else 0
                     if (assets.size < first + count) continue
                     writePaint(j, item, assets, nextAsset, ids[item])
                 }
@@ -725,6 +729,7 @@ class DocumentCodec(
         if (item.dpi != PaintPapers.DPI) j.name("paint_dpi").value(item.dpi)
         if (item.colorProfile != PaintProfiles.DEFAULT_ID) j.name("paint_profile").value(item.colorProfile)
         PaintJson.writeLayers(j, item, assets, nextAsset)
+        PaintJson.writePreview(j, item, assets, nextAsset)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
@@ -1320,7 +1325,7 @@ class DocumentCodec(
                         // load all their encoded bytes into the heap at once.
                         if (imageDir != null) {
                             val started = System.nanoTime()
-                            val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                            val ext = imageAssetSuffix(name)
                             val f = File.createTempFile("img", ext, imageDir)
                             FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
@@ -1464,7 +1469,7 @@ class DocumentCodec(
                 name.startsWith("assets/image-") -> {
                     if (imageDir != null) {
                         val started = System.nanoTime()
-                        val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                        val ext = imageAssetSuffix(name)
                         val f = File.createTempFile("img", ext, imageDir)
                         val written = BundleZip.extractTo(ch, e, f, bounded)
                         if (written == null) f.delete() else {
@@ -1761,6 +1766,7 @@ class DocumentCodec(
         val referenceVisible: Boolean = true,
         val dpi: Int = PaintPapers.DPI,
         val colorProfile: String = PaintProfiles.DEFAULT_ID,
+        val preview: PaintPreviewSpec? = null,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -2105,6 +2111,7 @@ class DocumentCodec(
         var paintDpi = PaintPapers.DPI
         var paintProfile = PaintProfiles.DEFAULT_ID
         var paintLayers: List<PaintLayerSpec> = emptyList()
+        var paintPreview: PaintPreviewSpec? = null
         var model: Model3DSpec? = null
         var leanProject: String? = null
         var leanTitle: String? = null
@@ -2253,6 +2260,7 @@ class DocumentCodec(
                 "paint_dpi" -> s.paintDpi = intOr(p, PaintPapers.DPI)
                 "paint_profile" -> s.paintProfile = stringOr(p, PaintProfiles.DEFAULT_ID)
                 "layers" -> s.paintLayers = PaintJson.readLayers(p)
+                "preview" -> s.paintPreview = PaintJson.readPreview(p)
                 else -> p.skipValue()
             }
         }
@@ -2281,7 +2289,7 @@ class DocumentCodec(
                         PendingPaint(
                             items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
                             s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid, s.omittedBy,
-                            s.paintReference, s.paintReferenceVisible, s.paintDpi, s.paintProfile,
+                            s.paintReference, s.paintReferenceVisible, s.paintDpi, s.paintProfile, s.paintPreview,
                         ),
                     )
                 }
@@ -2996,6 +3004,18 @@ class DocumentCodec(
             it.group = spec.group
             it.omittedBy = spec.omittedBy
             it.layer = spec.layer
+            spec.preview?.let { pv ->
+                imageFiles[pv.asset]?.let { file ->
+                    var pw = pv.width
+                    var ph = pv.height
+                    if (pw <= 0 || ph <= 0) {
+                        val probed = imageCodec.probeFile(file.path)
+                        pw = probed?.width ?: 0
+                        ph = probed?.height ?: 0
+                    }
+                    if (pw > 0 && ph > 0) it.preview = ImageData(file, pw, ph)
+                }
+            }
         }
     }
 
@@ -3559,4 +3579,12 @@ private fun ZipOutputStream.putStored(name: String, file: File, isCancelled: () 
         }
     }
     closeEntry()
+}
+
+/** Preserve the actual stored image format when extracting to a temp work file. */
+private fun imageAssetSuffix(name: String): String = when {
+    name.endsWith(".svg", ignoreCase = true) -> ".svg"
+    name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true) -> ".jpg"
+    name.endsWith(".webp", ignoreCase = true) -> ".webp"
+    else -> ".png"
 }

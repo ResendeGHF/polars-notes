@@ -64,6 +64,13 @@ class PaintItem(
     var dpi: Int = PageSize.DEFAULT_DPI,
     /** Colour profile id from [PaintProfiles] (RGB or CMYK). */
     var colorProfile: String = PaintProfiles.DEFAULT_ID,
+    /**
+     * Flattened high-quality preview (lossless PNG, transparent where the artwork is) of visible
+     * artwork layers, used for fast single-bitmap rendering on notes/canvas and as the embedded
+     * appearance after editing. Null falls back to compositing the editable layers (legacy bundles
+     * before the first save).
+     */
+    var preview: ImageData? = null,
 ) : CanvasItem, Resizable {
     override val kind: String get() = KIND
     override var layer: Int = 0
@@ -82,6 +89,12 @@ class PaintItem(
 
     override fun paint(r: Renderer) {
         if (rect.w <= 0.0 || rect.h <= 0.0) return
+        // Flattened preview: one decoded bitmap instead of N layer bitmaps. This removes layer
+        // arrival-order flicker during fast zoom/pan and is much cheaper to draw/decode.
+        preview?.takeIf { it.file.isFile }?.let { p ->
+            r.drawImageLayer(p, rect, angle, 1.0, BlendMode.SRC_OVER)
+            return
+        }
         for (layer in layers) {
             if (!layer.visible || layer.reference) continue
             val alpha = layer.opacity.coerceIn(0.0, 1.0)

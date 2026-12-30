@@ -757,6 +757,8 @@ class Editor(
     private val inactiveCanvases = object : LinkedHashMap<String, com.xnotes.core.infinite.InfiniteDocument>(3, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, com.xnotes.core.infinite.InfiniteDocument>?) = size > 2
     }
+    /** One background pass adds flattened previews to legacy paintings opened without one. */
+    private var paintPreviewMigrationJob: kotlinx.coroutines.Job? = null
     /**
      * The last viewport of every document that has a tab. The old tab model kept one Editor (and
      * therefore one CanvasState/CanvasView) per tab; a single Editor now swaps documents, so the
@@ -2145,6 +2147,7 @@ class Editor(
         // this tab with it; any other open restores the tab's own chrome, or the defaults.
         if (fromSession) saveTabUiState() else restoreTabUiState(uri)
         canvas.recoverRecordings(fromSession)
+        migrateLegacyPaintPreviews(doc)
         nowShowing()
     }
 
@@ -9158,9 +9161,7 @@ class Editor(
                 item.model?.file?.let { runCatching { discardWorkFile(it) } }
             }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
-            if (item is com.xnotes.core.model.PaintItem) {
-                for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
-            }
+            if (item is com.xnotes.core.model.PaintItem) discardPaintWorkFiles(item)
         }
         for (file in doc.templatePackages.values) runCatching { discardWorkFile(file) }
         for (page in doc.pages) page.htmlPage?.let { h ->
@@ -9183,9 +9184,7 @@ class Editor(
                 item.model?.file?.let { runCatching { discardWorkFile(it) } }
             }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
-            if (item is com.xnotes.core.model.PaintItem) {
-                for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
-            }
+            if (item is com.xnotes.core.model.PaintItem) discardPaintWorkFiles(item)
         }
     }
 
@@ -10230,12 +10229,29 @@ class Editor(
             for (f in made) runCatching { discardWorkFile(f) }
             return null
         }
-        return com.xnotes.core.model.PaintItem(
+        var preview: com.xnotes.core.model.ImageData? = null
+        source.preview?.takeIf { it.file.isFile }?.let { src ->
+            try {
+                val ext = src.file.extension.lowercase().takeIf { it == "jpg" || it == "jpeg" || it == "png" || it == "webp" } ?: "jpg"
+                val dst = java.io.File.createTempFile("paintpreview", ".$ext", imageDir)
+                made.add(dst)
+                src.file.copyTo(dst, overwrite = true)
+                preview = com.xnotes.core.model.ImageData(dst, src.width, src.height)
+            } catch (_: Throwable) {
+                // regenerate below from layers
+            }
+        }
+        val item = com.xnotes.core.model.PaintItem(
             com.xnotes.core.geometry.Rect(source.rect.left, source.rect.top, source.rect.w, source.rect.h),
             source.width, source.height, out, source.angle,
             com.xnotes.paint.PaintReferences.normalize(source.reference), source.referenceVisible,
-            source.dpi, source.colorProfile,
+            source.dpi, source.colorProfile, preview,
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
+        if (item.preview == null) {
+            val generated = com.xnotes.platform.PaintPreviewRenderer.renderFromItem(item, imageDir)
+            if (generated != null) item.preview = generated
+        }
+        return item
     }
 
     /** True when the active pane holds a document the paint editor can insert into. */
@@ -10259,7 +10275,7 @@ class Editor(
                 // The read extracts temporary copies of the source layers; the inserted item owns
                 // its own fresh copies, so release the originals (including in a vault work dir).
                 for (item in doc.items.filterIsInstance<com.xnotes.core.model.PaintItem>()) {
-                    for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
+                    discardPaintWorkFiles(item)
                 }
                 copy
             }
@@ -10268,7 +10284,7 @@ class Editor(
                 return@launch
             }
             if (!canInsertPaintingIntoOpen() || !insertPaintingIntoOpen(copied)) {
-                for (layer in copied.layers) runCatching { discardWorkFile(layer.image.file) }
+                discardPaintWorkFiles(copied)
                 say(appContext.getString(R.string.paint_insert_failed))
                 return@launch
             }
@@ -10345,9 +10361,20 @@ class Editor(
         ).also { it.uid = java.util.UUID.randomUUID().toString() }
     }
 
-    /** Release the layer temp files of a draft painting that was never inserted. */
-    internal fun discardDraftPainting(item: com.xnotes.core.model.PaintItem) {
+    /** Delete one paint temp file through the vault-aware cleanup path. */
+    internal fun discardPaintPreviewFile(file: java.io.File?) {
+        runCatching { discardWorkFile(file) }
+    }
+
+    /** Release all temp files owned by a paint item (layers and flattened preview). */
+    internal fun discardPaintWorkFiles(item: com.xnotes.core.model.PaintItem) {
         for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
+        discardPaintPreviewFile(item.preview?.file)
+    }
+
+    /** Release the temp files of a draft painting that was never inserted. */
+    internal fun discardDraftPainting(item: com.xnotes.core.model.PaintItem) {
+        discardPaintWorkFiles(item)
     }
 
     /** Insert an already copied [item] into the open note or canvas. Main thread. */
@@ -10413,6 +10440,76 @@ class Editor(
                 page.items.add(item)
                 doc.dirty = true
                 codec.write(doc, out)
+            }
+        }
+    }
+
+    /**
+     * Older `.pnote`/`.pcanva` files only carry editable paint layers. Build their flattened
+     * preview once in the background so notes/canvases immediately render one bitmap instead of
+     * compositing layers (and can never show layers arriving out of order). The preview is kept
+     * in memory and travels with the next save; the document is not dirtied by this cache fill.
+     */
+    private fun migrateLegacyPaintPreviews(doc: Document) {
+        val missing = ArrayList<com.xnotes.core.model.PaintItem>()
+        for (page in doc.pages) for (item in page.items) {
+            if (item is com.xnotes.core.model.PaintItem && item.preview?.file?.isFile != true) missing.add(item)
+        }
+        if (missing.isEmpty()) return
+        paintPreviewMigrationJob?.cancel()
+        paintPreviewMigrationJob = autosaveScope.launch(Dispatchers.IO) {
+            for (item in missing) {
+                if (!isActive) return@launch
+                val dir = item.layers.firstOrNull()?.image?.file?.parentFile ?: imageDir
+                val preview = runCatching {
+                    com.xnotes.platform.PaintPreviewRenderer.renderFromItem(item, dir)
+                }.getOrNull() ?: continue
+                var kept = false
+                try {
+                    withContext(Dispatchers.Main) {
+                        val live = state.document === doc || inactiveDocuments.values.any { it === doc }
+                        val page = if (live) doc.pages.firstOrNull { p -> p.items.any { it === item } } else null
+                        if (page != null && item.preview?.file?.isFile != true) {
+                            item.preview = preview
+                            kept = true
+                            if (state.document === doc) {
+                                state.invalidatePage(page)
+                                view.requestRender()
+                            }
+                        }
+                    }
+                } finally {
+                    if (!kept) discardPaintPreviewFile(preview.file)
+                }
+            }
+        }
+    }
+
+    private fun migrateLegacyPaintPreviews(doc: com.xnotes.core.infinite.InfiniteDocument) {
+        val missing = doc.items.filterIsInstance<com.xnotes.core.model.PaintItem>()
+            .filter { it.preview?.file?.isFile != true }
+        if (missing.isEmpty()) return
+        paintPreviewMigrationJob?.cancel()
+        paintPreviewMigrationJob = autosaveScope.launch(Dispatchers.IO) {
+            for (item in missing) {
+                if (!isActive) return@launch
+                val dir = item.layers.firstOrNull()?.image?.file?.parentFile ?: imageDir
+                val preview = runCatching {
+                    com.xnotes.platform.PaintPreviewRenderer.renderFromItem(item, dir)
+                }.getOrNull() ?: continue
+                var kept = false
+                try {
+                    withContext(Dispatchers.Main) {
+                        val live = infiniteOrNull?.document === doc || inactiveCanvases.values.any { it === doc }
+                        if (live && doc.holds(item) && item.preview?.file?.isFile != true) {
+                            item.preview = preview
+                            kept = true
+                            if (infiniteOrNull?.document === doc) infiniteOrNull?.refreshPaintPreview(item)
+                        }
+                    }
+                } finally {
+                    if (!kept) discardPaintPreviewFile(preview.file)
+                }
             }
         }
     }
@@ -17660,6 +17757,7 @@ class Editor(
         refreshContent()
         view.requestRender()
         recoverRecordings(fromSession = false)
+        migrateLegacyPaintPreviews(doc)
     }
 
     // --- tools & colour ---

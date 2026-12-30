@@ -19,8 +19,46 @@ internal data class PaintLayerSpec(
     val height: Int = 0,
 )
 
+/** Flattened preview image metadata stored alongside a paint item's layers. */
+internal data class PaintPreviewSpec(val asset: String, val width: Int, val height: Int)
+
 /** Shared manifest reader/writer for paint item layers, used by both `.pnote` and `.pcanva`. */
 internal object PaintJson {
+    fun writePreview(j: JsonWrite, item: PaintItem, assets: List<Pair<String, java.io.File>>, nextAsset: IntArray) {
+        val preview = item.preview ?: return
+        if (!preview.file.isFile) return
+        val asset = assets.getOrNull(nextAsset[0]++)?.first ?: return
+        j.name("preview").beginObject()
+        j.name("asset").value(asset)
+        if (preview.width > 0 && preview.height > 0) {
+            j.name("w").value(preview.width)
+            j.name("h").value(preview.height)
+        }
+        j.endObject()
+    }
+
+    fun readPreview(p: JsonPull): PaintPreviewSpec? {
+        if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); return null }
+        var asset = ""
+        var width = 0
+        var height = 0
+        p.beginObject()
+        while (p.hasNext()) {
+            when (p.nextName()) {
+                "asset" -> asset = if (p.peek() == JsonPull.Token.STRING) p.nextString() else { p.skipValue(); "" }
+                "w" -> width = if (p.peek() == JsonPull.Token.NUMBER) p.nextInt() else { p.skipValue(); 0 }
+                "h" -> height = if (p.peek() == JsonPull.Token.NUMBER) p.nextInt() else { p.skipValue(); 0 }
+                else -> p.skipValue()
+            }
+        }
+        p.endObject()
+        if (!isSafeAsset(asset)) return null
+        return PaintPreviewSpec(
+            asset,
+            width.coerceIn(0, com.xnotes.core.model.PaintItem.MAX_SIDE * 2),
+            height.coerceIn(0, com.xnotes.core.model.PaintItem.MAX_SIDE * 2),
+        )
+    }
     fun writeLayers(j: JsonWrite, item: PaintItem, assets: List<Pair<String, java.io.File>>, nextAsset: IntArray) {
         j.name("layers").beginArray()
         for (layer in item.layers.take(PaintItem.MAX_LAYERS)) {
@@ -102,6 +140,6 @@ internal object PaintJson {
     }
 
     /** Only plain asset entries the reader materializes; never a path escaping the bundle. */
-    private fun isSafeAsset(name: String): Boolean =
+    internal fun isSafeAsset(name: String): Boolean =
         name.length in 5..80 && name.startsWith("assets/image-") && name.none { it == '\\' || it == '\u0000' } && ".." !in name
 }

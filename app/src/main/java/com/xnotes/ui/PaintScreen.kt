@@ -118,6 +118,7 @@ import com.xnotes.paint.ReferenceGeometry
 import com.xnotes.paint.SignaturePosition
 import com.xnotes.paint.SignatureSize
 import com.xnotes.platform.PaintExporter
+import com.xnotes.platform.PaintPreviewRenderer
 import com.xnotes.platform.PaintReferenceStore
 import com.xnotes.platform.PaintPaletteStore
 import com.xnotes.platform.PaintSignatureStore
@@ -273,7 +274,10 @@ private class PaintFileHolder(
     var item: PaintItem,
     val engine: PaintEngine,
     val target: PaintTarget,
-)
+) {
+    /** True when the flattened preview no longer matches the saved layers and must be rebuilt. */
+    var previewStale: Boolean = false
+}
 
 /** Delete only files created by a save that raced a newer edit, never reusable prior layer files. */
 internal fun deleteNewPaintFiles(layers: List<com.xnotes.core.model.PaintLayer>, previous: List<com.xnotes.core.model.PaintLayer>) {
@@ -614,12 +618,28 @@ internal fun PaintScreen(
         }
     }
 
+    /** Delete a superseded preview shortly after a swap so a render still reading it cannot fail. */
+    fun retirePreviewFile(file: java.io.File?) {
+        if (file == null) return
+        editor.paintScope.launch {
+            kotlinx.coroutines.delay(1500)
+            withContext(Dispatchers.IO) { editor.discardPaintPreviewFile(file) }
+        }
+    }
+
     suspend fun saveNow(h: PaintFileHolder): Boolean = saveLock.withLock {
         val engine = h.engine
         if (!engine.isDirty() || engine.busy) return@withLock false
         val snap = withContext(Dispatchers.IO) { engine.snapshot() }
         val previousLayers = h.item.layers.toList()
-        val layers = withContext(Dispatchers.IO) { engine.encodeSnapshot(snap, editor.paintWorkDir, previousLayers) } ?: return@withLock false
+        val oldPreview = h.item.preview
+        val encoded = withContext(Dispatchers.IO) {
+            val encodedLayers = engine.encodeSnapshot(snap, editor.paintWorkDir, previousLayers) ?: return@withContext null
+            val preview = PaintPreviewRenderer.render(engine, editor.paintWorkDir)
+            encodedLayers to preview
+        } ?: return@withLock false
+        val layers = encoded.first
+        val preview = encoded.second
         val doc = h.doc
         if (doc == null) {
             // Embedded painting: swap the item's layers in place, mark the host document dirty.
@@ -628,18 +648,26 @@ internal fun PaintScreen(
             withContext(Dispatchers.Main) {
                 h.item.layers.clear()
                 h.item.layers.addAll(layers)
+                if (preview != null) {
+                    h.item.preview = preview
+                    h.previewStale = false
+                } else {
+                    h.previewStale = true
+                }
                 h.item.contentRevision++
                 editor.paintingChanged(h.item)
                 engine.markSaved(snap)
                 engine.adoptSavedLayers(layers)
                 tick++
             }
+            if (preview != null && oldPreview?.file != preview.file) retirePreviewFile(oldPreview?.file)
             return@withLock true
         }
         val old: List<com.xnotes.core.model.PaintLayer> = withContext(Dispatchers.Main) {
             val previous = h.item.layers.toList()
             h.item.layers.clear()
             h.item.layers.addAll(layers)
+            if (preview != null) h.item.preview = preview
             previous
         }
         val targetFile = (h.target as? PaintTarget.File)?.file
@@ -648,15 +676,18 @@ internal fun PaintScreen(
         } else true
         withContext(Dispatchers.Main) {
             if (written) {
+                h.previewStale = preview == null
                 engine.markSaved(snap)
                 engine.adoptSavedLayers(layers)
                 tick++
             } else {
                 h.item.layers.clear()
                 h.item.layers.addAll(old)
+                h.item.preview = oldPreview
             }
         }
         if (written) {
+            if (preview != null && oldPreview?.file != preview.file) retirePreviewFile(oldPreview?.file)
             if (targetFile != null) {
                 withContext(Dispatchers.IO) {
                     runCatching { editor.cachePaintThumbnails(targetFile.uri, engine, doc) }
@@ -673,6 +704,7 @@ internal fun PaintScreen(
                 }
             }
         } else {
+            if (preview != null && oldPreview?.file != preview.file) retirePreviewFile(preview.file)
             deleteNewPaintFiles(layers, old)
         }
         written
@@ -765,6 +797,21 @@ internal fun PaintScreen(
         return saved || !h.engine.isDirty()
     }
 
+    suspend fun ensureFlattenedPreview(h: PaintFileHolder) {
+        if (!h.previewStale && h.item.preview?.file?.isFile == true) return
+        val old = h.item.preview
+        val preview = withContext(Dispatchers.IO) {
+            runCatching { PaintPreviewRenderer.render(h.engine, editor.paintWorkDir) }.getOrNull()
+        } ?: return
+        withContext(Dispatchers.Main) {
+            h.item.preview = preview
+            h.previewStale = false
+            h.item.contentRevision++
+            editor.paintingChanged(h.item)
+        }
+        if (old != null && old.file != preview.file) retirePreviewFile(old.file)
+    }
+
     // Layer thumbnails are only rebuilt when the layer stack/pixels actually change, not on every
     // selection tick or twice from two overlapping effects.
     LaunchedEffect(menu, tick) {
@@ -801,6 +848,8 @@ internal fun PaintScreen(
                             withContext(Dispatchers.Main) {
                                 editor.say(context.getString(R.string.paint_save_failed))
                             }
+                        } else if (h.target is PaintTarget.Embedded) {
+                            ensureFlattenedPreview(h)
                         }
                     } finally {
                         h.engine.close()
@@ -834,6 +883,7 @@ internal fun PaintScreen(
                     onClose()
                     return@launch
                 }
+                ensureFlattenedPreview(h)
                 val inserted = withContext(Dispatchers.Main) { editor.insertPaintingIntoOpen(h.item) }
                 if (inserted) {
                     currentTarget.consumed = true
@@ -854,6 +904,7 @@ internal fun PaintScreen(
                 scope.launch {
                     val saved = withContext(NonCancellable) { saveUntilClean(h) }
                     if (!saved) editor.say(context.getString(R.string.paint_save_failed))
+                    else ensureFlattenedPreview(h)
                     onClose()
                 }
             }
@@ -911,6 +962,7 @@ internal fun PaintScreen(
                         return@launch
                     }
                 }
+                ensureFlattenedPreview(h)
                 if (target is PaintTarget.Draft && mode == InsertMode.CURRENT) {
                     if (editor.canInsertPaintingIntoOpen() && editor.insertPaintingIntoOpen(h.item)) {
                         target.consumed = true

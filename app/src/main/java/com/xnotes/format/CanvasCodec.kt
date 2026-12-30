@@ -206,6 +206,10 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 for (layer in item.layers.take(PaintItem.MAX_LAYERS)) {
                     out.add("assets/image-%03d.png".format(out.size) to layer.image.file)
                 }
+                item.preview?.takeIf { it.file.isFile }?.let { preview ->
+                    val ext = preview.file.extension.lowercase().takeIf { it == "jpg" || it == "jpeg" || it == "png" || it == "webp" } ?: "jpg"
+                    out.add("assets/image-%03d.%s".format(out.size, ext) to preview.file)
+                }
             }
         }
         return out
@@ -269,7 +273,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             }
             is PaintItem -> {
                 val first = nextAsset[0]
-                val count = minOf(item.layers.size, PaintItem.MAX_LAYERS)
+                val count = minOf(item.layers.size, PaintItem.MAX_LAYERS) + if (item.preview?.file?.isFile == true) 1 else 0
                 if (assets.size >= first + count) writePaint(j, item, assets, nextAsset, ids[item])
             }
             is AudioItem -> audio.getOrNull(nextAudio[0]++)?.let { writeAudio(j, item, it.first) }
@@ -472,6 +476,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (item.dpi != PaintPapers.DPI) j.name("paint_dpi").value(item.dpi)
         if (item.colorProfile != PaintProfiles.DEFAULT_ID) j.name("paint_profile").value(item.colorProfile)
         PaintJson.writeLayers(j, item, assets, nextAsset)
+        PaintJson.writePreview(j, item, assets, nextAsset)
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
@@ -827,7 +832,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         }
                     } else if (name.startsWith("assets/image-")) {
                         if (imageDir != null) {
-                            val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                            val ext = imageAssetSuffix(name)
                             val f = File.createTempFile("img", ext, imageDir)
                             FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
@@ -880,7 +885,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 }
                 name.startsWith("assets/image-") -> {
                     if (imageDir != null) {
-                        val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                        val ext = imageAssetSuffix(name)
                         val f = File.createTempFile("img", ext, imageDir)
                         val written = BundleZip.extractTo(ch, e, f, bounded)
                         if (written == null) f.delete() else imageFiles[name] = f
@@ -1119,6 +1124,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         val referenceVisible: Boolean = true,
         val dpi: Int = PaintPapers.DPI,
         val colorProfile: String = PaintProfiles.DEFAULT_ID,
+        val preview: PaintPreviewSpec? = null,
     ) : Pending(index, asset)
 
     private class PendingAudio(
@@ -1327,6 +1333,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var paintDpi = PaintPapers.DPI
         var paintProfile = PaintProfiles.DEFAULT_ID
         var paintLayers: List<PaintLayerSpec> = emptyList()
+        var paintPreview: PaintPreviewSpec? = null
     }
 
     /** Stroke config fields as written; null = absent, so defaults resolve exactly as before. */
@@ -1453,6 +1460,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "paint_dpi" -> s.paintDpi = intOr(p, PaintPapers.DPI)
                 "paint_profile" -> s.paintProfile = stringOr(p, PaintProfiles.DEFAULT_ID)
                 "layers" -> s.paintLayers = PaintJson.readLayers(p)
+                "preview" -> s.paintPreview = PaintJson.readPreview(p)
                 else -> p.skipValue()
             }
         }
@@ -1480,7 +1488,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         PendingPaint(
                             items.size + pending.size, layers.first().asset, s.rect, s.paintW, s.paintH,
                             s.angle, layers, s.locked, s.id, s.link, sync, s.group, s.uid,
-                            s.paintReference, s.paintReferenceVisible, s.paintDpi, s.paintProfile,
+                            s.paintReference, s.paintReferenceVisible, s.paintDpi, s.paintProfile, s.paintPreview,
                         ),
                     )
                 }
@@ -2018,6 +2026,18 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             it.group = spec.group
             it.layer = spec.layer
             it.uid = spec.uid.orEmpty()
+            spec.preview?.let { pv ->
+                imageFiles[pv.asset]?.let { file ->
+                    var pw = pv.width
+                    var ph = pv.height
+                    if (pw <= 0 || ph <= 0) {
+                        val probed = imageCodec.probeFile(file.path)
+                        pw = probed?.width ?: 0
+                        ph = probed?.height ?: 0
+                    }
+                    if (pw > 0 && ph > 0) it.preview = ImageData(file, pw, ph)
+                }
+            }
         }
     }
 
@@ -2249,4 +2269,12 @@ private fun ZipOutputStream.putStored(name: String, file: File, isCancelled: () 
         }
     }
     closeEntry()
+}
+
+/** Preserve the actual stored image format when extracting to a temp work file. */
+private fun imageAssetSuffix(name: String): String = when {
+    name.endsWith(".svg", ignoreCase = true) -> ".svg"
+    name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true) -> ".jpg"
+    name.endsWith(".webp", ignoreCase = true) -> ".webp"
+    else -> ".png"
 }
