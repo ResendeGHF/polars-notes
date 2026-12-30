@@ -53,9 +53,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val covers: Boolean = false,
     )
 
-    /** A highlight held back to composite last, and the bodies of the covered tape laid over it since. */
+    /** A highlight held back to composite last, and the cover parts that hide it. */
     private class Deferred(val record: Record, val part: Part) {
-        var under: ArrayList<Part>? = null
+        var under: List<Part>? = null
     }
 
     private class Record(
@@ -293,6 +293,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private val visible = ArrayList<Record>()
     private val deferred = ArrayList<Deferred>()
     private val stickyDeferred = ArrayList<Deferred>()
+
+    /** Cover parts that hide each deferred highlighter, rebuilt once per content revision. */
+    private val coverCache = IdentityHashMap<Record, List<Part>>()
+    private var coverCacheRevision = -1
 
     /** Items currently drawn, for the debug readout. */
     val itemCount: Int get() = records.size
@@ -564,15 +568,21 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val fade = fade
         deferred.clear()
         stickyDeferred.clear()
+        if (fade == null) ensureCoverCache()
         drawCommittedBatch(program, frame, camChunkX, camChunkY, fade, stickyOnly = false, deferred)
-        // A sticky's paper covers the plain highlighters beneath it, like a tape does.
-        for (record in visible) {
-            if (record.item !is StickyNoteItem && record.item !is com.xnotes.core.model.MathStudioInstanceItem) continue
-            for (part in record.parts) {
-                if (!part.covers) continue
-                for (d in deferred) {
-                    if (d.record !== record && d.record.bounds.intersects(record.bounds)) {
-                        (d.under ?: ArrayList<Part>().also { d.under = it }).add(part)
+        // A sticky's paper covers the plain highlighters beneath it, like a tape does. The cached
+        // normal-playback path baked this into each Deferred's cover list; playback fades items so
+        // keep the per-frame relation there.
+        if (fade != null) {
+            for (record in visible) {
+                if (!isStickyLike(record.item)) continue
+                for (part in record.parts) {
+                    if (!part.covers) continue
+                    for (d in deferred) {
+                        if (d.record !== record && d.record.bounds.intersects(record.bounds)) {
+                            val list = d.under as? ArrayList<Part> ?: ArrayList<Part>().also { d.under = it }
+                            list.add(part)
+                        }
                     }
                 }
             }
@@ -696,10 +706,12 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             }
             for (part in record.parts) {
                 // Tape laid over a held-back highlight hides it, so the highlight will be drawn round it.
-                if (part.covers && deferred.isNotEmpty()) {
+                // Normal playback uses the precomputed relation; only faded playback needs per-frame scans.
+                if (fade != null && part.covers && deferred.isNotEmpty()) {
                     for (d in deferred) {
                         if (d.record !== record && d.record.bounds.intersects(record.bounds)) {
-                            (d.under ?: ArrayList<Part>().also { d.under = it }).add(part)
+                            val list = d.under as? ArrayList<Part> ?: ArrayList<Part>().also { d.under = it }
+                            list.add(part)
                         }
                     }
                 }
@@ -716,7 +728,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             drawMasked(record, part, frame, part.pass)
                             program.resume()
                         } else {
-                            deferred.add(Deferred(record, part))
+                            deferred.add(
+                                Deferred(record, part).also {
+                                    if (fade == null) it.under = coverCache[record]
+                                },
+                            )
                         }
                     }
                     InkPass.OPAQUE -> {
@@ -747,6 +763,63 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             }
         }
         flushRun(runStart, runCount)
+    }
+
+    private fun isStickyLike(item: CanvasItem): Boolean =
+        item is StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem
+
+    /**
+     * Build the highlighter↔cover relation once per content revision (active when playback fading
+     * is off): a held-back highlighter is hidden by later tape/body parts and by sticky paper in
+     * front of it. This replaces scanning every deferred highlighter for every cover part each frame.
+     */
+    private fun ensureCoverCache() {
+        if (coverCacheRevision == revision) return
+        coverCacheRevision = revision
+        coverCache.clear()
+        val coverRecords = ArrayList<Record>()
+        var anyDeferred = false
+        for (record in records.values) {
+            if (isLifted(record.item)) continue
+            var covers = false
+            for (part in record.parts) {
+                if (part.covers) covers = true
+                if ((part.pass == InkPass.MULTIPLY || part.pass == InkPass.SCREEN) &&
+                    !record.item.isBehindHighlighter()
+                ) anyDeferred = true
+            }
+            if (covers) coverRecords.add(record)
+        }
+        if (!anyDeferred || coverRecords.isEmpty()) return
+        for (record in records.values) {
+            if (isLifted(record.item)) continue
+            var deferred = false
+            for (part in record.parts) {
+                if ((part.pass == InkPass.MULTIPLY || part.pass == InkPass.SCREEN) &&
+                    !record.item.isBehindHighlighter()
+                ) {
+                    deferred = true
+                    break
+                }
+            }
+            if (!deferred) continue
+            val stickyH = isStickyLike(record.item)
+            var under: ArrayList<Part>? = null
+            for (cover in coverRecords) {
+                if (cover === record) continue
+                val stickyC = isStickyLike(cover.item)
+                val applies = if (stickyH) {
+                    stickyC && cover.z > record.z
+                } else {
+                    stickyC || cover.z > record.z
+                }
+                if (!applies || !cover.bounds.intersects(record.bounds)) continue
+                for (part in cover.parts) if (part.covers) {
+                    (under ?: ArrayList<Part>().also { under = it }).add(part)
+                }
+            }
+            if (under != null) coverCache[record] = under
+        }
     }
 
     /**
@@ -1772,6 +1845,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private fun applyRemove(item: CanvasItem) {
         revision++
         val record = records.remove(item) ?: return
+        coverCache.remove(record)
         unfileRecord(record)
         for (part in record.parts) store.free(part.slice)
         freeText(record)
@@ -1795,6 +1869,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             freePaint(record)
         }
         records.clear()
+        coverCache.clear()
+        coverCacheRevision = -1
         buckets.clear()
         oversized.clear()
         store.clear()
