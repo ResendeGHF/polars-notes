@@ -1934,6 +1934,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private val smudgePatches = arrayOfNulls<IntArray>(4)
     private val smudgeSeeded = BooleanArray(4)
     private val smudgeCarry = FloatArray(4)
+    /** Normalised squared-distance falloff LUT for the current smudge brush softness. */
+    private val smudgeMaskLut = FloatArray(1025)
+    private var smudgeSoftness = -1f
     // World-aligned dry-media grain shader (charcoal, pencil, chalk, dry brush).
     private var grainTile: Bitmap? = null
     private var grainKey = ""
@@ -2386,6 +2389,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     private fun clearSmudgeState() {
         smudgeDim = 0
         smudgeFresh = IntArray(0)
+        smudgeSoftness = -1f
         for (i in smudgePatches.indices) {
             smudgePatches[i] = null
             smudgeSeeded[i] = false
@@ -2393,11 +2397,29 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         smudgeCarry.fill(0f)
     }
 
+    private fun smudgeSoftness(): Float = when {
+        strokeBrush.soft -> 1f
+        strokeBrush.grainStroke || strokeBrush.texture > 0.45f -> 0.7f
+        else -> 0.28f
+    }
+
+    private fun ensureSmudgeMaskLut(softness: Float) {
+        val soft = softness.coerceIn(0f, 1f)
+        if (smudgeSoftness == soft) return
+        smudgeSoftness = soft
+        val last = smudgeMaskLut.size - 1
+        for (i in 0..last) {
+            val u = sqrt(i.toFloat() / last)
+            smudgeMaskLut[i] = SmudgeMath.edgeMask(u, soft)
+        }
+    }
+
     /** Seed each mirror's carried patch from the pixels under the pen at touch-down. */
     private fun beginSmudge(layer: PLayer, cx: Float, cy: Float) {
         val dim = ceil(strokeSize).toInt().coerceAtLeast(3)
         if (smudgeFresh.size != dim * dim) smudgeFresh = IntArray(dim * dim)
         smudgeDim = dim
+        ensureSmudgeMaskLut(smudgeSoftness())
         for (i in smudgePatches.indices) {
             smudgePatches[i] = null
             smudgeSeeded[i] = false
@@ -2476,19 +2498,22 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val pressureFactor = 1f - pressureOp * (1f - eff)
         val strength = (strokeOpacity * (0.08f + 0.18f * strokeBrush.flow) * pressureFactor).coerceIn(0.01f, 0.28f)
         val radius = (strokeSize * pressureScale(pressure) * 0.5f).coerceAtLeast(0.5f)
-        val softness = when {
-            strokeBrush.soft -> 1f
-            strokeBrush.grainStroke || strokeBrush.texture > 0.45f -> 0.7f
-            else -> 0.28f
-        }
+        val softness = smudgeSoftness()
+        ensureSmudgeMaskLut(softness)
         val texture = strokeBrush.texture.coerceIn(0f, 1f)
         val seed = strokeBrush.id.hashCode()
         val r2 = radius * radius
+        val invR2 = 1f / r2
+        val lutLast = smudgeMaskLut.size - 1
         val col0 = max(0, floor(x - radius - left).toInt())
         val col1 = min(dim - 1, ceil(x + radius - left).toInt())
         val row0 = max(0, floor(y - radius - top).toInt())
         val row1 = min(dim - 1, ceil(y + radius - top).toInt())
         var changed = false
+        var minC = Int.MAX_VALUE
+        var maxC = -1
+        var minR = Int.MAX_VALUE
+        var maxR = -1
         for (iy in row0..row1) {
             val py = top + iy + 0.5f
             val ddy = py - y
@@ -2501,7 +2526,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 val idx = rowBase + ix
                 val src = patch[idx]
                 if ((src ushr 24) == 0) continue
-                var mask = SmudgeMath.edgeMask(sqrt(d2) / radius, softness)
+                // Squared-distance LUT replaces a per-pixel sqrt + smoothstep for the falloff.
+                var mask = smudgeMaskLut[(d2 * invR2 * lutLast).toInt().coerceIn(0, lutLast)]
                 if (mask <= 0f) continue
                 if (texture > 0.2f) {
                     val grain = SmudgeMath.grain(left + ix, top + iy, seed)
@@ -2516,18 +2542,30 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 if (out != dst) {
                     fresh[idx] = out
                     changed = true
+                    if (ix < minC) minC = ix
+                    if (ix > maxC) maxC = ix
+                    if (iy < minR) minR = iy
+                    if (iy > maxR) maxR = iy
                 }
             }
         }
         if (!changed) return
-        writeLayerRect(layer, left, top, dim, dim, fresh)
+        val subW = maxC - minC + 1
+        val subH = maxR - minR + 1
+        writeLayerRect(
+            layer, left + minC, top + minR, subW, subH, fresh,
+            stride = dim, baseOffset = minR * dim + minC,
+        )
         markDirty(
-            max(0, left), max(0, top),
-            min(width, left + dim), min(height, top + dim),
+            max(0, left + minC), max(0, top + minR),
+            min(width, left + maxC + 1), min(height, top + maxR + 1),
         )
     }
 
-    /** Copy a canvas-space rectangle from [layer] into [out] ([w]×[h], ARGB ints, zero outside). */
+    /**
+     * Copy a canvas-space rectangle from [layer] into [out] ([w]×[h], ARGB ints, zero outside).
+     * Reads each intersecting tile intersection in one `getPixels` call rather than per row.
+     */
     private fun readLayerRect(layer: PLayer, left: Int, top: Int, w: Int, h: Int, out: IntArray) {
         java.util.Arrays.fill(out, 0, w * h, 0)
         val yStart = max(0, top)
@@ -2536,54 +2574,83 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         val xStart = max(0, left)
         val xEnd = min(width, left + w)
         if (xStart >= xEnd) return
-        var y = yStart
-        while (y < yEnd) {
-            val ty = y / TILE
-            val tyOff = y - ty * TILE
-            val row = y - top
-            var x = xStart
-            while (x < xEnd) {
-                val tx = x / TILE
-                val txOff = x - tx * TILE
-                val run = min(xEnd - x, TILE - txOff)
+        val tx0 = xStart / TILE
+        val tx1 = (xEnd - 1) / TILE
+        val ty0 = yStart / TILE
+        val ty1 = (yEnd - 1) / TILE
+        for (ty in ty0..ty1) {
+            val tileTop = ty * TILE
+            val y0 = max(yStart, tileTop)
+            val y1 = min(yEnd, tileTop + TILE)
+            for (tx in tx0..tx1) {
+                val tileLeft = tx * TILE
+                val x0 = max(xStart, tileLeft)
+                val x1 = min(xEnd, tileLeft + TILE)
                 val key = ty * tilesX + tx
                 val tile = layer.tiles[key] ?: if (layer.sourceFile != null) loadTileNow(layer, tx, ty) else null
-                val dstOff = row * w + (x - left)
+                val dstOff = (y0 - top) * w + (x0 - left)
                 if (tile != null && !tile.isRecycled) {
-                    tile.getPixels(out, dstOff, w, txOff, tyOff, run, 1)
+                    val lx = x0 - tileLeft
+                    val ly = y0 - tileTop
+                    val rw = min(x1 - x0, tile.width - lx)
+                    val rh = min(y1 - y0, tile.height - ly)
+                    if (rw > 0 && rh > 0) tile.getPixels(out, dstOff, w, lx, ly, rw, rh)
                 } else if (layer.baseColor != 0) {
-                    java.util.Arrays.fill(out, dstOff, dstOff + run, layer.baseColor)
+                    val color = layer.baseColor
+                    var rowOff = dstOff
+                    val rowRun = x1 - x0
+                    for (yy in y0 until y1) {
+                        java.util.Arrays.fill(out, rowOff, rowOff + rowRun, color)
+                        rowOff += w
+                    }
                 }
-                x += run
             }
-            y++
         }
     }
 
-    /** Write a [w]×[h] ARGB rectangle at canvas ([left], [top]) into [layer]'s copy-on-write tiles. */
-    private fun writeLayerRect(layer: PLayer, left: Int, top: Int, w: Int, h: Int, pixels: IntArray) {
+    /**
+     * Write a [w]×[h] ARGB rectangle at canvas ([left], [top]) into [layer]'s copy-on-write tiles.
+     * [pixels] uses [stride] between rows with [baseOffset] as its first source index; each tile
+     * intersection is written in one `setPixels` call.
+     */
+    private fun writeLayerRect(
+        layer: PLayer,
+        left: Int,
+        top: Int,
+        w: Int,
+        h: Int,
+        pixels: IntArray,
+        stride: Int = w,
+        baseOffset: Int = 0,
+    ) {
         val yStart = max(0, top)
         val yEnd = min(height, top + h)
         if (yStart >= yEnd) return
         val xStart = max(0, left)
         val xEnd = min(width, left + w)
         if (xStart >= xEnd) return
-        var y = yStart
-        while (y < yEnd) {
-            val ty = y / TILE
-            val tyOff = y - ty * TILE
-            val row = y - top
-            var x = xStart
-            while (x < xEnd) {
-                val tx = x / TILE
-                val txOff = x - tx * TILE
-                val run = min(xEnd - x, TILE - txOff)
+        val tx0 = xStart / TILE
+        val tx1 = (xEnd - 1) / TILE
+        val ty0 = yStart / TILE
+        val ty1 = (yEnd - 1) / TILE
+        for (ty in ty0..ty1) {
+            val tileTop = ty * TILE
+            val y0 = max(yStart, tileTop)
+            val y1 = min(yEnd, tileTop + TILE)
+            for (tx in tx0..tx1) {
+                val tileLeft = tx * TILE
+                val x0 = max(xStart, tileLeft)
+                val x1 = min(xEnd, tileLeft + TILE)
                 val tile = ensureTile(layer, tx, ty) ?: continue
-                val srcOff = row * w + (x - left)
-                tile.setPixels(pixels, srcOff, w, txOff, tyOff, run, 1)
-                x += run
+                if (tile.isRecycled) continue
+                val lx = x0 - tileLeft
+                val ly = y0 - tileTop
+                val rw = min(x1 - x0, tile.width - lx)
+                val rh = min(y1 - y0, tile.height - ly)
+                if (rw <= 0 || rh <= 0) continue
+                val srcOff = baseOffset + (y0 - top) * stride + (x0 - left)
+                tile.setPixels(pixels, srcOff, stride, lx, ly, rw, rh)
             }
-            y++
         }
     }
 
