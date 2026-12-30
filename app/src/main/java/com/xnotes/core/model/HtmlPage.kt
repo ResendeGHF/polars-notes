@@ -273,6 +273,40 @@ object HtmlPageAssets {
         walk(dir).filter { it.endsWith(".html", true) || it.endsWith(".htm", true) }
             .minWithOrNull(compareBy<String>({ it.count { c -> c == '/' } }, { it }))
 
+    private val VIEWPORT_META = Regex("(?is)<meta\\b[^>]*\\bname\\s*=\\s*(['\"]?)viewport\\1[^>]*>")
+    private val HEAD_CLOSE = Regex("(?is)</head\\s*>")
+    private val HEAD_OPEN = Regex("(?is)<head\\b[^>]*>")
+    private val HTML_OPEN = Regex("(?is)<html\\b[^>]*>")
+
+    /**
+     * Force a local HTML document to the page's fixed CSS viewport (width × height in page units)
+     * so it lays out like a browser window of exactly the page's size/proportion. Replaces any
+     * author viewport meta, resets default body margin and prevents page scrolling outside it.
+     */
+    fun fitDocumentToViewport(html: String, viewportW: Int, viewportH: Int): String {
+        val w = viewportW.coerceAtLeast(1)
+        val h = viewportH.coerceAtLeast(1)
+        val injected = "<meta name=\"viewport\" content=\"width=$w, height=$h, user-scalable=no\">" +
+            "<style id=\"xnotes-html-fit\">html,body{margin:0!important;padding:0!important;" +
+            "width:100%!important;height:100%!important;overflow:hidden!important;}</style>"
+        var out = VIEWPORT_META.replace(html, "")
+        val close = HEAD_CLOSE.find(out)
+        out = if (close != null) {
+            out.substring(0, close.range.first) + injected + out.substring(close.range.first)
+        } else {
+            val open = HEAD_OPEN.find(out)
+            if (open != null) {
+                out.substring(0, open.range.last + 1) + injected + out.substring(open.range.last + 1)
+            } else {
+                val root = HTML_OPEN.find(out)
+                if (root != null) {
+                    out.substring(0, root.range.last + 1) + "<head>$injected</head>" + out.substring(root.range.last + 1)
+                } else injected + out
+            }
+        }
+        return out
+    }
+
     private fun fail(dir: File): HtmlPage? {
         runCatching { dir.deleteRecursively() }
         return null

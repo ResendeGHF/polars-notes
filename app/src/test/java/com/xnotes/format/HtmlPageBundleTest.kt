@@ -182,6 +182,18 @@ class HtmlPageBundleTest {
         assertEquals(1, channelPeek?.htmlPages)
     }
 
+    @Test fun fitDocumentForcesFixedPageViewport() {
+        val src = "<html><head><meta name='viewport' content='width=device-width, initial-scale=1'><style>body{color:red}</style></head><body><canvas></canvas></body></html>"
+        val out = HtmlPageAssets.fitDocumentToViewport(src, 1240, 1600)
+        assertTrue(out.contains("content=\"width=1240, height=1600, user-scalable=no\""))
+        assertTrue(out.contains("xnotes-html-fit"))
+        assertFalse(out.contains("width=device-width"))
+        assertTrue(out.indexOf("xnotes-html-fit") < out.indexOf("</head>"))
+        val noHead = HtmlPageAssets.fitDocumentToViewport("<body>hi</body>", 800, 600)
+        assertTrue(noHead.contains("width=800, height=600"))
+        assertTrue(noHead.contains("<body>hi</body>"))
+    }
+
     @Test fun layoutKeepsHeaderBoundedAndFitsSnapshotAspect() {
         val page = Page(1000.0, 1400.0)
         val header = HtmlPageLayout.headerRect(page)

@@ -138,14 +138,13 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
     val headerOffset = with(density) { IntOffset(headerViewport.x.roundToInt(), headerViewport.y.roundToInt()) }
     val headerW = with(density) { headerViewport.w.toFloat().toDp() }
     val headerH = with(density) { headerViewport.h.toFloat().toDp() }
-    // Header controls are laid out in proportion to the page header height (no clamps at zoom
-    // extremes), so their layout stays identical relative to the page at every zoom level.
-    val barDp = headerH.value.coerceAtLeast(1f)
-    val iconDp = barDp * 0.68f
-    val headerTextSize = with(density) { (barDp * 0.36f).dp.toSp() }
-    val headerPad = (barDp * 0.12f).dp
-    val headerGap = (barDp * 0.06f).dp
-    val titlePad = (barDp * 0.12f).dp
+    // The header is app chrome: its controls stay at a fixed screen size regardless of canvas
+    // zoom. Only the page-space header rectangle (background/placement) follows the page.
+    val headerBarHeight = maxOf(headerH, 28.dp)
+    val headerTextSize = 11.sp
+    val headerPad = 6.dp
+    val headerGap = 4.dp
+    val titlePad = 4.dp
 
     Box(modifier.fillMaxSize().clipToBounds()) {
         if (running) {
@@ -156,6 +155,8 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
                         val wv = createSandboxedWebView(
                             ctx = ctx,
                             html = html,
+                            viewportW = viewWpx,
+                            viewportH = viewHpx,
                             onGone = { running = false },
                         )
                         HtmlPageFrame(ctx, wv, viewWpx, viewHpx)
@@ -181,94 +182,90 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
         }
 
         // Host-owned header strip: always available to stop/reload/annotate/edit or navigate away,
-        // so a simulation cannot trap the user's scroll/swipe gestures.
-        Row(
+        // so a simulation cannot trap the user's scroll/swipe gestures. Its controls never scale
+        // with canvas zoom; only the header rectangle's page-space background follows the page.
+        Box(
             modifier = Modifier
                 .offset { headerOffset }
-                .size(headerW, headerH)
+                .size(headerW, headerBarHeight)
                 .background(palette.panel.toComposeColor())
-                .border(1.dp, palette.border.toComposeColor())
-                .padding(horizontal = headerPad),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(headerGap),
+                .border(1.dp, palette.border.toComposeColor()),
         ) {
-            // Title takes the flexible middle; buttons stay compact so the strip never grows.
-            Text(
-                html.title.ifBlank { "Interactive page" },
-                color = palette.text.toComposeColor(),
-                fontSize = headerTextSize,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = titlePad),
-            )
-            if (running) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = headerPad),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(headerGap),
+            ) {
+                // Title takes the flexible middle; buttons stay compact so the strip never grows.
+                Text(
+                    html.title.ifBlank { "Interactive page" },
+                    color = palette.text.toComposeColor(),
+                    fontSize = headerTextSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = titlePad),
+                )
+                if (running) {
+                    HostBarIcon(
+                        icon = XnotesIcons.stop,
+                        description = stringResource(R.string.html_stop),
+                        tint = palette.text.toComposeColor(),
+                        onClick = { running = false; annotating = false },
+                    )
+                    HostBarIcon(
+                        icon = XnotesIcons.restore,
+                        description = stringResource(R.string.html_reload),
+                        tint = palette.textDim.toComposeColor(),
+                        onClick = { reloadGen++ },
+                    )
+                } else {
+                    HostBarIcon(
+                        icon = XnotesIcons.play,
+                        description = stringResource(R.string.html_run),
+                        tint = palette.accent.toComposeColor(),
+                        onClick = { annotating = false; running = true; reloadGen++ },
+                    )
+                    HostBarIcon(
+                        icon = XnotesIcons.restore,
+                        description = stringResource(R.string.html_reset),
+                        tint = palette.textDim.toComposeColor(),
+                        onClick = { annotating = false; running = true; reloadGen++ },
+                    )
+                }
                 HostBarIcon(
-                    icon = XnotesIcons.stop,
-                    description = stringResource(R.string.html_stop),
-                    tint = palette.text.toComposeColor(),
-                    sizeDp = iconDp,
-                    onClick = { running = false; annotating = false },
+                    icon = XnotesIcons.edit,
+                    description = stringResource(R.string.html_annotate),
+                    tint = if (annotating) palette.selectionForeground.toComposeColor() else palette.textDim.toComposeColor(),
+                    background = if (annotating) palette.selectionBackground.toComposeColor() else ComposeColor.Transparent,
+                    onClick = {
+                        if (!annotating) {
+                            running = false
+                            annotating = true
+                        } else {
+                            annotating = false
+                        }
+                    },
                 )
                 HostBarIcon(
-                    icon = XnotesIcons.restore,
-                    description = stringResource(R.string.html_reload),
+                    icon = XnotesIcons.textCode,
+                    description = stringResource(R.string.html_edit_source),
                     tint = palette.textDim.toComposeColor(),
-                    sizeDp = iconDp,
-                    onClick = { reloadGen++ },
-                )
-            } else {
-                HostBarIcon(
-                    icon = XnotesIcons.play,
-                    description = stringResource(R.string.html_run),
-                    tint = palette.accent.toComposeColor(),
-                    sizeDp = iconDp,
-                    onClick = { annotating = false; running = true; reloadGen++ },
+                    onClick = { running = false; annotating = false; editOpen = true },
                 )
                 HostBarIcon(
-                    icon = XnotesIcons.restore,
-                    description = stringResource(R.string.html_reset),
+                    icon = XnotesIcons.prev,
+                    description = stringResource(R.string.html_previous_page),
                     tint = palette.textDim.toComposeColor(),
-                    sizeDp = iconDp,
-                    onClick = { annotating = false; running = true; reloadGen++ },
+                    onClick = { running = false; editor.goToPage((pageIndex - 1).coerceAtLeast(0)) },
+                )
+                HostBarIcon(
+                    icon = XnotesIcons.next,
+                    description = stringResource(R.string.html_next_page),
+                    tint = palette.textDim.toComposeColor(),
+                    onClick = { running = false; editor.goToPage((pageIndex + 1).coerceAtMost(st.document.pages.size - 1)) },
                 )
             }
-            HostBarIcon(
-                icon = XnotesIcons.edit,
-                description = stringResource(R.string.html_annotate),
-                tint = if (annotating) palette.selectionForeground.toComposeColor() else palette.textDim.toComposeColor(),
-                background = if (annotating) palette.selectionBackground.toComposeColor() else ComposeColor.Transparent,
-                sizeDp = iconDp,
-                onClick = {
-                    if (!annotating) {
-                        running = false
-                        annotating = true
-                    } else {
-                        annotating = false
-                    }
-                },
-            )
-            HostBarIcon(
-                icon = XnotesIcons.textCode,
-                description = stringResource(R.string.html_edit_source),
-                tint = palette.textDim.toComposeColor(),
-                sizeDp = iconDp,
-                onClick = { running = false; annotating = false; editOpen = true },
-            )
-            HostBarIcon(
-                icon = XnotesIcons.prev,
-                description = stringResource(R.string.html_previous_page),
-                tint = palette.textDim.toComposeColor(),
-                sizeDp = iconDp,
-                onClick = { running = false; editor.goToPage((pageIndex - 1).coerceAtLeast(0)) },
-            )
-            HostBarIcon(
-                icon = XnotesIcons.next,
-                description = stringResource(R.string.html_next_page),
-                tint = palette.textDim.toComposeColor(),
-                sizeDp = iconDp,
-                onClick = { running = false; editor.goToPage((pageIndex + 1).coerceAtMost(st.document.pages.size - 1)) },
-            )
         }
 
         if (editOpen) {
@@ -282,19 +279,18 @@ private fun HostBarIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     tint: ComposeColor,
-    sizeDp: Float,
     background: ComposeColor = ComposeColor.Transparent,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(sizeDp.dp)
-            .clip(RoundedCornerShape((sizeDp * 0.24f).dp))
+            .size(20.dp)
+            .clip(RoundedCornerShape(5.dp))
             .background(background)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, tint = tint, modifier = Modifier.size((sizeDp * 0.62f).dp))
+        Icon(icon, description, tint = tint, modifier = Modifier.size(12.dp))
     }
 }
 
@@ -351,6 +347,8 @@ private class HtmlPageFrame(ctx: Context, val webView: WebView, private val fixe
 private fun createSandboxedWebView(
     ctx: Context,
     html: HtmlPage,
+    viewportW: Int,
+    viewportH: Int,
     onGone: () -> Unit,
 ): WebView = LocalHtmlWebView(ctx).apply {
     setBackgroundColor(Color.WHITE)
@@ -375,12 +373,18 @@ private fun createSandboxedWebView(
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         safeBrowsingEnabled = true
         setGeolocationEnabled(false)
-        // The page is scaled by the canvas, never by WebView's own pinch/zoom controls.
+        // Force the page's CSS layout viewport to the fixed page viewport injected into the HTML,
+        // not a device-dependent wide/desktop viewport. The canvas scales the WebView as one view.
+        useWideViewPort = true
+        loadWithOverviewMode = true
+        textZoom = 100
         setSupportZoom(false)
         builtInZoomControls = false
         displayZoomControls = false
     }
     overScrollMode = View.OVER_SCROLL_NEVER
+    isVerticalScrollBarEnabled = false
+    isHorizontalScrollBarEnabled = false
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
     webChromeClient = object : WebChromeClient() {
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
@@ -421,7 +425,14 @@ private fun createSandboxedWebView(
                 return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)))
             }
             val mime = HtmlPageAssets.mimeType(rel)
-            val stream = runCatching { FileInputStream(file) }.getOrNull() ?: return blockedResponse()
+            val rawStream = runCatching { FileInputStream(file) }.getOrNull() ?: return blockedResponse()
+            val stream = if (mime == "text/html") {
+                val bytes = runCatching {
+                    rawStream.use { com.xnotes.format.BoundedInput.readAtMost(it, HtmlPageAssets.MAX_HTML_BYTES) }
+                }.getOrNull() ?: return blockedResponse()
+                val fitted = HtmlPageAssets.fitDocumentToViewport(String(bytes, Charsets.UTF_8), viewportW, viewportH)
+                ByteArrayInputStream(fitted.toByteArray(Charsets.UTF_8))
+            } else rawStream
             val headers = HashMap<String, String>(4)
             headers["Cache-Control"] = "no-store"
             headers["X-Content-Type-Options"] = "nosniff"
