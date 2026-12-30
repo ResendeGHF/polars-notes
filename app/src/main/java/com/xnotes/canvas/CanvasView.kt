@@ -50,6 +50,7 @@ class CanvasView @JvmOverloads constructor(
                 // thread and ask for a repaint.
                 st.runAsync = { work -> enqueueCacheWork(work, urgent = false) }
                 st.runUrgent = { work -> enqueueCacheWork(work, urgent = true) }
+                st.runBackground = { work -> enqueueBackgroundWork(work) }
                 st.postToMain = { work -> mainHandler.post(work) }
                 st.onCacheReady = { requestRender() }
             }
@@ -58,8 +59,10 @@ class CanvasView @JvmOverloads constructor(
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Single background thread that builds page caches; lives while the view is attached. */
+    /** Single background thread that builds Skia page caches; lives while the view is attached. */
     private var cacheExecutor: ExecutorService? = null
+    /** Second worker for PDF/template background rasters, so PDFium never blocks Skia ink builds. */
+    private var backgroundExecutor: ExecutorService? = null
     private val cacheTaskSeq = AtomicLong(0)
 
     private class CacheTask(val urgent: Boolean, val seq: Long, val work: () -> Unit) : Runnable, Comparable<CacheTask> {
@@ -74,6 +77,16 @@ class CanvasView @JvmOverloads constructor(
         val ex = cacheExecutor
         if (ex != null && !ex.isShutdown) {
             runCatching { ex.execute(CacheTask(urgent, cacheTaskSeq.incrementAndGet(), work)) }.onFailure { work() }
+        } else {
+            work()
+        }
+    }
+
+    private fun enqueueBackgroundWork(work: () -> Unit) {
+        val ex = backgroundExecutor
+        if (ex != null && !ex.isShutdown) {
+            runCatching { ex.execute(CacheTask(urgent = false, seq = cacheTaskSeq.incrementAndGet(), work = work)) }
+                .onFailure { work() }
         } else {
             work()
         }
@@ -553,11 +566,18 @@ class CanvasView @JvmOverloads constructor(
                 Thread(r, "xnotes-cache").apply { isDaemon = true }
             }
         }
+        if (backgroundExecutor?.isShutdown != false) {
+            val queue = PriorityBlockingQueue<Runnable>()
+            backgroundExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, queue) { r ->
+                Thread(r, "xnotes-cache-bg").apply { isDaemon = true }
+            }
+        }
         startDebugTick() // resume the HUD ticker if it was left enabled across a detach/reattach
     }
 
     override fun onDetachedFromWindow() {
         cacheExecutor?.shutdown()
+        backgroundExecutor?.shutdown()
         mainHandler.removeCallbacks(debugTick)
         mainHandler.removeCallbacks(sharpDebounce)
         mainHandler.removeCallbacks(warmTick)

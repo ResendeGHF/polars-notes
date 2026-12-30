@@ -604,6 +604,8 @@ class CanvasState(
     var runAsync: (work: () -> Unit) -> Unit = { it() }
     /** Higher-priority queue for the settled sharp viewport, ahead of page prefetch builds. */
     var runUrgent: (work: () -> Unit) -> Unit = { runAsync(it) }
+    /** Separate queue for PDF/template background layers so slow PDFium rasters never block Skia ink builds. */
+    var runBackground: (work: () -> Unit) -> Unit = { runAsync(it) }
     var postToMain: (work: () -> Unit) -> Unit = { it() }
     var onCacheReady: (() -> Unit)? = null
 
@@ -1901,7 +1903,7 @@ class CanvasState(
         if (!pendingBg.add(page)) return
         val gen = cacheGen
         val seq = markupSeq // the build reads the markups after this, so it holds every edit up to here
-        runAsync {
+        runBackground {
             // Same obsolete-build skip as [scheduleInk]: a zoomed or edited-away snapshot is
             // never paid for, and the draw loop reschedules from the fresh state.
             if (gen != cacheGen) {
@@ -1909,7 +1911,7 @@ class CanvasState(
                     pendingBg.remove(page)
                     onCacheReady?.invoke()
                 }
-                return@runAsync
+                return@runBackground
             }
             val entry = runBuild { buildBackground(page, res) }
             postToMain {
@@ -1988,7 +1990,7 @@ class CanvasState(
         val gen = cacheGen
         val res = clampedRes(page)
         val seq = markupSeq // the build reads the markups after this, so it holds every edit up to here
-        runAsync {
+        runBackground {
             // A newer edit or zoom outdated this snapshot while it waited: skip the encode.
             // A markup edit that landed meanwhile stays signalled via rebakeAgain and is
             // rescheduled here with the fresh snapshot (the draw loop cannot see markup
@@ -2000,7 +2002,7 @@ class CanvasState(
                     if (rebakeAgain.remove(page)) scheduleRebake(page)
                     onCacheReady?.invoke()
                 }
-                return@runAsync
+                return@runBackground
             }
             val fresh = runBuild { buildBackground(page, res) }
             postToMain {
