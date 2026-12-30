@@ -128,6 +128,7 @@ object PythonPackageManager {
         "more-itertools" to "more_itertools",
         "importlib-metadata" to "importlib_metadata",
         "zipp" to "zipp",
+        "scikit-fuzzy" to "skfuzzy",
     )
 
     val BUNDLED: List<BundledPythonPackage> = listOf(
@@ -139,6 +140,8 @@ object PythonPackageManager {
         BundledPythonPackage("polars", "polars", "xnotes-polars-compat-1", "Bundled pure-Python Polars-compatible DataFrame engine."),
         BundledPythonPackage("manim", "manim", "xnotes-manim-compat-1", "Animation engine for explanatory math videos (bundled pure-Python Manim-compatible layer)."),
         BundledPythonPackage("manim-physics", "manim_physics", "xnotes-manim-physics-compat-1", "Physics simulation extension for Manim (bundled pure-Python manim_physics-compatible layer)."),
+        BundledPythonPackage("qiskit", "qiskit", "1.3.0", "Quantum circuits, gates, quantum information and OpenQASM helpers (bundled pure-Python Qiskit-compatible layer; installed by default)."),
+        BundledPythonPackage("qiskit-aer", "qiskit_aer", "0.15.0", "Statevector quantum-circuit simulator backend compatible with Qiskit Aer (bundled pure-Python layer; installed by default)."),
     )
 
     val TRUSTED: List<TrustedPythonPackage> = listOf(
@@ -181,6 +184,56 @@ object PythonPackageManager {
         TrustedPythonPackage("exceptiongroup", "exceptiongroup", "Exception groups and except* backport."),
         TrustedPythonPackage("tomli", "tomli", "TOML parser used by pytest on Python 3.10."),
         TrustedPythonPackage("colorama", "colorama", "Cross-platform terminal colours."),
+        // Quantum computing and Qiskit ecosystem (pure-Python installable packages)
+        TrustedPythonPackage("qiskit", "qiskit", "Quantum circuits, gates, quantum information and OpenQASM helpers (bundled pure-Python Qiskit-compatible layer; installed by default)."),
+        TrustedPythonPackage("qiskit-aer", "qiskit_aer", "Statevector quantum-circuit simulator backend compatible with Qiskit Aer (bundled pure-Python layer; installed by default)."),
+        TrustedPythonPackage("qiskit-algorithms", "qiskit_algorithms", "Qiskit algorithms: amplitude estimation, Grover, VQE, QAOA, phase estimation and optimizers."),
+        TrustedPythonPackage("qiskit-dynamics", "qiskit_dynamics", "Quantum dynamics solvers, pulse simulation and time-dependent Hamiltonian tools for Qiskit."),
+        TrustedPythonPackage("qiskit-qasm3-import", "qiskit_qasm3_import", "Import OpenQASM 3 programs into Qiskit circuits."),
+        TrustedPythonPackage("openqasm3", "openqasm3", "OpenQASM 3 parser and AST used by qiskit-qasm3-import."),
+        TrustedPythonPackage("arraylias", "arraylias", "Array-library dispatch helpers used by qiskit-dynamics."),
+        TrustedPythonPackage("multiset", "multiset", "Multiset container used by qiskit-dynamics."),
+        // Physics, chemistry, astronomy, engineering and general scientific computing
+        TrustedPythonPackage("pint", "pint", "Physical units and dimensional analysis with NumPy support."),
+        TrustedPythonPackage("uncertainties", "uncertainties", "Error propagation and uncertainty-aware calculations."),
+        TrustedPythonPackage("control", "control", "Control-systems analysis and design: transfer functions, state space, LQR."),
+        TrustedPythonPackage("simpy", "simpy", "Discrete-event simulation framework for processes and queues."),
+        TrustedPythonPackage("mpmath", "mpmath", "Arbitrary-precision floating-point and special-function mathematics."),
+        TrustedPythonPackage("pyomo", "pyomo", "Optimization modeling language for linear, nonlinear and mixed-integer programs."),
+        TrustedPythonPackage("plotly", "plotly", "Interactive scientific and statistical plotting library."),
+        TrustedPythonPackage("narwhals", "narwhals", "Dataframe compatibility layer used by Plotly."),
+        TrustedPythonPackage("emcee", "emcee", "Affine-invariant Markov Chain Monte Carlo ensemble sampler."),
+        TrustedPythonPackage("corner", "corner", "Corner plots for MCMC and posterior distributions."),
+        TrustedPythonPackage("dynesty", "dynesty", "Dynamic nested sampling for Bayesian inference."),
+        TrustedPythonPackage("ase", "ase", "Atomic Simulation Environment for atoms, molecules and materials."),
+        TrustedPythonPackage("periodictable", "periodictable", "Periodic table, element properties, isotopes and neutron scattering data."),
+        TrustedPythonPackage("chemparse", "chemparse", "Parse chemical formulas into element counts."),
+        TrustedPythonPackage("skyfield", "skyfield", "High-precision astronomy: ephemerides, positions and rise/set calculations."),
+        TrustedPythonPackage("sgp4", "sgp4", "Simplified General Perturbations satellite orbit propagation (SGP4)."),
+        TrustedPythonPackage("jplephem", "jplephem", "JPL ephemeris reader used by Skyfield."),
+        TrustedPythonPackage("imageio", "imageio", "Read and write scientific image formats."),
+        TrustedPythonPackage("scikit-fuzzy", "skfuzzy", "Fuzzy logic, fuzzy control and fuzzy clustering toolkit."),
+        TrustedPythonPackage("pygad", "pygad", "Genetic algorithm optimization library."),
+        TrustedPythonPackage("beautifultable", "beautifultable", "Pretty-print scientific tabular output in terminals."),
+        // Shared pure-Python dependencies of the scientific packages above
+        TrustedPythonPackage("pyparsing", "pyparsing", "PEG parser library used by periodictable and scientific tools."),
+        TrustedPythonPackage("wcwidth", "wcwidth", "Terminal character width tables used by beautifultable."),
+        TrustedPythonPackage("dill", "dill", "Extended pickling used by Qiskit and scientific workflows."),
+        TrustedPythonPackage("stevedore", "stevedore", "Dynamic plugin/extension loading used by Qiskit."),
+        TrustedPythonPackage("tqdm", "tqdm", "Fast, extensible progress bars for scientific loops."),
+        TrustedPythonPackage("attrs", "attrs", "Class definition helpers used by scientific libraries."),
+        TrustedPythonPackage("sortedcontainers", "sortedcontainers", "Pure-Python sorted list, dict and set containers."),
+        TrustedPythonPackage("tenacity", "tenacity", "Retrying library for robust network and scientific jobs."),
+        TrustedPythonPackage("decorator", "decorator", "Decorator helpers used by scientific libraries."),
+        TrustedPythonPackage("platformdirs", "platformdirs", "Platform-appropriate data and cache directories."),
+        TrustedPythonPackage("flexcache", "flexcache", "Caching library used by Pint."),
+        TrustedPythonPackage("flexparser", "flexparser", "Parser library used by Pint."),
+        TrustedPythonPackage("pooch", "pooch", "Download and manage scientific data files with hashes."),
+        TrustedPythonPackage("threadpoolctl", "threadpoolctl", "Inspect and limit native thread pools used by NumPy/SciPy backends."),
+        TrustedPythonPackage("interface-meta", "interface_meta", "Interface enforcement helper used by scientific packages."),
+        TrustedPythonPackage("autograd", "autograd", "Automatic differentiation of NumPy and Python code."),
+        TrustedPythonPackage("opt-einsum", "opt_einsum", "Optimized tensor contraction paths for NumPy."),
+        TrustedPythonPackage("setuptools", "setuptools", "Build, packaging and resource helpers used by scientific packages."),
     )
 
     private val BUNDLED_BY_NAME = BUNDLED.associateBy { normalize(it.name) }

@@ -276,6 +276,47 @@ class SandboxStoreTest {
         assertTrue(PythonPackageManager.TRUSTED.any { it.name == "manim-physics" && it.importName == "manim_physics" })
     }
 
+    @Test fun qiskitAndQiskitAerAreBundledAndInstalledByDefault() {
+        val qiskit = PythonPackageManager.BUNDLED.firstOrNull { it.name == "qiskit" }
+        assertNotNull("qiskit should be a bundled, always-installed package", qiskit)
+        assertEquals("qiskit", qiskit!!.importName)
+        assertEquals("1.3.0", qiskit.version)
+        assertTrue(qiskit.description.contains("Qiskit", ignoreCase = true))
+        assertTrue(PythonPackageManager.TRUSTED.any { it.name == "qiskit" && it.importName == "qiskit" })
+
+        val aer = PythonPackageManager.BUNDLED.firstOrNull { it.name == "qiskit-aer" }
+        assertNotNull("qiskit-aer should be a bundled, always-installed package", aer)
+        assertEquals("qiskit_aer", aer!!.importName)
+        assertEquals("0.15.0", aer.version)
+        assertTrue(aer.description.contains("Aer", ignoreCase = true))
+        assertTrue(PythonPackageManager.TRUSTED.any { it.name == "qiskit-aer" && it.importName == "qiskit_aer" })
+        // Bundled Qiskit satisfies the installable pure-Python Qiskit ecosystem packages.
+        assertTrue(PythonPackageManager.versionSatisfies(qiskit.version, ">=1.0"))
+        assertTrue(PythonPackageManager.versionSatisfies(qiskit.version, "<=1.3"))
+    }
+
+    @Test fun trustedCatalogIncludesQuantumAndSciencePackages() {
+        val names = PythonPackageManager.TRUSTED.map { it.name }.toSet()
+        val required = listOf(
+            "qiskit", "qiskit-aer", "qiskit-algorithms", "qiskit-dynamics", "qiskit-qasm3-import",
+            "openqasm3", "arraylias", "multiset",
+            "pint", "uncertainties", "control", "simpy", "mpmath", "pyomo", "plotly", "narwhals",
+            "emcee", "corner", "dynesty", "ase", "periodictable", "chemparse", "skyfield", "sgp4",
+            "jplephem", "imageio", "scikit-fuzzy", "pygad", "pyparsing", "beautifultable", "wcwidth",
+            "dill", "stevedore", "tqdm", "attrs", "sortedcontainers", "tenacity", "decorator",
+            "platformdirs", "flexcache", "flexparser", "pooch", "threadpoolctl", "interface-meta",
+            "autograd", "opt-einsum", "setuptools",
+        )
+        val missing = required.filter { it !in names }
+        assertTrue("Missing trusted science packages: $missing", missing.isEmpty())
+        assertEquals("skfuzzy", PythonPackageManager.TRUSTED.first { it.name == "scikit-fuzzy" }.importName)
+        assertEquals("qiskit_algorithms", PythonPackageManager.TRUSTED.first { it.name == "qiskit-algorithms" }.importName)
+        assertEquals("qiskit_qasm3_import", PythonPackageManager.TRUSTED.first { it.name == "qiskit-qasm3-import" }.importName)
+        assertEquals("opt_einsum", PythonPackageManager.TRUSTED.first { it.name == "opt-einsum" }.importName)
+        assertEquals("interface_meta", PythonPackageManager.TRUSTED.first { it.name == "interface-meta" }.importName)
+        assertTrue(PythonPackageManager.TRUSTED.all { it.description.isNotBlank() && it.importName.isNotBlank() })
+    }
+
     @Test fun versionSpecifiersAndNormalization() {
         assertEquals("typing-extensions", PythonPackageManager.normalize("Typing_Extensions"))
         assertTrue(PythonPackageManager.versionSatisfies("2.32.3", ">=2.31,<3"))

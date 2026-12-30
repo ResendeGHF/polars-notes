@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Qiskit and expanded trusted scientific Python catalog
+
+- Bundled a pure-Python Qiskit-compatible layer (`qiskit` 1.3.0) and Qiskit Aer-compatible statevector simulator (`qiskit-aer` 0.15.0) by default, installed read-only offline like Polars/Manim. It covers QuantumCircuit/registers/parameters, the standard gate set, Statevector/Operator/DensityMatrix, AerSimulator/Aer/BasicAer/execute/transpile, OpenQASM 2 import/export, QFT/RealAmplitudes/EfficientSU2, Sampler/Estimator primitives, counts/results, and Matplotlib plotting helpers; native upstream Qiskit/Aer wheels remain unavailable on Android.
+- Expanded the trusted package catalog with pure-Python installable quantum and science packages: `qiskit-algorithms`, `qiskit-dynamics`, `qiskit-qasm3-import`, `openqasm3`, `arraylias`, `multiset`, `pint`, `uncertainties`, `control`, `simpy`, `mpmath`, `pyomo`, `plotly`, `emcee`, `corner`, `dynesty`, `ase`, `periodictable`, `chemparse`, `skyfield`, `sgp4`, `jplephem`, `imageio`, `scikit-fuzzy`, `pygad`, plus their pure-Python dependencies (`pyparsing`, `beautifultable`, `wcwidth`, `dill`, `stevedore`, `tqdm`, `attrs`, `sortedcontainers`, `tenacity`, `decorator`, `platformdirs`, `flexcache`, `flexparser`, `pooch`, `threadpoolctl`, `interface-meta`, `autograd`, `opt-einsum`, `setuptools`).
+- Updated kernel shutdown unloading, package manager tests and Python Notebook documentation for the bundled Qiskit/Aer layer and expanded allowlist.
+
 ### Interactive 3D model frames
 
 - Added Insert → 3D model for `.stl` (binary and ASCII), `.obj` (polygon faces, triangulated) and `.ply` (ASCII and binary little-endian) files on paged notes. Imports are strictly bounded (64 MiB, 400k triangles, 1M vertices) and parsed with finite-coordinate checks; the raw model and a static preview PNG are stored self-contained in the `.pnote` bundle with metadata on the ordinary picture item, so old readers still see the preview image and newer readers keep the interactive frame.

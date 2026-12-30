@@ -12,7 +12,7 @@ This page is for developers, power users, and anyone auditing how Polars stores,
 | Native rendering | Vendored PDFium (`chromium/8076`) and tree-sitter 0.25.6 + grammars built with CMake (16 KB page alignment, reproducible flags) |
 | PDF | PDFium JNI bridge for page rendering; PDFBox-Android for document/font/vector export work |
 | OCR/ML | ML Kit Digital Ink Recognition (handwriting/text); ONNX Runtime 1.30.0 for optional on-device handwritten-maths models (TexTeller 3.0 default, pix2text-mfr 1.5, PP-FormulaNet-L 1.0) and optional on-device Whisper Tiny speech-to-text, or a user-configured custom LLM API |
-| Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, bundled pure-Python Polars-compatible module |
+| Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, bundled pure-Python Polars/Manim/Qiskit compatibility modules and Qiskit Aer-compatible statevector simulator |
 | Crypto | Bouncy Castle 1.79 (`bcprov`, `bcpg`, `bcpkix`): Argon2id, AES-GCM, AES-GCM-SIV, OpenPGP Ed25519/Curve25519 |
 | Local databases | SQLite/Room for companion devices/grants; SQLite for local LLM RAG index, note-link graph, and normalized keyword/name index |
 

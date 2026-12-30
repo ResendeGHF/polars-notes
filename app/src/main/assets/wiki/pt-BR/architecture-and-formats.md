@@ -12,7 +12,7 @@ Esta página é para desenvolvedores, usuários avançados e qualquer pessoa aud
 | Renderização nativa | PDFium embutido (`chromium/8076`) e tree-sitter 0.25.6 + gramáticas compiladas com CMake (alinhamento de página de 16 KB, flags reproduzíveis) |
 | PDF | Ponte JNI do PDFium para renderização de páginas; PDFBox-Android para trabalho de exportação de documentos/fontes/vetores |
 | OCR/ML | ML Kit Digital Ink Recognition (manuscrito/texto); ONNX Runtime 1.30.0 para modelos opcionais no dispositivo de matemática manuscrita (TexTeller 3.0 padrão, pix2text-mfr 1.5, PP-FormulaNet-L 1.0) e Whisper Tiny opcional de fala para texto, ou uma API de LLM personalizada configurada pelo usuário |
-| Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, módulo Polars compatível em Python puro embutido |
+| Python | Chaquopy 17.2.0 + CPython 3.10; NumPy 1.23.3, SciPy 1.8.1, SymPy 1.12.1, Matplotlib 3.6.0 (Agg), Pillow 11.0.0, módulos compatíveis em Python puro Polars/Manim/Qiskit e simulador statevector compatível com Qiskit Aer embutidos |
 | Cripto | Bouncy Castle 1.79 (`bcprov`, `bcpg`, `bcpkix`): Argon2id, AES-GCM, AES-GCM-SIV, OpenPGP Ed25519/Curve25519 |
 | Bancos de dados locais | SQLite/Room para dispositivos/concessões do companheiro; SQLite para índice RAG de LLM local, grafo de links de notas e índice normalizado de palavras-chave/nomes |
 
