@@ -1090,13 +1090,6 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    /** Materialize only the layers an export/flatten will actually draw. */
-    private fun materializeVisibleArtwork() {
-        for (layer in layers) {
-            if (layer.visible && layer.opacity > 0f && !layer.reference) materializeLayer(layer)
-        }
-    }
-
     /**
      * Decode a higher-resolution sampled preview in the background after the fast initial open.
      * Any tiles/undo state already loaded on the layer are patched back over the new preview so
@@ -3085,6 +3078,24 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     }
 
     // --- saving ---
+    /**
+     * Copy a layer's tile map for an off-lock reader. Tiles are immutable by convention except the
+     * fresh COW tiles of an in-progress stroke/lift, so those few mutable tiles are copied here.
+     */
+    private fun snapshotTiles(layer: PLayer): HashMap<Int, Bitmap> {
+        if (capture.isEmpty()) return HashMap(layer.tiles)
+        val out = HashMap<Int, Bitmap>(layer.tiles.size)
+        for ((key, bmp) in layer.tiles) {
+            if (capture.containsKey(captureKey(layer.id, key)) && !bmp.isRecycled) {
+                val copy = runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                out[key] = copy ?: bmp
+            } else {
+                out[key] = bmp
+            }
+        }
+        return out
+    }
+
     @Synchronized
     fun snapshot(ensurePreviews: Boolean = false): PaintSnapshot {
         val out = ArrayList<PaintLayerSnapshot>(layers.size)
@@ -3094,7 +3105,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             out.add(
                 PaintLayerSnapshot(
                     l.id, l.name, l.visible, l.opacity, l.blend, l.alphaLock, l.clipped, l.reference,
-                    width, height, l.baseColor, TILE, tilesX, HashMap(l.tiles), l.revision,
+                    width, height, l.baseColor, TILE, tilesX, snapshotTiles(l), l.revision,
                     l.revision != l.savedRevision,
                     sourceFile = if (l.sourceFile != null && !fullTiles) l.sourceFile else null,
                     fullTiles = fullTiles,
@@ -3103,6 +3114,49 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             )
         }
         return PaintSnapshot(out, revision)
+    }
+
+    private class CompositeSnapshot(
+        val layers: List<PaintLayerSnapshot>,
+        val sources: Map<Int, java.io.FileInputStream>,
+    ) {
+        fun close() {
+            for (s in sources.values) runCatching { s.close() }
+        }
+    }
+
+    /**
+     * Freeze metadata, tile references and open file descriptors for a lazy layer's source PNG
+     * while holding the engine lock. The descriptors keep the source readable even if a racing
+     * save adopts and deletes the old temp file; compositing then runs entirely off-lock.
+     */
+    @Synchronized
+    private fun snapshotForComposite(): CompositeSnapshot {
+        val out = ArrayList<PaintLayerSnapshot>(layers.size)
+        val sources = HashMap<Int, java.io.FileInputStream>()
+        try {
+            for (l in layers) {
+                val tiles = snapshotTiles(l)
+                val fullTiles = tiles.size >= tilesX * tilesY && l.sourceFile != null
+                val src = if (l.sourceFile != null && !fullTiles) l.sourceFile else null
+                if (src != null && l.visible && l.opacity > 0f && !l.reference) {
+                    runCatching { java.io.FileInputStream(src) }.getOrNull()?.let { sources[l.id] = it }
+                }
+                out.add(
+                    PaintLayerSnapshot(
+                        l.id, l.name, l.visible, l.opacity, l.blend, l.alphaLock, l.clipped, l.reference,
+                        width, height, l.baseColor, TILE, tilesX, tiles, l.revision,
+                        l.revision != l.savedRevision,
+                        sourceFile = src,
+                        fullTiles = fullTiles,
+                    ),
+                )
+            }
+        } catch (t: Throwable) {
+            for (s in sources.values) runCatching { s.close() }
+            throw t
+        }
+        return CompositeSnapshot(out, sources)
     }
 
     fun encodeSnapshot(snap: PaintSnapshot, dir: File, previous: List<PaintLayer>? = null): List<PaintLayer>? {
@@ -3198,32 +3252,190 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
+    private fun snapshotXfer(blend: String, cache: HashMap<String, PorterDuffXfermode>): PorterDuffXfermode? {
+        if (blend == "normal") return null
+        return cache.getOrPut(blend) {
+            PorterDuffXfermode(
+                when (blend) {
+                    "multiply" -> PorterDuff.Mode.MULTIPLY
+                    "screen" -> PorterDuff.Mode.SCREEN
+                    "overlay" -> PorterDuff.Mode.OVERLAY
+                    "darken" -> PorterDuff.Mode.DARKEN
+                    "lighten" -> PorterDuff.Mode.LIGHTEN
+                    "add" -> PorterDuff.Mode.ADD
+                    else -> PorterDuff.Mode.SRC_OVER
+                },
+            )
+        }
+    }
+
     /**
-     * Flatten all visible artwork layers over [paperColor] for sharing/export, capped to [maxSide] on the
-     * longer edge. Drawing references and background reference images are editor-only and never
-     * part of this bitmap.
-     * Call off the main thread when the painting is large.
+     * Decode a lazy layer's source PNG straight to the export scale (never above it) from the
+     * snapshot's open descriptor. Retries at a coarser sample under memory pressure instead of
+     * failing the export; missing tiles can then be drawn from this one transient bitmap rather
+     * than materializing every layer's full-resolution tile grid.
      */
-    @Synchronized
+    private fun decodeSnapshotSource(
+        layer: PaintLayerSnapshot,
+        stream: java.io.FileInputStream?,
+        outW: Int,
+        outH: Int,
+    ): Bitmap? {
+        if (stream == null) return null
+        val maxSrc = max(layer.width, layer.height).coerceAtLeast(1)
+        val maxOut = max(outW, outH).coerceAtLeast(1)
+        var sample = 1
+        while (true) {
+            val next = sample * 2
+            if (next > maxSrc || maxSrc / next < maxOut) break
+            sample = next
+        }
+        while (true) {
+            runCatching { stream.channel.position(0L) }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+            }
+            val bmp = runCatching { BitmapFactory.decodeFileDescriptor(stream.fd, null, opts) }.getOrNull()
+            if (bmp != null) return bmp
+            if (sample >= maxSrc) return null
+            sample = (sample * 2).coerceAtMost(maxSrc)
+        }
+    }
+
+    private fun drawSnapshotLayerContent(
+        canvas: Canvas,
+        layer: PaintLayerSnapshot,
+        snap: CompositeSnapshot,
+        clip: RectF,
+        outW: Int,
+        outH: Int,
+        raw: Boolean,
+        mask: Boolean,
+        xferCache: HashMap<String, PorterDuffXfermode>,
+    ) {
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        when {
+            mask -> {
+                paint.alpha = 255
+                paint.xfermode = xferDstIn
+            }
+            raw -> {
+                paint.alpha = 255
+                paint.xfermode = null
+            }
+            else -> {
+                paint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
+                paint.xfermode = snapshotXfer(layer.blend, xferCache)
+            }
+        }
+        if (layer.baseColor != 0) {
+            val basePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+            basePaint.alpha = paint.alpha
+            basePaint.xfermode = paint.xfermode
+            basePaint.color = layer.baseColor
+            canvas.drawRect(clip.left, clip.top, clip.right, clip.bottom, basePaint)
+        }
+        val tileSize = layer.tileSize
+        val tiles = layer.tileMap
+        val fullRect = RectF(0f, 0f, layer.width.toFloat(), layer.height.toFloat())
+        if (layer.sourceFile != null && !layer.fullTiles) {
+            val src = decodeSnapshotSource(layer, snap.sources[layer.id], outW, outH)
+            if (src != null) {
+                canvas.save()
+                canvas.clipRect(clip)
+                for (key in tiles.keys) {
+                    val tx = key % layer.tilesX
+                    val ty = key / layer.tilesX
+                    val left = (tx * tileSize).toFloat()
+                    val top = (ty * tileSize).toFloat()
+                    val right = min(left + tileSize, layer.width.toFloat())
+                    val bottom = min(top + tileSize, layer.height.toFloat())
+                    if (right > left && bottom > top) canvas.clipOutRect(left, top, right, bottom)
+                }
+                canvas.drawBitmap(src, null, fullRect, paint)
+                canvas.restore()
+                src.recycle()
+            }
+        }
+        for ((key, tile) in tiles) {
+            if (tile.isRecycled) continue
+            val tx = key % layer.tilesX
+            val ty = key / layer.tilesX
+            val left = (tx * tileSize).toFloat()
+            val top = (ty * tileSize).toFloat()
+            if (left >= clip.right || top >= clip.bottom) continue
+            if (left + tile.width <= clip.left || top + tile.height <= clip.top) continue
+            canvas.drawBitmap(tile, left, top, paint)
+        }
+    }
+
+    private fun drawSnapshotLayers(
+        canvas: Canvas,
+        snap: CompositeSnapshot,
+        clip: RectF,
+        outW: Int,
+        outH: Int,
+    ) {
+        val layers = snap.layers
+        val xferCache = HashMap<String, PorterDuffXfermode>()
+        for (index in layers.indices) {
+            val layer = layers[index]
+            if (!layer.visible || layer.opacity <= 0f || layer.reference) continue
+            if (layer.clipped) {
+                var base: PaintLayerSnapshot? = null
+                for (i in index - 1 downTo 0) {
+                    val candidate = layers[i]
+                    if (!candidate.clipped && !candidate.reference) {
+                        base = candidate
+                        break
+                    }
+                }
+                if (base == null || !base.visible || base.opacity <= 0f) continue
+                val outerPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+                outerPaint.alpha = (layer.opacity.coerceIn(0f, 1f) * 255).toInt()
+                outerPaint.xfermode = snapshotXfer(layer.blend, xferCache)
+                val saved = canvas.saveLayer(clip, outerPaint)
+                drawSnapshotLayerContent(canvas, layer, snap, clip, outW, outH, raw = true, mask = false, xferCache = xferCache)
+                drawSnapshotLayerContent(canvas, base, snap, clip, outW, outH, raw = true, mask = true, xferCache = xferCache)
+                canvas.restoreToCount(saved)
+            } else {
+                drawSnapshotLayerContent(canvas, layer, snap, clip, outW, outH, raw = false, mask = false, xferCache = xferCache)
+            }
+        }
+    }
+
+    /**
+     * Flatten visible artwork layers over [paperColor] for sharing/export, capped to [maxSide] on
+     * the longer edge. Freezes a COW snapshot + source descriptors under a short lock and decodes
+     * lazy sources at output scale one at a time off-lock, so exporting an 8K painting no longer
+     * materializes every layer's full-resolution tile grid or blocks drawing/input. Reference
+     * layers are editor-only and never part of the bitmap.
+     */
     fun renderCompositeBitmap(maxSide: Int, paperColor: Int = Color.WHITE): Bitmap? {
-        materializeVisibleArtwork()
-        val cap = maxSide.coerceAtLeast(1)
-        val longSide = maxOf(width, height).coerceAtLeast(1)
-        val scale = minOf(1.0, cap.toDouble() / longSide.toDouble())
-        val outW = (width * scale).roundToInt().coerceIn(1, cap)
-        val outH = (height * scale).roundToInt().coerceIn(1, cap)
-        val bmp = runCatching { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
-        return runCatching {
-            val canvas = Canvas(bmp)
-            canvas.drawColor(paperColor)
-            canvas.save()
-            canvas.scale(outW.toFloat() / width.toFloat(), outH.toFloat() / height.toFloat())
-            drawLayers(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()), includeReference = false)
-            canvas.restore()
-            bmp
-        }.getOrElse {
-            bmp.recycle()
-            null
+        val snap = snapshotForComposite()
+        try {
+            val cap = maxSide.coerceAtLeast(1)
+            val longSide = maxOf(width, height).coerceAtLeast(1)
+            val scale = minOf(1.0, cap.toDouble() / longSide.toDouble())
+            val outW = (width * scale).roundToInt().coerceIn(1, cap)
+            val outH = (height * scale).roundToInt().coerceIn(1, cap)
+            val bmp = runCatching { Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+            return try {
+                val canvas = Canvas(bmp)
+                canvas.drawColor(paperColor)
+                canvas.save()
+                canvas.scale(outW.toFloat() / width.toFloat(), outH.toFloat() / height.toFloat())
+                drawSnapshotLayers(canvas, snap, RectF(0f, 0f, width.toFloat(), height.toFloat()), outW, outH)
+                canvas.restore()
+                bmp
+            } catch (_: Throwable) {
+                bmp.recycle()
+                null
+            }
+        } finally {
+            snap.close()
         }
     }
 
