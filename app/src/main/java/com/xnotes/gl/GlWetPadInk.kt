@@ -71,6 +71,29 @@ class GlWetPadInk {
         val left: Int, val top: Int, val right: Int, val bottom: Int,
     )
 
+    /** Minimal growable int list, avoiding boxed allocations in the capsule spatial buckets. */
+    private class IntBag(initialCapacity: Int = 8) {
+        var data = IntArray(initialCapacity)
+        var size = 0
+        fun add(value: Int) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = value
+        }
+    }
+
+    /** A multisampled scratch pair (FBO + resolve FBO) kept for reuse across presents/strokes. */
+    private class ScratchTarget(
+        val fbo: Int,
+        val fboRb: Int,
+        val resolveFbo: Int,
+        val resolveRb: Int,
+        val w: Int,
+        val h: Int,
+        val samples: Int,
+    ) {
+        val bytes: Long get() = w.toLong() * h * 4L * (1L + samples)
+    }
+
     private val pending = ConcurrentLinkedQueue<Batch>()
 
     /** Whether a tail or run batch is still waiting for a present (main thread). */
@@ -106,13 +129,13 @@ class GlWetPadInk {
     private val capsuleRuns = ArrayList<CapsuleSeg>()
     private val capsuleTail = ArrayList<CapsuleSeg>()
 
-    private var scratchFbo = 0
-    private var scratchBuffer = 0
-    private var resolveFbo = 0
-    private var resolveBuffer = 0
-    private var scratchW = 0
-    private var scratchH = 0
-    private var scratchSamples = 0
+    /** Spatial hash of settled capsule-run indices by view-pixel cell, for damage-local draws. */
+    private val capsuleCells = HashMap<Long, IntBag>()
+    private var capsuleStamp = IntArray(32)
+    private var capsuleStampGen = 0
+
+    private var scratch: ScratchTarget? = null
+    private val scratchPool = ArrayList<ScratchTarget>()
 
     /** Smallest scratch this stroke may use, and the largest bucket it has asked for, per axis. */
     private var floorW = SCRATCH_MIN
@@ -301,13 +324,11 @@ class GlWetPadInk {
         runs.onContextCreated(gen)
         tail.onContextCreated(gen)
         maxSamples = -1
-        scratchFbo = 0
-        scratchBuffer = 0
-        resolveFbo = 0
-        resolveBuffer = 0
-        scratchW = 0
-        scratchH = 0
-        scratchSamples = 0
+        scratch = null
+        scratchPool.clear()
+        capsuleCells.clear()
+        capsuleRuns.clear()
+        capsuleTail.clear()
         current = null
     }
 
@@ -405,7 +426,7 @@ class GlWetPadInk {
             val tileH = minOf(dh, SCRATCH_MAX)
             peakW = max(peakW, bucket(tileW))
             peakH = max(peakH, bucket(tileH))
-            if (!ensureScratch(max(peakW, floorW), max(peakH, floorH), samples)) return false
+            val sc = ensureScratch(max(peakW, floorW), max(peakH, floorH), samples) ?: return false
 
             GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
             var ty = damage.top
@@ -414,7 +435,7 @@ class GlWetPadInk {
                 var tx = damage.left
                 while (tx < damage.right) {
                     val tw = minOf(SCRATCH_MAX, damage.right - tx)
-                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, scratchFbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sc.fbo)
                     GLES30.glClearColor(0f, 0f, 0f, 0f)
                     GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
                     GLES30.glViewport(0, 0, tw, th)
@@ -431,14 +452,14 @@ class GlWetPadInk {
                     // Out of a multisampled read GLES3 allows one shape of blit: identical rectangles. So the
                     // resolve lands at the twin's origin, and the twin, which carries no such rule, goes to
                     // wherever on the surface the damage tile is.
-                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, scratchFbo)
-                    GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, resolveFbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, sc.fbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, sc.resolveFbo)
                     GLES30.glBlitFramebuffer(0, 0, tw, th, 0, 0, tw, th, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST)
                     GLES30.glInvalidateFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 1, INVALIDATE_COLOR, 0)
 
                     // The surface counts up from the bottom and the damage counts down from the top.
                     val bottom = surfaceH - (ty + th)
-                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, resolveFbo)
+                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, sc.resolveFbo)
                     GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, 0)
                     GLES30.glBlitFramebuffer(
                         0, 0, tw, th,
@@ -499,6 +520,7 @@ class GlWetPadInk {
         tailPieces = emptyList()
         capsuleRuns.clear()
         capsuleTail.clear()
+        capsuleCells.clear()
         lastTail.clear()
         damage.clear()
         strokeBox.clear()
@@ -600,11 +622,51 @@ class GlWetPadInk {
             val top = floor(min(y0 - pad0, y1 - pad1)).toInt()
             val right = ceil(max(x0 + pad0, x1 + pad1)).toInt()
             val bottom = ceil(max(y0 + pad0, y1 + pad1)).toInt()
-            out.add(CapsuleSeg(x0, y0, r0, x1, y1, r1, rByte, gByte, bByte, aByte, left, top, right, bottom))
+            val seg = CapsuleSeg(x0, y0, r0, x1, y1, r1, rByte, gByte, bByte, aByte, left, top, right, bottom)
+            if (out === capsuleRuns) {
+                indexCapsuleRun(seg, s)
+            } else {
+                out.add(seg)
+            }
             val box = PixelRect(left, top, right, bottom)
             damage.union(box)
             if (trackTail) lastTail.union(box)
         }
+    }
+
+    /** Add a settled capsule slice to the cell index so a tail present only visits nearby runs. */
+    private fun indexCapsuleRun(seg: CapsuleSeg, s: Session) {
+        val idx = capsuleRuns.size
+        capsuleRuns.add(seg)
+        if (idx >= capsuleStamp.size) {
+            var cap = capsuleStamp.size.coerceAtLeast(32)
+            while (cap <= idx) cap *= 2
+            capsuleStamp = capsuleStamp.copyOf(cap)
+        }
+        // Clamp to the session clip: anything outside never intersects a damage box, and an
+        // enormous zoomed-in radius must not explode into a screen-sized grid insertion.
+        val cx0 = maxOf(Math.floorDiv(s.clip.left, CAPSULE_CELL), Math.floorDiv(seg.left, CAPSULE_CELL))
+        val cx1 = minOf(Math.floorDiv(s.clip.right - 1, CAPSULE_CELL), Math.floorDiv(seg.right - 1, CAPSULE_CELL))
+        val cy0 = maxOf(Math.floorDiv(s.clip.top, CAPSULE_CELL), Math.floorDiv(seg.top, CAPSULE_CELL))
+        val cy1 = minOf(Math.floorDiv(s.clip.bottom - 1, CAPSULE_CELL), Math.floorDiv(seg.bottom - 1, CAPSULE_CELL))
+        if (cx0 > cx1 || cy0 > cy1) return
+        for (cy in cy0..cy1) {
+            for (cx in cx0..cx1) {
+                capsuleCells.getOrPut(cellKey(cx, cy)) { IntBag() }.add(idx)
+            }
+        }
+    }
+
+    private fun cellKey(cx: Int, cy: Int): Long =
+        (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
+
+    private fun nextCapsuleStamp(): Int {
+        capsuleStampGen++
+        if (capsuleStampGen <= 0) {
+            capsuleStamp.fill(0)
+            capsuleStampGen = 1
+        }
+        return capsuleStampGen
     }
 
     private fun drawCapsules(shader: CapsuleShader, surfaceW: Int, surfaceH: Int) {
@@ -613,10 +675,26 @@ class GlWetPadInk {
         val dt = damage.top
         val dr = damage.right
         val db = damage.bottom
-        for (i in 0 until capsuleRuns.size) {
-            val c = capsuleRuns[i]
-            if (c.right <= dl || c.left >= dr || c.bottom <= dt || c.top >= db) continue
-            shader.push(c.x0, c.y0, c.r0, c.x1, c.y1, c.r1, c.r, c.g, c.b, c.a)
+        if (capsuleRuns.isNotEmpty()) {
+            val gen = nextCapsuleStamp()
+            val cx0 = Math.floorDiv(dl, CAPSULE_CELL)
+            val cx1 = Math.floorDiv(dr - 1, CAPSULE_CELL)
+            val cy0 = Math.floorDiv(dt, CAPSULE_CELL)
+            val cy1 = Math.floorDiv(db - 1, CAPSULE_CELL)
+            for (cy in cy0..cy1) {
+                for (cx in cx0..cx1) {
+                    val bag = capsuleCells[cellKey(cx, cy)] ?: continue
+                    val data = bag.data
+                    for (k in 0 until bag.size) {
+                        val idx = data[k]
+                        if (capsuleStamp[idx] == gen) continue
+                        capsuleStamp[idx] = gen
+                        val c = capsuleRuns[idx]
+                        if (c.right <= dl || c.left >= dr || c.bottom <= dt || c.top >= db) continue
+                        shader.push(c.x0, c.y0, c.r0, c.x1, c.y1, c.r1, c.r, c.g, c.b, c.a)
+                    }
+                }
+            }
         }
         for (i in 0 until capsuleTail.size) {
             val c = capsuleTail[i]
@@ -711,24 +789,64 @@ class GlWetPadInk {
      * samples to paint a sliver is to make the attachment smaller rather than to scissor the clear.
      * The two sides are bucketed apart because a stroke's damage is a sliver and a square around it
      * is mostly waste. Grow-only within a stroke, since reallocating mid-stroke costs a present,
-     * and each stroke starts at what the last one turned out to need.
+     * and each stroke starts at what the last one turned out to need. Released buckets are pooled
+     * (bounded by count and bytes) rather than deleted, so damage that changes size between
+     * strokes reuses its FBO/renderbuffer pair instead of allocating and validating new ones.
      */
-    private fun ensureScratch(w: Int, h: Int, samples: Int): Boolean {
+    private fun ensureScratch(w: Int, h: Int, samples: Int): ScratchTarget? {
         val want = wantedSamples(samples)
-        if (scratchFbo != 0 && resolveFbo != 0 && scratchW == w && scratchH == h && scratchSamples == want) {
-            return true
+        val cur = scratch
+        if (cur != null && cur.w == w && cur.h == h && cur.samples == want) return cur
+        if (cur != null) {
+            stashOrDestroy(cur)
+            scratch = null
         }
-        release()
-        scratchFbo = framebuffer(w, h, want) ?: return false
-        resolveFbo = framebuffer(w, h, 0) ?: return false
-        scratchW = w
-        scratchH = h
-        scratchSamples = want
-        return true
+        var picked: ScratchTarget? = null
+        for (i in scratchPool.indices) {
+            val target = scratchPool[i]
+            if (target.w == w && target.h == h && target.samples == want) {
+                scratchPool.removeAt(i)
+                picked = target
+                break
+            }
+        }
+        val target = picked ?: createScratch(w, h, want) ?: return null
+        scratch = target
+        return target
+    }
+
+    private fun createScratch(w: Int, h: Int, samples: Int): ScratchTarget? {
+        val ms = framebuffer(w, h, samples) ?: return null
+        val resolve = framebuffer(w, h, 0)
+        if (resolve == null) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(ms[0]), 0)
+            GLES30.glDeleteRenderbuffers(1, intArrayOf(ms[1]), 0)
+            return null
+        }
+        return ScratchTarget(ms[0], ms[1], resolve[0], resolve[1], w, h, samples)
+    }
+
+    private fun stashOrDestroy(target: ScratchTarget) {
+        if (scratchPool.size >= SCRATCH_POOL_MAX) {
+            destroyScratch(target)
+            return
+        }
+        var pooledBytes = 0L
+        for (t in scratchPool) pooledBytes += t.bytes
+        if (pooledBytes + target.bytes > SCRATCH_POOL_BYTES) {
+            destroyScratch(target)
+            return
+        }
+        scratchPool.add(target)
+    }
+
+    private fun destroyScratch(target: ScratchTarget) {
+        GLES30.glDeleteFramebuffers(2, intArrayOf(target.fbo, target.resolveFbo), 0)
+        GLES30.glDeleteRenderbuffers(2, intArrayOf(target.fboRb, target.resolveRb), 0)
     }
 
     /** A colour-only framebuffer of renderbuffers, because nothing ever samples either of these. */
-    private fun framebuffer(w: Int, h: Int, samples: Int): Int? {
+    private fun framebuffer(w: Int, h: Int, samples: Int): IntArray? {
         val fbo = IntArray(1)
         val rb = IntArray(1)
         GLES30.glGenFramebuffers(1, fbo, 0)
@@ -750,8 +868,7 @@ class GlWetPadInk {
             GLES30.glDeleteRenderbuffers(1, rb, 0)
             return null
         }
-        if (samples >= 2) scratchBuffer = rb[0] else resolveBuffer = rb[0]
-        return fbo[0]
+        return intArrayOf(fbo[0], rb[0])
     }
 
     private fun bucket(need: Int): Int {
@@ -773,22 +890,17 @@ class GlWetPadInk {
         return minOf(samples, maxSamples)
     }
 
-    private fun release() {
-        if (scratchFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(scratchFbo), 0)
-        if (resolveFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(resolveFbo), 0)
-        if (scratchBuffer != 0) GLES30.glDeleteRenderbuffers(1, intArrayOf(scratchBuffer), 0)
-        if (resolveBuffer != 0) GLES30.glDeleteRenderbuffers(1, intArrayOf(resolveBuffer), 0)
-        scratchFbo = 0
-        resolveFbo = 0
-        scratchBuffer = 0
-        resolveBuffer = 0
-        scratchW = 0
-        scratchH = 0
-        scratchSamples = 0
-    }
-
     private companion object {
         const val TAG = "xnotes.gl"
+
+        /** Spatial cell size for settled capsule runs, in view pixels. */
+        const val CAPSULE_CELL = 256
+
+        /** How many released scratch targets stay pooled. */
+        const val SCRATCH_POOL_MAX = 4
+
+        /** Cap on pooled scratch renderbuffer memory (approximate bytes). */
+        const val SCRATCH_POOL_BYTES = 12L * 1024 * 1024
 
         /** The largest scratch side, in pixels; a damage wider than this is tiled in chunks of this size. */
         const val SCRATCH_MAX = 1024
