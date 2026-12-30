@@ -547,6 +547,66 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         override fun undo() { layers.add(index.coerceIn(0, layers.size), layer) }
         override fun redo() { layers.remove(layer) }
     }
+    /**
+     * Clear a whole layer in O(1) bitmap work: keep the old tile map/source/preview by reference
+     * for undo and install an empty sparse state for redo/save. No full-canvas materialization or
+     * per-tile transparent allocations are needed.
+     */
+    private inner class ClearLayerCmd(layer: PLayer) : Cmd {
+        val layerId = layer.id
+        private val oldTiles = HashMap(layer.tiles)
+        private val oldBase = layer.baseColor
+        val oldSourceFile: File? = layer.sourceFile
+        private val oldSourceWidth = layer.sourceWidth
+        private val oldSourceHeight = layer.sourceHeight
+        private val oldMaterialized = layer.materialized
+        private val oldPreview = layer.preview
+        private val oldPreviewStale = layer.previewStale
+        private val oldPreviewRemoved = HashSet(layer.previewRemoved)
+
+        override val bytes: Long
+            get() = oldTiles.size * (TILE.toLong() * TILE * 4L) +
+                (oldPreview?.takeIf { !it.isRecycled }?.byteCount?.toLong() ?: 0L)
+
+        private fun clear(layer: PLayer) {
+            closeDecoder(layer)
+            layer.tiles.clear()
+            layer.baseColor = 0
+            layer.sourceFile = null
+            layer.sourceWidth = 0
+            layer.sourceHeight = 0
+            layer.sourceGen = nextSourceGen++
+            layer.materialized = true
+            layer.preview = null
+            layer.previewStale = false
+            layer.previewRemoved.clear()
+        }
+
+        override fun undo() {
+            val layer = layerById(layerId) ?: return
+            closeDecoder(layer)
+            layer.tiles.clear()
+            layer.tiles.putAll(oldTiles)
+            layer.baseColor = oldBase
+            layer.sourceFile = oldSourceFile
+            layer.sourceWidth = oldSourceWidth
+            layer.sourceHeight = oldSourceHeight
+            layer.sourceGen = nextSourceGen++
+            layer.materialized = oldMaterialized
+            layer.preview = oldPreview
+            layer.previewStale = oldPreviewStale
+            layer.previewRemoved.clear()
+            layer.previewRemoved.addAll(oldPreviewRemoved)
+        }
+
+        override fun redo() {
+            layerById(layerId)?.let(::clear)
+        }
+
+        override fun pixelLayers(out: MutableSet<Int>) {
+            out.add(layerId)
+        }
+    }
     private inner class ReorderLayerCmd(val layerId: Int, val from: Int, val to: Int) : Cmd {
         override val bytes: Long get() = 64L
         private fun move(a: Int, b: Int) {
@@ -644,6 +704,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             when (cmd) {
                 is InsertLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
                 is DeleteLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
+                is ClearLayerCmd -> cmd.oldSourceFile?.let { out.add(it) }
                 is CompositeCmd -> for (c in cmd.commands) walk(c)
                 else -> Unit
             }
@@ -1487,17 +1548,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun clearLayer(id: Int): Boolean {
         val layer = layerById(id) ?: return false
         if (layer.sourceFile == null && layer.tiles.isEmpty() && layer.baseColor == 0) return false
-        materializeLayer(layer)
-        for (key in layer.tiles.keys.toList()) {
-            val tx = key % tilesX
-            val ty = key / tilesX
-            val tile = ensureTile(layer, tx, ty) ?: continue
-            tile.eraseColor(0)
-        }
-        noteBase(layer)
-        layer.baseColor = 0
-        val cmd = commitCapture() ?: return false
-        commitPixel(layer, cmd)
+        val cmd = ClearLayerCmd(layer)
+        cmd.redo()
+        layer.revision++
+        push(cmd)
+        onDirty?.invoke(0, 0, width, height, true)
         return true
     }
 

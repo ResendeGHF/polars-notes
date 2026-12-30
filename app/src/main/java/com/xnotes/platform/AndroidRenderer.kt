@@ -77,20 +77,22 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
      */
     var asyncImages: Boolean = false
     var onImageReady: (() -> Unit)? = null
-    private val invertBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        isDither = true
-        // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
-        // keeps hue, alpha untouched. Reds stay red instead of turning cyan.
-        colorFilter = android.graphics.ColorMatrixColorFilter(
-            android.graphics.ColorMatrix(
-                floatArrayOf(
-                    1f - 2f * 0.213f, -2f * 0.715f, -2f * 0.072f, 0f, 255f,
-                    -2f * 0.213f, 1f - 2f * 0.715f, -2f * 0.072f, 0f, 255f,
-                    -2f * 0.213f, -2f * 0.715f, 1f - 2f * 0.072f, 0f, 255f,
-                    0f, 0f, 0f, 1f, 0f,
+    private val invertBitmapPaint by lazy {
+        Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            isDither = true
+            // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
+            // keeps hue, alpha untouched. Reds stay red instead of turning cyan.
+            colorFilter = android.graphics.ColorMatrixColorFilter(
+                android.graphics.ColorMatrix(
+                    floatArrayOf(
+                        1f - 2f * 0.213f, -2f * 0.715f, -2f * 0.072f, 0f, 255f,
+                        -2f * 0.213f, 1f - 2f * 0.715f, -2f * 0.072f, 0f, 255f,
+                        -2f * 0.213f, -2f * 0.715f, 1f - 2f * 0.072f, 0f, 255f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
                 ),
-            ),
-        )
+            )
+        }
     }
     /** The bitmap paint for image and raster draws, honouring [invertImageContent] without touching shared state. */
     private val imagePaint: Paint get() = if (invertImageContent) invertBitmapPaint else bitmapPaint
