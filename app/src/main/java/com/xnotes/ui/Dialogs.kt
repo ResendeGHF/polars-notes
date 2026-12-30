@@ -401,20 +401,25 @@ internal fun DialogField(
 
 /** One answer of a dialog that asks which: what it does over what that costs, on a card that takes the tap. */
 @Composable
-internal fun DialogChoice(title: String, detail: String, onClick: () -> Unit) {
+internal fun DialogChoice(title: String, detail: String, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .background(panelColors().card)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = palette.text.toComposeColor(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(
+                title,
+                color = (if (enabled) palette.text else palette.disabled).toComposeColor(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
             Text(detail, color = palette.textDim.toComposeColor(), fontSize = 13.sp)
         }
         Icon(XnotesIcons.next, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))

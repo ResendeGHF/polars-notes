@@ -3640,4 +3640,28 @@
     <string name="toolbar_width">Thickness</string>
     <string name="tip_width_follow">Make every tool share the selected thickness</string>
     <string name="caption_follow_tools">Tools that follow the thickness</string>
+
+    <!-- Interactive HTML pages -->
+    <string name="html_insert_page">Interactive HTML page</string>
+    <string name="html_insert_page_hint">Import an .html file or a .zip site</string>
+    <string name="html_run">Run simulation</string>
+    <string name="html_stop">Stop simulation</string>
+    <string name="html_reload">Reload simulation</string>
+    <string name="html_reset">Reset simulation</string>
+    <string name="html_annotate">Annotate over snapshot</string>
+    <string name="html_edit_source">Edit HTML source</string>
+    <string name="html_previous_page">Previous page</string>
+    <string name="html_next_page">Next page</string>
+    <string name="html_allow_network">Allow internet access</string>
+    <string name="html_allow_network_hint">Off keeps the page strictly offline. Local JS, CSS and assets always work.</string>
+    <string name="html_import_failed">Could not import the HTML page</string>
+    <string name="html_export_title">Interactive HTML pages</string>
+    <string name="html_export_message">Choose how interactive HTML pages are handled in this export.</string>
+    <string name="html_export_image">Include as image</string>
+    <string name="html_export_image_hint">Use the last captured snapshot, with ink on top.</string>
+    <string name="html_export_exclude">Exclude pages</string>
+    <string name="html_export_exclude_hint">Remove interactive pages from the exported file.</string>
+    <string name="html_export_placeholder">Placeholder card</string>
+    <string name="html_export_placeholder_hint">Replace with a clean title/link card.</string>
+    <string name="html_export_remember">Use this choice for this export</string>
 </resources>

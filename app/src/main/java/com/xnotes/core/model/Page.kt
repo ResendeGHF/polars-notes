@@ -20,6 +20,8 @@ class Page(
     var pdfTurn: Int = 0,
     /** The room Insert space opened on it, sorted (see [Rooms]). Replaced whole, never mutated, so any thread can read it. */
     @Volatile var rooms: List<Room> = emptyList(),
+    /** Set when this is a dedicated interactive HTML page (stored as a self-contained site bundle). */
+    var htmlPage: HtmlPage? = null,
 ) {
     /**
      * Colored border painted around this page on export (and in thumbnails), matching the

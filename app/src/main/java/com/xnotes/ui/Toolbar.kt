@@ -110,6 +110,7 @@ fun Toolbar(
     onTakePhoto: () -> Unit = {},
     onScanPages: () -> Unit = {},
     onImagePage: () -> Unit = {},
+    onInsertHtmlPage: () -> Unit = {},
     onOpenMathStudio: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
@@ -190,6 +191,7 @@ fun Toolbar(
         onTakePhoto = onTakePhoto,
         onScanPages = onScanPages,
         onImagePage = onImagePage,
+        onInsertHtmlPage = onInsertHtmlPage,
         onAddStickers = onAddStickers,
         onToggleFullscreen = onToggleFullscreen,
         onImportTemplate = onImportTemplate,
@@ -270,6 +272,7 @@ private fun ToolbarItemView(
     onTakePhoto: () -> Unit,
     onScanPages: () -> Unit,
     onImagePage: () -> Unit,
+    onInsertHtmlPage: () -> Unit,
     onAddStickers: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
@@ -342,7 +345,7 @@ private fun ToolbarItemView(
         ToolbarItem.RULER ->
             ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
 
-        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink)
+        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onInsertHtmlPage, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink)
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
@@ -921,6 +924,7 @@ private fun NoteInsertMenu(
     onTakePhoto: () -> Unit,
     onScanPages: () -> Unit,
     onImagePage: () -> Unit,
+    onInsertHtmlPage: () -> Unit,
     onAddStickers: () -> Unit,
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
@@ -936,6 +940,7 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.traceScan, stringResource(R.string.scan_pages)) { onScanPages() },
             InsertRow(XnotesIcons.paste, stringResource(R.string.paste_image)) { editor.pasteImage() },
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
+            InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert_page)) { onInsertHtmlPage() },
             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },

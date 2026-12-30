@@ -510,7 +510,7 @@ object PdfExporter {
         if (banded) PdfBands.band(ctx.doc, pdfPage, page, frame)
         growPageBox(pdfPage, frame, cover, ins, banded)
         PDPageContentStream(ctx.doc, pdfPage, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-            paintItems(cs, ctx, pdfPage, doc, page, frame, cover, paintRuling, flow, paper = paperColor(page))
+            paintItems(cs, ctx, pdfPage, doc, page, frame, cover, paintRuling, flow, paper = paperColor(page), htmlPaper = paperColor(page))
         }
         val markups = exportMarkups(doc, page)
         if (banded) {
@@ -564,7 +564,7 @@ object PdfExporter {
             cs.addRect(0f, 0f, wPts, hPts)
             cs.fill()
             if (ctx.tags != null) cs.appendRawCommands("EMC\n")
-            paintItems(cs, ctx, pdfPage, doc, page, frame, footprintOf(page, ins), paintRuling, flow)
+            paintItems(cs, ctx, pdfPage, doc, page, frame, footprintOf(page, ins), paintRuling, flow, htmlPaper = paperColor(page))
         }
         PdfMarkups.write(ctx, pdfPage, exportMarkups(doc, page), frame)
         return frame
@@ -607,7 +607,7 @@ object PdfExporter {
             cs.addRect(0f, 0f, wPts, hPts)
             cs.fill()
             if (ctx.tags != null) cs.appendRawCommands("EMC\n")
-            paintItems(cs, ctx, pdfPage, doc, page, frame, footprintOf(page, ins), paintRuling, flow, underlay)
+            paintItems(cs, ctx, pdfPage, doc, page, frame, footprintOf(page, ins), paintRuling, flow, underlay, htmlPaper = paperColor(page))
         }
         // Markups are baked into the underlay raster, like the rasterized fallback: no vector annotations.
         return frame
@@ -655,18 +655,25 @@ object PdfExporter {
         underlay: (PdfBoxRenderer) -> Unit = {},
         /** The paper the PDF leaves bare (its margins and the room in it); null draws none. */
         paper: Rgba? = null,
+        htmlPaper: Rgba = Rgba(255, 255, 255, 255),
     ) {
         val base = PdfBoxRenderer(cs, ctx, pdfPage, frame.ox, frame.oy, frame.s, frame.turn)
         // Color inversion exports what the screen shows: ruling, ink and text inverted, images
         // only with "invert images". Effect rasters arrive pre-inverted from [PdfItemRaster].
         val r: Renderer = base.forInvertedPage(doc, page)
-        underlay(base)
-        r.beginMark(Mark.Decoration)
-        // [paperColor] is the paper as resolved for this page, so it goes through unwrapped:
-        // inversion never applies here (an inverted PDF page takes the underlay path instead).
-        if (paper != null) fillPaper(base, page, cover, paper)
-        paintRuling(page, r) // page ruling sits behind the ink
-        r.endMark()
+        if (page.htmlPage != null) {
+            r.beginMark(Mark.Decoration)
+            HtmlPagePainter.paint(page, r, HtmlPageColors.forPaper(htmlPaper), doc.dpi)
+            r.endMark()
+        } else {
+            underlay(base)
+            r.beginMark(Mark.Decoration)
+            // [paperColor] is the paper as resolved for this page, so it goes through unwrapped:
+            // inversion never applies here (an inverted PDF page takes the underlay path instead).
+            if (paper != null) fillPaper(base, page, cover, paper)
+            paintRuling(page, r) // page ruling sits behind the ink
+            r.endMark()
+        }
         val invert = page.resolvedInvertColors(doc)
         PageLayers.paint(page.items.filter { doc.layers.shows(it) }.forExport(), {
             flow.paint(page, r, cover, tagged = ctx.tags != null)
@@ -766,22 +773,26 @@ object PdfExporter {
                 val renderer = AndroidRenderer(canvas)
                 // Color inversion exports what the screen shows (see paintItems for the vector path).
                 val r: Renderer = renderer.forInvertedPage(doc, page)
-                val src = page.pdfKey
-                // The page as it was, before any room, laid in bands round the room inserted since.
-                val sw = page.sourceWidth
-                val sh = page.sourceHeight
-                val bg = if (src != null && source != null) source.renderPage(src, sw.toInt(), sh.toInt(), markups = page.markups) else null
-                if (bg != null) {
-                    if (page.rooms.isEmpty()) {
-                        r.drawRaster(bg, Rect(0.0, 0.0, page.width.toDouble(), page.height.toDouble()))
-                    } else {
-                        com.xnotes.core.model.Rooms.drawBanded(r, bg, Rect(0.0, 0.0, sw, sh), page.rooms, sw, sh)
-                    }
-                    bg.recycle()
+                if (page.htmlPage != null) {
+                    HtmlPagePainter.paint(page, r, HtmlPageColors.forPaper(paperColor(page)), doc.dpi)
                 } else {
-                    MarkupPainter.paint(r, page.markups, doc.dpi / 72.0) // on bare paper, beneath the ruling
+                    val src = page.pdfKey
+                    // The page as it was, before any room, laid in bands round the room inserted since.
+                    val sw = page.sourceWidth
+                    val sh = page.sourceHeight
+                    val bg = if (src != null && source != null) source.renderPage(src, sw.toInt(), sh.toInt(), markups = page.markups) else null
+                    if (bg != null) {
+                        if (page.rooms.isEmpty()) {
+                            r.drawRaster(bg, Rect(0.0, 0.0, page.width.toDouble(), page.height.toDouble()))
+                        } else {
+                            com.xnotes.core.model.Rooms.drawBanded(r, bg, Rect(0.0, 0.0, sw, sh), page.rooms, sw, sh)
+                        }
+                        bg.recycle()
+                    } else {
+                        MarkupPainter.paint(r, page.markups, doc.dpi / 72.0) // on bare paper, beneath the ruling
+                    }
+                    paintRuling(page, r) // ruling behind ink
                 }
-                paintRuling(page, r) // ruling behind ink
                 PageLayers.paint(page.items.filter { doc.layers.shows(it) }.forExport(), { flow.paint(page, r, cover) }) { it.paint(r) }
                 pdf.finishPage(pdfPage)
                 PdfItemRaster.releaseInkGeometry(page.items)

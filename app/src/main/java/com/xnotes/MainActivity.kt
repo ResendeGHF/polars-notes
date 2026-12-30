@@ -573,6 +573,7 @@ private fun EditorScreen(
         var pendingInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPageInsert by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingImagePage by remember { mutableStateOf<PendingPageInsert?>(null) }
+        var pendingHtmlPage by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
         var pendingImportInto by remember { mutableStateOf<String?>(null) }
         // The same, for the infinite canvas.
@@ -585,6 +586,9 @@ private fun EditorScreen(
         // "Export with links": inline linked pages below their link (self-contained bundle/PDF).
         var exportWithLinks by remember { mutableStateOf(false) }
         var shareFormat by remember { mutableStateOf(ShareFormat.PDF) }
+        // How interactive HTML pages are treated in the export currently being confirmed.
+        var htmlExportRequest by remember { mutableStateOf<HtmlExportRequest?>(null) }
+        var pendingSavePdfMode by remember { mutableStateOf(com.xnotes.core.model.HtmlExportMode.IMAGE) }
         // Creating a note link: the pane (and canvas point) it goes to, plus the picked target.
         var noteLinkRequest by remember { mutableStateOf<NoteLinkRequest?>(null) }
         var noteLinkTargetUri by remember { mutableStateOf<String?>(null) }
@@ -613,6 +617,38 @@ private fun EditorScreen(
         var pendingExportPages by remember { mutableStateOf<PendingPages?>(null) }
         val scope = rememberCoroutineScope()
         val resolver = context.contentResolver
+
+        /** Ask how interactive HTML pages should be exported; calls [proceed] directly for plain notes. */
+        fun requestHtmlExportMode(totalPages: Int, htmlPages: Int, proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit) {
+            if (htmlPages <= 0) {
+                proceed(com.xnotes.core.model.HtmlExportMode.IMAGE)
+                return
+            }
+            htmlExportRequest = HtmlExportRequest(canExclude = totalPages > htmlPages) { mode ->
+                htmlExportRequest = null
+                proceed(mode)
+            }
+        }
+        fun askHtmlExportModeForPages(pages: List<com.xnotes.core.model.Page>, proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit) {
+            requestHtmlExportMode(pages.size, pages.count { it.htmlPage != null }, proceed)
+        }
+        fun askHtmlExportModeForEditor(
+            from: Editor,
+            indices: List<Int>? = null,
+            proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit,
+        ) {
+            val pages = if (indices == null) from.state.document.pages
+            else indices.distinct().mapNotNull { from.state.document.pages.getOrNull(it) }
+            askHtmlExportModeForPages(pages, proceed)
+        }
+        fun askHtmlExportModeForUri(uri: String, proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit) {
+            scope.launch {
+                val peek = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { editor.storedNotePeek(uri) }.getOrNull()
+                }
+                requestHtmlExportMode(peek?.pages ?: 0, peek?.htmlPages ?: 0, proceed)
+            }
+        }
         val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
         // Persisted tabs can outlive their files (deleted before tabs were closed, trashed, or removed
@@ -806,13 +842,20 @@ private fun EditorScreen(
         val createPdfLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.CreateDocument("application/pdf"),
         ) { uri ->
+            val htmlMode = pendingSavePdfMode
+            pendingSavePdfMode = com.xnotes.core.model.HtmlExportMode.IMAGE
             uri?.let {
                 runCatching { resolver.takePersistableUriPermission(it, rwFlags) }
-                savePane.savePdfAs(it.toString(), displayNameOf(resolver, it)) { ok ->
-                    val p = pendingAfterSave
-                    pendingAfterSave = null
-                    if (ok) p?.invoke()
-                }
+                savePane.savePdfAs(
+                    it.toString(),
+                    displayNameOf(resolver, it),
+                    onDone = { ok ->
+                        val p = pendingAfterSave
+                        pendingAfterSave = null
+                        if (ok) p?.invoke()
+                    },
+                    htmlMode = htmlMode,
+                )
             }
         }
 
@@ -916,7 +959,7 @@ private fun EditorScreen(
             if (uri == null || pending == null || root == null) return
             pending.onStarted()
             scope.launch {
-                val r = editor.exportPdfsAsync(root, pending.picked, uri.toString())
+                val r = editor.exportPdfsAsync(root, pending.picked, uri.toString(), pending.htmlMode)
                 when {
                     r.cancelled -> null
                     r.found == 0 -> context.getString(R.string.no_notes_to_export)
@@ -1007,7 +1050,7 @@ private fun EditorScreen(
             if (uri != null && pending != null && index != null) {
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val ok = runCatching {
-                        val png = pending.editor.pageImagePng(index) ?: return@runCatching false
+                        val png = pending.editor.pageImagePng(index, pending.htmlMode) ?: return@runCatching false
                         resolver.openOutputStream(uri)?.use { it.write(png) } != null
                     }.getOrDefault(false)
                     if (!ok) editor.message = context.getString(R.string.err_save_image)
@@ -1029,7 +1072,7 @@ private fun EditorScreen(
                         )
                         var n = 0
                         for (index in pending.pages) {
-                            val png = pending.editor.pageImagePng(index) ?: continue
+                            val png = pending.editor.pageImagePng(index, pending.htmlMode) ?: continue
                             val name = "%s-p%02d.png".format(stem, index + 1)
                             val file = android.provider.DocumentsContract.createDocument(resolver, parent, "image/png", name) ?: continue
                             resolver.openOutputStream(file)?.use { it.write(png) }
@@ -1113,6 +1156,19 @@ private fun EditorScreen(
             val name = displayNameOf(resolver, uri) ?: "image"
             scope.launch {
                 if (!pending.editor.insertImagePage(uri, name, pending.at)) editor.message = context.getString(R.string.err_read_image)
+            }
+        }
+
+        // A single .html file or a .zip site added as a dedicated interactive HTML page.
+        val htmlPageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val pending = pendingHtmlPage
+            pendingHtmlPage = null
+            if (uri == null || pending == null) return@rememberLauncherForActivityResult
+            val name = displayNameOf(resolver, uri) ?: "page.html"
+            scope.launch {
+                if (!pending.editor.insertHtmlPage(uri, name, pending.at)) {
+                    pending.editor.message = context.getString(R.string.html_import_failed)
+                }
             }
         }
 
@@ -1258,7 +1314,14 @@ private fun EditorScreen(
         /** Open the "Save as" picker for [target], remembering which pane its result belongs to. */
         fun launchSaveAs(target: Editor) {
             savePane = target
-            if (target.openIsPdf) createPdfLauncher.launch("${target.title}.pdf") else createLauncher.launch("${target.title}.pnote")
+            if (target.openIsPdf) {
+                askHtmlExportModeForEditor(target) { mode ->
+                    pendingSavePdfMode = mode
+                    createPdfLauncher.launch("${target.title}.pdf")
+                }
+            } else {
+                createLauncher.launch("${target.title}.pnote")
+            }
         }
 
         fun saveOrPrompt() {
@@ -1671,9 +1734,11 @@ private fun EditorScreen(
 
         fun exportSdocxFile(uriStr: String, includeTodos: Boolean = false) {
             val stem = stemOf(uriStr)
-            runSdocxExport(stem,
-                render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, includeTodos = includeTodos) },
-                onReady = { temp -> pendingSdocxTemp = temp; saveSdocxLauncher.launch("$stem.sdocx") })
+            askHtmlExportModeForUri(uriStr) { mode ->
+                runSdocxExport(stem,
+                    render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode) },
+                    onReady = { temp -> pendingSdocxTemp = temp; saveSdocxLauncher.launch("$stem.sdocx") })
+            }
         }
 
         // "Convert handwritten to LaTeX" on a note: scan every page, then save the .tex file.
@@ -1683,10 +1748,12 @@ private fun EditorScreen(
                 return
             }
             val stem = stemOf(uriStr)
-            runSdocxExport(stem, ext = "tex", errorRes = R.string.err_export_latex, titleRes = R.string.exporting_latex,
-                render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel, includeTodos = includeTodos) },
-                onReady = { temp -> pendingTexTemp = temp; saveTexLauncher.launch("$stem.tex") },
-                errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_latex) })
+            askHtmlExportModeForUri(uriStr) { mode ->
+                runSdocxExport(stem, ext = "tex", errorRes = R.string.err_export_latex, titleRes = R.string.exporting_latex,
+                    render = { o, prog, cancel -> editor.exportFileToLatex(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode) },
+                    onReady = { temp -> pendingTexTemp = temp; saveTexLauncher.launch("$stem.tex") },
+                    errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_latex) })
+            }
         }
 
         // "Convert handwritten to Markdown" on a note: like LaTeX above, but the vision
@@ -1697,10 +1764,12 @@ private fun EditorScreen(
                 return
             }
             val stem = stemOf(uriStr)
-            runSdocxExport(stem, ext = "md", errorRes = R.string.err_export_markdown, titleRes = R.string.exporting_markdown,
-                render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel, includeTodos = includeTodos) },
-                onReady = { temp -> pendingMdTemp = temp; saveMdLauncher.launch("$stem.md") },
-                errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_markdown) })
+            askHtmlExportModeForUri(uriStr) { mode ->
+                runSdocxExport(stem, ext = "md", errorRes = R.string.err_export_markdown, titleRes = R.string.exporting_markdown,
+                    render = { o, prog, cancel -> editor.exportFileToMarkdown(uriStr, o, prog, cancel, includeTodos = includeTodos, htmlMode = mode) },
+                    onReady = { temp -> pendingMdTemp = temp; saveMdLauncher.launch("$stem.md") },
+                    errorMessage = { e -> e?.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.err_export_markdown) })
+            }
         }
 
         /**
@@ -1758,15 +1827,19 @@ private fun EditorScreen(
             val fmt = if (format == ShareFormat.SDOCX && !note) ShareFormat.PDF else format
             if (fmt == ShareFormat.PDF) {
                 // Render with progress, then share the finished PDF (writes into cache/share for FileProvider).
-                runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
-                    render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos) },
-                    onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                askHtmlExportModeForUri(uriStr) { mode ->
+                    runPdfExport(stem, shareDir = true, counting = countingOf(uriStr),
+                        render = { o, prog, cancel -> editor.exportFileToPdf(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos, htmlMode = mode) },
+                        onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                }
             } else if (fmt == ShareFormat.SDOCX) {
                 // A Samsung Notes bundle, self-contained when links are inlined below their link.
                 // Renders into cache/share/ so FileProvider can hand it to the share sheet.
-                runSdocxExport(stem, shareDir = true, titleRes = R.string.exporting_sdocx,
-                    render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos) },
-                    onReady = { temp -> runCatching { launchShare(temp, stem, "application/octet-stream") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                askHtmlExportModeForUri(uriStr) { mode ->
+                    runSdocxExport(stem, shareDir = true, titleRes = R.string.exporting_sdocx,
+                        render = { o, prog, cancel -> editor.exportFileToSdocx(uriStr, o, prog, cancel, withLinks, includeTodos = includeTodos, htmlMode = mode) },
+                        onReady = { temp -> runCatching { launchShare(temp, stem, "application/octet-stream") }.onFailure { editor.message = context.getString(R.string.err_share_note) } })
+                }
             } else if (withLinks && note) {
                 // A self-contained bundle: linked pages inlined below their link, links rewired.
                 runSdocxExport(stem, ext = "pnote", shareDir = true, titleRes = R.string.exporting_note, errorRes = R.string.err_share_note,
@@ -1831,48 +1904,56 @@ private fun EditorScreen(
             if (pages.isEmpty()) return
             val stem = from.title
             if (asPdf) {
-                runPdfExport(stem, shareDir = true,
-                    render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel) },
-                    onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_pages) } })
+                askHtmlExportModeForEditor(from, pages) { mode ->
+                    runPdfExport(stem, shareDir = true,
+                        render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode) },
+                        onReady = { temp -> runCatching { launchShare(temp, stem, "application/pdf") }.onFailure { editor.message = context.getString(R.string.err_share_pages) } })
+                }
                 return
             }
-            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val auth = "${context.packageName}.fileprovider"
-                val intent = runCatching {
-                    val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
-                    dir.listFiles()?.forEach { it.delete() }
-                    val uris = ArrayList<Uri>()
-                    for (index in pages) {
-                        val png = from.pageImagePng(index) ?: continue
-                        val file = java.io.File(dir, "%s-p%02d.png".format(stem, index + 1))
-                        java.io.FileOutputStream(file).use { it.write(png) }
-                        uris.add(androidx.core.content.FileProvider.getUriForFile(context, auth, file))
+            askHtmlExportModeForEditor(from, pages) { mode ->
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val auth = "${context.packageName}.fileprovider"
+                    val intent = runCatching {
+                        val dir = java.io.File(context.cacheDir, "share").apply { mkdirs() }
+                        dir.listFiles()?.forEach { it.delete() }
+                        val uris = ArrayList<Uri>()
+                        for (index in pages) {
+                            val png = from.pageImagePng(index, mode) ?: continue
+                            val file = java.io.File(dir, "%s-p%02d.png".format(stem, index + 1))
+                            java.io.FileOutputStream(file).use { it.write(png) }
+                            uris.add(androidx.core.content.FileProvider.getUriForFile(context, auth, file))
+                        }
+                        when {
+                            uris.isEmpty() -> null
+                            uris.size == 1 -> Intent(Intent.ACTION_SEND).apply { type = "image/png"; putExtra(Intent.EXTRA_STREAM, uris[0]); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            else -> Intent(Intent.ACTION_SEND_MULTIPLE).apply { type = "image/png"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        }
+                    }.getOrNull()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (intent != null) context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_named, stem))) else editor.message = context.getString(R.string.err_share_pages)
                     }
-                    when {
-                        uris.isEmpty() -> null
-                        uris.size == 1 -> Intent(Intent.ACTION_SEND).apply { type = "image/png"; putExtra(Intent.EXTRA_STREAM, uris[0]); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                        else -> Intent(Intent.ACTION_SEND_MULTIPLE).apply { type = "image/png"; putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                    }
-                }.getOrNull()
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    if (intent != null) context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_named, stem))) else editor.message = context.getString(R.string.err_share_pages)
                 }
             }
         }
 
         fun savePagesAsPdf(from: Editor, pages: List<Int>) {
             if (pages.isEmpty()) return
-            runPdfExport(from.title, shareDir = false,
-                render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel) },
-                onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+            askHtmlExportModeForEditor(from, pages) { mode ->
+                runPdfExport(from.title, shareDir = false,
+                    render = { o, prog, cancel -> from.exportPagesToPdf(pages, o, prog, cancel, mode) },
+                    onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+            }
         }
 
         // One page -> a single PNG (CreateDocument); several -> a folder the user picks (one PNG per page).
         fun savePagesAsImages(from: Editor, pages: List<Int>) {
             if (pages.isEmpty()) return
-            pendingExportPages = PendingPages(from, pages)
-            if (pages.size == 1) savePageImageLauncher.launch("%s-p%02d.png".format(from.title, pages[0] + 1))
-            else savePagesImagesTreeLauncher.launch(null)
+            askHtmlExportModeForEditor(from, pages) { mode ->
+                pendingExportPages = PendingPages(from, pages, mode)
+                if (pages.size == 1) savePageImageLauncher.launch("%s-p%02d.png".format(from.title, pages[0] + 1))
+                else savePagesImagesTreeLauncher.launch(null)
+            }
         }
 
         // Every shortcut acts on the focused pane, so the same KeyActions serve both of them.
@@ -1884,9 +1965,11 @@ private fun EditorScreen(
                 saveAs = { launchSaveAs(editor.active) },
                 exportPdf = {
                     val from = editor.active
-                    runPdfExport(from.title, shareDir = false,
-                        render = { o, prog, cancel -> from.exportPdf(o, prog, cancel, exportWithLinks) },
-                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                    askHtmlExportModeForEditor(from) { mode ->
+                        runPdfExport(from.title, shareDir = false,
+                            render = { o, prog, cancel -> from.exportPdf(o, prog, cancel, exportWithLinks, mode) },
+                            onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${from.title}.pdf") })
+                    }
                 },
                 preferences = { backstageView = com.xnotes.ui.BackstageView.PREFERENCES; guardedAll { editor.goHomeAll() } },
                 fullscreen = onToggleFullscreen,
@@ -2060,9 +2143,11 @@ private fun EditorScreen(
                         },
                         onExportFilePdf = { uri ->
                             askTodoExport(uri) { include ->
-                                runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
-                                    render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks, includeTodos = include) },
-                                    onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                                askHtmlExportModeForUri(uri) { mode ->
+                                    runPdfExport(stemOf(uri), shareDir = false, counting = countingOf(uri),
+                                        render = { o, prog, cancel -> editor.exportFileToPdf(uri, o, prog, cancel, exportWithLinks, includeTodos = include, htmlMode = mode) },
+                                        onReady = { temp -> pendingExportTemp = temp; savePdfLauncher.launch("${stemOf(uri)}.pdf") })
+                                }
                             }
                         },
                         onExportFileSdocx = { uri -> askTodoExport(uri) { include -> exportSdocxFile(uri, include) } },
@@ -2082,10 +2167,27 @@ private fun EditorScreen(
                             editor.currentUri?.takeIf { !editor.isSameDocument(it, uri) }?.let { first -> { guardedAll { openSplit(first, uri) } } }
                         },
                         onExportPdfs = { picked, name, onStarted ->
-                            pendingPdfs = PendingPdfs(picked, onStarted)
-                            val lone = com.xnotes.ui.lonePdf(picked)
-                            if (lone != null) exportPdfLauncher.launch("${com.xnotes.core.util.DocumentKind.stripSuffix(lone.name)}.pdf")
-                            else exportZipLauncher.launch("$name.zip")
+                            scope.launch {
+                                val peek = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    var html = 0
+                                    var total = 0
+                                    for (e in picked) {
+                                        val p = runCatching { editor.storedNotePeek(e.documentUri) }.getOrNull() ?: continue
+                                        if (p.htmlPages > 0) {
+                                            html += p.htmlPages
+                                            total += p.pages
+                                            break
+                                        }
+                                    }
+                                    total to html
+                                }
+                                requestHtmlExportMode(peek.first, peek.second) { mode ->
+                                    pendingPdfs = PendingPdfs(picked, onStarted, mode)
+                                    val lone = com.xnotes.ui.lonePdf(picked)
+                                    if (lone != null) exportPdfLauncher.launch("${com.xnotes.core.util.DocumentKind.stripSuffix(lone.name)}.pdf")
+                                    else exportZipLauncher.launch("$name.zip")
+                                }
+                            }
                         },
                         onImportTemplate = { importTemplateLauncher.launch(arrayOf("*/*")) },
                         onTemplateFromImage = { kind ->
@@ -2215,6 +2317,10 @@ private fun EditorScreen(
                         onImagePage = { pane ->
                             pendingImagePage = PendingPageInsert(pane, pane.pageIndex + 1)
                             imagePageLauncher.launch(arrayOf("image/*"))
+                        },
+                        onInsertHtmlPage = { pane ->
+                            pendingHtmlPage = PendingPageInsert(pane, pane.pageIndex + 1)
+                            htmlPageLauncher.launch(arrayOf("*/*"))
                         },
                         onOpenMathStudio = { openMathStudio() },
                         onInsertNoteLink = { pane, at ->
@@ -2507,6 +2613,33 @@ private fun EditorScreen(
                 },
             )
         }
+        htmlExportRequest?.let { req ->
+            com.xnotes.ui.SheetDialog(
+                title = stringResource(R.string.html_export_title),
+                onDismiss = { htmlExportRequest = null },
+                text = stringResource(R.string.html_export_message),
+                foot = {
+                    com.xnotes.ui.SheetButton(
+                        stringResource(R.string.cancel),
+                        Modifier.fillMaxWidth(),
+                    ) { htmlExportRequest = null }
+                },
+            ) {
+                com.xnotes.ui.DialogChoice(
+                    stringResource(R.string.html_export_image),
+                    stringResource(R.string.html_export_image_hint),
+                ) { req.proceed(com.xnotes.core.model.HtmlExportMode.IMAGE) }
+                com.xnotes.ui.DialogChoice(
+                    stringResource(R.string.html_export_exclude),
+                    stringResource(R.string.html_export_exclude_hint),
+                    enabled = req.canExclude,
+                ) { req.proceed(com.xnotes.core.model.HtmlExportMode.EXCLUDE) }
+                com.xnotes.ui.DialogChoice(
+                    stringResource(R.string.html_export_placeholder),
+                    stringResource(R.string.html_export_placeholder_hint),
+                ) { req.proceed(com.xnotes.core.model.HtmlExportMode.PLACEHOLDER) }
+            }
+        }
         todoExportPrompt?.let { (uri, proceed) ->
             com.xnotes.ui.AlertDialog(
                 onDismissRequest = { todoExportPrompt = null },
@@ -2775,13 +2908,27 @@ private class PendingPageInsert(val editor: Editor, val at: Int)
 private class PendingPhoto(val editor: Editor, val file: java.io.File, val at: com.xnotes.core.geometry.Pt?, val page: Int?)
 
 /** Side-panel pages of [editor] waiting on a SAF "Save as" destination. */
-private class PendingPages(val editor: Editor, val pages: List<Int>)
+private class PendingPages(
+    val editor: Editor,
+    val pages: List<Int>,
+    val htmlMode: com.xnotes.core.model.HtmlExportMode = com.xnotes.core.model.HtmlExportMode.IMAGE,
+)
 
 /** A side-panel "Insert PDF" waiting on the picker: the pane, and the page its pages go after. */
 private class PendingPdfInsert(val editor: Editor, val after: Int)
 
 /** Explorer picks waiting on the file their PDFs go to; [onStarted] runs once one is chosen. */
-private class PendingPdfs(val picked: List<com.xnotes.ui.BrowseEntry>, val onStarted: () -> Unit)
+private class PendingPdfs(
+    val picked: List<com.xnotes.ui.BrowseEntry>,
+    val onStarted: () -> Unit,
+    val htmlMode: com.xnotes.core.model.HtmlExportMode = com.xnotes.core.model.HtmlExportMode.IMAGE,
+)
+
+/** The export waiting on the user's choice for interactive HTML pages. */
+private class HtmlExportRequest(
+    val canExclude: Boolean,
+    val proceed: (com.xnotes.core.model.HtmlExportMode) -> Unit,
+)
 
 /**
  * A running PDF export's progress: [done] of [total], and what those are. [counting] exists because
@@ -2867,6 +3014,8 @@ private class PaneActions(
     val onInsertPages: (Editor, com.xnotes.ui.PageInsert, Int) -> Unit,
     /** Pick an image and add it as a page after the current one. */
     val onImagePage: (Editor) -> Unit,
+    /** Pick an .html file or .zip site and add it as a dedicated interactive HTML page. */
+    val onInsertHtmlPage: (Editor) -> Unit = {},
     /** Open the maths workspace over the current note or canvas. */
     val onOpenMathStudio: () -> Unit,
     /** Open the note-link dialog for [Editor], placing at [com.xnotes.core.geometry.Pt] when set. */
@@ -3164,6 +3313,7 @@ private fun WorkspaceToolbar(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
+                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3469,6 +3619,7 @@ private fun EditorPane(
                         editor.editingField?.let { field ->
                             com.xnotes.ui.TextEditorOverlay(editor, field)
                         }
+                        com.xnotes.ui.HtmlPageHost(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,
@@ -3550,6 +3701,7 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
+                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3584,6 +3736,7 @@ private fun EditorPane(
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
+                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3607,6 +3760,7 @@ private fun EditorPane(
                             editor.editingField?.let { field ->
                                 com.xnotes.ui.TextEditorOverlay(editor, field)
                             }
+                            com.xnotes.ui.HtmlPageHost(editor)
                             floatingBar()
                             WorkspaceFloatingBars(
                                 workspace = activeWorkspace,

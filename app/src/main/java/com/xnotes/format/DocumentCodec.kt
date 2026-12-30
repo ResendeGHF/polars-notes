@@ -13,6 +13,8 @@ import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.CutEdge
 import com.xnotes.core.model.Document
 import com.xnotes.core.model.FunctionSpec
+import com.xnotes.core.model.HtmlPage
+import com.xnotes.core.model.HtmlPageAssets
 import com.xnotes.core.model.ImageCrop
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
@@ -272,6 +274,28 @@ class DocumentCodec(
         out.addAll(audio)
         for (key in usedTemplateKeys(doc)) doc.templatePackages[key]?.let { out.add("$TEMPLATE_ASSET$key$TEMPLATE_EXT" to it) }
         doc.pdfFile?.let { out.add("assets/source.pdf" to it) }
+        out.addAll(htmlAssets(doc))
+        return out
+    }
+
+    /** The self-contained site entries and snapshots of every HTML page, in page order. */
+    internal fun htmlAssets(doc: Document): List<Pair<String, File>> {
+        val out = ArrayList<Pair<String, File>>()
+        var index = 0
+        for (page in doc.pages) {
+            val h = page.htmlPage ?: continue
+            val root = HtmlPageAssets.BUNDLE_ROOT + "%03d".format(index)
+            h.directory?.let { dir ->
+                if (dir.isDirectory) {
+                    for (rel in HtmlPageAssets.walk(dir)) {
+                        val file = HtmlPageAssets.resolve(dir, rel) ?: continue
+                        out.add("$root/$rel" to file)
+                    }
+                }
+            }
+            h.snapshotFile?.takeIf { it.isFile }?.let { out.add(HtmlPageAssets.BUNDLE_SNAPSHOT + "%03d.png".format(index) to it) }
+            index++
+        }
         return out
     }
 
@@ -325,6 +349,9 @@ class DocumentCodec(
         doc.created?.let { j.name("created").value(java.time.Instant.ofEpochMilli(it).toString()) }
         j.name("dpi").value(doc.dpi)
         j.name("has_pdf").value(doc.pdfFile != null)
+        // Header-only counts let export dialogs know about interactive HTML pages without unpacking.
+        val htmlPages = doc.pages.count { it.htmlPage != null }
+        if (htmlPages > 0) j.name("html_pages").value(htmlPages)
         j.name("bookmarks").beginArray()
         for (b in doc.bookmarks) {
             j.beginObject()
@@ -336,7 +363,8 @@ class DocumentCodec(
         j.name("pages").beginArray()
         val nextAsset = intArrayOf(0)
         val nextAudio = intArrayOf(0)
-        for (page in doc.pages) writePage(j, page, assets, nextAsset, audio, nextAudio)
+        val nextHtml = intArrayOf(0)
+        for (page in doc.pages) writePage(j, page, assets, nextAsset, audio, nextAudio, nextHtml)
         j.endArray()
         writeStyle(j, doc.style)
         writeMargins(j, doc.margins)
@@ -353,6 +381,7 @@ class DocumentCodec(
         nextAsset: IntArray,
         audio: List<Pair<String, File>>,
         nextAudio: IntArray,
+        nextHtml: IntArray,
     ) {
         j.beginObject()
         j.name("width").value(page.width)
@@ -402,6 +431,19 @@ class DocumentCodec(
             writeRgba(j, it)
         }
         writeRooms(j, page.rooms)
+        page.htmlPage?.let { h ->
+            val index = nextHtml[0]++
+            j.name("html_page").beginObject()
+            j.name("title").value(h.title)
+            j.name("entry").value(h.entry)
+            h.sourceUrl?.takeIf { it.isNotBlank() }?.let { j.name("source_url").value(it) }
+            if (h.allowNetwork) j.name("allow_network").value(true)
+            j.name("asset_root").value(HtmlPageAssets.BUNDLE_ROOT + "%03d".format(index))
+            h.snapshotFile?.takeIf { it.isFile }?.let {
+                j.name("snapshot").value(HtmlPageAssets.BUNDLE_SNAPSHOT + "%03d.png".format(index))
+            }
+            j.endObject()
+        }
         j.endObject()
     }
 
@@ -1095,6 +1137,8 @@ class DocumentCodec(
         val packages = HashMap<String, File>()
         val imageFiles = HashMap<String, File>()
         val audioFiles = HashMap<String, File>()
+        val htmlDirs = HashMap<String, File>()
+        val htmlSnapshots = HashMap<String, File>()
         var pdfFile: File? = null
         val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         // ZipInputStream reads its headers through a tiny internal buffer; a raw SAF/pipe stream
@@ -1156,6 +1200,31 @@ class DocumentCodec(
                             FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             packages[key] = f
                         }
+                    } else if (HtmlPageAssets.isSnapshotEntry(name)) {
+                        if (imageDir != null) {
+                            val started = System.nanoTime()
+                            val f = File.createTempFile("htmlsnap", ".png", imageDir)
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
+                            htmlSnapshots[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else if (HtmlPageAssets.assetRootOf(name) != null) {
+                        if (imageDir != null) {
+                            val root = HtmlPageAssets.assetRootOf(name)!!
+                            val rel = HtmlPageAssets.safeRelative(name.substring(root.length + 1))
+                            if (rel != null) {
+                                val started = System.nanoTime()
+                                val dir = htmlDirs.getOrPut(root) {
+                                    File(imageDir, "html-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+                                }
+                                val outFile = HtmlPageAssets.resolve(dir, rel)
+                                if (outFile != null) {
+                                    outFile.parentFile?.mkdirs()
+                                    FileOutputStream(outFile).use { bounded.copyTo(zis, it) }
+                                }
+                                timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                            }
+                        }
                     } else if (name == FlowXml.ENTRY_NAME) {
                         flowBytes = bounded.readBytes(zis, 32L shl 20)
                     } else if (name == MarkupsXfdf.ENTRY_NAME) {
@@ -1172,7 +1241,7 @@ class DocumentCodec(
                 entry = bounded.nextEntry(zis)
             }
         }
-        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, timing)
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, timing)
     }
 
     /**
@@ -1197,6 +1266,8 @@ class DocumentCodec(
         val packages = HashMap<String, File>()
         val imageFiles = HashMap<String, File>()
         val audioFiles = HashMap<String, File>()
+        val htmlDirs = HashMap<String, File>()
+        val htmlSnapshots = HashMap<String, File>()
         var pdfFile: File? = null
         val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         for (e in entries) {
@@ -1274,6 +1345,38 @@ class DocumentCodec(
                         bounded.reserve(e.size)
                     }
                 }
+                HtmlPageAssets.isSnapshotEntry(name) -> {
+                    if (imageDir != null) {
+                        val started = System.nanoTime()
+                        val f = File.createTempFile("htmlsnap", ".png", imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else {
+                            htmlSnapshots[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
+                HtmlPageAssets.assetRootOf(name) != null -> {
+                    val root = HtmlPageAssets.assetRootOf(name)!!
+                    val rel = HtmlPageAssets.safeRelative(name.substring(root.length + 1))
+                    if (imageDir != null && rel != null) {
+                        val started = System.nanoTime()
+                        val dir = htmlDirs.getOrPut(root) {
+                            File(imageDir, "html-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+                        }
+                        val outFile = HtmlPageAssets.resolve(dir, rel)
+                        if (outFile != null) {
+                            outFile.parentFile?.mkdirs()
+                            val written = BundleZip.extractTo(ch, e, outFile, bounded)
+                            if (written == null) outFile.delete()
+                        }
+                        timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
                 name == FlowXml.ENTRY_NAME -> {
                     flowBytes = BundleZip.readEntry(ch, e) { raw ->
                         bounded.readBytes(bounded.wrap(raw), 32L shl 20)
@@ -1297,7 +1400,7 @@ class DocumentCodec(
                 }
             }
         }
-        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, timing)
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, timing)
     }
 
     private fun buildDocument(
@@ -1309,6 +1412,8 @@ class DocumentCodec(
         imageFiles: HashMap<String, File>,
         audioFiles: HashMap<String, File>,
         pdfFile: File?,
+        htmlDirs: HashMap<String, File>,
+        htmlSnapshots: HashMap<String, File>,
         timing: ReadTiming?,
     ): Document {
         val m = manifest ?: throw XNoteFormatException(NOT_XNOTE)
@@ -1341,6 +1446,22 @@ class DocumentCodec(
             return doc
         }
         doc.pages.addAll(m.pages)
+        // Reattach the extracted self-contained site and latest snapshot to each HTML page; any
+        // entries a manifest did not claim are removed so a crafted bundle cannot leave junk behind.
+        val usedHtmlDirs = HashSet<File>()
+        val usedHtmlSnaps = HashSet<File>()
+        for (pending in m.pageHtml) {
+            pending.assetRoot?.let { htmlDirs[it] }?.let { dir ->
+                pending.html.directory = dir
+                usedHtmlDirs.add(dir)
+            }
+            pending.snapshot?.let { htmlSnapshots[it] }?.let { file ->
+                pending.html.snapshotFile = file
+                usedHtmlSnaps.add(file)
+            }
+        }
+        for ((_, dir) in htmlDirs) if (dir !in usedHtmlDirs) dir.deleteRecursively()
+        for ((_, file) in htmlSnapshots) if (file !in usedHtmlSnaps) file.delete()
         // Version migrations run before markups are materialised, matching the old per-writer
         // template inheritance and ink compaction order.
         BundleMigrations.migrateNote(doc, m.version, m.writer) { ms -> timing?.compactMs = ms }
@@ -1408,7 +1529,19 @@ class DocumentCodec(
         val pages = ArrayList<Page>()
         val pageImages = ArrayList<Triple<Page, List<Pending>, GlueRead>>()
         val pageGlue = ArrayList<GlueRead>()
+        val pageHtml = ArrayList<ParsedHtml>()
     }
+
+    private class ParsedHtml(val html: HtmlPage, val assetRoot: String?, val snapshot: String?)
+
+    private class ParsedHtmlSpec(
+        val title: String,
+        val entry: String,
+        val sourceUrl: String?,
+        val allowNetwork: Boolean,
+        val assetRoot: String?,
+        val snapshot: String?,
+    )
 
     /** An item parsed before its asset entry has streamed out of the zip, and the slot it goes back to. */
     private sealed class Pending(val index: Int, val asset: String) {
@@ -1502,6 +1635,7 @@ class DocumentCodec(
         var pages = 0
         var writer = 0
         var fileId: String? = null
+        var htmlPages = 0
         p.beginObject()
         while (p.hasNext()) {
             when (p.nextName()) {
@@ -1510,6 +1644,7 @@ class DocumentCodec(
                 "file_id" -> fileId = stringOrNull(p)?.takeIf { it.isNotBlank() }
                 "created" -> created = stringOrNull(p)?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
                 "has_pdf" -> hasPdf = boolOr(p, false)
+                "html_pages" -> htmlPages = intOr(p, 0).coerceAtLeast(0)
                 "pages" -> {
                     if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
                     p.beginArray()
@@ -1521,7 +1656,7 @@ class DocumentCodec(
                 else -> p.skipValue()
             }
         }
-        return if (isNote) NotePeek(pages, hasPdf, created, writer, fileId) else null
+        return if (isNote) NotePeek(pages, hasPdf, created, writer, fileId, htmlPages) else null
     }
 
     private fun parseManifest(p: JsonPull): ParsedManifest {
@@ -1596,6 +1731,7 @@ class DocumentCodec(
             var margins = PageMargins()
             var linkBorder: Rgba? = null
             var rooms = emptyList<Room>()
+            var htmlSpec: ParsedHtmlSpec? = null
             val items = mutableListOf<CanvasItem>()
             val pending = ArrayList<Pending>()
             val glue = GlueRead()
@@ -1611,6 +1747,7 @@ class DocumentCodec(
                     "margins" -> margins = parseMargins(p)
                     "link_border" -> linkBorder = rgbaOrNull(p)
                     "rooms" -> rooms = parseRooms(p)
+                    "html_page" -> htmlSpec = parseHtmlPage(p)
                     "items" -> parseItems(p, items, pending, glue)
                     else -> p.skipValue()
                 }
@@ -1623,11 +1760,22 @@ class DocumentCodec(
                 height = prev?.height ?: fallbackH
                 pdfPage = null
             }
+            val html = htmlSpec?.let {
+                HtmlPage(
+                    title = it.title.ifBlank { "Interactive page" },
+                    directory = null,
+                    entry = it.entry,
+                    sourceUrl = it.sourceUrl,
+                    allowNetwork = it.allowNetwork,
+                )
+            }
             val page = Page(
                 width = width, height = height, items = items, pdfPage = pdfPage, style = style, margins = margins,
                 pdfTurn = if (pdfPage == null) 0 else PageTurn.normalize(pdfTurn),
                 rooms = roomsWithin(rooms, width, height),
+                htmlPage = html,
             )
+            if (html != null && htmlSpec != null) m.pageHtml.add(ParsedHtml(html, htmlSpec.assetRoot, htmlSpec.snapshot))
             page.linkBorder = linkBorder
             // Only the first page can be the cover; a flag anywhere else is dropped.
             page.cover = cover && m.pages.isEmpty()
@@ -1636,6 +1784,33 @@ class DocumentCodec(
             if (pending.isNotEmpty()) m.pageImages.add(Triple(page, pending, glue))
         }
         p.endArray()
+    }
+
+    private fun parseHtmlPage(p: JsonPull): ParsedHtmlSpec? {
+        if (p.peek() != JsonPull.Token.BEGIN_OBJECT) {
+            p.skipValue()
+            return null
+        }
+        var title = "Interactive page"
+        var entry = "index.html"
+        var sourceUrl: String? = null
+        var allowNetwork = false
+        var assetRoot: String? = null
+        var snapshot: String? = null
+        p.beginObject()
+        while (p.hasNext()) {
+            when (p.nextName()) {
+                "title" -> title = stringOr(p, title).take(120)
+                "entry" -> entry = HtmlPageAssets.safeRelative(stringOr(p, "index.html")) ?: "index.html"
+                "source_url" -> sourceUrl = stringOrNull(p)?.takeIf { it.isNotBlank() && it.length <= 2048 }
+                "allow_network" -> allowNetwork = boolOr(p, false)
+                "asset_root" -> assetRoot = stringOrNull(p)?.takeIf { HtmlPageAssets.isBundleRoot(it) }
+                "snapshot" -> snapshot = stringOrNull(p)?.takeIf { HtmlPageAssets.isSnapshotEntry(it) }
+                else -> p.skipValue()
+            }
+        }
+        p.endObject()
+        return ParsedHtmlSpec(title, entry, sourceUrl, allowNetwork, assetRoot, snapshot)
     }
 
     private fun parseItems(p: JsonPull, items: MutableList<CanvasItem>, pending: MutableList<Pending>, glue: GlueRead) {
@@ -3096,7 +3271,15 @@ class DocumentCodec(
 }
 
 /** What the explorer shows about a note without loading it. */
-class NotePeek(val pages: Int, val hasPdf: Boolean, val created: Long?, val writer: Int = 0, val fileId: String? = null)
+class NotePeek(
+    val pages: Int,
+    val hasPdf: Boolean,
+    val created: Long?,
+    val writer: Int = 0,
+    val fileId: String? = null,
+    /** How many pages are interactive HTML pages (0 for older writers). */
+    val htmlPages: Int = 0,
+)
 
 /** Up to [limit] bytes of [input], or null when it holds more (the rest is left unread). */
 private fun readAtMost(input: InputStream, limit: Int): ByteArray? {

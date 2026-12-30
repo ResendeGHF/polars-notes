@@ -4,6 +4,14 @@
 
 Version code: `109`
 
+### Interactive HTML pages
+
+- Added dedicated interactive HTML pages to paged notes: Insert → Interactive HTML page imports a single `.html` file or a self-contained `.zip` site and stores its entry document, local assets and captured snapshot inside the note bundle. Older readers skip the new page metadata safely; new readers extract assets under bounded paths with orphan cleanup.
+- HTML pages render as a host-owned header strip above a sandboxed local WebView. JavaScript, CSS, images, fonts and wasm load from the imported site only; there is no JS bridge or native API, file/content access and universal file access are off, mixed content is blocked, and external network is denied unless the page's inspector opts in. Offline pages also receive a restrictive CSP; leaving the page, pressing Stop, switching to Annotate, or backgrounding the app destroys the WebView after capturing a PNG snapshot.
+- Added host controls for Run/Stop, Reload/Reset, Annotate over snapshot, Edit HTML source, and Previous/Next page so a simulation cannot trap navigation. The built-in source inspector edits the title, entry HTML source and network permission at any time.
+- HTML pages paint consistently in the paged canvas, thumbnails, PDF exports and page-image exports: snapshots are reused when available, otherwise a clean placeholder card shows the title/source, with ink annotations always composited on top. Before PDF, page-image, Samsung Notes and markup exports that include HTML pages, an export dialog offers Include as image (default), Exclude pages, or Placeholder card; exclusions and placeholders are prepared without mutating the note.
+- Import bounds reject path traversal, absolute/drive paths, excessive entries, oversized files and suspicious compression ratios; ZIP extraction and bundle reads reuse the shared bounded ZIP reader. Added JVM tests for import security/bounds, bundle round-trip/channel extraction and header counting.
+
 ### Reliable, instant-saving high-DPI paintings
 
 - Fixed high-DPI painting edits disappearing when an autosave raced a newer stroke: cleanup of superseded layer files now deletes only files created by that save, never live source PNGs reused by unchanged layers. Reopening a painting now waits for any background save to finish first.

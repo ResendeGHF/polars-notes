@@ -62,6 +62,9 @@ import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.FunctionSpec
 import com.xnotes.core.model.TextItem
 import com.xnotes.core.model.Document
+import com.xnotes.core.model.HtmlExportMode
+import com.xnotes.core.model.HtmlPage
+import com.xnotes.core.model.HtmlPageLayout
 import com.xnotes.core.model.DrawStyle
 import com.xnotes.core.model.ImageData
 import com.xnotes.math.LatexToExpr
@@ -530,7 +533,7 @@ class Editor(
     private fun tempDir(name: String): java.io.File =
         java.io.File(appContext.filesDir, name).apply {
             mkdirs()
-            if (pane == Pane.PRIMARY) listFiles()?.forEach { it.delete() }
+            if (pane == Pane.PRIMARY) listFiles()?.forEach { it.deleteRecursively() }
         }
 
     /** Private dir holding each note's source PDF as a file, so a large PDF is never held whole in
@@ -2298,6 +2301,10 @@ class Editor(
 
     /** Bumped whenever page content changes, to refresh thumbnails. */
     var contentVersion by mutableStateOf(0)
+        private set
+
+    /** Bumped on every view change (pan, zoom, page move) so light overlays can follow the viewport. */
+    var viewTick by mutableStateOf(0)
         private set
 
     /** Bumped when the bookmark list changes. */
@@ -4530,13 +4537,26 @@ class Editor(
     }
 
     /** The open note's page background over [region] at [res]; [minLine] is the template's thinnest line in content px. */
-    private fun paintBackground(page: Page, renderer: Renderer, res: Double, region: Rect, minLine: Double = 0.0) {
+    private fun paintBackground(page: Page, renderer: Renderer, res: Double, region: Rect, minLine: Double = 0.0, htmlMode: HtmlExportMode = HtmlExportMode.IMAGE) {
         val src = pdfSource
         val pi = page.pdfKey
         val markups = page.markups
         // Color inversion paints the ruling and the PDF page lightness-inverted (images only
         // with "invert images"); the wrapper forwards finished rasters untouched.
         val r = state.contentRenderer(renderer, page)
+        if (page.htmlPage != null) {
+            val pal = state.palette
+            com.xnotes.platform.HtmlPagePainter.paint(
+                page, r,
+                com.xnotes.platform.HtmlPageColors(
+                    header = pal.panel, body = pal.paper, card = pal.surface,
+                    text = pal.text, dim = pal.textDim, accent = pal.accent, border = pal.border,
+                ),
+                state.document.dpi,
+                mode = htmlMode,
+            )
+            return
+        }
         if (src != null && pi != null) {
             // The raster covers the page's content box only; a margin is paper beside it. With room
             // in it, the content box is the page as it was, rendered once and drawn in bands.
@@ -5554,6 +5574,133 @@ class Editor(
         return expandWithLinks(state.document).document
     }
 
+    /** Whether [doc] (the open note by default) has any dedicated interactive HTML pages. */
+    fun hasHtmlPages(doc: com.xnotes.core.model.Document = state.document): Boolean =
+        doc.pages.any { it.htmlPage != null }
+
+    /**
+     * An export-only view of [doc] with interactive HTML pages handled as [mode] asks: kept with their
+     * latest snapshot ([HtmlExportMode.IMAGE]), dropped ([HtmlExportMode.EXCLUDE]), or copied with the
+     * snapshot hidden so the shared painter draws the clean placeholder card ([HtmlExportMode.PLACEHOLDER]).
+     * Returns null when exclusion leaves no pages. Other pages and all artwork are shared read-only.
+     */
+    fun prepareHtmlExport(doc: com.xnotes.core.model.Document, mode: HtmlExportMode): com.xnotes.core.model.Document? {
+        if (mode == HtmlExportMode.IMAGE || !hasHtmlPages(doc)) return doc
+        val pages = ArrayList<Page>(doc.pages.size)
+        for (page in doc.pages) {
+            if (page.htmlPage != null) {
+                if (mode == HtmlExportMode.EXCLUDE) continue
+                pages.add(placeholderHtmlPage(page))
+            } else {
+                pages.add(page)
+            }
+        }
+        if (pages.isEmpty()) return null
+        return Document(
+            pages = pages,
+            dpi = doc.dpi,
+            path = doc.path,
+            displayName = doc.displayName,
+            dirty = doc.dirty,
+            pdfFile = doc.pdfFile,
+            bookmarks = doc.bookmarks.mapTo(mutableListOf()) { Bookmark(it.page, it.label) },
+            style = doc.style,
+            margins = doc.margins,
+            flow = doc.flow,
+            created = doc.created,
+            templates = doc.templates,
+            templatePackages = doc.templatePackages,
+            newPageSize = doc.newPageSize,
+            mathStudioJson = doc.mathStudioJson,
+            layers = doc.layers,
+            fileId = doc.fileId,
+            formatVersion = doc.formatVersion,
+        )
+    }
+
+    /** A shallow page copy whose HTML snapshot is hidden so the shared painter draws the placeholder card. */
+    private fun placeholderHtmlPage(page: Page): Page {
+        val h = page.htmlPage ?: return page
+        val placeholder = HtmlPage(
+            title = h.title,
+            directory = h.directory,
+            entry = h.entry,
+            sourceUrl = h.sourceUrl,
+            allowNetwork = h.allowNetwork,
+            snapshotFile = null,
+            snapshotRevision = h.snapshotRevision,
+        )
+        return Page(
+            page.width, page.height, ArrayList(page.items), page.pdfPage, page.style, page.margins,
+            page.markups, page.pdfTurn, page.rooms, placeholder,
+        ).also {
+            it.cover = page.cover
+            it.linkBorder = page.linkBorder
+        }
+    }
+
+    /**
+     * An export-only view for Samsung Notes `.sdocx`, which has no interactive-page object: EXCLUDE
+     * drops HTML pages; IMAGE places the captured snapshot as an image item under the page's ink;
+     * PLACEHOLDER leaves the page as its annotations on paper (the snapshot hidden).
+     */
+    fun prepareHtmlExportForSdocx(doc: com.xnotes.core.model.Document, mode: HtmlExportMode): com.xnotes.core.model.Document? {
+        if (!hasHtmlPages(doc)) return doc
+        val pages = ArrayList<Page>(doc.pages.size)
+        for (page in doc.pages) {
+            val h = page.htmlPage
+            if (h == null) {
+                pages.add(page)
+                continue
+            }
+            if (mode == HtmlExportMode.EXCLUDE) continue
+            val items = ArrayList<CanvasItem>(page.items.size + 1)
+            if (mode == HtmlExportMode.IMAGE) {
+                val file = h.snapshotFile?.takeIf { it.isFile }
+                if (file != null) {
+                    val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    runCatching { android.graphics.BitmapFactory.decodeFile(file.path, opts) }
+                    if (opts.outWidth > 0 && opts.outHeight > 0) {
+                        val dst = HtmlPageLayout.bodyRect(page)
+                        val fit = HtmlPageLayout.fit(opts.outWidth, opts.outHeight, dst)
+                        items.add(ImageItem(ImageData(file, opts.outWidth, opts.outHeight), fit))
+                    }
+                }
+            }
+            items.addAll(page.items)
+            pages.add(Page(
+                page.width, page.height, items, page.pdfPage, page.style, page.margins,
+                page.markups, page.pdfTurn, page.rooms, null,
+            ).also {
+                it.cover = page.cover
+                it.linkBorder = page.linkBorder
+            })
+        }
+        if (pages.isEmpty()) return null
+        return Document(
+            pages = pages, dpi = doc.dpi, path = doc.path, displayName = doc.displayName, dirty = doc.dirty,
+            pdfFile = doc.pdfFile,
+            bookmarks = doc.bookmarks.mapTo(mutableListOf()) { Bookmark(it.page, it.label) },
+            style = doc.style, margins = doc.margins, flow = doc.flow, created = doc.created,
+            templates = doc.templates, templatePackages = doc.templatePackages,
+            newPageSize = doc.newPageSize, mathStudioJson = doc.mathStudioJson,
+            layers = doc.layers, fileId = doc.fileId, formatVersion = doc.formatVersion,
+        )
+    }
+
+    /** Header peek of the stored note at [uri], read without unpacking it. IO. */
+    fun storedNotePeek(uri: String): com.xnotes.format.NotePeek? {
+        val name = queryDisplayName(android.net.Uri.parse(uri)).orEmpty()
+        if (com.xnotes.core.util.DocumentKind.ofName(name) != com.xnotes.core.util.DocumentKind.NOTE) return null
+        return runCatching {
+            withBundleZip(uri) { ch -> codec.peek(ch) }
+                ?: openDocumentStream(uri)?.use { codec.peek(it) }
+        }.getOrNull()
+    }
+
+    /** Header count of interactive HTML pages in the stored note at [uri], read without unpacking it. IO. */
+    fun storedNoteHtmlPages(uri: String): Int = storedNotePeek(uri)?.htmlPages ?: 0
+
     /**
      * [doc] expanded with its links inlined (or itself, when expansion fails), with
      * the expansion's temp files cleaned up. The caller must already be off the main
@@ -5799,10 +5946,11 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
         // A private PdfSource, not the live [pdfSource], which a note switch mid-export would
         // close. A plain note has no PDF and renders identically.
-        val doc = docForExport(withLinks)
+        val doc = prepareHtmlExport(docForExport(withLinks), htmlMode) ?: throw IllegalStateException("No pages to export")
         val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
@@ -5851,8 +5999,9 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
-        val doc = state.document
+        val doc = prepareHtmlExportForSdocx(state.document, htmlMode) ?: throw IllegalStateException("No pages to export")
         val total = doc.pages.size.coerceAtLeast(1)
         // Report progress per page; the writer itself is one pass, so the ticks
         // only bracket it. Cancellation is honored before the write starts.
@@ -6630,6 +6779,7 @@ class Editor(
     }
 
     private fun refreshView() {
+        viewTick++
         if (editingTable != null || tableMenu != null) tableChromeTick++
         followNotePeek()
         if (!canvasTouched) settlePdfTextMenu()
@@ -7225,7 +7375,14 @@ class Editor(
      * the side-panel row scrolled out of view — bails out instead of burning CPU the scroll needs.
      * [lineFloor] is the template's thinnest line in output px.
      */
-    fun renderThumbnail(page: Page, widthPx: Int, active: () -> Boolean = { true }, forExport: Boolean = false, lineFloor: Double = 0.0): android.graphics.Bitmap? {
+    fun renderThumbnail(
+        page: Page,
+        widthPx: Int,
+        active: () -> Boolean = { true },
+        forExport: Boolean = false,
+        lineFloor: Double = 0.0,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+    ): android.graphics.Bitmap? {
         val cover = state.footprint(page)
         val scale = widthPx / cover.w
         val w = widthPx.coerceAtLeast(1)
@@ -7240,7 +7397,7 @@ class Editor(
         if (!active()) return null
         // Paints the PDF page too, not just the ruling.
         com.xnotes.platform.PdfSource.withPriority(com.xnotes.platform.PdfPriority.THUMBNAIL) {
-            paintBackground(page, r, scale, cover, lineFloor / scale)
+            paintBackground(page, r, scale, cover, lineFloor / scale, htmlMode = htmlMode)
         }
         val items = itemsSnapshot(page).filter { it.omittedBy == 0 }.let { if (forExport) it.forExport() else it }
         val under = PageLayers.underText(items)
@@ -7923,6 +8080,17 @@ class Editor(
         val r = surface.renderer().forInvertedPage(doc, page)
         r.scale(scale, scale)
         r.translate(-cover.left, -cover.top)
+        if (page.htmlPage != null) {
+            val pal = state.palette
+            com.xnotes.platform.HtmlPagePainter.paint(
+                page, r,
+                com.xnotes.platform.HtmlPageColors(
+                    header = pal.panel, body = pal.paper, card = pal.surface,
+                    text = pal.text, dim = pal.textDim, accent = pal.accent, border = pal.border,
+                ),
+                doc.dpi,
+            )
+        } else {
         paintPaperStrips(r, page.paperStrips(doc, paper))
         // A pixel per 300 px of tile, so the ruling survives the disk cache's half-size decode.
         TemplateLibrary.paint(r, doc, page, cover, cover, maxOf(1.0, maxOf(w, h) / 300.0) / scale)
@@ -7947,6 +8115,7 @@ class Editor(
             }
         }
         if (page.pdfPage == null) MarkupPainter.paint(r, page.markups, doc.dpi / 72.0)
+        }
         com.xnotes.core.model.OmissionPaint.paint(r, doc, page)
         // A closed note's flow is laid out locally (the published snapshot serves the open note only),
         // and only as far as this page, so a tile never sets the formulas further on.
@@ -8269,6 +8438,16 @@ class Editor(
             }
         }
         for (file in doc.templatePackages.values) runCatching { discardWorkFile(file) }
+        for (page in doc.pages) page.htmlPage?.let { h ->
+            h.snapshotFile?.let { runCatching { discardWorkFile(it) } }
+            h.directory?.let { runCatching { discardWorkDir(it) } }
+        }
+    }
+
+    /** Delete a temp directory, securely when it lives inside an encrypted folder's work dir. */
+    private fun discardWorkDir(dir: java.io.File) {
+        val root = vaultWorkRoot.absolutePath + java.io.File.separator
+        if (dir.absolutePath.startsWith(root)) com.xnotes.crypto.VaultCrypto.secureDeleteTree(dir) else dir.deleteRecursively()
     }
 
     /** [deleteImageTemps] for a canvas, whose items are one flat list rather than per page. */
@@ -10095,6 +10274,129 @@ class Editor(
     private fun pdfPageSizes(file: java.io.File): FloatArray? {
         val source = com.xnotes.platform.PdfSource.open(file)
         return try { source.allPageSizePoints() } finally { source.close() }
+    }
+
+    /** Import a single HTML file or a ZIP site and add it as a dedicated interactive HTML page. */
+    suspend fun insertHtmlPage(uri: android.net.Uri, name: String, at: Int): Boolean {
+        val doc = state.document
+        val html = withContext(Dispatchers.IO) {
+            runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    com.xnotes.core.model.HtmlPageAssets.import(input, name, imageDir)
+                }
+            }.getOrNull()
+        } ?: return false
+        if (state.document !== doc) {
+            html.snapshotFile = null
+            html.directory?.let { discardWorkDir(it) }
+            return false
+        }
+        val ref = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.lastOrNull()
+        val (w, h) = doc.blankPageSize(ref)
+        val page = Page(w, h, htmlPage = html)
+        val i = at.coerceIn(0, doc.pages.size)
+        doc.pages.add(i, page)
+        history.push(AddPage(doc, page, i))
+        afterPageEdit()
+        goToPage(i)
+        return true
+    }
+
+    /** Replace an existing HTML page's imported site with a freshly imported file or ZIP. */
+    suspend fun replaceHtmlPageSite(page: Page, uri: android.net.Uri, name: String): Boolean {
+        val doc = state.document
+        val old = page.htmlPage
+        val fresh = withContext(Dispatchers.IO) {
+            runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    com.xnotes.core.model.HtmlPageAssets.import(input, name, imageDir)
+                }
+            }.getOrNull()
+        } ?: return false
+        if (state.document !== doc || doc.pages.none { it === page }) {
+            fresh.directory?.let { discardWorkDir(it) }
+            return false
+        }
+        old?.directory?.let { discardWorkDir(it) }
+        old?.snapshotFile?.let { discardWorkFile(it) }
+        fresh.allowNetwork = old?.allowNetwork ?: false
+        page.htmlPage = fresh
+        state.invalidateBackground(page)
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        return true
+    }
+
+    /** Read the HTML entry source for the simple source editor. IO. */
+    fun readHtmlSource(page: Page): String? {
+        val h = page.htmlPage ?: return null
+        val file = h.entryFile ?: return null
+        if (!file.isFile || file.length() > com.xnotes.core.model.HtmlPageAssets.MAX_HTML_BYTES) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    /** Save edited title/source/network policy from the simple source editor. */
+    suspend fun saveHtmlSource(page: Page, title: String, source: String, allowNetwork: Boolean): Boolean {
+        val h = page.htmlPage ?: return false
+        val file = h.entryFile ?: return false
+        if (source.toByteArray(Charsets.UTF_8).size > com.xnotes.core.model.HtmlPageAssets.MAX_HTML_BYTES) return false
+        val ok = withContext(Dispatchers.IO) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                val tmp = java.io.File(file.parentFile, ".${file.name}.tmp")
+                tmp.writeText(source, Charsets.UTF_8)
+                if (file.exists()) file.delete()
+                if (!tmp.renameTo(file)) {
+                    file.writeText(source, Charsets.UTF_8)
+                    tmp.delete()
+                }
+                true
+            }.getOrDefault(false)
+        }
+        if (!ok) return false
+        if (state.document.pages.none { it === page }) return false
+        h.title = title.trim().ifEmpty { "Interactive page" }
+        h.allowNetwork = allowNetwork
+        state.invalidateBackground(page)
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        return true
+    }
+
+    /**
+     * Save a WebView capture as the page's new static snapshot. Called on the main thread with a
+     * freshly drawn bitmap; encoding and file swap happen off the main thread. The snapshot feeds
+     * the page background, side-panel thumbnails and image/PDF exports.
+     */
+    fun captureHtmlSnapshot(page: Page, html: com.xnotes.core.model.HtmlPage, bitmap: android.graphics.Bitmap) {
+        autosaveScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = java.io.File.createTempFile("htmlsnap", ".png", imageDir)
+                    java.io.FileOutputStream(f).use { out ->
+                        if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) error("encode")
+                    }
+                    f
+                }.getOrNull().also { runCatching { bitmap.recycle() } }
+            } ?: return@launch
+            val current = state.document.pages.any { it === page && it.htmlPage === html }
+            if (!current) {
+                discardWorkFile(file)
+                return@launch
+            }
+            val old = html.snapshotFile
+            html.snapshotFile = file
+            html.snapshotRevision++
+            if (old != null && old != file) discardWorkFile(old)
+            state.invalidateBackground(page)
+            // Rebuild the page background now so stopping the live page never flashes an empty page.
+            runCatching { state.backgroundFor(page) }
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+        }
     }
 
     /** Add the image read from [uri] (named [name]) as a page of its own before page [at], undoably. */
@@ -12236,11 +12538,16 @@ class Editor(
     }
 
     /** Write the PDF at [uri], named [name] when the caller knows it, whole: [doc] exported with its note inside, copied over the file. */
-    private fun writePdfWhole(uri: String, doc: Document, name: String? = null): Boolean {
+    private fun writePdfWhole(
+        uri: String,
+        doc: Document,
+        name: String? = null,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+    ): Boolean {
         val pdfName = name ?: doc.displayName ?: queryDisplayName(android.net.Uri.parse(uri)) ?: return false
         val pdf = java.io.File.createTempFile("save", ".pdf", saveTmpDir)
         try {
-            if (!writeXnotesPdf(doc, pdfName, pdf)) return false
+            if (!writeXnotesPdf(doc, pdfName, pdf, htmlMode)) return false
             // Kept in app storage until the copy over the file is seen whole; see [PdfExports.replace].
             if (!com.xnotes.platform.PdfExports.replace(uri, pdfName, pdf)) return false
             pdfTails.remove(uri) // whole again: the next save starts a tail of its own
@@ -12253,11 +12560,16 @@ class Editor(
     }
 
     /** [doc] as an xnotes PDF named [pdfName] in [to]. False when it could not be written, with nothing left in [to]. */
-    private fun writeXnotesPdf(doc: Document, pdfName: String, to: java.io.File): Boolean {
+    private fun writeXnotesPdf(
+        doc: Document,
+        pdfName: String,
+        to: java.io.File,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+    ): Boolean {
         val note = java.io.File.createTempFile("note", ".xnote", saveTmpDir)
         try {
             java.io.FileOutputStream(note).use { codec.write(doc, it) }
-            return exportNoteFile(note, pdfName, to)
+            return exportNoteFile(note, pdfName, to, htmlMode = htmlMode)
         } finally {
             note.delete()
         }
@@ -12275,20 +12587,26 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         temp: java.io.File? = null,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ): Boolean {
         // What the bundle unpacks to goes in [temp] when the caller brings one: an export that outlives
         // this editor's activity must not sit in the dirs the next editor empties.
         val doc = java.io.FileInputStream(note).use { codec.read(it, temp ?: pdfDir, temp ?: imageDir) }
-        val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
+        val exportDoc = prepareHtmlExport(doc, htmlMode)
+        if (exportDoc == null) {
+            deleteImageTemps(doc)
+            return false
+        }
+        val src = exportDoc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             val stem = com.xnotes.core.util.DocumentKind.stripSuffix(pdfName)
             return com.xnotes.platform.PdfExporter.exportWithNote(
-                appContext, doc, src, to,
+                appContext, exportDoc, src, to,
                 com.xnotes.platform.PdfNote(note, com.xnotes.core.util.DocumentKind.withSuffix(stem, com.xnotes.core.util.DocumentKind.NOTE)),
-                { exportPaper(doc, it) },
-                { page, r -> paintExportRuling(doc, page, r) },
+                { exportPaper(exportDoc, it) },
+                { page, r -> paintExportRuling(exportDoc, page, r) },
                 onProgress, isCancelled,
-                flow = flowExportHooks(doc),
+                flow = flowExportHooks(exportDoc),
                 title = stem,
                 headingBookmarks = settings.prefs.pdfHeadingBookmarks,
             )
@@ -12310,7 +12628,12 @@ class Editor(
      * Save as, for a note whose file is a PDF: the copy at [uri], named [name], is an xnotes PDF
      * too, written whole, and the open note follows it there. [onDone] gets whether it landed.
      */
-    fun savePdfAs(uri: String, name: String?, onDone: (Boolean) -> Unit = {}) {
+    fun savePdfAs(
+        uri: String,
+        name: String?,
+        onDone: (Boolean) -> Unit = {},
+        htmlMode: com.xnotes.core.model.HtmlExportMode = com.xnotes.core.model.HtmlExportMode.IMAGE,
+    ) {
         noteDebounceJob?.cancel()
         val doc = state.document
         val snapshot = doc.snapshot() // main thread: its own page lists over the live items
@@ -12323,7 +12646,7 @@ class Editor(
             pending?.join()
             val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 synchronized(saveLock) {
-                    com.xnotes.platform.PdfExports.locked(uri) { runCatching { writePdfWhole(uri, snapshot, name) }.getOrDefault(false) }
+                    com.xnotes.platform.PdfExports.locked(uri) { runCatching { writePdfWhole(uri, snapshot, name, htmlMode) }.getOrDefault(false) }
                 }
             }
             savingNote = false
@@ -14978,6 +15301,7 @@ class Editor(
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
         includeTodos: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         val title = com.xnotes.core.util.Paths.stem(name)
@@ -15016,15 +15340,16 @@ class Editor(
                 }
             }
         }
-        val src = doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
+        val exportDoc = prepareHtmlExport(doc, htmlMode) ?: throw IllegalStateException("No pages to export")
+        val src = exportDoc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
-                appContext, doc, src, out,
-                { exportPaper(doc, it) },
-                { page, r -> paintExportRuling(doc, page, r) },
+                appContext, exportDoc, src, out,
+                { exportPaper(exportDoc, it) },
+                { page, r -> paintExportRuling(exportDoc, page, r) },
                 onProgress, isCancelled,
-                flow = flowExportHooks(doc),
-                title = title.ifEmpty { doc.title },
+                flow = flowExportHooks(exportDoc),
+                title = title.ifEmpty { exportDoc.title },
                 headingBookmarks = settings.prefs.pdfHeadingBookmarks,
             )
         } finally {
@@ -15883,10 +16208,11 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         includeTodos: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.LATEX,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled, includeTodos,
+        com.xnotes.core.text.VlmLatex::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode,
     )
 
     /**
@@ -15901,10 +16227,11 @@ class Editor(
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
         includeTodos: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) = exportStoredNoteToMarkup(
         srcUri, out, com.xnotes.platform.VlmClient.VlmFormat.MARKDOWN,
         appContext.getString(R.string.latex_export_empty),
-        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled, includeTodos,
+        com.xnotes.core.text.VlmMarkdown::assembleDocument, onProgress, isCancelled, includeTodos, htmlMode,
     )
 
     /**
@@ -15922,6 +16249,7 @@ class Editor(
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
         includeTodos: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) error("a canvas has no pages")
@@ -15929,7 +16257,7 @@ class Editor(
         if (blocker != null) error(blocker)
         val loaded = readXnote(srcUri) ?: error("note could not be read")
         val config = vlmConfig()
-        val bodies = renderStoredNotePages(loaded, name, config, format, onProgress, isCancelled)
+        val bodies = renderStoredNotePages(loaded, name, config, format, onProgress, isCancelled, htmlMode)
         var markup = assemble(bodies)
         if (markup.isBlank()) error(emptyMessage)
         if (includeTodos) {
@@ -16045,9 +16373,10 @@ class Editor(
         format: com.xnotes.platform.VlmClient.VlmFormat,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ): List<String> {
         val bodies = ArrayList<String>()
-        forStoredNotePdfPages(doc, name, config.maxImageDimPx, onProgress, isCancelled) { index, total, png ->
+        forStoredNotePdfPages(doc, name, config.maxImageDimPx, onProgress, isCancelled, htmlMode) { index, total, png ->
             bodies += if (png == null) "" else com.xnotes.platform.VlmClient.convertPage(png, index, total, config, format)
         }
         return bodies
@@ -16065,20 +16394,22 @@ class Editor(
         maxImageDimPx: Int,
         onProgress: (Int, Int) -> Unit,
         isCancelled: () -> Boolean,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
         consume: (index: Int, total: Int, png: ByteArray?) -> Unit,
     ) {
         val dim = maxImageDimPx.coerceIn(256, 2048)
+        val exportDoc = prepareHtmlExport(doc, htmlMode) ?: throw IllegalStateException("No pages to export")
         val pdfTmp = java.io.File.createTempFile("note-vlm", ".pdf", appContext.cacheDir)
         try {
             java.io.FileOutputStream(pdfTmp).use { fos ->
                 com.xnotes.platform.PdfExporter.export(
-                    appContext, doc, doc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }, fos,
-                    { exportPaper(doc, it) },
-                    { page, r -> paintExportRuling(doc, page, r) },
+                    appContext, exportDoc, exportDoc.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }, fos,
+                    { exportPaper(exportDoc, it) },
+                    { page, r -> paintExportRuling(exportDoc, page, r) },
                     { done, total -> onProgress(done, (total * 2).coerceAtLeast(1)) },
                     isCancelled,
-                    flow = flowExportHooks(doc),
-                    title = com.xnotes.core.util.Paths.stem(name).ifEmpty { doc.title },
+                    flow = flowExportHooks(exportDoc),
+                    title = com.xnotes.core.util.Paths.stem(name).ifEmpty { exportDoc.title },
                     headingBookmarks = settings.prefs.pdfHeadingBookmarks,
                 )
             }
@@ -16129,6 +16460,7 @@ class Editor(
         isCancelled: () -> Boolean = { false },
         withLinks: Boolean = false,
         includeTodos: Boolean = false,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
         val name = queryDisplayName(android.net.Uri.parse(srcUri)).orEmpty()
         if (com.xnotes.core.util.DocumentKind.ofName(name) == com.xnotes.core.util.DocumentKind.CANVAS) return
@@ -16137,15 +16469,16 @@ class Editor(
         val expanded = if (withLinks) expandWithLinks(doc) else null
         try {
             val final = expanded?.document ?: doc
-            val total = final.pages.size.coerceAtLeast(1)
+            val exportDoc = prepareHtmlExportForSdocx(final, htmlMode) ?: throw IllegalStateException("No pages to export")
+            val total = exportDoc.pages.size.coerceAtLeast(1)
             if (isCancelled()) throw com.xnotes.format.DocumentCodec.WriteCancelled()
             onProgress(0, total)
             val todos = if (includeTodos) attachedTodos(srcUri) else emptyList()
             if (todos.isEmpty()) {
-                com.xnotes.sdocx.SdocxExport.writeDocument(final, out)
+                com.xnotes.sdocx.SdocxExport.writeDocument(exportDoc, out)
             } else {
                 val bos = ByteArrayOutputStream()
-                com.xnotes.sdocx.SdocxExport.writeDocument(final, bos)
+                com.xnotes.sdocx.SdocxExport.writeDocument(exportDoc, bos)
                 out.write(zipWithTodos(bos.toByteArray(), todos))
             }
             onProgress(total, total)
@@ -16331,7 +16664,12 @@ class Editor(
      * Exports explorer picks under [treeUri] as PDFs into [dest], a file the user just created: a [lonePdf] as itself, else a
      * zip of every document the picks hold. A cancel, from the dialog or the caller's scope going away, discards [dest].
      */
-    suspend fun exportPdfsAsync(treeUri: String, picked: List<BrowseEntry>, dest: String): com.xnotes.platform.PdfBatch.Result {
+    suspend fun exportPdfsAsync(
+        treeUri: String,
+        picked: List<BrowseEntry>,
+        dest: String,
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+    ): com.xnotes.platform.PdfBatch.Result {
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
         batchCancel = cancel
         batchExport = lonePdf(picked)?.let { com.xnotes.platform.PdfBatch.Progress(0, 1, it.name, 0, 0) }
@@ -16342,7 +16680,9 @@ class Editor(
                     val job = coroutineContext[kotlinx.coroutines.Job]
                     val stop = { cancel.get() || job?.isActive == false }
                     // Under the flag's lock, so a tick racing the dialog's Cancel can't bring the dialog back.
-                    val batch = com.xnotes.platform.PdfBatch(batchDir, ::exportFileToPdf, stop) { p -> synchronized(cancel) { if (!cancel.get()) batchExport = p } }
+                    val batch = com.xnotes.platform.PdfBatch(batchDir, { uri, out, prog, cancel ->
+                        exportFileToPdf(uri, out, prog, cancel, htmlMode = htmlMode)
+                    }, stop) { p -> synchronized(cancel) { if (!cancel.get()) batchExport = p } }
                     val target = exportDestination(dest)
                     val lone = lonePdf(picked)
                     if (lone != null) {
@@ -18045,7 +18385,8 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
-    ) = exportPagesToPdfFrom(state.document, title, indices, out, onProgress, isCancelled)
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
+    ) = exportPagesToPdfFrom(state.document, title, indices, out, onProgress, isCancelled, htmlMode)
 
     /** Flatten [indices] of [doc] to PDF, independent of whichever document the pane switched to since. */
     private fun exportPagesToPdfFrom(
@@ -18055,6 +18396,7 @@ class Editor(
         out: OutputStream,
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+        htmlMode: HtmlExportMode = HtmlExportMode.IMAGE,
     ) {
         val pages = indices.distinct().sorted().mapNotNull { doc.pages.getOrNull(it) }
         if (pages.isEmpty()) return
@@ -18063,14 +18405,15 @@ class Editor(
         sub.style = doc.style // carry the note's "all pages" style into the subset export
         sub.templates = doc.templates
         sub.templatePackages = doc.templatePackages
+        val exportSub = prepareHtmlExport(sub, htmlMode) ?: throw IllegalStateException("No pages to export")
         // A private source per export, see [exportPdf]. The shared PDF file is read-only and owned
         // by the open document, so closing src won't delete it.
-        val src = sub.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
+        val src = exportSub.pdfFile?.let { com.xnotes.platform.PdfSource.create(it) }
         try {
             com.xnotes.platform.PdfExporter.export(
-                appContext, sub, src, out,
-                { exportPaper(sub, it) },
-                { page, r -> paintExportRuling(sub, page, r) },
+                appContext, exportSub, src, out,
+                { exportPaper(exportSub, it) },
+                { page, r -> paintExportRuling(exportSub, page, r) },
                 onProgress, isCancelled,
                 // The subset shares the source note's page objects, so its flow lines map through.
                 flow = flowExportHooks(doc),
@@ -18083,9 +18426,10 @@ class Editor(
     }
 
     /** PNG bytes for page [index], rendered at full page resolution (paper + background + items), or null. */
-    fun pageImagePng(index: Int): ByteArray? {
+    fun pageImagePng(index: Int, htmlMode: HtmlExportMode = HtmlExportMode.IMAGE): ByteArray? {
         val page = pageAt(index) ?: return null
-        val bmp = renderThumbnail(page, state.outerW(page).toInt().coerceAtLeast(1), forExport = true) ?: return null
+        if (page.htmlPage != null && htmlMode == HtmlExportMode.EXCLUDE) return null
+        val bmp = renderThumbnail(page, state.outerW(page).toInt().coerceAtLeast(1), forExport = true, htmlMode = htmlMode) ?: return null
         return java.io.ByteArrayOutputStream().use { out ->
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
             out.toByteArray()

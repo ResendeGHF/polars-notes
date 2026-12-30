@@ -1872,8 +1872,8 @@ class CanvasState(
      */
     fun hasPageBackground(page: Page): Boolean =
         paintPageBackground != null &&
-            (page.pdfPage != null || effectiveTemplate(page) != PageTemplates.NONE || page.markups.isNotEmpty() ||
-                page.rooms.any { it.isOmission })
+            (page.htmlPage != null || page.pdfPage != null || effectiveTemplate(page) != PageTemplates.NONE ||
+                page.markups.isNotEmpty() || page.rooms.any { it.isOmission })
 
     /**
      * The page's rendered background layer (PDF/template) at the current resolution,
