@@ -194,5 +194,19 @@ class HtmlPageBundleTest {
         assertEquals(400.0, fit.w, 0.0)
         assertEquals(200.0, fit.h, 0.0)
         assertEquals(100.0, fit.y, 0.0)
+
+        // Fixed HTML viewport resolution follows the page size/orientation, independent of zoom,
+        // and never exceeds the bounded max side.
+        val (vw, vh) = HtmlPageLayout.viewportPx(page)
+        assertTrue(vw in 1..2048 && vh in 1..2048)
+        assertEquals(body.w / body.h, vw.toDouble() / vh.toDouble(), 0.002)
+        val landscape = Page(1400.0, 1000.0)
+        val (lw, lh) = HtmlPageLayout.viewportPx(landscape)
+        assertTrue(lw > lh)
+        val huge = Page(4000.0, 8000.0)
+        val (hw, hh) = HtmlPageLayout.viewportPx(huge)
+        assertTrue(hw in 1..2048 && hh in 1..2048)
+        assertEquals(2048, hh)
+        assertEquals(HtmlPageLayout.bodyRect(huge).w / HtmlPageLayout.bodyRect(huge).h, hw.toDouble() / hh.toDouble(), 0.002)
     }
 }

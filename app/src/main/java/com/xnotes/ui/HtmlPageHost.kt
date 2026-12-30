@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -131,26 +132,36 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
     val bodyOffset = with(density) { IntOffset(bodyViewport.x.roundToInt(), bodyViewport.y.roundToInt()) }
     val bodyW = with(density) { bodyViewport.w.toFloat().toDp() }
     val bodyH = with(density) { bodyViewport.h.toFloat().toDp() }
+    // The WebView's internal layout resolution is fixed to the page's own dimensions/aspect; only
+    // the outer viewport container changes with zoom, and the WebView is scaled as a whole.
+    val (viewWpx, viewHpx) = remember(page.width, page.height) { HtmlPageLayout.viewportPx(page) }
     val headerOffset = with(density) { IntOffset(headerViewport.x.roundToInt(), headerViewport.y.roundToInt()) }
     val headerW = with(density) { headerViewport.w.toFloat().toDp() }
     val headerH = with(density) { headerViewport.h.toFloat().toDp() }
-    val barDp = headerH.value.coerceIn(22f, 58f)
-    val iconDp = (barDp - 8f).coerceIn(18f, 34f)
-    val headerTextSize = (barDp * 0.34f).coerceIn(9.5f, 15f).sp
+    // Header controls are laid out in proportion to the page header height (no clamps at zoom
+    // extremes), so their layout stays identical relative to the page at every zoom level.
+    val barDp = headerH.value.coerceAtLeast(1f)
+    val iconDp = barDp * 0.68f
+    val headerTextSize = with(density) { (barDp * 0.36f).dp.toSp() }
+    val headerPad = (barDp * 0.12f).dp
+    val headerGap = (barDp * 0.06f).dp
+    val titlePad = (barDp * 0.12f).dp
 
     Box(modifier.fillMaxSize().clipToBounds()) {
         if (running) {
-            androidx.compose.runtime.key(page, html, reloadGen) {
+            androidx.compose.runtime.key(page, html, reloadGen, viewWpx, viewHpx) {
                 AndroidView(
                     modifier = Modifier.offset { bodyOffset }.size(bodyW, bodyH),
                     factory = { ctx ->
-                        createSandboxedWebView(
+                        val wv = createSandboxedWebView(
                             ctx = ctx,
                             html = html,
                             onGone = { running = false },
                         )
+                        HtmlPageFrame(ctx, wv, viewWpx, viewHpx)
                     },
-                    update = { wv ->
+                    update = { frame ->
+                        val wv = frame.webView
                         val key = "${html.entry}|${html.allowNetwork}|${html.directory?.absolutePath}|$reloadGen"
                         if (wv.tag != key) {
                             wv.tag = key
@@ -158,7 +169,8 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
                             wv.loadUrl(entryUrl(html))
                         }
                     },
-                    onRelease = { wv ->
+                    onRelease = { frame ->
+                        val wv = frame.webView
                         captureWebViewSnapshot(editor, page, html, wv)
                         runCatching { wv.stopLoading() }
                         runCatching { wv.loadUrl("about:blank") }
@@ -176,9 +188,9 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
                 .size(headerW, headerH)
                 .background(palette.panel.toComposeColor())
                 .border(1.dp, palette.border.toComposeColor())
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = headerPad),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(headerGap),
         ) {
             // Title takes the flexible middle; buttons stay compact so the strip never grows.
             Text(
@@ -188,7 +200,7 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 4.dp),
+                modifier = Modifier.weight(1f).padding(start = titlePad),
             )
             if (running) {
                 HostBarIcon(
@@ -277,12 +289,12 @@ private fun HostBarIcon(
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape((sizeDp * 0.24f).dp))
             .background(background)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, tint = tint, modifier = Modifier.size((sizeDp * 0.62f).dp.coerceAtLeast(12.dp)))
+        Icon(icon, description, tint = tint, modifier = Modifier.size((sizeDp * 0.62f).dp))
     }
 }
 
@@ -297,6 +309,42 @@ private fun viewportRect(st: com.xnotes.canvas.CanvasState, pageIndex: Int, page
 private fun entryUrl(html: HtmlPage): String {
     val encoded = html.entry.split('/').joinToString("/") { Uri.encode(it) }
     return "https://$HTML_LOCAL_HOST/$encoded"
+}
+
+/**
+ * Lightweight container whose only child is the WebView laid out once at the page's fixed logical
+ * viewport size. When the canvas zooms/pans the container resizes/moves, and the WebView is scaled
+ * as a single view, so the page's CSS viewport never changes and elements never reflow or resize.
+ */
+private class HtmlPageFrame(ctx: Context, val webView: WebView, private val fixedW: Int, private val fixedH: Int) : FrameLayout(ctx) {
+    init {
+        clipChildren = true
+        addView(webView, LayoutParams(fixedW, fixedH))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(
+            MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1),
+            MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(1),
+        )
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val cw = (right - left).coerceAtLeast(1)
+        val ch = (bottom - top).coerceAtLeast(1)
+        val child = webView
+        child.measure(
+            MeasureSpec.makeMeasureSpec(fixedW, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(fixedH, MeasureSpec.EXACTLY),
+        )
+        child.layout(0, 0, fixedW, fixedH)
+        child.pivotX = 0f
+        child.pivotY = 0f
+        child.translationX = 0f
+        child.translationY = 0f
+        child.scaleX = cw.toFloat() / fixedW.toFloat()
+        child.scaleY = ch.toFloat() / fixedH.toFloat()
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -327,7 +375,12 @@ private fun createSandboxedWebView(
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         safeBrowsingEnabled = true
         setGeolocationEnabled(false)
+        // The page is scaled by the canvas, never by WebView's own pinch/zoom controls.
+        setSupportZoom(false)
+        builtInZoomControls = false
+        displayZoomControls = false
     }
+    overScrollMode = View.OVER_SCROLL_NEVER
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
     webChromeClient = object : WebChromeClient() {
         override fun onJsAlert(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {

@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToInt
 
 /**
  * A dedicated interactive HTML page. The page keeps its imported site as a loose set of static
@@ -57,6 +58,20 @@ object HtmlPageLayout {
     }
 
     fun headerRect(page: Page): Rect = Rect(0.0, 0.0, page.width, headerHeight(page))
+
+    /**
+     * Fixed physical viewport resolution for a page's HTML body, proportional to the page's own
+     * size/orientation (never to the current canvas zoom). The WebView is laid out once at this
+     * size and scaled as a whole, so zooming never reflows/resizes the page's elements.
+     */
+    fun viewportPx(page: Page, maxSide: Int = 2048): Pair<Int, Int> {
+        val body = bodyRect(page)
+        val w = body.w.coerceAtLeast(1.0)
+        val h = body.h.coerceAtLeast(1.0)
+        val longest = maxOf(w, h)
+        val scale = if (longest > maxSide) maxSide / longest else 1.0
+        return (w * scale).roundToInt().coerceAtLeast(1) to (h * scale).roundToInt().coerceAtLeast(1)
+    }
 
     /** Fit [srcW]×[srcH] inside [dst] preserving aspect ratio, centred. */
     fun fit(srcW: Int, srcH: Int, dst: Rect): Rect {
