@@ -588,15 +588,8 @@ class CanvasView @JvmOverloads constructor(
         st.roomView?.let { v -> if (!v.live && st.roomSettled(v.page)) st.roomView = null }
         val room = st.roomView
 
-        val r = frameRenderer
-        r.bind(canvas)
-        r.mathPace = MathRendering.Pace.LIVE
         val origin = st.origin()
         val effZoom = st.zoom
-        r.save()
-        r.translate(origin.x, origin.y)
-        r.scale(effZoom, effZoom)
-
         val visible = st.visibleContentRect()
         // Paginated mode shows only the current row; neighbours never draw. Iterate only the pages
         // intersecting the viewport (cached for still frames) instead of scanning all pages.
@@ -616,6 +609,31 @@ class CanvasView @JvmOverloads constructor(
         val sharpBlit = if (sharpActive) st.sharpViewportBlit() else null
         val sharpExact = sharpBlit != null && sharpBlit.scale == 1.0 && sharpBlit.dx == 0.0 &&
             sharpBlit.dy == 0.0 && st.rotationDeg == 0
+        // When a slid/scaled sharp frame is on screen, its opaque base covers every pixel in this
+        // rect, so clipping the soft page pass out of it avoids full-page overdraw under the sharp
+        // image (pans previously repainted the whole soft page beneath a mostly overlapping sharp
+        // frame, then the sharp base and ink on top). Live flow/formulas are redrawn clipped to
+        // the blit above, so nothing that sits on the sharp base is lost.
+        val sharpCover = if (sharpActive && sharpBlit != null && !sharpExact) {
+            val dw = sharpBlit.base.width * sharpBlit.scale
+            val dh = sharpBlit.base.height * sharpBlit.scale
+            val l = sharpBlit.dx.toFloat()
+            val t = sharpBlit.dy.toFloat()
+            val rr = (sharpBlit.dx + dw).toFloat()
+            val bb = (sharpBlit.dy + dh).toFloat()
+            if (rr > 0f && bb > 0f && l < st.viewportW && t < st.viewportH) {
+                canvas.save()
+                canvas.clipOutRect(l, t, rr, bb)
+                true
+            } else false
+        } else false
+
+        val r = frameRenderer
+        r.bind(canvas)
+        r.mathPace = MathRendering.Pace.LIVE
+        r.save()
+        r.translate(origin.x, origin.y)
+        r.scale(effZoom, effZoom)
 
         for (i in visiblePages) {
             val pr = st.pageRects.getOrNull(i) ?: continue
@@ -655,6 +673,7 @@ class CanvasView @JvmOverloads constructor(
             }
         }
         r.restore()
+        if (sharpCover) canvas.restore()
 
         // Draw the adjacent spread throughout the gesture and settlement animation,
         // with clipping to the actual viewport and no stale sharp overlay.
