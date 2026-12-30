@@ -734,6 +734,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     private val paintRasters = java.util.IdentityHashMap<com.xnotes.core.model.PaintItem, PaintRasterState>()
     private var paintGen = 0L
+    /** Reused on [paintExecutor] so flattening avoids rebuilding renderer paints/scratch each edit. */
+    private var flattenRenderer: com.xnotes.platform.AndroidRenderer? = null
+    private val emptyFlattenCanvas = android.graphics.Canvas()
     private val paintExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "xnotes-paint-raster").apply {
             isDaemon = true
@@ -754,9 +757,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val w = (width * scale).toInt().coerceAtLeast(1)
         val h = (height * scale).toInt().coerceAtLeast(1)
         val bmp = try { android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888) } catch (_: Throwable) { return null }
+        val canvas = android.graphics.Canvas(bmp)
+        val renderer = (flattenRenderer ?: com.xnotes.platform.AndroidRenderer(canvas).also { flattenRenderer = it })
+            .also { it.bind(canvas) }
         return try {
-            val canvas = android.graphics.Canvas(bmp)
-            val renderer = com.xnotes.platform.AndroidRenderer(canvas)
             val preview = com.xnotes.core.model.PaintItem(
                 com.xnotes.core.geometry.Rect(0.0, 0.0, w.toDouble(), h.toDouble()),
                 width, height, layers.toMutableList(),
@@ -766,6 +770,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         } catch (_: Throwable) {
             bmp.recycle()
             null
+        } finally {
+            // Do not keep the last published preview bitmap reachable through the cached Canvas.
+            renderer.bind(emptyFlattenCanvas)
         }
     }
 

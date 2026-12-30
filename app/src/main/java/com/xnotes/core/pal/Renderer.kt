@@ -408,6 +408,23 @@ interface Renderer {
      */
     fun drawImage(image: ImageData, dest: Rect, orientation: Int = 0, angle: Double = 0.0, flip: Flip = Flip.NONE, part: Rect? = null) {}
 
+    /**
+     * Draw one paint layer [image] at [angle], composited at [alpha] and [blend]. Since a paint
+     * layer is a single bitmap, backends that can blend directly should do so instead of allocating
+     * a full offscreen `saveLayer` per translucent/blended layer; this default preserves the old
+     * layered behaviour for simpler/export backends.
+     */
+    fun drawImageLayer(image: ImageData, dest: Rect, angle: Double = 0.0, alpha: Double = 1.0, blend: BlendMode = BlendMode.SRC_OVER) {
+        val a = alpha.coerceIn(0.0, 1.0)
+        if (a >= 0.999 && blend == BlendMode.SRC_OVER) {
+            drawImage(image, dest, 0, angle)
+            return
+        }
+        if (blend == BlendMode.SRC_OVER) saveLayerAlpha(dest, a) else saveLayerBlended(dest, a, blend)
+        drawImage(image, dest, 0, angle)
+        restore()
+    }
+
     fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags = TextFlags())
 
     /**
@@ -661,6 +678,8 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
         next.drawRasterBlended(raster, dest, alpha, blend, src)
     override fun drawImage(image: ImageData, dest: Rect, orientation: Int, angle: Double, flip: Flip, part: Rect?) =
         next.drawImage(image, dest, orientation, angle, flip, part)
+    override fun drawImageLayer(image: ImageData, dest: Rect, angle: Double, alpha: Double, blend: BlendMode) =
+        next.drawImageLayer(image, dest, angle, alpha, blend)
 
     override fun drawText(text: String, rect: Rect, font: FontSpec, color: Rgba, flags: TextFlags) =
         next.drawText(text, rect, font, color.inverted(), flags)

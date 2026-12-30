@@ -77,23 +77,28 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
      */
     var asyncImages: Boolean = false
     var onImageReady: (() -> Unit)? = null
+    private val invertFilter by lazy {
+        // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
+        // keeps hue, alpha untouched. Reds stay red instead of turning cyan.
+        android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix(
+                floatArrayOf(
+                    1f - 2f * 0.213f, -2f * 0.715f, -2f * 0.072f, 0f, 255f,
+                    -2f * 0.213f, 1f - 2f * 0.715f, -2f * 0.072f, 0f, 255f,
+                    -2f * 0.213f, -2f * 0.715f, 1f - 2f * 0.072f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    }
     private val invertBitmapPaint by lazy {
         Paint(Paint.FILTER_BITMAP_FLAG).apply {
             isDither = true
-            // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
-            // keeps hue, alpha untouched. Reds stay red instead of turning cyan.
-            colorFilter = android.graphics.ColorMatrixColorFilter(
-                android.graphics.ColorMatrix(
-                    floatArrayOf(
-                        1f - 2f * 0.213f, -2f * 0.715f, -2f * 0.072f, 0f, 255f,
-                        -2f * 0.213f, 1f - 2f * 0.715f, -2f * 0.072f, 0f, 255f,
-                        -2f * 0.213f, -2f * 0.715f, 1f - 2f * 0.072f, 0f, 255f,
-                        0f, 0f, 0f, 1f, 0f,
-                    ),
-                ),
-            )
+            colorFilter = invertFilter
         }
     }
+    /** Reused for a paint layer drawn directly at alpha/blend instead of through an offscreen layer. */
+    private val layeredImagePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
     /** The bitmap paint for image and raster draws, honouring [invertImageContent] without touching shared state. */
     private val imagePaint: Paint get() = if (invertImageContent) invertBitmapPaint else bitmapPaint
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -419,12 +424,42 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     // all apply about the destination centre, the rect already carrying the quarter-turned
     // (w/h-swapped) box.
     override fun drawImage(image: ImageData, dest: Rect, orientation: Int, angle: Double, flip: Flip, part: Rect?) {
+        drawImageInternal(image, dest, orientation, angle, flip, part, badge = true, alpha = 1.0, blend = BlendMode.SRC_OVER)
+    }
+
+    override fun drawImageLayer(image: ImageData, dest: Rect, angle: Double, alpha: Double, blend: BlendMode) {
+        drawImageInternal(image, dest, 0, angle, Flip.NONE, null, badge = false, alpha = alpha, blend = blend)
+    }
+
+    private fun drawImageInternal(
+        image: ImageData,
+        dest: Rect,
+        orientation: Int,
+        angle: Double,
+        flip: Flip,
+        part: Rect?,
+        badge: Boolean,
+        alpha: Double,
+        blend: BlendMode,
+    ) {
         if (dest.w <= 0.0 || dest.h <= 0.0) return
+        val a = alpha.coerceIn(0.0, 1.0)
+        val native = if (blend == BlendMode.SRC_OVER) null else nativeBlend(blend)
+        // Below API 29 there is no native BlendMode to put on Paint; fall back to the old offscreen
+        // layer path (which itself degrades to plain alpha for unsupported blends) for correctness.
+        if (blend != BlendMode.SRC_OVER && native == null) {
+            saveLayerAlpha(dest, a)
+            drawImageInternal(image, dest, orientation, angle, flip, part, badge, 1.0, BlendMode.SRC_OVER)
+            restore()
+            return
+        }
         val p = part?.takeIf { it.w > 0.0 && it.h > 0.0 && !com.xnotes.core.model.ImageCrop.isWhole(it) }
         val devW = (dest.w * scaleX).toInt()
         val devH = (dest.h * scaleY).toInt()
         val o = ((orientation % 360) + 360) % 360
-        if (o == 0 && angle == 0.0 && drawVectorSlice(image, dest, devW, devH, flip, p)) return
+        if (o == 0 && angle == 0.0 && a >= 0.999 && blend == BlendMode.SRC_OVER &&
+            drawVectorSlice(image, dest, devW, devH, flip, p)
+        ) return
         val turned = o == 90 || o == 270
         // A part is a slice of a larger picture, so the whole is decoded that much larger to keep the slice sharp.
         // Shared/cached decode: a selected image redraws every frame while dragged or resized, so
@@ -448,17 +483,27 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         if (p != null) canvas.clipRect((-dest.w / 2.0).toFloat(), (-dest.h / 2.0).toFloat(), (dest.w / 2.0).toFloat(), (dest.h / 2.0).toFloat())
         if (flip != Flip.NONE) canvas.scale(if (flip.x) -1f else 1f, if (flip.y) -1f else 1f)
         if (o != 0) canvas.rotate(o.toFloat())
+        val paint = if (a >= 0.999 && blend == BlendMode.SRC_OVER) {
+            imagePaint
+        } else {
+            layeredImagePaint.apply {
+                colorFilter = if (invertImageContent) invertFilter else null
+                this.alpha = (a * 255).toInt()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) blendMode = native
+            }
+        }
         if (p == null) {
-            canvas.drawBitmap(bmp, null, RectF(-uw / 2f, -uh / 2f, uw / 2f, uh / 2f), imagePaint)
+            canvas.drawBitmap(bmp, null, RectF(-uw / 2f, -uh / 2f, uw / 2f, uh / 2f), paint)
         } else {
             // The whole picture laid where its part fills the box, the clip showing only the part.
             val w = uw / p.w
             val h = uh / p.h
             val cx = (0.5 - p.centerX) * w
             val cy = (0.5 - p.centerY) * h
-            canvas.drawBitmap(bmp, null, RectF((cx - w / 2).toFloat(), (cy - h / 2).toFloat(), (cx + w / 2).toFloat(), (cy + h / 2).toFloat()), imagePaint)
+            canvas.drawBitmap(bmp, null, RectF((cx - w / 2).toFloat(), (cy - h / 2).toFloat(), (cx + w / 2).toFloat(), (cy + h / 2).toFloat()), paint)
         }
         canvas.restore()
+        if (!badge) return
         // Math Studio animation filmstrips carry their setup in the PNG itself: badge them so a
         // tap on the badge can reopen the animation. Page-space coords still apply here.
         // hasSpec stats the file (mtime) per call, so gate it to PNGs first: photos (JPG/WebP)

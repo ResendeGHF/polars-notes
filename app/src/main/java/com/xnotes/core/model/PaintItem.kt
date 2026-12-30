@@ -86,13 +86,9 @@ class PaintItem(
             if (!layer.visible || layer.reference) continue
             val alpha = layer.opacity.coerceIn(0.0, 1.0)
             if (alpha <= 0.0) continue
-            val blend = paintBlendMode(layer.blend)
-            val layered = alpha < 0.999 || blend != BlendMode.SRC_OVER
-            if (layered) {
-                if (blend == BlendMode.SRC_OVER) r.saveLayerAlpha(rect, alpha) else r.saveLayerBlended(rect, alpha, blend)
-            }
-            r.drawImage(layer.image, rect, 0, angle)
-            if (layered) r.restore()
+            // Single-bitmap layers can composite directly with paint alpha/blend on capable
+            // backends, avoiding a full-rect saveLayer per translucent or blended layer.
+            r.drawImageLayer(layer.image, rect, angle, alpha, paintBlendMode(layer.blend))
         }
     }
 
