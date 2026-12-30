@@ -4,6 +4,12 @@
 
 Version code: `109`
 
+### Interactive 3D model frames
+
+- Added Insert → 3D model for `.stl` (binary and ASCII), `.obj` (polygon faces, triangulated) and `.ply` (ASCII and binary little-endian) files on paged notes. Imports are strictly bounded (64 MiB, 400k triangles, 1M vertices) and parsed with finite-coordinate checks; the raw model and a static preview PNG are stored self-contained in the `.pnote` bundle with metadata on the ordinary picture item, so old readers still see the preview image and newer readers keep the interactive frame.
+- The canvas shows the model as a normal movable/resizable static picture with a corner cube badge; tapping the badge (finger or stylus) opens a floating native GLES 2.0 viewer with one-finger/stylus orbit, two-finger pinch zoom, two-finger pan, Reset view, and Update preview. The preview capture uses a square 1024 px FBO readback so the updated canvas picture matches the last camera angle; closing the dialog pauses and detaches the GL surface, releasing the context and buffers. No WebView, JavaScript bridge or network access is involved; rendering is fully offline and exports (PDF/image) use the saved static preview.
+- Added a pure-Kotlin preview rasterizer (perspective camera, two-sided Lambert/highlight shading, z-buffer with 2× supersampling when practical) and a PNG iTXt marker for the shared badge geometry. Added JVM tests covering binary/ASCII STL, OBJ, ASCII/binary PLY, invalid-model rejection, preview rasterization, marker detection, camera orbit/zoom/pan and bundle round-trip through both stream and seekable-channel readers.
+
 ### Interactive HTML pages
 
 - Added dedicated interactive HTML pages to paged notes: Insert → Interactive HTML page imports a single `.html` file or a self-contained `.zip` site and stores its entry document, local assets and captured snapshot inside the note bundle. Older readers skip the new page metadata safely; new readers extract assets under bounded paths with orphan cleanup.

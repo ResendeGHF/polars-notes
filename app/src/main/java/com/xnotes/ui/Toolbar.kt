@@ -111,6 +111,7 @@ fun Toolbar(
     onScanPages: () -> Unit = {},
     onImagePage: () -> Unit = {},
     onInsertHtmlPage: () -> Unit = {},
+    onInsertModel3D: () -> Unit = {},
     onOpenMathStudio: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
@@ -192,6 +193,7 @@ fun Toolbar(
         onScanPages = onScanPages,
         onImagePage = onImagePage,
         onInsertHtmlPage = onInsertHtmlPage,
+        onInsertModel3D = onInsertModel3D,
         onAddStickers = onAddStickers,
         onToggleFullscreen = onToggleFullscreen,
         onImportTemplate = onImportTemplate,
@@ -273,6 +275,7 @@ private fun ToolbarItemView(
     onScanPages: () -> Unit,
     onImagePage: () -> Unit,
     onInsertHtmlPage: () -> Unit,
+    onInsertModel3D: () -> Unit,
     onAddStickers: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onImportTemplate: () -> Unit,
@@ -345,7 +348,7 @@ private fun ToolbarItemView(
         ToolbarItem.RULER ->
             ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
 
-        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onInsertHtmlPage, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink)
+        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onInsertHtmlPage, onInsertModel3D, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink)
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
@@ -925,6 +928,7 @@ private fun NoteInsertMenu(
     onScanPages: () -> Unit,
     onImagePage: () -> Unit,
     onInsertHtmlPage: () -> Unit,
+    onInsertModel3D: () -> Unit,
     onAddStickers: () -> Unit,
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
@@ -941,6 +945,7 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.paste, stringResource(R.string.paste_image)) { editor.pasteImage() },
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
             InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert_page)) { onInsertHtmlPage() },
+            InsertRow(XnotesIcons.cube, stringResource(R.string.model_insert)) { onInsertModel3D() },
             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },

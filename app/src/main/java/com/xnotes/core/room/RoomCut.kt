@@ -525,6 +525,7 @@ object RoomCut {
                 it.link = p.link
                 it.sync = p.sync
                 it.paper = p.paper
+                it.model = p.model
                 it.translate(dx, dy)
             }
         }

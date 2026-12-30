@@ -3664,4 +3664,20 @@
     <string name="html_export_placeholder">Placeholder card</string>
     <string name="html_export_placeholder_hint">Replace with a clean title/link card.</string>
     <string name="html_export_remember">Use this choice for this export</string>
+
+    <!-- Interactive 3D model frames -->
+    <string name="model_insert">3D model</string>
+    <string name="model_insert_hint">Import an .stl, .obj or .ply model</string>
+    <string name="model_import_unsupported">Choose a .stl, .obj or .ply 3D model</string>
+    <string name="model_import_too_large">That 3D model is too large (limit 64 MB / 400k triangles)</string>
+    <string name="model_import_invalid">Could not read that 3D model</string>
+    <string name="model_viewer_title">3D model</string>
+    <string name="model_viewer_reset">Reset view</string>
+    <string name="model_viewer_update_preview">Update preview</string>
+    <string name="model_viewer_hint">One-finger drag to orbit · two-finger pinch to zoom · two-finger drag to pan</string>
+    <string name="model_viewer_loading">Loading 3D model…</string>
+    <string name="model_viewer_missing">The model file is missing</string>
+    <string name="model_viewer_failed">Could not open the 3D model</string>
+    <string name="model_preview_updated">Preview updated</string>
+    <string name="model_preview_failed">Could not update the preview</string>
 </resources>

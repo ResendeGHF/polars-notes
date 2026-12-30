@@ -64,6 +64,12 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     private val animBadgeGlyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL; color = android.graphics.Color.argb(255, 255, 255, 255)
     }
+    private val modelBadgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = android.graphics.Color.argb(255, 255, 255, 255)
+    }
     private val rasterBlendPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isDither = true }
     /**
      * When true, placed images ([drawImage]) and plain raster blits ([drawRaster]) draw
@@ -543,8 +549,8 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         // hasSpec stats the file (mtime) per call, so gate it to PNGs first: photos (JPG/WebP)
         // can never carry the spec and skip the syscall entirely during pan/zoom.
         val imgPath = image.file.path
-        if ((imgPath.endsWith(".png", ignoreCase = true) || imgPath.endsWith(".PNG")) &&
-            MathAnimPng.hasSpec(imgPath)) {
+        val isPng = imgPath.endsWith(".png", ignoreCase = true) || imgPath.endsWith(".PNG")
+        if (isPng && MathAnimPng.hasSpec(imgPath)) {
             val pxPerUnit = minOf(scaleX, scaleY).toDouble().coerceAtLeast(1e-9)
             val (bx, by, br) = MathAnimPng.badge(dest.w, dest.h, pxPerUnit)
             val cx = (dest.left + bx).toFloat()
@@ -559,6 +565,32 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             tri.lineTo(cx - r * 0.28f, cy + r * 0.42f)
             tri.close()
             canvas.drawPath(tri, animBadgeGlyph)
+        } else if (isPng && com.xnotes.core.model.Model3DMarker.hasMarker(imgPath)) {
+            val pxPerUnit = minOf(scaleX, scaleY).toDouble().coerceAtLeast(1e-9)
+            val (bx, by, br) = com.xnotes.core.model.Model3DMarker.badge(dest.w, dest.h, pxPerUnit)
+            val cx = (dest.left + bx).toFloat()
+            val cy = (dest.top + by).toFloat()
+            val r = br.toFloat()
+            canvas.drawCircle(cx, cy, r, animBadgeFill)
+            canvas.drawCircle(cx, cy, r, animBadgeRing)
+            val s = r * 0.50f
+            val half = s * 0.84f
+            val cube = scratchPath
+            cube.rewind()
+            cube.moveTo(cx, cy - s)
+            cube.lineTo(cx + half, cy - s * 0.45f)
+            cube.lineTo(cx + half, cy + s * 0.45f)
+            cube.lineTo(cx, cy + s)
+            cube.lineTo(cx - half, cy + s * 0.45f)
+            cube.lineTo(cx - half, cy - s * 0.45f)
+            cube.close()
+            cube.moveTo(cx - half, cy - s * 0.45f)
+            cube.lineTo(cx, cy)
+            cube.lineTo(cx + half, cy - s * 0.45f)
+            cube.moveTo(cx, cy)
+            cube.lineTo(cx, cy + s)
+            modelBadgeStroke.strokeWidth = (r * 0.105f).coerceAtLeast(1.2f)
+            canvas.drawPath(cube, modelBadgeStroke)
         }
     }
 

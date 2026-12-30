@@ -2303,6 +2303,18 @@ class Editor(
     var contentVersion by mutableStateOf(0)
         private set
 
+    /** The interactive 3D model preview whose floating viewer is open, if any. */
+    var modelViewerTarget by mutableStateOf<com.xnotes.core.model.ImageItem?>(null)
+        private set
+
+    fun openModelViewer(item: com.xnotes.core.model.ImageItem) {
+        if (item.model != null) modelViewerTarget = item
+    }
+
+    fun closeModelViewer() {
+        modelViewerTarget = null
+    }
+
     /** Bumped on every view change (pan, zoom, page move) so light overlays can follow the viewport. */
     var viewTick by mutableStateOf(0)
         private set
@@ -3717,6 +3729,7 @@ class Editor(
         controller.onUserDraggedView = { onCanvasDrag?.invoke() }
         controller.onAudioTap = { pageIndex, local -> tapAudio(pageIndex, local) }
         controller.onMathAnimTap = { pageIndex, local -> tapMathAnim(pageIndex, local) }
+        controller.onModel3DTap = { pageIndex, local -> tapModel3D(pageIndex, local) }
         controller.onStickyEditText = { item, _ ->
             requestStickyEdit(item)
             true
@@ -4036,6 +4049,20 @@ class Editor(
         return onMathAnimSpec != null
     }
 
+    /** Opens the floating 3D viewer when the corner badge of an interactive model picture is tapped. */
+    private fun tapModel3D(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return false
+        val item = page.items.lastOrNull {
+            state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem &&
+                it.model != null && it.contains(local)
+        } as? com.xnotes.core.model.ImageItem ?: return false
+        val pxPerUnit = state.devicePxPerDp * state.zoom
+        val lx = local.x - item.rect.left; val ly = local.y - item.rect.top
+        if (!com.xnotes.core.model.Model3DMarker.hitsBadge(item.rect.w, item.rect.h, pxPerUnit, lx, ly)) return false
+        openModelViewer(item)
+        return true
+    }
+
     private fun tapAudio(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
         val page = state.document.pages.getOrNull(pageIndex) ?: return false
         val item = page.items.lastOrNull { state.document.layers.shows(it) && it.omittedBy == 0 && it is com.xnotes.core.model.AudioItem && it.contains(local) } as? com.xnotes.core.model.AudioItem
@@ -4259,7 +4286,10 @@ class Editor(
 
     // --- crop: a lone picture cut down to part of itself, for good ---
 
-    override fun canCropSelection(): Boolean = controller.selectedItems().singleOrNull() is ImageItem
+    override fun canCropSelection(): Boolean {
+        val image = controller.selectedItems().singleOrNull() as? ImageItem ?: return false
+        return image.model == null
+    }
 
     override var cropFrame by mutableStateOf<CropFrame?>(null)
         private set
@@ -4980,6 +5010,105 @@ class Editor(
     }
 
     fun insertImage(bytes: ByteArray) = insertImageAt(bytes, null)
+
+    /**
+     * Import a .stl/.obj/.ply file as an interactive 3D frame: a static preview picture on the
+     * current page with its corner badge, keeping the raw model in the note bundle for the GL viewer.
+     */
+    suspend fun insertModel3D(uri: android.net.Uri, name: String, atContent: com.xnotes.core.geometry.Pt?): Boolean {
+        if (canvasOpen) return false
+        if (layerBlocked()) return false
+        val doc = state.document
+        val result = withContext(Dispatchers.IO) {
+            com.xnotes.platform.Model3DImport.prepare(appContext, uri, name, imageDir)
+        }
+        val ok = when (result) {
+            is com.xnotes.platform.Model3DImport.Result.Ok -> result
+            is com.xnotes.platform.Model3DImport.Result.Err -> {
+                message = appContext.getString(
+                    when (result.failure) {
+                        com.xnotes.platform.Model3DImport.Failure.UNSUPPORTED -> R.string.model_import_unsupported
+                        com.xnotes.platform.Model3DImport.Failure.TOO_LARGE -> R.string.model_import_too_large
+                        com.xnotes.platform.Model3DImport.Failure.INVALID -> R.string.model_import_invalid
+                    },
+                )
+                return false
+            }
+        }
+        if (state.document !== doc || doc.pages.isEmpty()) {
+            runCatching { ok.raw.delete() }
+            runCatching { ok.preview.delete() }
+            return false
+        }
+        val index = (atContent?.let { state.pageIndexAtContent(it) } ?: state.currentPageIndex())
+            .coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val iw = ok.width.toDouble(); val ih = ok.height.toDouble()
+        val maxW = page.width * 0.6; val maxH = page.height * 0.6
+        val scale = minOf(1.0, maxW / iw, maxH / ih)
+        val w = iw * scale; val h = ih * scale
+        val pr = state.pageRects.getOrNull(index)
+        val rect = if (atContent != null && pr != null) {
+            Rect(
+                (atContent.x - pr.left - w / 2 + cover.left).coerceIn(cover.left, cover.right - w),
+                (atContent.y - pr.top - h / 2 + cover.top).coerceIn(cover.top, cover.bottom - h),
+                w, h,
+            )
+        } else {
+            Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
+        }
+        val item = ImageItem(com.xnotes.core.model.ImageData(ok.preview, ok.width, ok.height), rect)
+        item.model = com.xnotes.core.model.Model3D(ok.raw, ok.format, ok.title)
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        state.document.dirty = true
+        refreshContent()
+        view.requestRender()
+        onImageInserted?.invoke(index, item)
+        return true
+    }
+
+    /**
+     * Replace a model frame's preview picture with a freshly captured GL view, as one undoable
+     * step. [bitmap] is a fresh capture owned by this call; its pixels are encoded off the main thread.
+     */
+    fun updateModelPreview(item: com.xnotes.core.model.ImageItem, bitmap: android.graphics.Bitmap) {
+        val model = item.model
+        if (model == null) { runCatching { bitmap.recycle() }; return }
+        val page = state.document.pages.firstOrNull { p -> p.items.any { it === item } }
+        if (page == null) { runCatching { bitmap.recycle() }; return }
+        autosaveScope.launch {
+            val encoded = withContext(Dispatchers.IO) {
+                try {
+                    com.xnotes.platform.Model3DImport.encodePreview(bitmap, model.format, model.title, imageDir)
+                } finally {
+                    runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+                }
+            }
+            if (encoded == null) {
+                message = appContext.getString(R.string.model_preview_failed)
+                return@launch
+            }
+            val (file, w) = encoded
+            if (state.document.pages.none { p -> p.items.any { it === item } }) {
+                discardWorkFile(file)
+                return@launch
+            }
+            val oldImage = item.image
+            val oldRect = item.rect
+            val newImage = com.xnotes.core.model.ImageData(file, w, w)
+            val cmd = com.xnotes.core.history.ReplaceImage(item, oldImage, oldRect, newImage, oldRect)
+            cmd.redo()
+            history.push(cmd)
+            state.invalidatePage(page)
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+            message = appContext.getString(R.string.model_preview_updated)
+        }
+    }
 
     /** Insert an image, centred on [atContent] (or on the current page when null). */
     fun insertImageAt(bytes: ByteArray, atContent: com.xnotes.core.geometry.Pt?) {
@@ -8431,7 +8560,10 @@ class Editor(
      *  they don't pile up in [imageDir] until the next launch purge. Never called on the open note. */
     private fun deleteImageTemps(doc: Document) {
         for (page in doc.pages) for (item in page.items) {
-            if (item is ImageItem) runCatching { discardWorkFile(item.image.file) }
+            if (item is ImageItem) {
+                runCatching { discardWorkFile(item.image.file) }
+                item.model?.file?.let { runCatching { discardWorkFile(it) } }
+            }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
             if (item is com.xnotes.core.model.PaintItem) {
                 for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
@@ -8453,7 +8585,10 @@ class Editor(
     /** [deleteImageTemps] for a canvas, whose items are one flat list rather than per page. */
     private fun deleteCanvasImageTemps(doc: com.xnotes.core.infinite.InfiniteDocument) {
         for (item in doc.items) {
-            if (item is ImageItem) runCatching { discardWorkFile(item.image.file) }
+            if (item is ImageItem) {
+                runCatching { discardWorkFile(item.image.file) }
+                item.model?.file?.let { runCatching { discardWorkFile(it) } }
+            }
             if (item is com.xnotes.core.model.AudioItem) runCatching { discardWorkFile(item.audio.file) }
             if (item is com.xnotes.core.model.PaintItem) {
                 for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }

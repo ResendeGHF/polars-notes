@@ -18,6 +18,7 @@ import com.xnotes.core.model.HtmlPageAssets
 import com.xnotes.core.model.ImageCrop
 import com.xnotes.core.model.ImageData
 import com.xnotes.core.model.ImageItem
+import com.xnotes.core.model.Model3D
 import com.xnotes.core.model.Layer
 import com.xnotes.core.model.LayerStack
 import com.xnotes.core.model.NoteLinkItem
@@ -275,6 +276,21 @@ class DocumentCodec(
         for (key in usedTemplateKeys(doc)) doc.templatePackages[key]?.let { out.add("$TEMPLATE_ASSET$key$TEMPLATE_EXT" to it) }
         doc.pdfFile?.let { out.add("assets/source.pdf" to it) }
         out.addAll(htmlAssets(doc))
+        out.addAll(modelAssets(doc).map { it.second to it.third })
+        return out
+    }
+
+    /** The raw 3D model files of interactive image frames, in page order; the writer's map matches this walk. */
+    internal fun modelAssets(doc: Document): List<Triple<ImageItem, String, File>> {
+        val out = ArrayList<Triple<ImageItem, String, File>>()
+        for (page in doc.pages) {
+            for (item in page.items) {
+                if (item !is ImageItem) continue
+                val model = item.model ?: continue
+                val file = model.file?.takeIf { it.isFile } ?: continue
+                out.add(Triple(item, Model3D.assetName(out.size, model.extension), file))
+            }
+        }
         return out
     }
 
@@ -364,7 +380,9 @@ class DocumentCodec(
         val nextAsset = intArrayOf(0)
         val nextAudio = intArrayOf(0)
         val nextHtml = intArrayOf(0)
-        for (page in doc.pages) writePage(j, page, assets, nextAsset, audio, nextAudio, nextHtml)
+        val modelNames = java.util.IdentityHashMap<ImageItem, String>()
+        for ((item, name, _) in modelAssets(doc)) modelNames[item] = name
+        for (page in doc.pages) writePage(j, page, assets, nextAsset, audio, nextAudio, nextHtml, modelNames)
         j.endArray()
         writeStyle(j, doc.style)
         writeMargins(j, doc.margins)
@@ -382,6 +400,7 @@ class DocumentCodec(
         audio: List<Pair<String, File>>,
         nextAudio: IntArray,
         nextHtml: IntArray,
+        modelNames: Map<ImageItem, String>,
     ) {
         j.beginObject()
         j.name("width").value(page.width)
@@ -400,7 +419,7 @@ class DocumentCodec(
                     // The name was decided by [imageAssets]' walk of these same items; taking it
                     // from there keeps the entry and the manifest agreeing by construction.
                     val name = assets.getOrNull(nextAsset[0]++)?.first ?: continue
-                    writeImage(j, item, name, ids[item])
+                    writeImage(j, item, name, ids[item], modelNames[item])
                 }
                 is PaintItem -> {
                     val first = nextAsset[0]
@@ -558,7 +577,7 @@ class DocumentCodec(
         j.endObject()
     }
 
-    private fun writeImage(j: JsonWrite, item: ImageItem, assetName: String, id: Int?) {
+    private fun writeImage(j: JsonWrite, item: ImageItem, assetName: String, id: Int?, modelName: String? = null) {
         j.beginObject()
         j.name("kind").value(ImageItem.KIND)
         // Only on an item a connector glues to.
@@ -580,6 +599,14 @@ class DocumentCodec(
         if (item.layer != 0) j.name("layer").value(item.layer)
         if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
         if (item.paper) j.name("paper").value(true)
+        val model = item.model
+        if (model != null && modelName != null) {
+            j.name("model").beginObject()
+            j.name("asset").value(modelName)
+            j.name("format").value(model.extension)
+            model.title.takeIf { it.isNotBlank() }?.let { j.name("title").value(it.take(120)) }
+            j.endObject()
+        }
         j.endObject()
     }
 
@@ -1139,6 +1166,7 @@ class DocumentCodec(
         val audioFiles = HashMap<String, File>()
         val htmlDirs = HashMap<String, File>()
         val htmlSnapshots = HashMap<String, File>()
+        val modelFiles = HashMap<String, File>()
         var pdfFile: File? = null
         val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         // ZipInputStream reads its headers through a tiny internal buffer; a raw SAF/pipe stream
@@ -1225,6 +1253,14 @@ class DocumentCodec(
                                 timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
                             }
                         }
+                    } else if (name.startsWith(Model3D.ASSET_PREFIX)) {
+                        if (imageDir != null && Model3D.isAssetName(name)) {
+                            val started = System.nanoTime()
+                            val f = File.createTempFile("model", null, imageDir)
+                            FileOutputStream(f).use { bounded.copyTo(zis, it) }
+                            modelFiles[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
                     } else if (name == FlowXml.ENTRY_NAME) {
                         flowBytes = bounded.readBytes(zis, 32L shl 20)
                     } else if (name == MarkupsXfdf.ENTRY_NAME) {
@@ -1241,7 +1277,7 @@ class DocumentCodec(
                 entry = bounded.nextEntry(zis)
             }
         }
-        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, timing)
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, modelFiles, timing)
     }
 
     /**
@@ -1268,6 +1304,7 @@ class DocumentCodec(
         val audioFiles = HashMap<String, File>()
         val htmlDirs = HashMap<String, File>()
         val htmlSnapshots = HashMap<String, File>()
+        val modelFiles = HashMap<String, File>()
         var pdfFile: File? = null
         val bounded = BoundedZip.Reader(BoundedZip.NOTE)
         for (e in entries) {
@@ -1377,6 +1414,19 @@ class DocumentCodec(
                         bounded.reserve(e.size)
                     }
                 }
+                name.startsWith(Model3D.ASSET_PREFIX) -> {
+                    if (imageDir != null && Model3D.isAssetName(name)) {
+                        val started = System.nanoTime()
+                        val f = File.createTempFile("model", null, imageDir)
+                        val written = BundleZip.extractTo(ch, e, f, bounded)
+                        if (written == null) f.delete() else {
+                            modelFiles[name] = f
+                            timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
+                        }
+                    } else {
+                        bounded.reserve(e.size)
+                    }
+                }
                 name == FlowXml.ENTRY_NAME -> {
                     flowBytes = BundleZip.readEntry(ch, e) { raw ->
                         bounded.readBytes(bounded.wrap(raw), 32L shl 20)
@@ -1400,7 +1450,7 @@ class DocumentCodec(
                 }
             }
         }
-        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, timing)
+        return buildDocument(manifest, flowBytes, markupBytes, templates, packages, imageFiles, audioFiles, pdfFile, htmlDirs, htmlSnapshots, modelFiles, timing)
     }
 
     private fun buildDocument(
@@ -1414,6 +1464,7 @@ class DocumentCodec(
         pdfFile: File?,
         htmlDirs: HashMap<String, File>,
         htmlSnapshots: HashMap<String, File>,
+        modelFiles: HashMap<String, File>,
         timing: ReadTiming?,
     ): Document {
         val m = manifest ?: throw XNoteFormatException(NOT_XNOTE)
@@ -1473,7 +1524,7 @@ class DocumentCodec(
             var dropped = 0
             for (spec in specs) {
                 val item = when (spec) {
-                    is PendingImage -> materializeImage(spec, imageFiles)
+                    is PendingImage -> materializeImage(spec, imageFiles, modelFiles)
                     is PendingPaint -> materializePaint(spec, imageFiles)
                     is PendingAudio -> materializeAudio(spec, audioFiles, m.dpi)
                 }
@@ -1495,6 +1546,8 @@ class DocumentCodec(
         // A recording whose item did not survive leaves its file behind; nothing else will delete it.
         val used = m.pageImages.flatMap { it.second }.filterIsInstance<PendingAudio>().map { it.asset }.toSet()
         for ((name, f) in audioFiles) if (name !in used) f.delete()
+        val usedModels = m.pageImages.flatMap { it.second }.filterIsInstance<PendingImage>().mapNotNull { it.model?.asset }.toSet()
+        for ((name, f) in modelFiles) if (name !in usedModels) f.delete()
         // Every page's items are in, so connectors can glue to whatever their ends name.
         for (glue in m.pageGlue) glue.resolve()
 
@@ -1566,7 +1619,10 @@ class DocumentCodec(
         val uid: String? = null,
         val omittedBy: Int = 0,
         val paper: Boolean = false,
+        val model: Model3DSpec? = null,
     ) : Pending(index, asset)
+
+    private class Model3DSpec(val asset: String, val format: String, val title: String)
 
     private class PendingPaint(
         index: Int,
@@ -1928,6 +1984,7 @@ class DocumentCodec(
         var paintDpi = PaintPapers.DPI
         var paintProfile = PaintProfiles.DEFAULT_ID
         var paintLayers: List<PaintLayerSpec> = emptyList()
+        var model: Model3DSpec? = null
     }
 
     /** Stroke config fields as written; null = absent, so defaults resolve exactly as before. */
@@ -2061,6 +2118,7 @@ class DocumentCodec(
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "omitted_by" -> s.omittedBy = intOr(p, 0)
                 "paper" -> s.paper = boolOr(p, false)
+                "model" -> s.model = parseModelSpec(p)
                 "paint_w" -> s.paintW = intOr(p, 0)
                 "paint_h" -> s.paintH = intOr(p, 0)
                 "reference" -> s.paintReference = stringOrNull(p)
@@ -2084,7 +2142,7 @@ class DocumentCodec(
                         PendingImage(
                             items.size + pending.size, asset, s.rect, s.srcW, s.srcH,
                             s.orientation, s.angle, Flip.fromId(s.flip), s.locked, s.id, s.link, sync, s.group, s.part, s.uid,
-                            s.omittedBy, s.paper,
+                            s.omittedBy, s.paper, s.model,
                         ),
                     )
                 }
@@ -2714,7 +2772,7 @@ class DocumentCodec(
         return size?.let { PageSizeChoice(it, orientation, clamp(width), clamp(height)) }
     }
 
-    private fun materializeImage(spec: PendingImage, imageFiles: Map<String, File>): ImageItem? {
+    private fun materializeImage(spec: PendingImage, imageFiles: Map<String, File>, modelFiles: Map<String, File>): ImageItem? {
         val file = imageFiles[spec.asset] ?: return null
         var w = spec.srcW
         var h = spec.srcH
@@ -2735,7 +2793,31 @@ class DocumentCodec(
                 it.omittedBy = spec.omittedBy
                 it.paper = spec.paper
                 it.layer = spec.layer
+                spec.model?.let { m ->
+                    modelFiles[m.asset]?.let { file -> it.model = Model3D(file, m.format, m.title) }
+                }
             }
+    }
+
+    /** Read a small additive `model` metadata object on an image item; invalid specs are ignored. */
+    private fun parseModelSpec(p: JsonPull): Model3DSpec? {
+        if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); return null }
+        var asset: String? = null
+        var format: String? = null
+        var title = ""
+        p.beginObject()
+        while (p.hasNext()) {
+            when (p.nextName()) {
+                "asset" -> asset = stringOrNull(p)?.takeIf { Model3D.isAssetName(it) }
+                "format" -> format = stringOrNull(p)?.lowercase()?.takeIf { it in Model3D.FORMATS }
+                "title" -> title = stringOr(p, "").take(120)
+                else -> p.skipValue()
+            }
+        }
+        p.endObject()
+        val a = asset ?: return null
+        val f = format ?: a.substringAfterLast('.', "").lowercase().takeIf { it in Model3D.FORMATS } ?: return null
+        return Model3DSpec(a, f, title.ifBlank { "3D model" })
     }
 
     private fun materializePaint(spec: PendingPaint, imageFiles: Map<String, File>): PaintItem? {

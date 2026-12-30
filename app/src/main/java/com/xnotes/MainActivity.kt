@@ -574,6 +574,7 @@ private fun EditorScreen(
         var pendingPageInsert by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingImagePage by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingHtmlPage by remember { mutableStateOf<PendingPageInsert?>(null) }
+        var pendingModelInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
         var pendingImportInto by remember { mutableStateOf<String?>(null) }
         // The same, for the infinite canvas.
@@ -1169,6 +1170,17 @@ private fun EditorScreen(
                 if (!pending.editor.insertHtmlPage(uri, name, pending.at)) {
                     pending.editor.message = context.getString(R.string.html_import_failed)
                 }
+            }
+        }
+
+        // A .stl/.obj/.ply file placed as a static preview picture with an interactive 3D viewer.
+        val insertModelLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val pending = pendingModelInsert
+            pendingModelInsert = null
+            if (uri == null || pending == null) return@rememberLauncherForActivityResult
+            val name = displayNameOf(resolver, uri) ?: "model.stl"
+            scope.launch {
+                pending.editor.insertModel3D(uri, name, pending.at)
             }
         }
 
@@ -2232,6 +2244,10 @@ private fun EditorScreen(
                             pendingInsert = PendingInsert(pane, at)
                             insertImageLauncher.launch(arrayOf("image/*"))
                         },
+                        onInsertModel3D = { pane, at ->
+                            pendingModelInsert = PendingInsert(pane, at)
+                            insertModelLauncher.launch(arrayOf("*/*"))
+                        },
                         onInsertCanvasImage = { pane, at ->
                             pendingCanvasInsert = PendingInsert(pane, at)
                             insertCanvasImageLauncher.launch(arrayOf("image/*"))
@@ -3016,6 +3032,8 @@ private class PaneActions(
     val onImagePage: (Editor) -> Unit,
     /** Pick an .html file or .zip site and add it as a dedicated interactive HTML page. */
     val onInsertHtmlPage: (Editor) -> Unit = {},
+    /** Pick a 3D model file and place it as an interactive preview frame. */
+    val onInsertModel3D: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
     /** Open the maths workspace over the current note or canvas. */
     val onOpenMathStudio: () -> Unit,
     /** Open the note-link dialog for [Editor], placing at [com.xnotes.core.geometry.Pt] when set. */
@@ -3314,6 +3332,7 @@ private fun WorkspaceToolbar(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
+                        onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3620,6 +3639,7 @@ private fun EditorPane(
                             com.xnotes.ui.TextEditorOverlay(editor, field)
                         }
                         com.xnotes.ui.HtmlPageHost(editor)
+                        com.xnotes.ui.Model3DViewerDialog(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,
@@ -3702,6 +3722,7 @@ private fun EditorPane(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
+                        onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3737,6 +3758,7 @@ private fun EditorPane(
                         onScanPages = { actions.onScanPages(editor, null) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
+                        onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
@@ -3761,6 +3783,7 @@ private fun EditorPane(
                                 com.xnotes.ui.TextEditorOverlay(editor, field)
                             }
                             com.xnotes.ui.HtmlPageHost(editor)
+                            com.xnotes.ui.Model3DViewerDialog(editor)
                             floatingBar()
                             WorkspaceFloatingBars(
                                 workspace = activeWorkspace,

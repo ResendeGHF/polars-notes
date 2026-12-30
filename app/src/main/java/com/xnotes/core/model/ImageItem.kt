@@ -45,6 +45,8 @@ class ImageItem(
     override var sync: SyncMark? = null
     /** An image imported as the page itself, which paints under typed text like the paper. */
     var paper = false
+    /** Set when this picture is the static preview of an interactive 3D model (raw file + format). */
+    var model: Model3D? = null
 
     override fun paint(r: Renderer) = r.drawImage(image, rect, orientation, angle, flip, part)
 

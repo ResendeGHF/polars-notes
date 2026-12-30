@@ -322,6 +322,8 @@ class InteractionController(
     var onAudioTap: ((pageIndex: Int, pageLocal: Pt) -> Boolean)? = null
     /** A tap on the play badge of a Math Studio animation frame; opens the saved animation. */
     var onMathAnimTap: ((pageIndex: Int, pageLocal: Pt) -> Boolean)? = null
+    /** A tap on the 3D badge of an interactive model frame; opens the model viewer. */
+    var onModel3DTap: ((pageIndex: Int, pageLocal: Pt) -> Boolean)? = null
 
     /**
      * A tap that may open a markup, at viewport point [at]: a pan tap ([withLink], so a menu can offer
@@ -2208,6 +2210,7 @@ class InteractionController(
             if (onItemLinkTap?.invoke(pageIndex, local) == true) return true
             if (onAudioTap?.invoke(pageIndex, local) == true) return true
             if (onMathAnimTap?.invoke(pageIndex, local) == true) return true
+            if (onModel3DTap?.invoke(pageIndex, local) == true) return true
             if (tool == Tool.SELECT && fingerTapSelect(content)) return true
         }
         if (onMarkupTap?.invoke(state.contentToViewport(content), true) == true) return true
@@ -2226,6 +2229,8 @@ class InteractionController(
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it)
         // instead of starting a stroke.
         if (stickyToggleAt(pageIndex, state.toPageSpace(pageIndex, content))) return
+        // A pen tap on an interactive 3D frame's corner badge opens its viewer instead of inking.
+        if (onModel3DTap?.invoke(pageIndex, state.toPageSpace(pageIndex, content)) == true) return
         // Ink starting inside an expanded sticky belongs to the sticky (note-local).
         stickyDrawTarget = null
         stickyDrawPage = -1
