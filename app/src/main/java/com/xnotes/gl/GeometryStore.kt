@@ -13,6 +13,78 @@ import java.nio.ByteOrder
 import java.util.Collections
 import java.util.IdentityHashMap
 
+/**
+ * A small sorted set of dirty byte spans `[lo, hi)`. Coalesces overlapping/adjacent spans on insert;
+ * past the fixed cap it collapses to one covering span instead of ever dropping an upload.
+ */
+private class DirtyRanges(private val maxRanges: Int = 8) {
+    private var los = IntArray(maxRanges)
+    private var his = IntArray(maxRanges)
+    var size = 0
+        private set
+
+    fun add(lo: Int, hi: Int) {
+        if (hi <= lo) return
+        if (size == 0) {
+            los[0] = lo
+            his[0] = hi
+            size = 1
+            return
+        }
+        var i = 0
+        while (i < size && his[i] < lo) i++
+        if (i == size) {
+            if (size < maxRanges) {
+                los[size] = lo
+                his[size] = hi
+                size++
+            } else {
+                // New span lies after every existing one: extend the last (still covers everything).
+                his[size - 1] = maxOf(his[size - 1], hi)
+            }
+            return
+        }
+        if (los[i] > hi) {
+            if (size == maxRanges) {
+                val nlo = minOf(lo, los[0])
+                val nhi = maxOf(hi, his[size - 1])
+                los[0] = nlo
+                his[0] = nhi
+                size = 1
+                return
+            }
+            System.arraycopy(los, i, los, i + 1, size - i)
+            System.arraycopy(his, i, his, i + 1, size - i)
+            los[i] = lo
+            his[i] = hi
+            size++
+            return
+        }
+        var nlo = minOf(lo, los[i])
+        var nhi = maxOf(hi, his[i])
+        var j = i + 1
+        while (j < size && los[j] <= nhi) {
+            if (his[j] > nhi) nhi = his[j]
+            j++
+        }
+        los[i] = nlo
+        his[i] = nhi
+        val removed = j - (i + 1)
+        if (removed > 0) {
+            System.arraycopy(los, j, los, i + 1, size - j)
+            System.arraycopy(his, j, his, i + 1, size - j)
+            size -= removed
+        }
+    }
+
+    fun lo(i: Int): Int = los[i]
+    fun hi(i: Int): Int = his[i]
+
+    fun clear() {
+        size = 0
+    }
+}
+
 /** Where a mesh lives inside the shared buffers. */
 class BufferSlice(
     val vertexOffset: Int,
@@ -60,11 +132,10 @@ class GeometryStore(
     /** Whole-buffer re-upload pending, because a buffer grew or the context was rebuilt. */
     private var fullUpload = true
 
-    // Dirty byte ranges since the last upload, coalesced into one span each.
-    private var vertexDirtyLo = Int.MAX_VALUE
-    private var vertexDirtyHi = 0
-    private var indexDirtyLo = Int.MAX_VALUE
-    private var indexDirtyHi = 0
+    // Dirty byte spans since the last upload, coalesced into a small sorted set so scattered
+    // edits upload only what changed instead of one giant min..max span across the whole buffer.
+    private val vertexDirty = DirtyRanges()
+    private val indexDirty = DirtyRanges()
 
     /** Set once a buffer could not grow, so an item was left undrawn; cleared with the store. */
     var outOfMemory = false
@@ -168,6 +239,7 @@ class GeometryStore(
     fun clear() {
         vertexAllocator.reset()
         indexAllocator.reset()
+        clearDirty()
         outOfMemory = false
         if (orphanOnClear) fullUpload = true
     }
@@ -225,22 +297,8 @@ class GeometryStore(
             markVertexDirty(0, vertexAllocator.end)
             markIndexDirty(0, indexAllocator.end)
         }
-        if (vertexDirtyLo < vertexDirtyHi) {
-            vertexMirror.position(vertexDirtyLo)
-            vertexMirror.limit(vertexDirtyHi)
-            GLES30.glBufferSubData(
-                GLES30.GL_ARRAY_BUFFER, vertexDirtyLo, vertexDirtyHi - vertexDirtyLo, vertexMirror.slice(),
-            )
-            vertexMirror.clear()
-        }
-        if (indexDirtyLo < indexDirtyHi) {
-            indexMirror.position(indexDirtyLo)
-            indexMirror.limit(indexDirtyHi)
-            GLES30.glBufferSubData(
-                GLES30.GL_ELEMENT_ARRAY_BUFFER, indexDirtyLo, indexDirtyHi - indexDirtyLo, indexMirror.slice(),
-            )
-            indexMirror.clear()
-        }
+        uploadDirty(GLES30.GL_ARRAY_BUFFER, vertexDirty, vertexMirror)
+        uploadDirty(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexDirty, indexMirror)
         clearDirty()
         return true
     }
@@ -313,25 +371,29 @@ class GeometryStore(
         return next
     }
 
+    private fun uploadDirty(target: Int, ranges: DirtyRanges, mirror: ByteBuffer) {
+        if (ranges.size == 0) return
+        for (i in 0 until ranges.size) {
+            val lo = ranges.lo(i)
+            val hi = ranges.hi(i)
+            mirror.position(lo)
+            mirror.limit(hi)
+            GLES30.glBufferSubData(target, lo, hi - lo, mirror.slice())
+        }
+        mirror.clear()
+    }
+
     private fun markVertexDirty(offset: Int, count: Int) {
-        val lo = offset * VERTEX_STRIDE
-        val hi = (offset + count) * VERTEX_STRIDE
-        if (lo < vertexDirtyLo) vertexDirtyLo = lo
-        if (hi > vertexDirtyHi) vertexDirtyHi = hi
+        vertexDirty.add(offset * VERTEX_STRIDE, (offset + count) * VERTEX_STRIDE)
     }
 
     private fun markIndexDirty(offset: Int, count: Int) {
-        val lo = offset * INDEX_STRIDE
-        val hi = (offset + count) * INDEX_STRIDE
-        if (lo < indexDirtyLo) indexDirtyLo = lo
-        if (hi > indexDirtyHi) indexDirtyHi = hi
+        indexDirty.add(offset * INDEX_STRIDE, (offset + count) * INDEX_STRIDE)
     }
 
     private fun clearDirty() {
-        vertexDirtyLo = Int.MAX_VALUE
-        vertexDirtyHi = 0
-        indexDirtyLo = Int.MAX_VALUE
-        indexDirtyHi = 0
+        vertexDirty.clear()
+        indexDirty.clear()
     }
 
     /** Mirror memory, mapped outside the Java heap where it can be: a direct buffer is heap on Android. */

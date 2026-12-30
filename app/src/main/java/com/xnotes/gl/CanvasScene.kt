@@ -144,7 +144,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
      */
     private val wetStore = GeometryStore()
     private var wetParts = ArrayList<Part>()
-    private val tailStore = GeometryStore()
+    private val tailStore = GeometryStore(orphanOnClear = true, initialVertices = 1024, initialIndices = 3072)
     private var tailParts: List<Part> = emptyList()
     private var wetBounds = Rect(0.0, 0.0, 0.0, 0.0)
     private val records = IdentityHashMap<CanvasItem, Record>()

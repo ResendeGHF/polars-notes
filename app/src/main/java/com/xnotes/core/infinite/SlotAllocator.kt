@@ -3,6 +3,10 @@ package com.xnotes.core.infinite
 /**
  * A first-fit allocator over a linear array of slots, with adjacent free ranges coalesced so a
  * document that is edited for hours does not fragment its buffers into uselessness.
+ *
+ * Free ranges live in primitive arrays (sorted by offset) instead of boxed lists: a busy stroke
+ * can free and reallocate hundreds of slices per second, and removal/insertion should not churn
+ * the heap or pay ArrayList shifts on boxed Ints.
  */
 class SlotAllocator(initialCapacity: Int) {
 
@@ -19,24 +23,28 @@ class SlotAllocator(initialCapacity: Int) {
     val end: Int get() = bump
 
     // Free ranges as (offset, count) pairs, kept sorted by offset so neighbours coalesce.
-    private val freeOffsets = ArrayList<Int>()
-    private val freeCounts = ArrayList<Int>()
+    private var freeOffsets = IntArray(0)
+    private var freeCounts = IntArray(0)
+    private var freeSize = 0
 
     fun allocate(count: Int): Int? {
         if (count <= 0) return null
-        for (i in freeOffsets.indices) {
+        if (count > capacity - used) return null
+        var i = 0
+        while (i < freeSize) {
             val have = freeCounts[i]
-            if (have < count) continue
-            val offset = freeOffsets[i]
-            if (have == count) {
-                freeOffsets.removeAt(i)
-                freeCounts.removeAt(i)
-            } else {
-                freeOffsets[i] = offset + count
-                freeCounts[i] = have - count
+            if (have >= count) {
+                val offset = freeOffsets[i]
+                if (have == count) {
+                    removeFreeAt(i)
+                } else {
+                    freeOffsets[i] = offset + count
+                    freeCounts[i] = have - count
+                }
+                used += count
+                return offset
             }
-            used += count
-            return offset
+            i++
         }
         if (bump + count > capacity) return null
         val offset = bump
@@ -55,18 +63,28 @@ class SlotAllocator(initialCapacity: Int) {
             reclaimTail()
             return
         }
-        var i = 0
-        while (i < freeOffsets.size && freeOffsets[i] < offset) i++
-        freeOffsets.add(i, offset)
-        freeCounts.add(i, count)
-        coalesceAround(i)
+        var lo = 0
+        var hi = freeSize
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (freeOffsets[mid] < offset) lo = mid + 1 else hi = mid
+        }
+        val at = lo
+        ensureFreeCapacity(freeSize + 1)
+        if (at < freeSize) {
+            System.arraycopy(freeOffsets, at, freeOffsets, at + 1, freeSize - at)
+            System.arraycopy(freeCounts, at, freeCounts, at + 1, freeSize - at)
+        }
+        freeOffsets[at] = offset
+        freeCounts[at] = count
+        freeSize++
+        coalesceAround(at)
     }
 
     fun reset() {
         bump = 0
         used = 0
-        freeOffsets.clear()
-        freeCounts.clear()
+        freeSize = 0
     }
 
     fun grow(newCapacity: Int) {
@@ -90,33 +108,46 @@ class SlotAllocator(initialCapacity: Int) {
 
     /** Pull any free range that now touches the bump pointer back out of the free list. */
     private fun reclaimTail() {
-        while (freeOffsets.isNotEmpty()) {
-            val last = freeOffsets.size - 1
+        while (freeSize > 0) {
+            val last = freeSize - 1
             if (freeOffsets[last] + freeCounts[last] != bump) return
             bump = freeOffsets[last]
-            freeOffsets.removeAt(last)
-            freeCounts.removeAt(last)
+            freeSize--
         }
+    }
+
+    private fun removeFreeAt(i: Int) {
+        val tailCount = freeSize - i - 1
+        if (tailCount > 0) {
+            System.arraycopy(freeOffsets, i + 1, freeOffsets, i, tailCount)
+            System.arraycopy(freeCounts, i + 1, freeCounts, i, tailCount)
+        }
+        freeSize--
     }
 
     private fun coalesceAround(i: Int) {
         var at = i
-        if (at + 1 < freeOffsets.size && freeOffsets[at] + freeCounts[at] == freeOffsets[at + 1]) {
-            freeCounts[at] = freeCounts[at] + freeCounts[at + 1]
-            freeOffsets.removeAt(at + 1)
-            freeCounts.removeAt(at + 1)
+        if (at + 1 < freeSize && freeOffsets[at] + freeCounts[at] == freeOffsets[at + 1]) {
+            freeCounts[at] += freeCounts[at + 1]
+            removeFreeAt(at + 1)
         }
         if (at > 0 && freeOffsets[at - 1] + freeCounts[at - 1] == freeOffsets[at]) {
-            freeCounts[at - 1] = freeCounts[at - 1] + freeCounts[at]
-            freeOffsets.removeAt(at)
-            freeCounts.removeAt(at)
+            freeCounts[at - 1] += freeCounts[at]
+            removeFreeAt(at)
             at--
         }
-        if (at >= 0 && at < freeOffsets.size && freeOffsets[at] + freeCounts[at] == bump) {
+        if (at >= 0 && at < freeSize && freeOffsets[at] + freeCounts[at] == bump) {
             bump = freeOffsets[at]
-            freeOffsets.removeAt(at)
-            freeCounts.removeAt(at)
+            removeFreeAt(at)
             reclaimTail()
         }
+    }
+
+    private fun ensureFreeCapacity(need: Int) {
+        if (need <= freeOffsets.size) return
+        var cap = if (freeOffsets.isEmpty()) 4 else freeOffsets.size * 2
+        while (cap < need) cap *= 2
+        freeOffsets = freeOffsets.copyOf(cap)
+        freeCounts = freeCounts.copyOf(cap)
     }
 }
