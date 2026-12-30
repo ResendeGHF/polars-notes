@@ -437,6 +437,8 @@ class MainActivity : ComponentActivity() {
             com.xnotes.platform.ImageDecoder.trim()
             editor?.clearInactiveDocuments()
             editor?.secondary?.clearInactiveDocuments()
+            editor?.trimMemory()
+            editor?.secondary?.trimMemory()
         }
     }
 

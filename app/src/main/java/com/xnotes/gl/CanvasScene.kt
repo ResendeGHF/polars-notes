@@ -122,6 +122,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         /** Room for the batch queued right behind it, so the buffers grow once for all of it. */
         class Reserve(val vertices: Long, val indices: Long) : Edit()
         object Reset : Edit()
+        object TrimTextures : Edit()
     }
 
     private val pending = ConcurrentLinkedQueue<Edit>()
@@ -430,6 +431,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     fun reset() {
         post(Edit.Reset)
+    }
+
+    /** Release GL image/text/paint textures; records re-upload from their bitmaps or decode on demand. */
+    fun trimTextures() {
+        post(Edit.TrimTextures)
     }
 
     /** Queue what [block] publishes behind one reservation, so a whole load grows the buffers once. */
@@ -1666,6 +1672,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             is Edit.Order -> applyOrder(edit.items)
             is Edit.Reserve -> store.reserve(edit.vertices, edit.indices)
             Edit.Reset -> applyReset()
+            Edit.TrimTextures -> trimTexturesNow()
         }
     }
 
@@ -1855,6 +1862,23 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private fun applyOrder(items: List<CanvasItem>) {
         revision++
         for (i in items.indices) records[items[i]]?.z = i
+    }
+
+    private fun trimTexturesNow() {
+        textures.release()
+        val names = IntArray(1)
+        for (record in records.values) {
+            if (record.textTexture != 0) {
+                names[0] = record.textTexture
+                GLES30.glDeleteTextures(1, names, 0)
+                record.textTexture = 0
+            }
+            if (record.paintTexture != 0) {
+                names[0] = record.paintTexture
+                GLES30.glDeleteTextures(1, names, 0)
+                record.paintTexture = 0
+            }
+        }
     }
 
     private fun applyReset() {

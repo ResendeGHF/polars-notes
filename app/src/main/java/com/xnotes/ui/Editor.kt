@@ -959,6 +959,13 @@ class Editor(
         tabSidePanelTab.clear()
     }
 
+    /** Release derived bitmap caches while the app is hidden or under memory pressure. Main thread. */
+    fun trimMemory() {
+        state.releaseCachedMemory()
+        synchronized(pageThumbs) { pageThumbs.evictAll() }
+        infiniteOrNull?.trimMemory()
+    }
+
     private fun rememberCanvasView() {
         if (!canvasOpen) return
         val uri = infinite.document.path ?: return

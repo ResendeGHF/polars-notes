@@ -733,6 +733,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     )
 
     private val paintRasters = java.util.IdentityHashMap<com.xnotes.core.model.PaintItem, PaintRasterState>()
+
+    /** Drop GL textures while hidden/under memory pressure; the GL thread re-uploads/re-decodes on demand. */
+    fun trimMemory() {
+        scene.trimTextures()
+    }
     private var paintGen = 0L
     /** Reused on [paintExecutor] so flattening avoids rebuilding renderer paints/scratch each edit. */
     private var flattenRenderer: com.xnotes.platform.AndroidRenderer? = null

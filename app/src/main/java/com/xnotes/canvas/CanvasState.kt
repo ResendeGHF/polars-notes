@@ -2245,6 +2245,17 @@ class CanvasState(
     }
 
     /**
+     * Emergency/non-visible memory trim: drop every rendered page/background/highlighter bitmap,
+     * the sharp viewport, wet ink surface and cached stroke ribbons. Everything is derived and
+     * rebuilds on the next visible frame.
+     */
+    fun releaseCachedMemory() {
+        invalidateAllCaches()
+        clearSharpViewport()
+        releaseGeometryExcept(emptySet())
+    }
+
+    /**
      * The settled part of the stroke under the pen, baked into a raster once and blitted after
      * (see [WetInkCache]). Held here because the surface factory and the render resolution are, and
      * because one buffer serves every stroke the note ever draws rather than one per stroke.
