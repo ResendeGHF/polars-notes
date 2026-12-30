@@ -100,6 +100,12 @@ object LeanLocalRuntime {
                 .directory(workDir)
             pb.environment()["LEAN_PATH"] = oleanRoot.absolutePath
             pb.environment()["LEAN_HOME"] = root.absolutePath
+            pb.environment()["HOME"] = workDir.absolutePath
+            pb.environment()["TMPDIR"] = workDir.absolutePath
+            binary.parentFile?.absolutePath?.let { dir ->
+                val existing = pb.environment()["LD_LIBRARY_PATH"]
+                pb.environment()["LD_LIBRARY_PATH"] = if (existing.isNullOrBlank()) dir else "$dir:$existing"
+            }
             pb.redirectErrorStream(false)
             pb.start()
         } catch (_: Throwable) {

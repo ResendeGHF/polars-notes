@@ -8,7 +8,23 @@ The Lean 4 studio supports three backends:
 
 ## Packaging the built-in runtime
 
-The app accepts two optional build artifacts; when they are absent the built-in tier reports
+The repo includes a wrapper script that downloads the host Lean v4.33.0 stage0, clones
+[`saviorand/lean4-android`](https://github.com/saviorand/lean4-android), cross-compiles the
+Android stage1 (runtime + Core/Std + compiler), and installs the artifacts exactly where the app
+expects them:
+
+```bash
+# Requirements: Android NDK, GNU make, CMake, Ninja, git, python3, curl, zstd, tar; ~12 GB disk
+ANDROID_NDK_HOME=/path/to/android-ndk scripts/build-lean4-android.sh
+```
+
+Outputs:
+
+- `app/src/main/jniLibs/arm64-v8a/liblean.so` (the cross-compiled `lean` executable)
+- `app/src/main/jniLibs/arm64-v8a/libleanshared.so` plus any needed sibling shared libraries
+- `app/src/main/assets/lean/olean.zip` containing `lib/lean/Init` and `lib/lean/Std` `.olean` files
+
+The app accepts these optional build artifacts; when they are absent the built-in tier reports
 "runtime not packaged" and the loopback/companion options keep working.
 
 ### 1. Native server binary

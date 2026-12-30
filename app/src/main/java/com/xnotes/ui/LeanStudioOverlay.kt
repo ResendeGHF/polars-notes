@@ -1,5 +1,6 @@
 package com.xnotes.ui
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -41,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,6 +87,7 @@ import com.xnotes.platform.LeanDiagnostic
 import com.xnotes.platform.LeanLocalRuntime
 import com.xnotes.platform.LeanLspClient
 import com.xnotes.platform.LeanLspState
+import com.xnotes.platform.SystemClipboard
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
@@ -268,8 +271,9 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     editor.contentVersion // observe file/project management and status updates
     val fileIndex = project.activeFile.coerceIn(0, project.files.lastIndex)
     val file = project.files[fileIndex]
-    var showFiles by remember(project.id) { mutableStateOf(false) }
     var showBackend by remember(project.id) { mutableStateOf(false) }
+    var fileClipboard by remember { mutableStateOf<LeanFileClipboard?>(null) }
+    var narrowPane by remember(project.id) { mutableIntStateOf(0) }
     var sourceField by remember(project.id, file) {
         mutableStateOf(TextFieldValue(file.source, TextRange(file.source.length)))
     }
@@ -420,11 +424,6 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         sourceField = TextFieldValue(text, TextRange(start + symbol.length))
     }
 
-    fun createProjectAndOpen() {
-        flushSource()
-        val created = editor.newLeanProject()
-        if (created != null) editor.openLeanStudio(created.id)
-    }
     fun shareActiveLeanFile() {
         flushSource()
         val target = file
@@ -437,217 +436,316 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         val offset = LeanText.offsetForLspPosition(sourceField.text, d.line, d.character)
         sourceField = sourceField.copy(selection = TextRange(offset))
     }
-
-    Column(modifier) {
-        // Project switcher and project/file manager entry.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for (p in editor.state.document.leanProjects.take(50)) {
-                val selected = p.id == project.id
-                LeanChip(
-                    label = p.name,
-                    selected = selected,
-                    accent = palette,
-                    onClick = {
-                        if (!selected) {
-                            flushSource()
-                            editor.openLeanStudio(p.id)
-                        }
-                    },
-                )
-            }
-            LeanChip(
-                label = "＋",
-                selected = false,
-                accent = palette,
-                onClick = { createProjectAndOpen() },
-            )
-            LeanChip(
-                label = stringResource(R.string.lean_manage_files),
-                selected = showFiles,
-                accent = palette,
-                onClick = { showFiles = true },
-            )
+    fun shareProjectZip() {
+        flushSource()
+        val target = project
+        scope.launch {
+            val shared = withContext(Dispatchers.IO) { shareLeanProject(context, target) }
+            if (!shared) editor.message = context.getString(R.string.lean_share_failed)
         }
+    }
 
-        // File tabs for the active project.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for ((i, f) in project.files.withIndex()) {
-                val selected = i == fileIndex
-                LeanChip(
-                    label = f.name,
-                    selected = selected,
-                    accent = palette,
-                    onClick = {
-                        if (!selected) {
-                            flushSource()
-                            editor.setLeanActiveFile(project.id, i)
-                        }
-                    },
-                )
-            }
-            LeanChip(
-                label = "＋ " + stringResource(R.string.lean_new_file),
-                selected = false,
-                accent = palette,
-                onClick = {
-                    flushSource()
-                    editor.addLeanFile(project.id)
-                },
-            )
-        }
+    val backendLabel = when {
+        lspState.status == "connected" -> stringResource(R.string.lean_backend_connected)
+        lspState.status == "connecting" -> stringResource(R.string.lean_backend_connecting)
+        lspState.status == "error" -> stringResource(R.string.lean_backend_error)
+        project.backendMode == LeanBackend.MODE_ON_DEVICE && project.serverUrl.isBlank() -> stringResource(R.string.lean_backend_builtin)
+        project.backendMode == LeanBackend.MODE_COMPANION -> stringResource(R.string.lean_backend_companion_short)
+        project.backendMode == LeanBackend.MODE_ON_DEVICE -> stringResource(R.string.lean_backend_ondevice_short)
+        else -> stringResource(R.string.lean_backend_offline_short)
+    }
+    val backendTint = when {
+        lspState.status == "connected" -> ComposeColor(0xFF34A853)
+        lspState.status == "connecting" -> ComposeColor(0xFFF59E0B)
+        lspState.status == "error" -> palette.danger.toComposeColor()
+        project.backendMode != LeanBackend.MODE_OFFLINE -> palette.accent.toComposeColor()
+        else -> palette.textDim.toComposeColor()
+    }
 
-        // Backend row: tier settings, endpoint URL and connect/disconnect.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            LeanChip(
-                label = stringResource(R.string.lean_backend),
-                selected = showBackend || lspConnected,
-                accent = palette,
-                onClick = { showBackend = true },
-            )
-            Box(
-                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                    .background(palette.surface.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.CenterStart,
+    BoxWithConstraints(modifier) {
+        val availableWidth = maxWidth
+        val wideLayout = availableWidth >= 760.dp
+        var explorerShown by remember(project.id, wideLayout) { mutableStateOf(wideLayout) }
+        Column(Modifier.fillMaxSize()) {
+            // Organized top bar: explorer toggle, project/file breadcrumb, backend status.
+            Row(
+                Modifier.fillMaxWidth().height(40.dp)
+                    .background(palette.panel.toComposeColor())
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BasicTextField(
-                    value = serverInput,
-                    onValueChange = { serverInput = it.take(2048) },
-                    singleLine = true,
-                    textStyle = TextStyle(color = palette.text.toComposeColor(), fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                    cursorBrush = SolidColor(palette.accent.toComposeColor()),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        if (serverInput.isEmpty()) Text(stringResource(R.string.lean_server_url), color = palette.textDim.toComposeColor(), fontSize = 11.sp, maxLines = 1)
-                        inner()
-                    },
-                )
+                LeanStudioIconButton(
+                    icon = XnotesIcons.folder,
+                    description = stringResource(R.string.lean_explorer_toggle),
+                    tint = if (explorerShown) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                    background = if (explorerShown) palette.selectionBackground.toComposeColor() else ComposeColor.Transparent,
+                    active = explorerShown,
+                ) { explorerShown = !explorerShown }
+                Row(
+                    Modifier.weight(1f).height(28.dp).clip(RoundedCornerShape(7.dp))
+                        .clickable { explorerShown = true }.padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        project.name,
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text("/", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                    Icon(XnotesIcons.file, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(13.dp))
+                    Text(
+                        file.name,
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                Row(
+                    Modifier.height(28.dp).clip(RoundedCornerShape(8.dp))
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                        .clickable { showBackend = true }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(backendTint))
+                    Icon(XnotesIcons.link, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(12.dp))
+                    Text(backendLabel, color = palette.text.toComposeColor(), fontSize = 10.5.sp, maxLines = 1)
+                }
             }
-            LeanChip(
-                label = if (lspConnected || lspState.status == "connecting") stringResource(R.string.lean_disconnect) else stringResource(R.string.lean_connect),
-                selected = lspConnected,
-                accent = palette,
-                onClick = {
-                    if (lspConnected || lspState.status == "connecting") disconnectBackend()
-                    else connectBackend(serverInput)
-                },
-            )
-            Text(
-                when (lspState.status) {
-                    "connected" -> stringResource(R.string.lean_connected)
-                    "connecting" -> stringResource(R.string.lean_connecting)
-                    "error" -> lspState.message ?: stringResource(R.string.lean_disconnected)
-                    else -> stringResource(R.string.lean_disconnected)
-                },
-                color = if (lspState.status == "error") palette.danger.toComposeColor() else palette.textDim.toComposeColor(),
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 96.dp),
-            )
-        }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+            // Compact action strip, aligned and horizontally scrollable on narrow windows.
+            Row(
+                Modifier.fillMaxWidth().background(palette.panel.toComposeColor())
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LeanActionChip(stringResource(R.string.lean_insert_markdown), palette) {
+                    flushSource()
+                    val markdown = LeanText.toMarkdown(project, file)
+                    editor.message = if (editor.placeLeanMarkdown(project.id, file.name, markdown)) context.getString(R.string.lean_inserted) else context.getString(R.string.lean_insert_failed)
+                }
+                LeanActionChip(stringResource(R.string.lean_insert_snapshot), palette) {
+                    flushSource()
+                    val snippet = sourceField.text.ifBlank { project.name }
+                    val ok = editor.placeLeanSnapshot(project.id, file.name, "${project.displayTitle()} · proof", snippet, "proof")
+                    editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
+                }
+                LeanActionChip(stringResource(R.string.lean_update_blocks), palette) {
+                    flushSource()
+                    val n = editor.updateLeanCanvasBlocks(project.id)
+                    editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
+                }
+                LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
+                LeanActionChip(stringResource(R.string.lean_share_project), palette) { shareProjectZip() }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
 
-        // Action strip.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LeanActionChip(stringResource(R.string.lean_insert_markdown), palette) {
-                flushSource()
-                val markdown = LeanText.toMarkdown(project, file)
-                editor.message = if (editor.placeLeanMarkdown(project.id, file.name, markdown)) context.getString(R.string.lean_inserted) else context.getString(R.string.lean_insert_failed)
-            }
-            LeanActionChip(stringResource(R.string.lean_insert_snapshot), palette) {
-                flushSource()
-                val snippet = sourceField.text.ifBlank { project.name }
-                val ok = editor.placeLeanSnapshot(project.id, file.name, "${project.displayTitle()} · proof", snippet, "proof")
-                editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
-            }
-            LeanActionChip(stringResource(R.string.lean_update_blocks), palette) {
-                flushSource()
-                val n = editor.updateLeanCanvasBlocks(project.id)
-                editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
-            }
-            LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
-            LeanActionChip(stringResource(R.string.lean_share_project), palette) {
-                flushSource()
-                scope.launch {
-                    val shared = withContext(Dispatchers.IO) { shareLeanProject(context, project) }
-                    if (!shared) editor.message = context.getString(R.string.lean_share_failed)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (wideLayout) {
+                    Row(Modifier.fillMaxSize()) {
+                        if (explorerShown) {
+                            LeanExplorerPanel(
+                                editor = editor,
+                                project = project,
+                                palette = palette,
+                                clipboard = fileClipboard,
+                                onClipboardChange = { fileClipboard = it },
+                                onFlush = ::flushSource,
+                                onClose = { explorerShown = false },
+                                onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                                onShareProject = { shareProjectZip() },
+                                onShareFile = { target ->
+                                    scope.launch {
+                                        val shared = withContext(Dispatchers.IO) { shareLeanFile(context, target.name, target.source) }
+                                        if (!shared) editor.message = context.getString(R.string.lean_share_failed)
+                                    }
+                                },
+                                modifier = Modifier.width(238.dp).fillMaxHeight(),
+                            )
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+                        }
+                        val workspaceWidth = availableWidth - if (explorerShown) 239.dp else 0.dp
+                        LeanWorkspaceArea(
+                            editor = editor,
+                            project = project,
+                            file = file,
+                            sourceField = sourceField,
+                            palette = palette,
+                            lspState = lspState,
+                            status = derivedStatus,
+                            sideBySide = workspaceWidth >= 520.dp,
+                            narrowPane = narrowPane,
+                            onNarrowPane = { narrowPane = it },
+                            onFieldChange = { sourceField = it },
+                            onSymbol = ::insertAtCursor,
+                            onSnapshotGoal = { goalText ->
+                                val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
+                                editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
+                            },
+                            onDiagnostic = ::jumpToDiagnostic,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize()) {
+                        LeanWorkspaceArea(
+                            editor = editor,
+                            project = project,
+                            file = file,
+                            sourceField = sourceField,
+                            palette = palette,
+                            lspState = lspState,
+                            status = derivedStatus,
+                            sideBySide = availableWidth >= 600.dp,
+                            narrowPane = narrowPane,
+                            onNarrowPane = { narrowPane = it },
+                            onFieldChange = { sourceField = it },
+                            onSymbol = ::insertAtCursor,
+                            onSnapshotGoal = { goalText ->
+                                val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
+                                editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
+                            },
+                            onDiagnostic = ::jumpToDiagnostic,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (explorerShown) {
+                            Box(
+                                Modifier.fillMaxSize().background(ComposeColor.Black.copy(alpha = 0.30f))
+                                    .clickable { explorerShown = false },
+                            )
+                            LeanExplorerPanel(
+                                editor = editor,
+                                project = project,
+                                palette = palette,
+                                clipboard = fileClipboard,
+                                onClipboardChange = { fileClipboard = it },
+                                onFlush = ::flushSource,
+                                onClose = { explorerShown = false },
+                                onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                                onShareProject = { shareProjectZip() },
+                                onShareFile = { target ->
+                                    scope.launch {
+                                        val shared = withContext(Dispatchers.IO) { shareLeanFile(context, target.name, target.source) }
+                                        if (!shared) editor.message = context.getString(R.string.lean_share_failed)
+                                    }
+                                },
+                                modifier = Modifier.align(Alignment.CenterStart)
+                                    .width((availableWidth * 0.86f).coerceIn(220.dp, 320.dp))
+                                    .fillMaxHeight(),
+                            )
+                        }
+                    }
                 }
             }
         }
+        if (showBackend) {
+            val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
+            LeanBackendDialog(
+                currentUrl = serverInput,
+                currentMode = LeanBackend.modeFor(project.serverUrl, project.backendMode),
+                localRuntimeAvailable = localRuntime.available,
+                localRuntimeReason = localRuntime.reason,
+                palette = palette,
+                onDisconnect = { disconnectBackend() },
+                onApply = { url, mode -> connectBackend(url, mode) },
+                onDismiss = { showBackend = false },
+            )
+        }
+    }
+}
 
-        // Adaptive split: side-by-side on wide windows, stacked on phones.
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            if (maxWidth >= 540.dp) {
-                Row(Modifier.fillMaxSize()) {
-                    LeanCodePane(project, file, sourceField, palette, Modifier.weight(1.06f).fillMaxHeight(), onFieldChange = { sourceField = it }, onSymbol = ::insertAtCursor)
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
-                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.weight(0.94f).fillMaxHeight(), onSnapshotGoal = { goalText ->
-                        val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
-                        editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
-                    }, onDiagnostic = ::jumpToDiagnostic)
+@Composable
+private fun LeanStudioIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: ComposeColor,
+    background: ComposeColor,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(background)
+            .border(1.dp, (if (active) LocalPalette.current.accent else LocalPalette.current.border).toComposeColor(), RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun LeanWorkspaceArea(
+    editor: Editor,
+    project: LeanProject,
+    file: LeanFile,
+    sourceField: TextFieldValue,
+    palette: Palette,
+    lspState: LeanLspState,
+    status: LeanStatus,
+    sideBySide: Boolean,
+    narrowPane: Int,
+    onNarrowPane: (Int) -> Unit,
+    onFieldChange: (TextFieldValue) -> Unit,
+    onSymbol: (String) -> Unit,
+    onSnapshotGoal: (String) -> Unit,
+    onDiagnostic: (LeanDiagnostic) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (sideBySide) {
+        Row(modifier) {
+            LeanCodePane(project, file, sourceField, palette, Modifier.weight(1.06f).fillMaxHeight(), onFieldChange = onFieldChange, onSymbol = onSymbol)
+            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.border.toComposeColor()))
+            LeanInfoviewPane(editor, project, file, lspState, status, palette, Modifier.weight(0.94f).fillMaxHeight(), onSnapshotGoal, onDiagnostic)
+        }
+    } else {
+        Column(modifier) {
+            Row(
+                Modifier.fillMaxWidth().height(34.dp).background(palette.panel.toComposeColor()).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((i, label) in listOf(
+                    stringResource(R.string.lean_workspace_code) to (lspState.diagnostics.count { it.severity == 1 }),
+                    stringResource(R.string.lean_workspace_infoview) to lspState.diagnostics.size,
+                ).withIndex()) {
+                    val selected = narrowPane == i
+                    Row(
+                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) palette.selectionBackground.toComposeColor() else ComposeColor.Transparent)
+                            .clickable { onNarrowPane(i) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            label.first,
+                            color = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                        if (i == 1 && label.second > 0) {
+                            Spacer(Modifier.width(4.dp))
+                            Text("(${label.second})", color = palette.textDim.toComposeColor(), fontSize = 10.sp)
+                        }
+                    }
                 }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+            if (narrowPane == 0) {
+                LeanCodePane(project, file, sourceField, palette, Modifier.fillMaxWidth().weight(1f), onFieldChange = onFieldChange, onSymbol = onSymbol)
             } else {
-                Column(Modifier.fillMaxSize()) {
-                    LeanCodePane(project, file, sourceField, palette, Modifier.fillMaxWidth().weight(1.1f), onFieldChange = { sourceField = it }, onSymbol = ::insertAtCursor)
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
-                    LeanInfoviewPane(editor, project, file, lspState, derivedStatus, palette, Modifier.fillMaxWidth().weight(0.9f), onSnapshotGoal = { goalText ->
-                        val ok = editor.placeLeanSnapshot(project.id, file.name, "Goal · ${project.displayTitle()}", goalText, "goal")
-                        editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
-                    }, onDiagnostic = ::jumpToDiagnostic)
-                }
+                LeanInfoviewPane(editor, project, file, lspState, status, palette, Modifier.fillMaxWidth().weight(1f), onSnapshotGoal, onDiagnostic)
             }
         }
-    }
-    if (showFiles) {
-        LeanFileManagerDialog(
-            editor = editor,
-            project = project,
-            palette = palette,
-            onFlush = ::flushSource,
-            onDismiss = { showFiles = false },
-            onNewProject = {
-                createProjectAndOpen()
-                showFiles = false
-            },
-            onShareProject = {
-                scope.launch {
-                    val shared = withContext(Dispatchers.IO) { shareLeanProject(context, project) }
-                    if (!shared) editor.message = context.getString(R.string.lean_share_failed)
-                }
-            },
-            onShareActiveFile = { shareActiveLeanFile() },
-            onImportFile = { importLauncher.launch(arrayOf("*/*")) },
-        )
-    }
-    if (showBackend) {
-        val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
-        LeanBackendDialog(
-            currentUrl = serverInput,
-            currentMode = LeanBackend.modeFor(project.serverUrl, project.backendMode),
-            localRuntimeAvailable = localRuntime.available,
-            localRuntimeReason = localRuntime.reason,
-            palette = palette,
-            onDisconnect = { disconnectBackend() },
-            onApply = { url, mode -> connectBackend(url, mode) },
-            onDismiss = { showBackend = false },
-        )
     }
 }
 
@@ -662,29 +760,57 @@ private fun LeanCodePane(
     onSymbol: (String) -> Unit,
 ) {
     val transformation = remember(palette) { LeanSyntaxTransformation(palette) }
+    var editorSize by remember { mutableFloatStateOf(12.5f) }
     Column(modifier.background(palette.surface.toComposeColor())) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().height(30.dp).background(palette.panel.toComposeColor()).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Icon(XnotesIcons.file, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(13.dp))
+            Text(
+                file.name,
+                color = palette.text.toComposeColor(),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                project.toolchain,
+                color = palette.textDim.toComposeColor(),
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.weight(1f))
             val pos = LeanText.lspPosition(field.text, field.selection.start)
-            Text("${file.name} · ${project.toolchain}", color = palette.textDim.toComposeColor(), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("Ln ${pos.first + 1}:${pos.second + 1}", color = palette.textDim.toComposeColor(), fontSize = 10.sp)
+            Text(
+                "Ln ${pos.first + 1}:${pos.second + 1}",
+                color = palette.textDim.toComposeColor(),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            LeanTextToolButton("−", palette, enabled = editorSize > 10f) { editorSize = (editorSize - 1f).coerceAtLeast(10f) }
+            LeanTextToolButton("+", palette, enabled = editorSize < 20f) { editorSize = (editorSize + 1f).coerceAtMost(20f) }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+            Modifier.fillMaxWidth().background(palette.panel.toComposeColor())
+                .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (sym in LeanText.QUICK_SYMBOLS) {
                 Box(
-                    Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(palette.surfaceHi.toComposeColor())
+                    Modifier.size(25.dp).clip(RoundedCornerShape(6.dp)).background(palette.surfaceHi.toComposeColor())
                         .clickable(role = Role.Button) { onSymbol(sym) },
                     contentAlignment = Alignment.Center,
                 ) { Text(sym, color = palette.text.toComposeColor(), fontSize = 13.sp) }
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
         Box(
             Modifier.fillMaxWidth().weight(1f).padding(6.dp).clip(RoundedCornerShape(8.dp))
                 .background(palette.paper.toComposeColor())
@@ -706,8 +832,8 @@ private fun LeanCodePane(
                 },
                 textStyle = TextStyle(
                     color = palette.text.toComposeColor(),
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    fontSize = editorSize.sp,
+                    lineHeight = (editorSize * 1.44f).sp,
                     fontFamily = FontFamily.Monospace,
                 ),
                 cursorBrush = SolidColor(palette.accent.toComposeColor()),
@@ -723,6 +849,24 @@ private fun LeanCodePane(
 }
 
 @Composable
+private fun LeanTextToolButton(label: String, palette: Palette, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.size(22.dp).clip(RoundedCornerShape(6.dp))
+            .background(palette.surface.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = (if (enabled) palette.text else palette.disabled).toComposeColor(),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
 private fun LeanInfoviewPane(
     editor: Editor,
     project: LeanProject,
@@ -734,32 +878,59 @@ private fun LeanInfoviewPane(
     onSnapshotGoal: (String) -> Unit,
     onDiagnostic: (LeanDiagnostic) -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val connected = lspState.status == "connected"
     val diagnostics = lspState.diagnostics
     val goal = lspState.goal.ifBlank { if (connected) "" else project.cachedGoal }
+    var goalCopied by remember(goal) { mutableStateOf(false) }
+    LaunchedEffect(goalCopied) {
+        if (goalCopied) {
+            delay(1500L)
+            goalCopied = false
+        }
+    }
+    val connectionLabel = when (lspState.status) {
+        "connected" -> stringResource(R.string.lean_backend_connected)
+        "connecting" -> stringResource(R.string.lean_backend_connecting)
+        "error" -> stringResource(R.string.lean_backend_error)
+        else -> stringResource(R.string.lean_backend_offline_short)
+    }
     Column(modifier.background(palette.surface.toComposeColor())) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().height(30.dp).background(palette.panel.toComposeColor()).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Infoview", color = palette.text.toComposeColor(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(statusColor(status, palette).toComposeColor()))
-            Text(status.label, color = statusColor(status, palette).toComposeColor(), fontSize = 10.sp)
+            Text("Infoview", color = palette.text.toComposeColor(), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(if (lspState.status == "error") palette.danger.toComposeColor() else if (connected) ComposeColor(0xFF34A853) else palette.textDim.toComposeColor()))
+            Text(connectionLabel, color = palette.textDim.toComposeColor(), fontSize = 9.5.sp)
+            Box(Modifier.size(3.dp))
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(statusColor(status, palette).toComposeColor()))
+            Text(status.label, color = statusColor(status, palette).toComposeColor(), fontSize = 9.5.sp)
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
         Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             if (goal.isNotBlank()) {
-                Text(stringResource(R.string.lean_goals), color = palette.accent.toComposeColor(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(stringResource(R.string.lean_goals), color = palette.accent.toComposeColor(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    LeanActionChip(stringResource(if (goalCopied) R.string.lean_goal_copied else R.string.lean_copy_goal), palette) {
+                        clipboard?.let { SystemClipboard.putText(it, context.getString(R.string.lean_goals), goal) }
+                        goalCopied = true
+                    }
+                    LeanActionChip(stringResource(R.string.lean_insert_snapshot), palette) { onSnapshotGoal(goal) }
+                }
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.paper.toComposeColor())
                         .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp)).padding(8.dp),
                 ) {
                     Text(goal, color = palette.text.toComposeColor(), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp)
                 }
-                LeanActionChip(stringResource(R.string.lean_insert_snapshot), palette) { onSnapshotGoal(goal) }
             } else {
                 val hint = when (lspState.status) {
                     "connecting" -> stringResource(R.string.lean_connecting)
@@ -770,12 +941,17 @@ private fun LeanInfoviewPane(
                 Text(hint, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, lineHeight = 16.sp)
             }
             if (diagnostics.isNotEmpty()) {
-                Text(stringResource(R.string.lean_diagnostics), color = palette.accent.toComposeColor(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${stringResource(R.string.lean_diagnostics)} (${diagnostics.size})",
+                    color = palette.accent.toComposeColor(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 for (d in diagnostics.take(24)) {
                     DiagnosticCard(d, palette) { onDiagnostic(d) }
                 }
             } else if (connected) {
-                Text("No diagnostics", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                Text(stringResource(R.string.lean_no_diagnostics), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
             }
         }
     }
@@ -825,7 +1001,7 @@ private fun LeanActionChip(label: String, palette: Palette, onClick: () -> Unit)
     }
 }
 
-private fun statusColor(status: LeanStatus, palette: Palette): com.xnotes.core.model.Rgba = when (status) {
+internal fun statusColor(status: LeanStatus, palette: Palette): com.xnotes.core.model.Rgba = when (status) {
     LeanStatus.VERIFIED -> com.xnotes.core.model.Rgba(52, 168, 83, 255)
     LeanStatus.SORRY -> com.xnotes.core.model.Rgba(245, 158, 11, 255)
     LeanStatus.ERROR -> palette.danger

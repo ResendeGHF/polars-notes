@@ -5776,6 +5776,67 @@ class Editor(
         return copy
     }
 
+    /** Reorder a Lean file within its project, keeping the active file following its identity. */
+    fun moveLeanFile(projectId: String, fromIndex: Int, toIndex: Int): Boolean {
+        val project = leanProject(projectId) ?: return false
+        if (project.files.size <= 1) return false
+        val from = fromIndex.coerceIn(0, project.files.lastIndex)
+        val to = toIndex.coerceIn(0, project.files.lastIndex)
+        if (from == to) return false
+        val active = project.activeFile.coerceIn(0, project.files.lastIndex)
+        val moved = project.files.removeAt(from)
+        project.files.add(to, moved)
+        project.activeFile = when {
+            active == from -> to
+            from < active && to >= active -> active - 1
+            from > active && to <= active -> active + 1
+            else -> active
+        }.coerceIn(0, project.files.lastIndex)
+        project.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return true
+    }
+
+    /** Copy a Lean file into another project (or duplicate it inside the same project). */
+    fun copyLeanFileToProject(fromProjectId: String, index: Int, targetProjectId: String): com.xnotes.core.model.LeanFile? {
+        val sourceProject = leanProject(fromProjectId) ?: return null
+        val source = sourceProject.files.getOrNull(index.coerceIn(0, sourceProject.files.lastIndex)) ?: return null
+        if (targetProjectId == fromProjectId) return duplicateLeanFile(fromProjectId, index)
+        val target = leanProject(targetProjectId) ?: return null
+        val name = com.xnotes.core.model.LeanText.uniqueFileName(source.name, target.files.map { it.name })
+        val copy = com.xnotes.core.model.LeanFile(name, source.source)
+        target.files.add(copy)
+        target.activeFile = target.files.lastIndex
+        target.updatedAt = System.currentTimeMillis()
+        markLeanTouched(emptyList())
+        return copy
+    }
+
+    /** Move a Lean file into another project, keeping at least one file in the source project. */
+    fun moveLeanFileToProject(fromProjectId: String, index: Int, targetProjectId: String): Boolean {
+        if (fromProjectId == targetProjectId) return false
+        val sourceProject = leanProject(fromProjectId) ?: return false
+        val target = leanProject(targetProjectId) ?: return false
+        if (sourceProject.files.size <= 1) return false
+        val from = index.coerceIn(0, sourceProject.files.lastIndex)
+        val source = sourceProject.files.getOrNull(from) ?: return false
+        val name = com.xnotes.core.model.LeanText.uniqueFileName(source.name, target.files.map { it.name })
+        val moved = com.xnotes.core.model.LeanFile(name, source.source)
+        target.files.add(moved)
+        target.activeFile = target.files.lastIndex
+        target.updatedAt = System.currentTimeMillis()
+        sourceProject.files.removeAt(from)
+        sourceProject.activeFile = when {
+            sourceProject.activeFile == from -> from.coerceAtMost(sourceProject.files.lastIndex)
+            sourceProject.activeFile > from -> sourceProject.activeFile - 1
+            else -> sourceProject.activeFile
+        }.coerceIn(0, sourceProject.files.lastIndex)
+        sourceProject.updatedAt = System.currentTimeMillis()
+        val pages = (leanAnchorPages(fromProjectId) + leanAnchorPages(targetProjectId)).distinct()
+        markLeanTouched(pages)
+        return true
+    }
+
     /** Add an imported `.lean` file with its source, bounded and de-duplicated. */
     fun importLeanFile(projectId: String, name: String, source: String): com.xnotes.core.model.LeanFile? {
         val project = leanProject(projectId) ?: return null
@@ -5838,6 +5899,22 @@ class Editor(
         refreshContent()
         view.requestRender()
         return copy
+    }
+
+    /** Reorder a project in the studio's project list. */
+    fun moveLeanProject(projectId: String, toIndex: Int): Boolean {
+        val doc = state.document
+        val project = leanProject(projectId) ?: return false
+        val from = doc.leanProjects.indexOf(project)
+        val to = toIndex.coerceIn(0, doc.leanProjects.lastIndex)
+        if (from < 0 || from == to) return false
+        doc.leanProjects.removeAt(from)
+        doc.leanProjects.add(to, project)
+        project.updatedAt = System.currentTimeMillis()
+        doc.dirty = true
+        refreshContent()
+        view.requestRender()
+        return true
     }
 
     /** Delete a Lean project and its canvas anchors as one undoable step. */
