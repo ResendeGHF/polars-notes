@@ -3173,7 +3173,7 @@ class InteractionController(
         val reach = Rect.bounding(path).outset(radius)
         val candidates = ArrayList<Any>()
         val eraseLayers = state.document.layers
-        page.items.filterTo(candidates) { eraseLayers.editable(it) && it.omittedBy == 0 && EraseRule.erasable(it, eraser.erasableKinds) && it.paintBounds().intersects(reach) }
+        page.items.filterTo(candidates) { eraseLayers.editable(it) && it.omittedBy == 0 && EraseRule.erasable(it, eraser.erasableKinds) && it.cullBounds().intersects(reach) }
         if (eraser.eraseMarkups) candidates.addAll(page.markups)
         val ptPerPx = 72.0 / state.document.dpi
         // A scribble is ink, so it takes only lines, never a fill.

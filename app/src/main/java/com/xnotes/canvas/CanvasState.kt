@@ -2069,10 +2069,10 @@ class CanvasState(
         if (!isFrontIcon(item)) {
             // The new ink landed over the whole cache, including any sticky note / instance it overlaps:
             // repaint those notes so they stay in front.
-            val bounds = item.paintBounds()
+            val bounds = item.cullBounds()
             for (other in page.items) {
                 if (other.omittedBy == 0 && isFrontIcon(other) && !isLiftedItem(other) &&
-                    !other.isHighlighterInk() && other.paintBounds().intersects(bounds)
+                    !other.isHighlighterInk() && other.cullBounds().intersects(bounds)
                 ) {
                     paintItem(other, r)
                 }
@@ -2121,15 +2121,15 @@ class CanvasState(
         val isFrontIcon = { it: CanvasItem -> it is com.xnotes.core.model.StickyNoteItem || it is com.xnotes.core.model.MathStudioInstanceItem }
         val layers = document.layers
         if (!flowLifted) {
-            InkFade.paint(page.items.subList(0, n), rr, f, { layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !isFrontIcon(it) && it.paintBounds().intersects(region) }) { it.paint(rr) }
+            InkFade.paint(page.items.subList(0, n), rr, f, { layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !isFrontIcon(it) && it.cullBounds().intersects(region) }) { it.paint(rr) }
             paintFlow?.invoke(page, rr, region)
         }
         InkFade.paint(page.items.subList(n, page.items.size), rr, f, {
-            layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) && it.paintBounds().intersects(region)
+            layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && !isFrontIcon(it) && it.cullBounds().intersects(region)
         }) { it.paint(rr) }
         // Sticky notes and Math Studio instances always sit in front of page ink, whatever the document order says.
         InkFade.paint(page.items.subList(n, page.items.size), rr, f, {
-            layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) && it.paintBounds().intersects(region)
+            layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && !it.isHighlighterInk() && isFrontIcon(it) && it.cullBounds().intersects(region)
         }) { it.paint(rr) }
         // Exported linked pages carry their link's color as a frame.
         if (page.linkBorder != null) com.xnotes.core.links.LinkBorder.paint(page, rr)
@@ -2143,7 +2143,7 @@ class CanvasState(
         if (!flowLifted) return
         val n = PageLayers.underText(page.items)
         val layers = document.layers
-        InkFade.paint(page.items.subList(0, n), r, fade, { layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && it.paintBounds().intersects(region) }) { it.paint(r) }
+        InkFade.paint(page.items.subList(0, n), r, fade, { layers.shows(it) && it.omittedBy == 0 && !isLiftedItem(it) && it.cullBounds().intersects(region) }) { it.paint(r) }
     }
 
     /** True when [item] is one of the fills under [page]'s typed text. */
@@ -2859,11 +2859,11 @@ class CanvasState(
         val isFrontIcon2 = item is com.xnotes.core.model.StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem
         if (!isFrontIcon2) {
             // Keep sticky notes and Math instances in front of the fresh ink they overlap.
-            val bounds = item.paintBounds()
+            val bounds = item.cullBounds()
             for (other in page.items) {
                 val isFrontOther = other is com.xnotes.core.model.StickyNoteItem || other is com.xnotes.core.model.MathStudioInstanceItem
                 if (other.omittedBy == 0 && isFrontOther && !isLiftedItem(other) &&
-                    !other.isHighlighterInk() && other.paintBounds().intersects(bounds)
+                    !other.isHighlighterInk() && other.cullBounds().intersects(bounds)
                 ) {
                     paintItem(other, r)
                 }
