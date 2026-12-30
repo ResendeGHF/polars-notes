@@ -31,7 +31,8 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
         val decodedFor: Int,
         var lastUsedFrame: Long,
     ) {
-        val bytes: Long get() = width.toLong() * height * 4
+        /** Base level plus the generated mip chain (~4/3 of base) charged to the texture budget. */
+        val bytes: Long get() = width.toLong() * height * 4L * 4L / 3L
     }
 
     private class Pending(val image: ImageData, val bitmap: Bitmap, val decodedFor: Int, val token: Long)
@@ -43,6 +44,8 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
 
     private var contextGen = -1
     private var frame = 0L
+    /** Reused GL name scratch so upload/evict/release paths allocate nothing per texture. */
+    private val textureIdScratch = IntArray(1)
 
     /** Bytes the live textures occupy, for the debug readout. */
     var residentBytes: Long = 0
@@ -73,17 +76,23 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
             val existing = entries.remove(next.image)
             if (existing != null) {
                 residentBytes -= existing.bytes
-                GLES30.glDeleteTextures(1, intArrayOf(existing.texture), 0)
+                textureIdScratch[0] = existing.texture
+                GLES30.glDeleteTextures(1, textureIdScratch, 0)
             }
-            val name = IntArray(1)
-            GLES30.glGenTextures(1, name, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, name[0])
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glGenTextures(1, textureIdScratch, 0)
+            val name = textureIdScratch[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, name)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, next.bitmap, 0)
-            val entry = Entry(name[0], next.bitmap.width, next.bitmap.height, next.decodedFor, frame)
+            // Placed images are decoded at a power-of-two edge chosen for a zoom step; when the
+            // view zooms back out that texture is sampled far below its native size. A mip chain
+            // keeps that minified draw clean and lets the sampler read smaller levels instead of
+            // thrashing the texture cache with strided full-resolution fetches.
+            GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+            val entry = Entry(name, next.bitmap.width, next.bitmap.height, next.decodedFor, frame)
             entries[next.image] = entry
             residentBytes += entry.bytes
             next.bitmap.recycle()
@@ -122,7 +131,8 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
         for ((image, entry) in ordered) {
             if (residentBytes <= budgetBytes) break
             if (entry.lastUsedFrame >= protectFrom) continue
-            GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
+            textureIdScratch[0] = entry.texture
+            GLES30.glDeleteTextures(1, textureIdScratch, 0)
             residentBytes -= entry.bytes
             entries.remove(image)
         }
@@ -131,7 +141,8 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
                 if (residentBytes <= budgetBytes) break
                 if (!entries.containsKey(image)) continue
                 if (entry.lastUsedFrame >= frame) continue
-                GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
+                textureIdScratch[0] = entry.texture
+                GLES30.glDeleteTextures(1, textureIdScratch, 0)
                 residentBytes -= entry.bytes
                 entries.remove(image)
             }
@@ -140,7 +151,10 @@ class TextureCache(private val budgetBytes: Long = DEFAULT_BUDGET_BYTES) {
 
     /** Drop everything, deleting the textures. Call with the context current. */
     fun release() {
-        for (entry in entries.values) GLES30.glDeleteTextures(1, intArrayOf(entry.texture), 0)
+        for (entry in entries.values) {
+            textureIdScratch[0] = entry.texture
+            GLES30.glDeleteTextures(1, textureIdScratch, 0)
+        }
         entries.clear()
         residentBytes = 0
     }

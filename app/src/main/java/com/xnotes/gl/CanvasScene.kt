@@ -351,6 +351,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     /** Told on the render thread when committed items start or stop being left out for memory. */
     var onOutOfMemory: ((Boolean) -> Unit)? = null
     private var reportedOutOfMemory = false
+    /** Reused GL name scratch for per-record texture upload/delete. */
+    private val textureIdScratch = IntArray(1)
 
     /** Publish a wet mesh+upload cost measured wherever the tessellation ran. */
     fun noteWetMesh(ms: Double) {
@@ -1307,17 +1309,21 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         flush()
     }
 
-    private fun uploadTexture(bitmap: Bitmap): Int {
-        val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        if (ids[0] == 0) return 0
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+    private fun uploadTexture(bitmap: Bitmap, mipmaps: Boolean = false): Int {
+        GLES30.glGenTextures(1, textureIdScratch, 0)
+        val id = textureIdScratch[0]
+        if (id == 0) return 0
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER,
+            if (mipmaps) GLES30.GL_LINEAR_MIPMAP_LINEAR else GLES30.GL_LINEAR,
+        )
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-        return ids[0]
+        if (mipmaps) GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        return id
     }
 
     /** Upload one ready-to-draw text bitmap and reuse its GL texture until the text changes. */
@@ -1332,7 +1338,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         if (record.paintTexture != 0) return record.paintTexture
         val bitmap = record.paintBitmap ?: return 0
         if (bitmap.isRecycled) return 0
-        record.paintTexture = uploadTexture(bitmap)
+        // Paint flatten bitmaps are full canvas resolution and are often shown zoomed far out;
+        // mip levels avoid stride-heavy minified fetches and shimmer as the canvas pinches.
+        record.paintTexture = uploadTexture(bitmap, mipmaps = true)
         return record.paintTexture
     }
 
@@ -2023,7 +2031,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     private fun freeText(record: Record) {
         if (record.textTexture != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(record.textTexture), 0)
+            textureIdScratch[0] = record.textTexture
+            GLES30.glDeleteTextures(1, textureIdScratch, 0)
             record.textTexture = 0
         }
         record.textBitmap?.recycle()
@@ -2031,7 +2040,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     private fun freePaint(record: Record) {
         if (record.paintTexture != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(record.paintTexture), 0)
+            textureIdScratch[0] = record.paintTexture
+            GLES30.glDeleteTextures(1, textureIdScratch, 0)
             record.paintTexture = 0
         }
     }
