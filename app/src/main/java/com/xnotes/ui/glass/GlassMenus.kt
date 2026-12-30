@@ -1,6 +1,9 @@
 package com.xnotes.ui.glass
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -17,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositionLocalContext
@@ -36,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -122,10 +127,14 @@ private val EDGE = 8.dp
 @Composable
 fun GlassMenuLayer(menus: GlassMenus) {
     val open = menus.open
-    if (open.isEmpty()) return
     var host by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    BackHandler(enabled = open.lastOrNull()?.pinned != true) { open.lastOrNull()?.onDismiss?.invoke() }
+    if (open.isNotEmpty()) {
+        BackHandler(enabled = open.lastOrNull()?.pinned != true) { open.lastOrNull()?.onDismiss?.invoke() }
+    }
+    // Keep the host measured even while closed: a menu opened later already knows the pane
+    // bounds on its first frame, so it never draws at (0,0) and jumps afterwards.
     Box(Modifier.fillMaxSize().onGloballyPositioned { host = it }) {
+        if (open.isEmpty()) return@Box
         for (entry in open) key(entry) {
             // A touch anywhere off the menu closes it and goes no further, as it would off a popup.
             if (!entry.pinned) Box(
@@ -144,18 +153,29 @@ fun GlassMenuLayer(menus: GlassMenus) {
 @Composable
 private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
     val locals = entry.locals ?: return
+    // Wait for both the pane host and the opener's bounds: drawing before either is measured is
+    // what put the sheet at the top-left corner for one frame. The fast rise/fade starts only
+    // once its final position is known.
+    val anchor = entry.anchor ?: return
+    val area = host?.takeIf { it.isAttached } ?: return
     val shape = MaterialTheme.shapes.large
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val glassy = glassHere()
     val edge = LocalPalette.current.border.toComposeColor()
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { rise.animateTo(1f, tween(120, easing = FastOutSlowInEasing)) }
     // Glass where the page passes under it; otherwise the solid sheet a popup menu had.
     val sheet = if (glassy) Modifier.glass(shape, sheet = true) else Modifier.shadow(6.dp, shape).background(entry.container, shape).border(1.dp, edge, shape)
     CompositionLocalProvider(locals) {
         CompositionLocalProvider(LocalOnGlass provides glassy) {
             Column(
                 Modifier
-                    .placeBy(entry, host, density.run { EDGE.roundToPx() }, rtl)
+                    .placeBy(entry, anchor, area, density.run { EDGE.roundToPx() }, rtl)
+                    .graphicsLayer {
+                        alpha = rise.value.coerceIn(0f, 1f)
+                        translationY = (1f - rise.value) * -6.dp.toPx()
+                    }
                     .then(sheet)
                     .clip(shape)
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
@@ -173,19 +193,24 @@ private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
  * Places the sheet as material places a dropdown: under its anchor's start edge, moved by the
  * entry's offset, above the anchor when there is no room below, and kept inside the pane.
  */
-private fun Modifier.placeBy(entry: GlassMenuEntry, host: LayoutCoordinates?, edge: Int, rtl: Boolean): Modifier = layout { measurable, constraints ->
-    val area = host?.takeIf { it.isAttached }
-    val w = area?.size?.width ?: constraints.maxWidth
-    val h = area?.size?.height ?: constraints.maxHeight
+private fun Modifier.placeBy(
+    entry: GlassMenuEntry,
+    anchor: Rect,
+    area: LayoutCoordinates,
+    edge: Int,
+    rtl: Boolean,
+): Modifier = layout { measurable, constraints ->
+    val w = area.size.width
+    val h = area.size.height
     val p = measurable.measure(Constraints(maxWidth = (w - 2 * edge).coerceAtLeast(0), maxHeight = (h - 2 * edge).coerceAtLeast(0)))
-    val a = entry.anchor?.let { r -> area?.let { Rect(it.windowToLocal(r.topLeft), it.windowToLocal(r.bottomRight)) } }
+    val a = Rect(area.windowToLocal(anchor.topLeft), area.windowToLocal(anchor.bottomRight))
     val dx = entry.offset.x.roundToPx() * (if (rtl) -1 else 1)
     val dy = entry.offset.y.roundToPx()
-    var x = if (a == null) edge else if (rtl) a.right.roundToInt() - p.width + dx else a.left.roundToInt() + dx
+    var x = if (rtl) a.right.roundToInt() - p.width + dx else a.left.roundToInt() + dx
     if (x + p.width > w - edge) x = w - edge - p.width
     x = x.coerceAtLeast(edge)
-    var y = if (a == null) edge else a.bottom.roundToInt() + dy
-    if (a != null && y + p.height > h - edge) {
+    var y = a.bottom.roundToInt() + dy
+    if (y + p.height > h - edge) {
         val above = a.top.roundToInt() - dy - p.height
         y = if (above >= edge) above else h - edge - p.height
     }

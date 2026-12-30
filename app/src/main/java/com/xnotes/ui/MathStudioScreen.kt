@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -667,11 +669,26 @@ private fun MathStudioBar(onClose: () -> Unit, onOpenReference: () -> Unit) {
 private fun MathTabChip(tab: MathTab, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.medium
+    val fill by animateColorAsState(
+        targetValue = if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent,
+        animationSpec = tween(120),
+        label = "mathTabFill",
+    )
+    val iconInk by animateColorAsState(
+        targetValue = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+        animationSpec = tween(120),
+        label = "mathTabIcon",
+    )
+    val textInk by animateColorAsState(
+        targetValue = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+        animationSpec = tween(120),
+        label = "mathTabInk",
+    )
     Row(
         Modifier
             .height(38.dp)
             .clip(shape)
-            .background(if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent)
+            .background(fill)
             .border(
                 1.dp,
                 if (selected) Color.Transparent else palette.border.toComposeColor(),
@@ -685,12 +702,12 @@ private fun MathTabChip(tab: MathTab, selected: Boolean, onClick: () -> Unit) {
         Icon(
             tab.icon,
             contentDescription = null,
-            tint = (if (selected) palette.selectionForeground else palette.textDim).toComposeColor(),
+            tint = iconInk,
             modifier = Modifier.size(16.dp),
         )
         Text(
             stringResource(tab.labelRes),
-            color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+            color = textInk,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,

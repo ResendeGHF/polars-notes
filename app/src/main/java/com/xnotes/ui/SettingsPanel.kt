@@ -1,6 +1,15 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -113,13 +122,21 @@ internal fun SettingsButton(
 }
 
 /**
- * Shows [page]. Pages swap in the same frame instead of sliding / height-animating: settings are
- * built from many controls, and running the outgoing and incoming pages together during a slide
- * made opening a sub-page feel stuck before it settled.
+ * Shows [page] with a short directional slide/fade. The container size snaps instead of animating
+ * height, so opening a sub-page stays quick even when both pages hold many controls.
  */
 @Composable
 internal fun <P> PanelPages(page: P, depth: (P) -> Int, content: @Composable ColumnScope.(P) -> Unit) {
-    Column(Modifier.fillMaxWidth()) { content(page) }
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
+            (slideInHorizontally(tween(130)) { w -> dir * w / 12 } + fadeIn(tween(130))) togetherWith
+                (slideOutHorizontally(tween(100)) { w -> -dir * w / 12 } + fadeOut(tween(70))) using
+                SizeTransform(clip = false) { _, _ -> snap() }
+        },
+        label = "settingsPage",
+    ) { p -> Column(Modifier.fillMaxWidth()) { content(p) } }
 }
 
 /** A block of related controls on the panel: a raised card in dark, flat on the white sheet in light. */

@@ -1,5 +1,8 @@
 package com.xnotes.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,8 +59,19 @@ fun NoteTabBar(
         val activeIndex = tabs.tabs.indexOfFirst { it.uri == activeUri }
         val density = LocalDensity.current
         val selection = tabSelectionBounds(tabWidth.value, activeIndex)
-        val highlightX = with(density) { selection.x.dp.toPx() }
-        val highlightWidth = with(density) { selection.width.dp.toPx() }
+        // Only the capsule's draw position/width animate; tab layout stays fixed so switching tabs
+        // never relayouts the whole strip. Fast ease, no spring overshoot.
+        val selectionMotion = tween<Float>(160, easing = TOP_BAR_SELECTION_EASE)
+        val highlightX by animateFloatAsState(
+            with(density) { selection.x.dp.toPx() },
+            selectionMotion,
+            label = "tabHighlightX",
+        )
+        val highlightWidth by animateFloatAsState(
+            with(density) { selection.width.dp.toPx() },
+            selectionMotion,
+            label = "tabHighlightWidth",
+        )
     Row(
         Modifier.fillMaxWidth()
             // The strip is transparent so the bar's panel color shows through its gaps; every
@@ -79,8 +94,12 @@ fun NoteTabBar(
     ) {
         tabs.tabs.forEach { tab ->
             key(tab.uri) {
-            val tabTint = if (tab.uri == activeUri) palette.selectionForeground.toComposeColor()
-                else palette.textDim.toComposeColor()
+            val tabTint by animateColorAsState(
+                targetValue = if (tab.uri == activeUri) palette.selectionForeground.toComposeColor()
+                    else palette.textDim.toComposeColor(),
+                animationSpec = tween(140, easing = TOP_BAR_SELECTION_EASE),
+                label = "tabTint",
+            )
             Row(
                 Modifier.width(tabWidth)
                     .padding(horizontal = 2.dp)

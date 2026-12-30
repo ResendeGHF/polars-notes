@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -874,12 +875,19 @@ private val ROW_INSET = 8.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.sidebarRow(selected: Boolean): Modifier {
+    val palette = LocalPalette.current
     val shape = MaterialTheme.shapes.large.nested(ROW_INSET, LocalDensity.current)
+    // Fast fade of the selection pill only; no gradient or ripple-driven relayout.
+    val fill by animateColorAsState(
+        targetValue = if (selected) palette.selectionBackground.toComposeColor() else Color.Transparent,
+        animationSpec = tween(120),
+        label = "sidebarRowBg",
+    )
     return fillMaxWidth()
         .padding(horizontal = ROW_INSET, vertical = 2.dp)
         .height(44.dp)
         .clip(shape)
-        .then(if (selected) Modifier.background(LocalPalette.current.selectionBackground.toComposeColor()) else Modifier)
+        .background(fill)
 }
 
 /** Content padding inside a sidebar row's pill, wider on the text side (see the menus' rows). */
@@ -923,6 +931,16 @@ private fun Command(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
+    val tint by animateColorAsState(
+        targetValue = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(),
+        animationSpec = tween(120),
+        label = "sidebarIconInk",
+    )
+    val labelInk by animateColorAsState(
+        targetValue = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+        animationSpec = tween(120),
+        label = "sidebarLabelInk",
+    )
     Row(
         modifier
             .sidebarRow(selected)
@@ -930,12 +948,11 @@ private fun Command(
             .padding(SIDEBAR_ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor()
         if (mark != null) mark(tint) else Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(14.dp))
         Text(
             label,
-            color = if (selected) palette.selectionForeground.toComposeColor() else palette.text.toComposeColor(),
+            color = labelInk,
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
@@ -1073,6 +1090,11 @@ private fun SidebarLabel(text: String) {
 private fun ColorCommand(color: Rgba, name: String, selected: () -> Boolean, onClick: () -> Unit, onRename: () -> Unit, onForget: () -> Unit) {
     val palette = LocalPalette.current
     val isSelected = selected()
+    val nameInk by animateColorAsState(
+        targetValue = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
+        animationSpec = tween(120),
+        label = "colorRowInk",
+    )
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -1088,7 +1110,7 @@ private fun ColorCommand(color: Rgba, name: String, selected: () -> Boolean, onC
             Spacer(Modifier.width(14.dp))
             Text(
                 name,
-                color = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
+                color = nameInk,
                 fontSize = 15.sp,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
@@ -1126,6 +1148,16 @@ internal fun ColorNameDialog(editor: Editor, color: Rgba, onDone: () -> Unit) {
 private fun PinnedCommand(label: String, selected: () -> Boolean, onClick: () -> Unit, onUnpin: () -> Unit) {
     val palette = LocalPalette.current
     val isSelected = selected()
+    val iconTint by animateColorAsState(
+        targetValue = (if (isSelected) palette.selectionForeground else palette.accent).toComposeColor(),
+        animationSpec = tween(120),
+        label = "pinIcon",
+    )
+    val labelInk by animateColorAsState(
+        targetValue = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
+        animationSpec = tween(120),
+        label = "pinInk",
+    )
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -1135,11 +1167,11 @@ private fun PinnedCommand(label: String, selected: () -> Boolean, onClick: () ->
                 .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(XnotesIcons.folder, null, tint = (if (isSelected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+            Icon(XnotesIcons.folder, null, tint = iconTint, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(14.dp))
             Text(
                 label,
-                color = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
+                color = labelInk,
                 fontSize = 15.sp,
                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,

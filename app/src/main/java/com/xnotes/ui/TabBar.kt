@@ -3,7 +3,6 @@ package com.xnotes.ui
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -246,9 +245,8 @@ internal fun TabBar(editor: Editor, bar: TabBarState, onClose: (List<Long>) -> U
             anyShown != null -> { indX = anyShown.x; indW = anyShown.w; indFill = selDim; indOn = true }
             else -> { indX = 0f; indW = 0f; indFill = selBg; indOn = false }
         }
-        // Nothing on the strip moves on its own: a switch, a close or a drop lands at once. Only while
-        // a drag is on do the tabs slide, parting where the dragged one would go.
-        val move: AnimationSpec<Float> = if (drag != null) tween(200, easing = GLIDE) else snap()
+        // A switch glides the indicator quickly; drags use the same short glide while reordering.
+        val move: AnimationSpec<Float> = if (drag != null) tween(170, easing = GLIDE) else tween(140, easing = GLIDE)
         val ix by animateFloatAsState(indX, move, label = "indX")
         val iw by animateFloatAsState(indW, move, label = "indW")
         val ifill = indFill

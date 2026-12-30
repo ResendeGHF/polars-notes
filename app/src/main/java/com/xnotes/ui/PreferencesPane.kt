@@ -2,6 +2,15 @@ package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.selection.selectable
@@ -259,29 +268,44 @@ fun PreferencesPane(
                 }
             }
         } else {
-            // Swap the phone pages in place; the old slide kept both pages composed for 220 ms,
-            // which made opening a category or a sub-page feel like it hung before appearing.
+            // Fast, short slide + fade keeps the page change legible without the old 220 ms hold;
+            // size snaps so both pages never animate layout height together.
             val c = if (query.isNotBlank()) null else category
-            if (c == null) {
-                Column(Modifier.fillMaxSize()) {
-                    ListTitle(leading)
-                    SearchField(query, modifier = tutorialSearchModifier) { query = it }
-                    if (query.isNotBlank()) {
-                        PrefScroll("search") { SearchResults(s, query.trim()) }
-                    } else {
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            PrefCategory.entries.forEach { cat ->
-                                CategoryRow(
-                                    cat, selected = false, chevron = true,
-                                    modifier = if (cat == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
-                                ) { s.open(cat, null) }
+            val screen = c to sub
+            fun depth(at: Pair<PrefCategory?, PrefSub?>) = when { at.first == null -> 0; at.second == null -> 1; else -> 2 }
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
+                    (slideInHorizontally(tween(140)) { w -> dir * w / 12 } + fadeIn(tween(140))) togetherWith
+                        (slideOutHorizontally(tween(110)) { w -> -dir * w / 12 } + fadeOut(tween(70))) using
+                        SizeTransform(clip = false) { _, _ -> snap() }
+                },
+                label = "prefsPage",
+            ) { shown ->
+                val shownCategory = shown.first
+                val shownSub = shown.second
+                if (shownCategory == null) {
+                    Column(Modifier.fillMaxSize()) {
+                        ListTitle(leading)
+                        SearchField(query, modifier = tutorialSearchModifier) { query = it }
+                        if (query.isNotBlank()) {
+                            PrefScroll("search") { SearchResults(s, query.trim()) }
+                        } else {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                PrefCategory.entries.forEach { cat ->
+                                    CategoryRow(
+                                        cat, selected = false, chevron = true,
+                                        modifier = if (cat == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
+                                    ) { s.open(cat, null) }
+                                }
+                                Spacer(Modifier.height(12.dp))
                             }
-                            Spacer(Modifier.height(12.dp))
                         }
                     }
+                } else {
+                    PageContent(s, shownCategory, shownSub, onBack = { if (sub != null) sub = null else category = null })
                 }
-            } else {
-                PageContent(s, c, sub, onBack = { if (sub != null) sub = null else category = null })
             }
         }
     }
