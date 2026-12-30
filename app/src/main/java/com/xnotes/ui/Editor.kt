@@ -963,6 +963,7 @@ class Editor(
     fun trimMemory() {
         state.releaseCachedMemory()
         synchronized(pageThumbs) { pageThumbs.evictAll() }
+        synchronized(themedFlowLock) { themedFlowCache.clear() }
         infiniteOrNull?.trimMemory()
     }
 
@@ -5559,18 +5560,53 @@ class Editor(
     }
 
     /**
-     * A [FlowLayout] carrying the active code theme, for transient layout passes (PDF
-     * export, explorer tiles). The async [highlightCache] only feeds the live published
-     * layout, so [flow]'s code blocks are parsed synchronously here — cheap (blocks are
-     * small) and safe off-thread (the highlighter is stateless per call).
+     * A cached [FlowLayout] carrying the active code theme, for transient layout passes (PDF
+     * export, explorer tiles). Pages rendered one by one reuse the shaped paragraphs and line
+     * breaks from the same note instead of re-shaping and re-highlighting every page; the
+     * async [highlightCache] only feeds the live published layout, so [flow]'s code blocks are
+     * parsed synchronously here — safe off-thread (the highlighter is stateless per call).
      */
-    private fun themedFlowLayout(flow: com.xnotes.core.text.TextFlow): FlowLayout {
+    private class ThemedFlowEntry(
+        val flowRef: java.lang.ref.WeakReference<com.xnotes.core.text.TextFlow>,
+        val stamp: Long,
+        val theme: com.xnotes.core.text.HighlightTheme,
+        val highlighter: com.xnotes.core.text.CodeHighlighter?,
+        val layout: FlowLayout,
+    )
+
+    private val themedFlowLock = Any()
+    private val themedFlowCache = ArrayDeque<ThemedFlowEntry>()
+
+    /** Content/theme fingerprint for a transient flow layout cache entry. */
+    private fun themedFlowStamp(flow: com.xnotes.core.text.TextFlow): Long {
+        var s = 1125899906842597L
+        fun mix(v: Long) { s = (s xor v) * 1099511628211L }
+        mix(flow.rev.toLong())
+        val m = flow.margins
+        mix(m.leftMm.toRawBits()); mix(m.topMm.toRawBits())
+        mix(m.rightMm.toRawBits()); mix(m.bottomMm.toRawBits())
+        mix(flow.defaultFace.id.hashCode().toLong())
+        mix(flow.monoFace.id.hashCode().toLong())
+        mix(flow.defaultSizePt.toRawBits())
+        mix(flow.defaultColor?.hashCode()?.toLong() ?: -1L)
+        mix(flow.paragraphs.size.toLong())
+        for (p in flow.paragraphs) {
+            mix(p.rev.toLong())
+            mix((p.codeLang?.hashCode() ?: -1).toLong())
+        }
+        return s
+    }
+
+    private fun buildThemedFlowLayout(
+        flow: com.xnotes.core.text.TextFlow,
+        theme: com.xnotes.core.text.HighlightTheme,
+        hl: com.xnotes.core.text.CodeHighlighter?,
+    ): FlowLayout {
         val layout = FlowLayout(textMeasurer, com.xnotes.platform.MathRendering.Blocking)
-        val theme = activeCodeTheme()
         layout.codeBackground = { theme.background }
         layout.autoColor = { defaultTextColor() }
         layout.tableLook = { palette.tableVisualLook() }
-        val hl = highlighter ?: return layout
+        hl ?: return layout
         val spans = HashMap<Paragraph, List<com.xnotes.core.text.CodeSpan>>()
         // The native highlighter is shared process-wide; thumbnail renders now run
         // concurrently, so its calls are serialized here (blocks are small — milliseconds).
@@ -5604,6 +5640,51 @@ class Editor(
         return layout
     }
 
+    private fun themedFlowEntry(flow: com.xnotes.core.text.TextFlow): ThemedFlowEntry {
+        val theme = activeCodeTheme()
+        val hl = highlighter
+        val stamp = themedFlowStamp(flow)
+        synchronized(themedFlowLock) {
+            themedFlowCache.removeAll { it.flowRef.get() == null }
+            val idx = themedFlowCache.indexOfFirst {
+                it.flowRef.get() === flow && it.stamp == stamp && it.theme === theme && it.highlighter === hl
+            }
+            if (idx >= 0) {
+                val entry = themedFlowCache.removeAt(idx)
+                themedFlowCache.addLast(entry)
+                return entry
+            }
+        }
+        val built = buildThemedFlowLayout(flow, theme, hl)
+        return synchronized(themedFlowLock) {
+            val idx = themedFlowCache.indexOfFirst {
+                it.flowRef.get() === flow && it.stamp == stamp && it.theme === theme && it.highlighter === hl
+            }
+            if (idx >= 0) {
+                val entry = themedFlowCache.removeAt(idx)
+                themedFlowCache.addLast(entry)
+                entry
+            } else {
+                val entry = ThemedFlowEntry(java.lang.ref.WeakReference(flow), stamp, theme, hl, built)
+                while (themedFlowCache.size >= 2) themedFlowCache.removeFirst()
+                themedFlowCache.addLast(entry)
+                entry
+            }
+        }
+    }
+
+    /**
+     * Run [block] against the cached themed layout for [flow]. [FlowLayout] is stateful, so
+     * callers sharing an entry are serialized; separate notes/themes still build in parallel.
+     */
+    private fun <T> withThemedFlowLayout(
+        flow: com.xnotes.core.text.TextFlow,
+        block: (FlowLayout) -> T,
+    ): T {
+        val entry = themedFlowEntry(flow)
+        synchronized(entry) { return block(entry.layout) }
+    }
+
     /**
      * The flow layer for a PDF export of [doc]: a private layout pass over its own pages
      * (exports run off-thread and may target transient/subset documents, so the published
@@ -5611,8 +5692,9 @@ class Editor(
      */
     private fun flowExportHooks(doc: Document): com.xnotes.platform.PdfExporter.FlowExport {
         if (doc.flow.isEmpty) return com.xnotes.platform.PdfExporter.FlowExport.NONE
-        val frame = themedFlowLayout(doc.flow)
-            .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+        val frame = withThemedFlowLayout(doc.flow) { layout ->
+            layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+        }
         val index = HashMap<Page, Int>(doc.pages.size * 2)
         doc.pages.forEachIndexed { i, p -> index[p] = i }
         return com.xnotes.platform.PdfExporter.FlowExport(doc.flow, frame) { index[it] }
@@ -7782,9 +7864,13 @@ class Editor(
         // and only as far as this page, so a tile never sets the formulas further on.
         PageLayers.paint(itemsSnapshot(page).filter { it.omittedBy == 0 }, {
             if (!doc.flow.isEmpty) {
-                val frame = themedFlowLayout(doc.flow)
-                    .layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, throughPage = index, firstPage = flowStart(doc))
-                FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height), omissions = page.flowOmissions())
+                withThemedFlowLayout(doc.flow) { layout ->
+                    val frame = layout.layout(
+                        doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi,
+                        throughPage = index, firstPage = flowStart(doc),
+                    )
+                    FlowPainter.paintPage(r, frame, index, Rect(0.0, 0.0, page.width, page.height), omissions = page.flowOmissions())
+                }
             }
         }) { it.paint(r) }
         if (page.linkBorder != null) com.xnotes.core.links.LinkBorder.paint(page, r)
@@ -9672,21 +9758,22 @@ class Editor(
         doc.flow.paragraphs.addAll(
             com.xnotes.core.text.MarkdownParser.parse(markdown, newTableDefaults.style, toolbarInk()),
         )
-        val layout = themedFlowLayout(doc.flow)
-        fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
-        frame().pages.firstOrNull()?.contentRect?.w?.let { width ->
-            for (b in CellIndex(doc.flow.paragraphs).tables) b.table.widths = layout.fitColumns(doc.flow, b.table, width)
-        }
-        var extra = frame().extraPagesNeeded
-        var passes = 0
-        while (extra > 0 && passes++ < MARKDOWN_PAGE_PASSES) {
-            repeat(extra) {
-                val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
-                doc.pages.add(Page(w, h))
+        val name = withThemedFlowLayout(doc.flow) { layout ->
+            fun frame() = layout.layout(doc.flow, doc.pages.map { PageBox(it.sourceWidth, it.sourceHeight) }, doc.dpi, firstPage = flowStart(doc))
+            frame().pages.firstOrNull()?.contentRect?.w?.let { width ->
+                for (b in CellIndex(doc.flow.paragraphs).tables) b.table.widths = layout.fitColumns(doc.flow, b.table, width)
             }
-            extra = frame().extraPagesNeeded
+            var extra = frame().extraPagesNeeded
+            var passes = 0
+            while (extra > 0 && passes++ < MARKDOWN_PAGE_PASSES) {
+                repeat(extra) {
+                    val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                    doc.pages.add(Page(w, h))
+                }
+                extra = frame().extraPagesNeeded
+            }
+            uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
         }
-        val name = uniqueDocumentName(treeUri, parentDocId, rawName, com.xnotes.core.util.DocumentKind.NOTE)
         return createNoteFile(treeUri, parentDocId, name) { codec.write(doc, it) { importCancelled.get() } }
     }
 
@@ -14821,21 +14908,22 @@ class Editor(
                 val md = todoAppendixMarkdown(todos).trimStart('\n')
                 runCatching {
                     doc.flow.paragraphs.addAll(com.xnotes.core.text.MarkdownParser.parse(md, newTableDefaults.style, toolbarInk()))
-                    val layout = themedFlowLayout(doc.flow)
-                    fun frame() = layout.layout(
-                        doc.flow,
-                        doc.pages.map { com.xnotes.core.text.PageBox(it.sourceWidth, it.sourceHeight) },
-                        doc.dpi,
-                        firstPage = flowStart(doc),
-                    )
-                    var extra = frame().extraPagesNeeded
-                    var passes = 0
-                    while (extra > 0 && passes++ < 24) {
-                        repeat(extra) {
-                            val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
-                            doc.pages.add(Page(w, h))
+                    withThemedFlowLayout(doc.flow) { layout ->
+                        fun frame() = layout.layout(
+                            doc.flow,
+                            doc.pages.map { com.xnotes.core.text.PageBox(it.sourceWidth, it.sourceHeight) },
+                            doc.dpi,
+                            firstPage = flowStart(doc),
+                        )
+                        var extra = frame().extraPagesNeeded
+                        var passes = 0
+                        while (extra > 0 && passes++ < 24) {
+                            repeat(extra) {
+                                val (w, h) = doc.blankPageSize(doc.pages.lastOrNull())
+                                doc.pages.add(Page(w, h))
+                            }
+                            extra = frame().extraPagesNeeded
                         }
-                        extra = frame().extraPagesNeeded
                     }
                 }
             }
@@ -19200,6 +19288,7 @@ class Editor(
 
     /** Colours changed, classification didn't: republish so frames rebuild with the new theme. */
     private fun retheme() {
+        synchronized(themedFlowLock) { themedFlowCache.clear() }
         republishFlow(invalidate = true)
         onRender()
     }
