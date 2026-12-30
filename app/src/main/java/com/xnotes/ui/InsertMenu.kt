@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,9 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
@@ -63,35 +67,38 @@ internal fun InsertButton(
                 val sub = imageRows.firstOrNull { it.page != null && it.label == shown }
                 if (sub != null) ToolMenuPage(sub.label, onBack = { page = null }) {
                     sub.page?.invoke(this) { expanded = false }
-                } else ToolMenuPage(stringResource(R.string.insert)) {
+                } else ToolMenuPage(stringResource(R.string.insert), width = INSERT_MENU_WIDTH) {
                     InsertCard(stringResource(R.string.insert_group_image)) {
-                        imageRows.forEachIndexed { i, row ->
-                            if (i > 0) CardDivider(ROW_INSET)
-                            InsertCardRow(row.icon, row.label, row.page != null) {
-                                if (row.page != null) page = row.label else { expanded = false; row.onPick() }
-                            }
+                        InsertGridRows(imageRows) { row ->
+                            if (row.page != null) page = row.label else { expanded = false; row.onPick() }
                         }
                     }
                     InsertCard(stringResource(R.string.insert_group_audio)) {
-                        // One recording at a time, so while one runs, here or in the other pane, this says where.
-                        InsertCardRow(
-                            XnotesIcons.mic,
-                            stringResource(R.string.record_audio),
-                            enabled = recording == null,
-                            supporting = when {
-                                recording == null -> null
-                                recording.owner === owner -> stringResource(R.string.recording_in_progress)
-                                else -> stringResource(R.string.recording_other_pane)
-                            },
-                        ) { expanded = false; onRecord() }
-                        CardDivider(ROW_INSET)
-                        InsertCardRow(XnotesIcons.music, stringResource(R.string.audio_from_file)) { expanded = false; onAudioFromFile() }
+                        Row(
+                            Modifier.fillMaxWidth().padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            // One recording at a time, so while one runs, here or in the other pane, this says where.
+                            InsertCardTile(
+                                XnotesIcons.mic,
+                                stringResource(R.string.record_audio),
+                                enabled = recording == null,
+                                supporting = when {
+                                    recording == null -> null
+                                    recording.owner === owner -> stringResource(R.string.recording_in_progress)
+                                    else -> stringResource(R.string.recording_other_pane)
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) { expanded = false; onRecord() }
+                            InsertCardTile(
+                                XnotesIcons.music,
+                                stringResource(R.string.audio_from_file),
+                                modifier = Modifier.weight(1f),
+                            ) { expanded = false; onAudioFromFile() }
+                        }
                     }
                     if (linkRows.isNotEmpty()) InsertCard(stringResource(R.string.insert_group_link)) {
-                        linkRows.forEachIndexed { i, row ->
-                            if (i > 0) CardDivider(ROW_INSET)
-                            InsertCardRow(row.icon, row.label) { expanded = false; row.onPick() }
-                        }
+                        InsertGridRows(linkRows) { row -> expanded = false; row.onPick() }
                     }
                 }
             }
@@ -106,6 +113,84 @@ internal fun InsertButton(
 }
 
 private val ROW_INSET = 14.dp
+private val INSERT_MENU_WIDTH: Dp = 336.dp
+
+/** A compact two-column grid of [rows] inside one Insert card. */
+@Composable
+private fun InsertGridRows(
+    rows: List<InsertRow>,
+    onRow: (InsertRow) -> Unit,
+) {
+    Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                pair.forEach { row ->
+                    InsertCardTile(
+                        icon = row.icon,
+                        label = row.label,
+                        more = row.page != null,
+                        modifier = Modifier.weight(1f),
+                    ) { onRow(row) }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** A half-width Insert tile: icon, wrapping label (and optional supporting line), and a chevron when it opens more. */
+@Composable
+private fun InsertCardTile(
+    icon: ImageVector,
+    label: String,
+    more: Boolean = false,
+    enabled: Boolean = true,
+    supporting: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val ink = (if (enabled) palette.text else palette.disabled).toComposeColor()
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            icon,
+            null,
+            tint = if (enabled) palette.textDim.toComposeColor() else ink,
+            modifier = Modifier.size(18.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                label,
+                color = ink,
+                fontSize = 13.sp,
+                lineHeight = 15.sp,
+                maxLines = if (supporting == null) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            supporting?.let {
+                Text(
+                    it,
+                    color = palette.textDim.toComposeColor(),
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (more) {
+            Icon(XnotesIcons.next, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(14.dp))
+        }
+    }
+}
 
 /** One group of the Insert menu: its [caption], then a card of rows, as the other tool menus lay out. */
 @Composable

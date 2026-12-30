@@ -12,6 +12,10 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Compact two-column Insert menu
+
+- Refactored the toolbar **Insert** menu (shared by regular notes, infinite canvases and the insert button) into a wider, compact two-column grid instead of a long single-column list. Image, link and audio actions now sit in half-width tiles with 48 dp touch targets, wrapping labels, optional supporting lines and chevrons for sub-pages; the menu is about half as tall and stays comfortable on phones while preserving every existing item and the stickers/handwrite sub-pages.
+
 ### Insert pixel paint: create a new painting in place
 
 - The Insert → **Insert pixel paint** picker on both regular notes and infinite canvases now offers **New pixel painting** alongside existing standalone `.pcanva` paintings. Choosing it opens a fresh blank painting in the full pixel-paint editor (sized from the New Painting defaults: paper preset, orientation, DPI and colour profile) with a white background layer and transparent ink layer.
