@@ -6,14 +6,16 @@ import org.junit.Test
 
 class LodTest {
 
-    @Test fun losslessLevelIsAlwaysAvailable() {
-        assertEquals(0.0, Lod.toleranceFor(0), 1e-12)
+    @Test fun finestLevelIsAlwaysAvailable() {
+        assertEquals(StrokeTessellator.DEFAULT_TOLERANCE, Lod.toleranceFor(0), 1e-12)
         assertEquals(Double.POSITIVE_INFINITY, Lod.maxZoomFor(0), 0.0)
     }
 
-    @Test fun deepZoomUsesTheExactGeometry() {
+    @Test fun deepZoomUsesTheFinestGeometryAndNormalZoomUsesTheScreenBudget() {
         assertEquals(0, Lod.levelFor(64.0))
-        assertEquals(0, Lod.levelFor(1.0))
+        val normal = Lod.levelFor(1.0)
+        assertEquals(0.5, Lod.toleranceFor(normal), 1e-12)
+        assertTrue(normal > 0)
     }
 
     @Test fun zoomingOutMovesToCoarserLevels() {
@@ -36,7 +38,7 @@ class LodTest {
 
     @Test fun everyChosenLevelStaysWithinTheScreenErrorBudget() {
         var z = 0.01
-        while (z <= 128.0) {
+        while (z <= CanvasViewport.MAX_ZOOM) {
             val level = Lod.levelFor(z)
             assertTrue(
                 "level $level at zoom $z exceeds the budget",
@@ -108,9 +110,10 @@ class LodTest {
         }
     }
 
-    @Test fun meshToleranceIsLosslessWhenZoomedIn() {
+    @Test fun meshToleranceIsFinestAtMaxZoomAndScreenBudgetedAtNormalZoom() {
         assertEquals(StrokeTessellator.DEFAULT_TOLERANCE, ItemMesher.toleranceForZoom(64.0), 1e-12)
-        assertEquals(StrokeTessellator.DEFAULT_TOLERANCE, ItemMesher.toleranceForZoom(1.0), 1e-12)
+        assertEquals(0.5, ItemMesher.toleranceForZoom(1.0), 1e-12)
+        assertTrue(ItemMesher.toleranceForZoom(2.0) < ItemMesher.toleranceForZoom(1.0))
     }
 
     @Test fun meshToleranceCoarsensWhenZoomedOut() {

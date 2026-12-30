@@ -514,10 +514,10 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
     private var textRefinePending = false
 
-    /** Lod level each committed stroke was meshed at. Strokes are the only items meshed through
-     * the Lod budget on the direct path (labelled shapes go through the text worker, images and
-     * text boxes through their own raster paths). */
-    private val strokeLodLevel = java.util.IdentityHashMap<Stroke, Int>()
+    /** Lod level each directly meshed item was tessellated at. Labelled shapes/tables use the
+     * text worker and images/text boxes use their own raster paths; direct shapes, connectors,
+     * tape, stickies, audio pills and strokes are tracked here for zoom refinement. */
+    private val itemLodLevel = java.util.IdentityHashMap<CanvasItem, Int>()
     private var lodLastNeeded = -1
     private val lodRefineRunnable = Runnable {
         lodRefinePending = false
@@ -575,11 +575,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         }
         if (isCullHuge()) return
         val needed = Lod.levelFor(viewport.zoom)
-        val pending = ArrayList<Stroke>()
+        val pending = ArrayList<CanvasItem>()
         for (item in document.itemsInUnsorted(viewport.cullRect(96.0))) {
-            val s = item as? Stroke ?: continue
-            if ((strokeLodLevel[s] ?: 0) != needed) {
-                pending.add(s)
+            val level = itemLodLevel[item] ?: continue
+            if (level != needed) {
+                pending.add(item)
                 if (pending.size >= REFINE_SCAN_CAP) break
             }
         }
@@ -587,7 +587,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         refineStrokeLodBatch(pending, needed, 0)
     }
 
-    private fun refineStrokeLodBatch(pending: List<Stroke>, needed: Int, from: Int) {
+    private fun refineStrokeLodBatch(pending: List<CanvasItem>, needed: Int, from: Int) {
         if (interaction.mode != CanvasPointerMode.IDLE) return
         if (Lod.levelFor(viewport.zoom) != needed) {
             scheduleLodRefine()
@@ -596,7 +596,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val end = minOf(from + LOD_REFINE_BATCH, pending.size)
         for (i in from until end) {
             val s = pending[i]
-            if (document.holds(s) && (strokeLodLevel[s] ?: 0) != Lod.levelFor(viewport.zoom)) {
+            if (document.holds(s) && (itemLodLevel[s] ?: 0) != Lod.levelFor(viewport.zoom)) {
                 pushItem(s)
             }
         }
@@ -614,9 +614,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         var done = 0
         for (item in document.itemsInUnsorted(viewport.cullRect(96.0))) {
             if (done >= LOD_UPGRADE_BURST) break
-            val s = item as? Stroke ?: continue
-            if ((strokeLodLevel[s] ?: 0) > needed) {
-                pushItem(s)
+            val level = itemLodLevel[item] ?: continue
+            if (level > needed) {
+                pushItem(item)
                 done++
             }
         }
@@ -859,7 +859,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             itemsRevision++
             sceneBuildRemoved.add(item) // a pending load batch must not resurrect this item
             if (textResizeState?.item === item) textResizeState = null
-            if (item is Stroke) strokeLodLevel.remove(item)
+            itemLodLevel.remove(item)
             // Drop any mesh job still running for it, so its result cannot file the record again.
             if (item is ImageItem) vectorMeshGen.remove(item)
             textMeshes.cancel(item)
@@ -974,6 +974,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     /** Tessellate [item] and hand the triangles to the renderer, or drop it if it draws nothing. */
     private fun pushItem(item: CanvasItem) {
+        // Cleared up front; direct-mesh branches set it again after rebuilding. Async/raster paths
+        // (images, text, labelled shapes) deliberately opt out of the geometry LOD map.
+        itemLodLevel.remove(item)
         // An item on a hidden layer has no triangles; showing the layer again re-pushes it.
         if (!document.layers.shows(item)) {
             scene.remove(item)
@@ -1008,21 +1011,19 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         // Hiding/removing a label also invalidates any older visible-text result.
         textMeshes.cancel(item)
         preparedText.remove(item)
-        val stroke = item as? Stroke
-        val lodLevel = if (stroke != null) Lod.levelFor(viewport.zoom) else null
+        val lodLevel = Lod.levelFor(viewport.zoom)
         val started = System.nanoTime()
         Trace.beginSection("Xnotes.item.mesh")
         val meshed = try {
-            if (stroke != null) ItemMesher.mesh(stroke, ItemMesher.toleranceForZoom(viewport.zoom))
-            else ItemMesher.mesh(item)
+            ItemMesher.mesh(item, ItemMesher.toleranceForZoom(viewport.zoom))
         } finally { Trace.endSection() }
         scene.lastTessellateMs = (System.nanoTime() - started) / 1_000_000.0
         if (meshed == null || meshed.isEmpty) {
-            if (stroke != null) strokeLodLevel.remove(stroke)
+            itemLodLevel.remove(item)
             scene.remove(item)
             return
         }
-        if (stroke != null) strokeLodLevel[stroke] = lodLevel!!
+        itemLodLevel[item] = lodLevel
         scene.upsert(item, invertParts(meshed.parts), meshed.bounds, committingWetStroke)
     }
 
@@ -1480,7 +1481,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private fun rebuildScene() {
         sceneBuild.cancel()
         sceneBuildRemoved.clear()
-        strokeLodLevel.clear()
+        itemLodLevel.clear()
         scene.reset()
         vectorMeshGen.clear()
         textMeshes.clear()

@@ -119,9 +119,10 @@ object ItemMesher {
     private val labelMeasurer: TextMeasurer by lazy { com.xnotes.platform.AndroidTextMeasurer() }
 
     /**
-     * Tessellation tolerance for vector ink at [zoom]: the finest geometry that stays within the
-     * half-pixel screen error budget. Zoomed in this is the lossless default; zoomed out the
-     * coarser Lod levels drop cap/join discs that would cover fractions of a pixel.
+     * Tessellation tolerance for vector geometry at [zoom]: the coarsest Lod level that still
+     * stays within the half-pixel screen error budget, never finer than the lossless maximum-zoom
+     * default. At 1x this is 0.5 content px instead of 64x-zoom detail; at 64x it is the exact
+     * default.
      */
     fun toleranceForZoom(zoom: Double): Double =
         maxOf(StrokeTessellator.DEFAULT_TOLERANCE, Lod.toleranceFor(Lod.levelFor(zoom)))

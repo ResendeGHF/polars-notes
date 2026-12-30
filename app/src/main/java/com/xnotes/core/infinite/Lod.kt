@@ -12,10 +12,21 @@ package com.xnotes.core.infinite
  */
 object Lod {
 
-    /** Allowed deviation per level, in content pixels. Index 0 is lossless. */
-    val TOLERANCES = doubleArrayOf(0.0, 0.6, 2.5, 10.0)
+    /**
+     * Allowed deviation per level, in content pixels. Level 0 is the finest geometry (half a
+     * screen pixel at [CanvasViewport.MAX_ZOOM]); each step doubles the allowed chord error.
+     * The ladder spans the whole zoom range so normal 1x editing can use a 0.5 px screen error
+     * budget instead of tessellating every stroke for 64x zoom.
+     */
+    val TOLERANCES: DoubleArray = buildList {
+        var t = StrokeTessellator.DEFAULT_TOLERANCE
+        while (t <= 16.0) {
+            add(t)
+            t *= 2.0
+        }
+    }.toDoubleArray()
 
-    /** Levels available, counting the lossless one. */
+    /** Levels available, from finest (index 0) to coarsest. */
     val LEVELS: Int get() = TOLERANCES.size
 
     /** Screen-space error budget, in device pixels. Half a pixel is under the visible threshold. */
@@ -38,6 +49,7 @@ object Lod {
      * and swap on a zoom change, so this is the threshold that triggers the swap.
      */
     fun maxZoomFor(level: Int): Double {
+        if (level <= 0) return Double.POSITIVE_INFINITY
         val tol = toleranceFor(level)
         return if (tol <= 0.0) Double.POSITIVE_INFINITY else SCREEN_ERROR_PX / tol
     }
