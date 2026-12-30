@@ -12,6 +12,10 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Copy and share cast links
+
+- The Cast tray popover now has **Copy link** and **Share link** buttons while casting. **Copy link** copies the complete `http://<ip>:<port>/?k=<code>` URL (including the per-session security code) as sensitive clipboard text, so Android 13+ hides it from clipboard previews, and shows a brief "Link copied" confirmation. **Share link** opens the system share sheet with the full URL, avoiding manual entry of the address and code.
+
 ### Flicker-free modals and fast, lightweight motion
 
 - Fixed every in-window popup/menu/modal flashing at the top-left `(0,0)` before jumping to its anchor: the glass menu layer stayed unmounted while closed, so its first open frame had no host bounds and fell back to the pane edge. The host is now kept measured, and a sheet waits for both host and opener bounds before drawing, then rises/fades in place with a fast 120 ms eased layer-only animation.

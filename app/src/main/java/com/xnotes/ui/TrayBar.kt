@@ -1,5 +1,7 @@
 package com.xnotes.ui
 
+import android.content.ClipboardManager
+import android.content.Intent
 import android.os.BatteryManager
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -77,6 +79,7 @@ import com.xnotes.core.tray.Run
 import com.xnotes.core.tray.TrayItem
 import com.xnotes.core.tray.TraySide
 import com.xnotes.core.tray.TrayTime
+import com.xnotes.platform.SystemClipboard
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
@@ -783,7 +786,16 @@ private fun StepButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun CastPopover(cast: Cast) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val url = cast.url
+    var copied by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1600L)
+            copied = false
+        }
+    }
     if (url != null) {
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(panelColors().card).padding(12.dp),
@@ -799,6 +811,29 @@ private fun CastPopover(cast: Cast) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TallButton(
+                    stringResource(if (copied) R.string.cast_link_copied else R.string.cast_copy_link),
+                    Modifier.weight(1f),
+                    main = true,
+                ) {
+                    clipboard?.let { SystemClipboard.putText(it, context.getString(R.string.cast_link_label), url) }
+                    copied = true
+                }
+                TallButton(stringResource(R.string.cast_share_link), Modifier.weight(1f)) {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, url)
+                        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.cast_link_label))
+                    }
+                    runCatching {
+                        context.startActivity(
+                            Intent.createChooser(send, context.getString(R.string.cast_share_chooser))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
             }
         }
     }
