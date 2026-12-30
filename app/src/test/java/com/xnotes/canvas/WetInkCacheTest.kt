@@ -150,6 +150,19 @@ class WetInkCacheTest {
         assertFalse(cache.paint(r, liveStroke(Tool.PEN, 300), 1.0, maxPixels = 16L))
     }
 
+    @Test fun largeSurfaceCanBeReleasedAfterPenUpWhileSmallSurfacesStayReusable() {
+        frame(liveStroke(Tool.PEN, 300))
+        val bytes = cache.surfaceBytes()
+        assertTrue("a baked stroke should hold a surface", bytes > 0L)
+        cache.releaseIfLargerThan(bytes)
+        assertEquals("a surface at/under the threshold is kept for reuse", bytes, cache.surfaceBytes())
+        val surface = factory.created.last()
+        assertFalse(surface.recycled)
+        cache.releaseIfLargerThan(bytes - 1)
+        assertEquals("an oversized surface is released", 0L, cache.surfaceBytes())
+        assertTrue("releasing must recycle the backing surface", surface.recycled)
+    }
+
     @Test fun growthKeepsTheSurfaceOnTheOldPixelGrid() {
         // Every growth blits the old pixels into the new buffer. Anchored off the grid that blit
         // resamples them, and a long stroke would go soft behind the nib one growth at a time.

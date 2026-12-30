@@ -2118,6 +2118,7 @@ class CanvasState(
         hlCaches.clear()
         unbaked.clear()
         wetInk.clear()
+        wetInkActive = false
         cacheGen++
         sharpGen++
     }
@@ -2145,6 +2146,7 @@ class CanvasState(
         for (e in hlCaches.values) e.surface.recycle()
         hlCaches.clear()
         wetInk.clear()
+        wetInkActive = false
         cacheGen++
         sharpGen++
     }
@@ -2156,6 +2158,9 @@ class CanvasState(
      */
     private val wetInk = WetInkCache(surfaceFactory)
 
+    /** True while [paintLiveStroke] is feeding the current stroke; keeps budget pruning from pulling the surface mid-stroke. */
+    private var wetInkActive = false
+
     /**
      * Paint the live stroke, through the wet cache when it will take it. Called inside the page's
      * own transform, so everything the cache does is in page space, exactly like the page caches.
@@ -2165,6 +2170,7 @@ class CanvasState(
      * ribbon is the cheaper of the two.
      */
     fun paintLiveStroke(r: Renderer, stroke: Stroke, pageIndex: Int?) {
+        wetInkActive = true
         val page = document.pages.getOrNull(pageIndex ?: -1)
         // A toggle mid-stroke drops the wet cache (see invalidateAllCaches), so the flag cannot
         // change under runs already baked: baked surface and live tail always agree.
@@ -2176,6 +2182,19 @@ class CanvasState(
             if (!wetInk.paint(rr, stroke, res, cap)) stroke.paint(rr)
         } finally {
             if (page != null) resetContentRenderer(r)
+        }
+    }
+
+    /**
+     * Called on pen-up (including cancelled strokes): the wet surface is no longer live, so a large
+     * one is released and the page cache budget is enforced with the now-idle wet/sharp surfaces counted.
+     */
+    fun liveStrokeEnded() {
+        wetInkActive = false
+        wetInk.releaseIfLargerThan(WET_SURFACE_RETAIN_BYTES)
+        val budget = cacheBudgetBytes
+        if (budget in 1 until Long.MAX_VALUE && wetInk.surfaceBytes() > 0L && trackedCacheBytes() > budget) {
+            trimCachesToBudget()
         }
     }
 
@@ -2310,18 +2329,30 @@ class CanvasState(
     private fun surfaceBytes(surface: RasterSurface): Long =
         surface.width.toLong() * surface.height.toLong() * 4L
 
-    /**
-     * Enforce [cacheBudgetBytes] after the band keep set has been pruned. Pages currently visible
-     * are never evicted here (blanking the screen is worse than a temporary overshoot); off-screen
-     * prefetched pages and highlighters are dropped until the budget is met.
-     */
-    private fun trimCachesToBudget() {
-        val budget = cacheBudgetBytes
-        if (budget <= 0L || budget == Long.MAX_VALUE) return
+    /** All page-cache, sharp-frame and wet-ink bitmap bytes currently retained. */
+    private fun trackedCacheBytes(): Long {
         var total = 0L
         for (e in caches.values) total += surfaceBytes(e.surface)
         for (e in bgCaches.values) total += surfaceBytes(e.surface)
         for (e in hlCaches.values) total += surfaceBytes(e.surface)
+        sharpFrame?.let {
+            total += surfaceBytes(it.base)
+            total += surfaceBytes(it.ink)
+        }
+        total += wetInk.surfaceBytes()
+        return total
+    }
+
+    /**
+     * Enforce [cacheBudgetBytes] after the band keep set has been pruned. Pages currently visible
+     * and the active sharp viewport are never evicted here (blanking the screen is worse than a
+     * temporary overshoot), but their bytes count toward the budget so off-screen prefetched pages
+     * and highlighters are dropped sooner; an idle wet surface is released as a last step.
+     */
+    private fun trimCachesToBudget() {
+        val budget = cacheBudgetBytes
+        if (budget <= 0L || budget == Long.MAX_VALUE) return
+        var total = trackedCacheBytes()
         if (total <= budget) return
         val range = visiblePageRange()
         val visibleNow: Set<Page> = if (range == null) emptySet() else {
@@ -2353,6 +2384,10 @@ class CanvasState(
             e.value.surface.recycle()
             staleInk.remove(e.key)
             inkIt.remove()
+        }
+        if (total > budget && !wetInkActive && wetInk.surfaceBytes() > 0L) {
+            total -= wetInk.surfaceBytes()
+            wetInk.clear()
         }
     }
 
@@ -2768,12 +2803,8 @@ class CanvasState(
     )
 
     fun cacheSnapshot(): CacheSnapshot {
-        var bytes = 0L
-        for (e in caches.values) bytes += e.surface.width.toLong() * e.surface.height * 4L
-        for (e in bgCaches.values) bytes += e.surface.width.toLong() * e.surface.height * 4L
-        for (e in hlCaches.values) bytes += e.surface.width.toLong() * e.surface.height * 4L
         val visible = visiblePageRange()?.let { it.last - it.first + 1 } ?: 0
-        return CacheSnapshot(visible, caches.size, bgCaches.size, bytes)
+        return CacheSnapshot(visible, caches.size, bgCaches.size, trackedCacheBytes())
     }
 
     /** Last note-open timings (ms), for the debug overlay; -1 until the first open. [lastOpenReadMs]
@@ -2847,6 +2878,9 @@ class CanvasState(
 
         /** Padding (content px) around a highlighter's bounds in its cached bitmap, for AA edges. */
         const val HL_PAD = 2.0
+
+        /** Wet-ink surfaces up to this size stay for reuse between strokes; larger ones are released at pen-up. */
+        const val WET_SURFACE_RETAIN_BYTES = 8L * 1024 * 1024
 
         /** Padding (content px) around a replayed or repaired dirty rect, for AA edges. */
         const val SHARP_EDIT_PAD = 2.0

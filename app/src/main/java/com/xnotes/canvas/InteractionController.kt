@@ -2736,6 +2736,7 @@ class InteractionController(
             snappedSelectionPendingMenu = false
             refreshSelectionMenu()
         }
+        state.liveStrokeEnded()
         requestRender()
         // The model now holds the stroke; the host hides any external wet layer once the
         // canvas has published the frame carrying it, so no refresh drops the ink.
@@ -8199,6 +8200,7 @@ class InteractionController(
             state.invalidateCachesForZoom()
         }
         mode = PointerMode.IDLE
+        state.liveStrokeEnded()
     }
 
     private fun resolvePressure(e: MotionEvent, pointerIndex: Int, toolType: Int): Double =

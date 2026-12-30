@@ -92,6 +92,22 @@ class WetInkCache(private val surfaceFactory: SurfaceFactory) {
         return true
     }
 
+    /** Bytes currently held by the baked ink surface; zero when none is retained. */
+    fun surfaceBytes(): Long {
+        val s = surface ?: return 0L
+        return s.width.toLong() * s.height.toLong() * 4L
+    }
+
+    /**
+     * Release the retained surface once it outgrows [maxBytes]. Small surfaces stay for the next
+     * stroke to rinse and reuse; a surface grown by a long sweep can be tens of megabytes and is
+     * not worth carrying while the pen is up.
+     */
+    fun releaseIfLargerThan(maxBytes: Long) {
+        val s = surface ?: return
+        if (s.width.toLong() * s.height.toLong() * 4L > maxBytes) clear()
+    }
+
     /** Let the surface go: a document closed, a memory trim, or the caches dropped wholesale. */
     fun clear() {
         surface?.recycle()
