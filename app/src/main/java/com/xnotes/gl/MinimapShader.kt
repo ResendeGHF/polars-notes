@@ -54,13 +54,16 @@ class MinimapShader(contextGen: Int) {
     }
 
     /** Fill [rect] (device pixels, y down) with [color] in the current batch. */
-    fun fill(rect: Rect, color: Rgba) {
-        if (rect.w <= 0.0 || rect.h <= 0.0) return
+    fun fill(rect: Rect, color: Rgba) = fillPx(rect.left, rect.top, rect.right, rect.bottom, color)
+
+    /** Fill a device-pixel box given by its edges, avoiding a temporary [Rect] on the per-frame path. */
+    fun fillPx(left: Double, top: Double, right: Double, bottom: Double, color: Rgba) {
+        if (right <= left || bottom <= top) return
         ensureRoom()
-        val x0 = (rect.left / viewW * 2.0 - 1.0).toFloat()
-        val y0 = (1.0 - rect.top / viewH * 2.0).toFloat()
-        val x1 = (rect.right / viewW * 2.0 - 1.0).toFloat()
-        val y1 = (1.0 - rect.bottom / viewH * 2.0).toFloat()
+        val x0 = (left / viewW * 2.0 - 1.0).toFloat()
+        val y0 = (1.0 - top / viewH * 2.0).toFloat()
+        val x1 = (right / viewW * 2.0 - 1.0).toFloat()
+        val y1 = (1.0 - bottom / viewH * 2.0).toFloat()
         val r = color.r / 255f
         val g = color.g / 255f
         val b = color.b / 255f
@@ -75,11 +78,15 @@ class MinimapShader(contextGen: Int) {
     }
 
     /** Outline [rect] with a [width]-pixel border, as four fills in the current batch. */
-    fun outline(rect: Rect, width: Double, color: Rgba) {
-        fill(Rect(rect.left, rect.top, rect.w, width), color)
-        fill(Rect(rect.left, rect.bottom - width, rect.w, width), color)
-        fill(Rect(rect.left, rect.top, width, rect.h), color)
-        fill(Rect(rect.right - width, rect.top, width, rect.h), color)
+    fun outline(rect: Rect, width: Double, color: Rgba) =
+        outlinePx(rect.left, rect.top, rect.right, rect.bottom, width, color)
+
+    /** Outline a device-pixel box given by its edges. */
+    fun outlinePx(left: Double, top: Double, right: Double, bottom: Double, width: Double, color: Rgba) {
+        fillPx(left, top, right, top + width, color)
+        fillPx(left, bottom - width, right, bottom, color)
+        fillPx(left, top, left + width, bottom, color)
+        fillPx(right - width, top, right, bottom, color)
     }
 
     /** Upload and draw everything staged since [begin] in one call. */

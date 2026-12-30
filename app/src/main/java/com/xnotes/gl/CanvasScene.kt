@@ -194,16 +194,22 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     /** Bumped by any change to the records, so the cached halo layer knows it is stale. */
     private var revision = 0
 
-    /** Viewport and revision the visible set was last collected for; a match reuses it. */
-    private var lastCullView: Rect? = null
     private var lastCullRevision = -1
     /**
-     * Expanded cull bounds: the last collection covered this plus a margin, so small pans reuse
-     * the set with only uniforms changing. Re-culls only when the view leaves the margin, the
-     * zoom moves, or the content revision moves.
+     * Expanded cull bounds as loose edges: the last collection covered the view plus a margin, so
+     * small pans reuse the set with only uniforms changing. Re-culls only when the view leaves the
+     * margin, the zoom moves, or the content revision moves. Stored as primitives so a moving
+     * camera does not allocate a Rect on every cull.
      */
-    private var lastCullExpanded: Rect? = null
+    private var hasCullExpanded = false
+    private var lastCullLeft = 0.0
+    private var lastCullTop = 0.0
+    private var lastCullRight = 0.0
+    private var lastCullBottom = 0.0
     private var lastCullZoom = Double.NaN
+
+    /** The current frame's view rectangle, reused by the commit and lift passes. */
+    private var frameView: Rect? = null
 
     /** Frames that reused the visible set, for the debug HUD. */
     private var cullSkippedTotal = 0
@@ -241,13 +247,31 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private var lastMinimapBounds: Rect? = null
 
     /** Cached minimap dots/panel/extent: recomputed throttled, replayed every frame. */
-    private var minimapDots: List<Rect> = emptyList()
+    // Dots are stored flat as device-pixel left/top/right/bottom quads, so a refresh allocates no
+    // per-dot Rect objects and the per-frame replay just streams them into one vertex buffer.
+    private var minimapDots = DoubleArray(0)
+    private var minimapDotCount = 0
     private var minimapPanel: Rect = Rect(0.0, 0.0, 0.0, 0.0)
     private var minimapExtent: Rect? = null
+    /** Minimap colours derived from [FrameState.accent]/paper, kept until those inputs change. */
+    private var minimapAccentKey: Rgba? = null
+    private var minimapOutlineColor = Rgba(0, 0, 0, 0)
+    private var minimapDotColor = Rgba(0, 0, 0, 0)
+    private var minimapPaperKey: Rgba? = null
+    private var minimapPaperDim = Rgba(0, 0, 0, 0)
 
     /** The same for the dragged selection's halos, plus the point in the drag they were built at. */
-    private var liftHaloKey: String? = null
+    private var liftHaloBuilt = false
+    private var liftHaloRevision = -1
+    private var liftHaloZoom = Double.NaN
+    private var liftHaloScrollX = Double.NaN
+    private var liftHaloScrollY = Double.NaN
+    private var liftHaloW = -1
+    private var liftHaloH = -1
     private var liftHaloAt = LiftTransform.NONE
+
+    /** Scratch device-pixel patch for a glow halo, reused for every halo pass. */
+    private val glowPatchScratch = IntArray(4)
 
     private var ink: InkShader? = null
     private var cover: CoverShader? = null
@@ -541,20 +565,21 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         // superset with only shader uniforms changing. Re-culls only when the view leaves the
         // margin, the zoom moves, or the content changed.
         val view = viewRect(frame)
-        val expanded = lastCullExpanded
         val zoomSame = frame.zoom == lastCullZoom
-        if (revision == lastCullRevision && zoomSame && expanded != null &&
-            expanded.left <= view.left && expanded.top <= view.top &&
-            expanded.right >= view.right && expanded.bottom >= view.bottom
+        if (revision == lastCullRevision && zoomSame && hasCullExpanded &&
+            lastCullLeft <= view.left && lastCullTop <= view.top &&
+            lastCullRight >= view.right && lastCullBottom >= view.bottom
         ) {
             cullSkippedTotal++
         } else {
             val marginW = (view.w * CULL_MARGIN_FRACTION).coerceAtLeast(CULL_MARGIN_MIN_PX / frame.zoom)
             val marginH = (view.h * CULL_MARGIN_FRACTION).coerceAtLeast(CULL_MARGIN_MIN_PX / frame.zoom)
-            val collectRect = Rect(view.x - marginW, view.y - marginH, view.w + marginW * 2, view.h + marginH * 2)
-            collectVisible(collectRect)
-            lastCullView = view
-            lastCullExpanded = collectRect
+            lastCullLeft = view.x - marginW
+            lastCullTop = view.y - marginH
+            lastCullRight = view.right + marginW
+            lastCullBottom = view.bottom + marginH
+            collectVisible(lastCullLeft, lastCullTop, lastCullRight, lastCullBottom)
+            hasCullExpanded = true
             lastCullRevision = revision
             lastCullZoom = frame.zoom
             lastVisibleItems = visible.size
@@ -851,16 +876,21 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         // read the same as 250 of them at this scale, for a quarter of the draw calls.
         val total = records.size
         val stride = if (total > MINIMAP_MAX_DOTS) (total + MINIMAP_MAX_DOTS - 1) / MINIMAP_MAX_DOTS else 1
-        val dots = ArrayList<Rect>(minOf(total, MINIMAP_MAX_DOTS) + 1)
+        val need = (minOf(total, MINIMAP_MAX_DOTS) + 1) * 4
+        if (minimapDots.size < need) minimapDots = DoubleArray(need)
         var i = 0
+        var at = 0
         for (record in records.values) {
             if ((i++ % stride) != 0) continue
             val b = record.bounds
             val w = (b.w * scale).coerceAtLeast(MINIMAP_DOT_PX)
             val h = (b.h * scale).coerceAtLeast(MINIMAP_DOT_PX)
-            dots.add(Rect(originX + b.left * scale, originY + b.top * scale, w, h))
+            minimapDots[at++] = originX + b.left * scale
+            minimapDots[at++] = originY + b.top * scale
+            minimapDots[at++] = originX + b.left * scale + w
+            minimapDots[at++] = originY + b.top * scale + h
         }
-        minimapDots = dots
+        minimapDotCount = at
         minimapPanel = panel
         minimapExtent = extent
     }
@@ -870,16 +900,30 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val shader = minimapShader ?: return
         val extent = minimapExtent ?: return
         val panel = minimapPanel
-        val paperDim = Rgba(frame.paper.r, frame.paper.g, frame.paper.b, 210)
-        shader.begin(frame.widthPx, frame.heightPx)
-        shader.fill(panel, paperDim)
-        shader.outline(panel, 1.0, frame.accent.withAlpha(90))
-
-        val dot = frame.accent.withAlpha(150)
-        for (mapped in minimapDots) {
-            shader.fill(mapped, dot)
+        if (frame.paper != minimapPaperKey) {
+            minimapPaperKey = frame.paper
+            minimapPaperDim = Rgba(frame.paper.r, frame.paper.g, frame.paper.b, 210)
         }
-        shader.outline(Minimap.toPanel(view, extent, panel), 1.5, frame.accent)
+        if (frame.accent != minimapAccentKey) {
+            minimapAccentKey = frame.accent
+            minimapOutlineColor = frame.accent.withAlpha(90)
+            minimapDotColor = frame.accent.withAlpha(150)
+        }
+        shader.begin(frame.widthPx, frame.heightPx)
+        shader.fillPx(panel.left, panel.top, panel.right, panel.bottom, minimapPaperDim)
+        shader.outlinePx(panel.left, panel.top, panel.right, panel.bottom, 1.0, minimapOutlineColor)
+
+        val dot = minimapDotColor
+        var i = 0
+        val n = minimapDotCount
+        while (i < n) {
+            shader.fillPx(minimapDots[i], minimapDots[i + 1], minimapDots[i + 2], minimapDots[i + 3], dot)
+            i += 4
+        }
+        val scale = Minimap.scaleFor(extent, panel)
+        val vx = panel.centerX + (view.x - extent.centerX) * scale
+        val vy = panel.centerY + (view.y - extent.centerY) * scale
+        shader.outlinePx(vx, vy, vx + view.w * scale, vy + view.h * scale, 1.5, frame.accent)
         shader.flush()
         lastDrawCalls += 1
     }
@@ -1000,17 +1044,19 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         }
         val glowing = glowingScratch
         if (glowing.isEmpty()) {
-            liftHaloKey = null
+            liftHaloBuilt = false
             return
         }
-        val key = "$revision|${frame.zoom}|${frame.scrollX}|${frame.scrollY}|${frame.widthPx}x${frame.heightPx}"
         val since = liftAt.since(liftHaloAt)
         val driftPx = kotlin.math.hypot(since.dx, since.dy) * frame.zoom
         val turned = kotlin.math.abs(kotlin.math.atan2(since.b, since.a))
         // A scale is only exactly a read of the blurred picture while it stays uniform, so a
         // stretched halo is re-blurred once it has strayed far enough to show.
         val stretched = since.linearScale !in LIFT_HALO_KEEP_SCALE..(1.0 / LIFT_HALO_KEEP_SCALE)
-        if (key != liftHaloKey || driftPx > LIFT_HALO_REBUILD_PX ||
+        val sameView = liftHaloBuilt && liftHaloRevision == revision && liftHaloZoom == frame.zoom &&
+            liftHaloScrollX == frame.scrollX && liftHaloScrollY == frame.scrollY &&
+            liftHaloW == frame.widthPx && liftHaloH == frame.heightPx
+        if (!sameView || driftPx > LIFT_HALO_REBUILD_PX ||
             turned > LIFT_HALO_REBUILD_RAD || stretched
         ) {
             liftHaloAt = liftAt
@@ -1028,7 +1074,13 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 }
             }
             glowTarget.unbind(frame.widthPx, frame.heightPx)
-            liftHaloKey = key
+            liftHaloBuilt = true
+            liftHaloRevision = revision
+            liftHaloZoom = frame.zoom
+            liftHaloScrollX = frame.scrollX
+            liftHaloScrollY = frame.scrollY
+            liftHaloW = frame.widthPx
+            liftHaloH = frame.heightPx
         }
         // What is left of the drag since the layer was built, as a slide and a turn of the finished
         // picture. Device y runs down and the buffer's runs up, so the vertical term changes sign.
@@ -1054,9 +1106,15 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         lastDrawCalls++
     }
 
-    private fun viewRect(frame: FrameState) = Rect(
-        frame.scrollX, frame.scrollY, frame.widthPx / frame.zoom, frame.heightPx / frame.zoom,
-    )
+    private fun viewRect(frame: FrameState): Rect {
+        val w = frame.widthPx / frame.zoom
+        val h = frame.heightPx / frame.zoom
+        val cached = frameView
+        if (cached != null && cached.x == frame.scrollX && cached.y == frame.scrollY &&
+            cached.w == w && cached.h == h
+        ) return cached
+        return Rect(frame.scrollX, frame.scrollY, w, h).also { frameView = it }
+    }
 
     /**
      * The stroke under the pen, drawn last because it is the newest thing on the canvas. It lives
@@ -1417,7 +1475,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             // Only the stroke's own patch of screen is touched, grown by the blur's reach. A halo
             // is a small thing on a large display, and clearing and blurring the whole buffer for
             // each one is what made inking with neon crawl.
-            val patch = glowPatch(bounds, radiusPx / bufferRatioX(frame), frame) ?: continue
+            if (!computeGlowPatch(bounds, radiusPx / bufferRatioX(frame), frame)) continue
+            val patch = glowPatchScratch
             GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
 
             scissorInBuffer(patch, frame)
@@ -1466,17 +1525,21 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     }
 
     /**
-     * The item's patch of screen, in device pixels with y down, grown by the blur's reach and
-     * clipped to the viewport. Null when it falls entirely off screen.
+     * Fill [glowPatchScratch] with the item's patch of screen, in device pixels with y down, grown
+     * by the blur's reach and clipped to the viewport. False when it falls entirely off screen.
      */
-    private fun glowPatch(bounds: Rect, reachPx: Double, frame: FrameState): IntArray? {
+    private fun computeGlowPatch(bounds: Rect, reachPx: Double, frame: FrameState): Boolean {
         val pad = reachPx * 2.0 + 4.0
         val x0 = ((bounds.left - frame.scrollX) * frame.zoom - pad).toInt().coerceIn(0, frame.widthPx)
         val y0 = ((bounds.top - frame.scrollY) * frame.zoom - pad).toInt().coerceIn(0, frame.heightPx)
         val x1 = ((bounds.right - frame.scrollX) * frame.zoom + pad).toInt().coerceIn(0, frame.widthPx)
         val y1 = ((bounds.bottom - frame.scrollY) * frame.zoom + pad).toInt().coerceIn(0, frame.heightPx)
-        if (x1 <= x0 || y1 <= y0) return null
-        return intArrayOf(x0, y0, x1 - x0, y1 - y0)
+        if (x1 <= x0 || y1 <= y0) return false
+        glowPatchScratch[0] = x0
+        glowPatchScratch[1] = y0
+        glowPatchScratch[2] = x1 - x0
+        glowPatchScratch[3] = y1 - y0
+        return true
     }
 
     /** Buffer pixels per screen pixel. The buffer covers the whole screen, so this is its ratio. */
@@ -1902,16 +1965,22 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     // --- culling ---
 
-    private fun collectVisible(view: Rect) {
+    private fun collectVisible(left: Double, top: Double, right: Double, bottom: Double) {
         visible.clear()
-        for (record in oversized) if (record.bounds.intersects(view)) visible.add(record)
-        val x0 = chunkOf(view.left)
-        val y0 = chunkOf(view.top)
-        val x1 = chunkOf(view.right)
-        val y1 = chunkOf(view.bottom)
+        for (record in oversized) {
+            val b = record.bounds
+            if (b.left <= right && b.right >= left && b.top <= bottom && b.bottom >= top) visible.add(record)
+        }
+        val x0 = chunkOf(left)
+        val y0 = chunkOf(top)
+        val x1 = chunkOf(right)
+        val y1 = chunkOf(bottom)
         if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong() > MAX_QUERY_CELLS) {
             // Zoomed so far out that walking cells costs more than testing everything.
-            for (record in records.values) if (record.bounds.intersects(view)) visible.add(record)
+            for (record in records.values) {
+                val b = record.bounds
+                if (b.left <= right && b.right >= left && b.top <= bottom && b.bottom >= top) visible.add(record)
+            }
             visible.sortBy { it.z }
             dedupeSorted()
             return
@@ -1919,7 +1988,10 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         for (cy in y0..y1) {
             for (cx in x0..x1) {
                 val bucket = buckets[key(cx, cy)] ?: continue
-                for (record in bucket) if (record.bounds.intersects(view)) visible.add(record)
+                for (record in bucket) {
+                    val b = record.bounds
+                    if (b.left <= right && b.right >= left && b.top <= bottom && b.bottom >= top) visible.add(record)
+                }
             }
         }
         visible.sortBy { it.z }
