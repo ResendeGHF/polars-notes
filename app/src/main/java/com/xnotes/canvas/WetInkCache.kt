@@ -6,6 +6,7 @@ import com.xnotes.core.model.Stroke
 import com.xnotes.core.pal.InvertingRenderer
 import com.xnotes.core.pal.RasterSurface
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pal.withSave
 import com.xnotes.core.pal.SurfaceFactory
 import com.xnotes.core.stroke.WetRibbon
 import com.xnotes.core.tools.Tool

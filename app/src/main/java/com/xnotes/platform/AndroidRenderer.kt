@@ -123,6 +123,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     private val scratchSrc = android.graphics.Rect()
     private val scratchDst = RectF()
     private val scratchPath = Path()
+    private val scratchContourPath = Path()
     private var scaleStack = FloatArray(64)
     private var scaleDepth = 0
     private var scaleX = 1f
@@ -493,14 +494,16 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             }
         }
         if (p == null) {
-            canvas.drawBitmap(bmp, null, RectF(-uw / 2f, -uh / 2f, uw / 2f, uh / 2f), paint)
+            scratchDst.set(-uw / 2f, -uh / 2f, uw / 2f, uh / 2f)
+            canvas.drawBitmap(bmp, null, scratchDst, paint)
         } else {
             // The whole picture laid where its part fills the box, the clip showing only the part.
             val w = uw / p.w
             val h = uh / p.h
             val cx = (0.5 - p.centerX) * w
             val cy = (0.5 - p.centerY) * h
-            canvas.drawBitmap(bmp, null, RectF((cx - w / 2).toFloat(), (cy - h / 2).toFloat(), (cx + w / 2).toFloat(), (cy + h / 2).toFloat()), paint)
+            scratchDst.set((cx - w / 2).toFloat(), (cy - h / 2).toFloat(), (cx + w / 2).toFloat(), (cy + h / 2).toFloat())
+            canvas.drawBitmap(bmp, null, scratchDst, paint)
         }
         canvas.restore()
         if (!badge) return
@@ -518,12 +521,12 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             val r = br.toFloat()
             canvas.drawCircle(cx, cy, r, animBadgeFill)
             canvas.drawCircle(cx, cy, r, animBadgeRing)
-            val tri = Path().apply {
-                moveTo(cx - r * 0.28f, cy - r * 0.42f)
-                lineTo(cx + r * 0.48f, cy)
-                lineTo(cx - r * 0.28f, cy + r * 0.42f)
-                close()
-            }
+            val tri = scratchPath
+            tri.rewind()
+            tri.moveTo(cx - r * 0.28f, cy - r * 0.42f)
+            tri.lineTo(cx + r * 0.48f, cy)
+            tri.lineTo(cx - r * 0.28f, cy + r * 0.42f)
+            tri.close()
             canvas.drawPath(tri, animBadgeGlyph)
         }
     }
@@ -567,7 +570,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         val y0 = if (flip.y) 1.0 - v1 else v0
         val x1 = if (flip.x) 1.0 - u0 else u1
         val y1 = if (flip.y) 1.0 - v0 else v1
-        val target = RectF(
+        scratchDst.set(
             (dest.left + x0 * dest.w).toFloat(),
             (dest.top + y0 * dest.h).toFloat(),
             (dest.left + x1 * dest.w).toFloat(),
@@ -576,8 +579,8 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         canvas.save()
         // A slice may reach past the part it was cut for; the box is where the part ends.
         if (part != null) canvas.clipRect(dest.left.toFloat(), dest.top.toFloat(), dest.right.toFloat(), dest.bottom.toFloat())
-        if (flip != Flip.NONE) canvas.scale(if (flip.x) -1f else 1f, if (flip.y) -1f else 1f, target.centerX(), target.centerY())
-        canvas.drawBitmap(slice.bitmap, null, target, imagePaint)
+        if (flip != Flip.NONE) canvas.scale(if (flip.x) -1f else 1f, if (flip.y) -1f else 1f, scratchDst.centerX(), scratchDst.centerY())
+        canvas.drawBitmap(slice.bitmap, null, scratchDst, imagePaint)
         canvas.restore()
         return true
     }
@@ -686,7 +689,10 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     }
 
     private fun buildPath(contours: List<VectorContour>, rule: FillRule): Path {
-        val path = Path()
+        // Like scratchPath, every contour call site draws/clips immediately, so reuse instead of
+        // allocating a native Path per SVG/vector shape draw.
+        val path = scratchContourPath
+        path.rewind()
         path.fillType = if (rule == FillRule.EVEN_ODD) Path.FillType.EVEN_ODD else Path.FillType.WINDING
         for (c in contours) {
             path.moveTo(c.start.x.toFloat(), c.start.y.toFloat())

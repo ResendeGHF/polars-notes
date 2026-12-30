@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import com.xnotes.core.pal.withSave
 import com.xnotes.R
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors

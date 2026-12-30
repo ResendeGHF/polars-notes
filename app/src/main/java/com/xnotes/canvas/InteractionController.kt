@@ -102,6 +102,7 @@ import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pal.withSave
 import com.xnotes.core.pal.TextMeasurer
 import com.xnotes.core.room.OmitCut
 import com.xnotes.core.room.RoomCut

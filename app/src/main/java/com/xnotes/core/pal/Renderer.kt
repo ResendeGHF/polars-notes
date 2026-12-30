@@ -536,14 +536,15 @@ interface Renderer {
     /** Stand in at [box], tinted from [color], for [latex] while it is still being set. */
     fun drawMathPending(latex: String, sizePt: Double, display: Boolean, box: Rect, color: Rgba) {}
 
-    /** Run [block] between matching [save]/[restore] calls. */
-    fun withSave(block: () -> Unit) {
-        save()
-        try {
-            block()
-        } finally {
-            restore()
-        }
+}
+
+/** Run [block] between matching [save]/[restore] calls, inlined so draw paths allocate no lambda. */
+inline fun Renderer.withSave(block: () -> Unit) {
+    save()
+    try {
+        block()
+    } finally {
+        restore()
     }
 }
 

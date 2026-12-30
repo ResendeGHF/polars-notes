@@ -5,6 +5,7 @@ import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.model.paintInBands
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pal.withSave
 import com.xnotes.core.pdf.MarkupPainter
 
 /**

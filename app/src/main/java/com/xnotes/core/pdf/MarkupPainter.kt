@@ -9,6 +9,7 @@ import com.xnotes.core.model.TextMarkup
 import com.xnotes.core.pal.BlendMode
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pal.withSave
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
