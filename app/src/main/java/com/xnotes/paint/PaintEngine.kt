@@ -233,6 +233,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         /** Avoid requesting a huge, unbounded tile grid while a low-resolution preview is still shown. */
         private const val MAX_TILE_REQUESTS_PER_FRAME = 16
 
+        /** Idle background region decoders kept for reuse across tile jobs. */
+        private const val MAX_BG_DECODERS = 4
+
         /** Once a preview is magnified past this factor, refine the visible region with tiles. */
         private const val TILE_DETAIL_RATIO = 1.1f
 
@@ -433,6 +436,9 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
     private val pendingDecodes = HashSet<Long>()
+    /** Idle background region decoders, reused across tile jobs to avoid reopening the PNG header each frame. */
+    private val bgDecoderLock = Any()
+    private val bgDecoders = java.util.ArrayDeque<Pair<File, BitmapRegionDecoder>>()
     private var nextSourceGen = 1
     @Volatile private var closed = false
 
@@ -773,15 +779,59 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     }
 
     private fun closeDecoder(layer: PLayer) {
+        val oldFile = layer.decoderFile ?: layer.sourceFile
         synchronized(layer.decoderLock) {
             runCatching { layer.decoder?.recycle() }
             layer.decoder = null
             layer.decoderFile = null
         }
+        discardBgDecoders(oldFile)
     }
 
     private fun openRegionDecoder(file: File): BitmapRegionDecoder? =
         runCatching { BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
+
+    private fun acquireBgDecoder(file: File): BitmapRegionDecoder? {
+        synchronized(bgDecoderLock) {
+            val it = bgDecoders.iterator()
+            while (it.hasNext()) {
+                val (f, d) = it.next()
+                if (f == file) {
+                    it.remove()
+                    return d
+                }
+            }
+        }
+        return openRegionDecoder(file)
+    }
+
+    private fun releaseBgDecoder(file: File, decoder: BitmapRegionDecoder?) {
+        if (decoder == null) return
+        var kept = false
+        synchronized(bgDecoderLock) {
+            if (!closed && bgDecoders.size < MAX_BG_DECODERS && file.isFile) {
+                bgDecoders.addLast(file to decoder)
+                kept = true
+            }
+        }
+        if (!kept) runCatching { decoder.recycle() }
+    }
+
+    private fun discardBgDecoders(file: File?) {
+        if (file == null) return
+        var drop: ArrayList<BitmapRegionDecoder>? = null
+        synchronized(bgDecoderLock) {
+            val it = bgDecoders.iterator()
+            while (it.hasNext()) {
+                val (f, d) = it.next()
+                if (f == file) {
+                    it.remove()
+                    (drop ?: ArrayList<BitmapRegionDecoder>().also { drop = it }).add(d)
+                }
+            }
+        }
+        drop?.forEach { runCatching { it.recycle() } }
+    }
 
     private fun decodeFullRegion(file: File, rect: Rect): Bitmap? {
         val full = runCatching {
@@ -910,6 +960,57 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
+    /**
+     * Decode a rectangular band of adjacent requested tile rows in one region decode, so a PNG's
+     * top-down stream is walked once for the whole band instead of once per 512px row strip.
+     */
+    private fun decodeTileBand(
+        layer: PLayer,
+        tx0: Int,
+        tx1: Int,
+        ty0: Int,
+        ty1: Int,
+        file: File,
+        decoder: BitmapRegionDecoder?,
+    ): List<Pair<Int, Bitmap>> {
+        if (ty0 == ty1) return decodeTileRun(layer, tx0, tx1, ty0, file, decoder)
+        val left = tx0 * TILE
+        val top = ty0 * TILE
+        val right = min((tx1 + 1) * TILE, width)
+        val bottom = min((ty1 + 1) * TILE, height)
+        if (right <= left || bottom <= top) return emptyList()
+        val expected = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+        val region = decodeWithRegion(file, Rect(left, top, right, bottom), decoder) ?: return emptyList()
+        val out = ArrayList<Pair<Int, Bitmap>>(expected)
+        try {
+            if (region.width == right - left && region.height == bottom - top) {
+                for (ty in ty0..ty1) {
+                    val tileTop = ty * TILE
+                    val rh = min(TILE, height - tileTop)
+                    for (tx in tx0..tx1) {
+                        val tileLeft = tx * TILE
+                        val rw = min(TILE, width - tileLeft)
+                        val tile = runCatching {
+                            Bitmap.createBitmap(region, tileLeft - left, tileTop - top, rw, rh)
+                        }.getOrNull()
+                        if (tile != null) out.add((ty * tilesX + tx) to tile)
+                    }
+                }
+            }
+        } finally {
+            runCatching { region.recycle() }
+        }
+        if (out.size < expected) {
+            val have = out.mapTo(HashSet()) { it.first }
+            for (ty in ty0..ty1) for (tx in tx0..tx1) {
+                val key = ty * tilesX + tx
+                if (key in have) continue
+                decodeTile(layer, tx, ty, file)?.let { out.add(key to it) }
+            }
+        }
+        return out
+    }
+
     /** Load a tile into the layer's map now (used by edits, picking and preview repairs). */
     @Synchronized
     private fun loadTileNow(layer: PLayer, tx: Int, ty: Int): Bitmap? {
@@ -970,6 +1071,17 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             }
             runs.add(intArrayOf(ty, txStart, txEnd))
         }
+        // Merge adjacent rows with the same tile span into one band decode so a multi-row load
+        // walks the PNG stream once instead of once per row.
+        val bands = ArrayList<IntArray>()
+        for (run in runs) {
+            val last = bands.lastOrNull()
+            if (last != null && last[2] == run[1] && last[3] == run[2] && last[1] + 1 == run[0]) {
+                last[1] = run[0]
+            } else {
+                bands.add(intArrayOf(run[0], run[0], run[1], run[2]))
+            }
+        }
         val tokens = requested.map { token(layer.id, gen, it) }
         try {
             tileExecutor.execute {
@@ -977,10 +1089,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 var delivered = false
                 var decoder: BitmapRegionDecoder? = null
                 try {
-                    decoder = openRegionDecoder(file)
-                    for (run in runs) {
+                    decoder = acquireBgDecoder(file)
+                    for (band in bands) {
                         if (closed) break
-                        decoded.addAll(decodeTileRun(layer, run[1], run[2], run[0], file, decoder))
+                        decoded.addAll(
+                            decodeTileBand(layer, band[2], band[3], band[0], band[1], file, decoder),
+                        )
                     }
                     var notify = false
                     var callback: (() -> Unit)? = null
@@ -1003,7 +1117,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                     }
                     if (notify) runCatching { callback?.invoke() }
                 } finally {
-                    runCatching { decoder?.recycle() }
+                    releaseBgDecoder(file, decoder)
                     if (!delivered) for ((_, bmp) in decoded) runCatching { bmp.recycle() }
                     synchronized(this) { for (tok in tokens) pendingDecodes.remove(tok) }
                 }
@@ -1060,26 +1174,33 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                     if (tile != null) layer.tiles[key] = tile else complete = false
                 }
             } else {
-                // Huge canvas: decode one horizontal strip per missing run, not one region per tile.
-                for (ty in 0 until tilesY) {
-                    var tx = 0
-                    while (tx < tilesX) {
-                        val key = ty * tilesX + tx
-                        if (layer.tiles[key] != null) {
-                            tx++
-                            continue
+                // Huge canvas: decode one horizontal strip per missing run with a single reusable
+                // region decoder, so we neither open a decoder per row nor decode one region per tile.
+                var bgDecoder: BitmapRegionDecoder? = null
+                try {
+                    bgDecoder = openRegionDecoder(file)
+                    for (ty in 0 until tilesY) {
+                        var tx = 0
+                        while (tx < tilesX) {
+                            val key = ty * tilesX + tx
+                            if (layer.tiles[key] != null) {
+                                tx++
+                                continue
+                            }
+                            var txEnd = tx
+                            while (txEnd + 1 < tilesX && layer.tiles[ty * tilesX + txEnd + 1] == null) txEnd++
+                            val decoded = decodeTileRun(layer, tx, txEnd, ty, file, bgDecoder)
+                            for ((k, bmp) in decoded) {
+                                if (layer.tiles[k] == null) layer.tiles[k] = bmp else bmp.recycle()
+                            }
+                            for (x in tx..txEnd) {
+                                if (layer.tiles[ty * tilesX + x] == null) complete = false
+                            }
+                            tx = txEnd + 1
                         }
-                        var txEnd = tx
-                        while (txEnd + 1 < tilesX && layer.tiles[ty * tilesX + txEnd + 1] == null) txEnd++
-                        val decoded = decodeTileRun(layer, tx, txEnd, ty, file)
-                        for ((k, bmp) in decoded) {
-                            if (layer.tiles[k] == null) layer.tiles[k] = bmp else bmp.recycle()
-                        }
-                        for (x in tx..txEnd) {
-                            if (layer.tiles[ty * tilesX + x] == null) complete = false
-                        }
-                        tx = txEnd + 1
                     }
+                } finally {
+                    runCatching { bgDecoder?.recycle() }
                 }
             }
             full?.let { if (!it.isRecycled) it.recycle() }
@@ -3650,6 +3771,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
         previewCanvasBitmap = null
         previewCanvas = null
+        val pooledDecoders = synchronized(bgDecoderLock) {
+            val list = bgDecoders.map { it.second }
+            bgDecoders.clear()
+            list
+        }
+        for (d in pooledDecoders) runCatching { d.recycle() }
     }
 
     /** Small previews of each layer for the layer menu, bottom first; safe off the main thread. */
