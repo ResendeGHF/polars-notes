@@ -269,6 +269,27 @@ class ZipTailTest {
         assertFalse(spliced.sameAs(directoryOf(file)))
     }
 
+    @Test fun spliceValidationChecksAssetCrcNotJustSize() {
+        val original = imageFile(ByteArray(4096) { it.toByte() })
+        val file = File.createTempFile("note", ".crc").apply { deleteOnExit() }
+        val doc = docWith(strokes = 2, image = original)
+        write(doc, file)
+        val dir = directoryOf(file)
+        val expected = codec.storedEntries(doc, codec.imageAssets(doc), codec.audioAssets(doc))
+            .map { (name, f) -> ZipTail.expectedAsset(name, f) }
+        val point = ZipTail.splicePoint(dir, expected)
+        assertTrue(point != null)
+        val entry = dir.entries.sortedBy { it.localOffset }.first()
+        assertEquals(java.util.zip.CRC32().also { it.update(original.readBytes()) }.value, entry.crc)
+
+        // Same asset name and byte length, different bytes: CRC comparison must force a full rewrite.
+        val changed = imageFile(ByteArray(4096) { (it + 1).toByte() })
+        val changedDoc = docWith(strokes = 2, image = changed)
+        val changedExpected = codec.storedEntries(changedDoc, codec.imageAssets(changedDoc), codec.audioAssets(changedDoc))
+            .map { (name, f) -> ZipTail.expectedAsset(name, f) }
+        assertNull(ZipTail.splicePoint(dir, changedExpected))
+    }
+
     @Test fun otherContentOfTheSameSizeIsADifferentSave() {
         val at = 1_790_000_000_000L
         val one = zipOf("ink a", at)

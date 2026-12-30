@@ -53,8 +53,36 @@ internal object ZipTail {
         val localOffset: Long,
         val size: Long,
         val compressedSize: Long,
+        val crc: Long,
         val record: ByteArray,
     )
+
+    /** An asset as the save expects it: name, byte length and CRC-32 of the source file. */
+    class ExpectedAsset(val name: String, val size: Long, val crc: Long)
+
+    fun expectedAsset(name: String, file: java.io.File): ExpectedAsset =
+        ExpectedAsset(name, file.length(), AssetCrc.of(file))
+
+    /**
+     * Where a splice can keep the existing bundle's leading assets and replace its manifest tail:
+     * the entries it keeps and where the tail starts. Null unless every expected asset is the same
+     * name, size, STORED method and **CRC-32** as the entry ahead of the manifest; a same-size file
+     * with different bytes must force a full rewrite rather than keep stale pixels/PDF/audio.
+     */
+    fun splicePoint(
+        existing: Directory,
+        expected: List<ExpectedAsset>,
+    ): Pair<List<Entry>, Long>? {
+        val ordered = existing.entries.sortedBy { it.localOffset }
+        if (ordered.size <= expected.size) return null
+        for (i in expected.indices) {
+            val e = ordered[i]
+            val want = expected[i]
+            if (e.name != want.name || e.size != want.size || e.crc != want.crc) return null
+            if (e.method != ZipEntry.STORED) return null
+        }
+        return ordered.subList(0, expected.size) to ordered[expected.size].localOffset
+    }
 
     class Directory(val entries: List<Entry>, val offset: Long) {
 
@@ -105,6 +133,7 @@ internal object ZipTail {
                     localOffset = cd.getInt(p + 42).toLong() and MAX_U32,
                     size = cd.getInt(p + 24).toLong() and MAX_U32,
                     compressedSize = cd.getInt(p + 20).toLong() and MAX_U32,
+                    crc = cd.getInt(p + 16).toLong() and MAX_U32,
                     record = record,
                 ),
             )

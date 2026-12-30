@@ -11777,12 +11777,14 @@ class Editor(
     private fun writeNoteInPlace(uri: String, doc: Document): Boolean = runCatching {
         val assets = codec.imageAssets(doc)
         val audio = codec.audioAssets(doc)
-        val expected = codec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
+        val expected = codec.storedEntries(doc, assets, audio).map { (name, file) ->
+            com.xnotes.format.ZipTail.expectedAsset(name, file)
+        }
 
         val target = android.net.Uri.parse(uri)
         val existing = entriesOf(uri) ?: return@runCatching false
 
-        val (keep, tailStart) = splicePoint(existing, expected) ?: return@runCatching false
+        val (keep, tailStart) = com.xnotes.format.ZipTail.splicePoint(existing, expected) ?: return@runCatching false
 
         val encodeStart = System.nanoTime()
         val timing = com.xnotes.format.DocumentCodec.WriteTiming()
@@ -11827,36 +11829,16 @@ class Editor(
         }
     }.getOrDefault(false)
 
-    /**
-     * Where a save can splice into a bundle whose directory is [existing]: the entries it keeps,
-     * and where its tail starts. Null when [expected], the assets the bundle holds now, are not
-     * what leads the bundle. An assetless bundle keeps nothing and starts its tail at the manifest.
-     */
-    private fun splicePoint(
-        existing: com.xnotes.format.ZipTail.Directory,
-        expected: List<Pair<String, Long>>,
-    ): Pair<List<com.xnotes.format.ZipTail.Entry>, Long>? {
-        // Every asset has to still be the same file in the same place, or the manifest is not the
-        // only thing that changed and the whole bundle has to be rebuilt.
-        val ordered = existing.entries.sortedBy { it.localOffset }
-        if (ordered.size <= expected.size) return null
-        for (i in expected.indices) {
-            val e = ordered[i]
-            if (e.name != expected[i].first || e.size != expected[i].second) return null
-            if (e.method != java.util.zip.ZipEntry.STORED) return null
-        }
-        val tailStart = ordered[expected.size].localOffset
-        return ordered.subList(0, expected.size) to tailStart
-    }
-
     /** Save a canvas by replacing only its manifest tail, mirroring [writeNoteInPlace]. */
     private fun writeCanvasInPlace(uri: String, doc: com.xnotes.core.infinite.InfiniteDocument): Boolean = runCatching {
         val assets = canvasCodec.imageAssets(doc)
         val audio = canvasCodec.audioAssets(doc)
-        val expected = canvasCodec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
+        val expected = canvasCodec.storedEntries(doc, assets, audio).map { (name, file) ->
+            com.xnotes.format.ZipTail.expectedAsset(name, file)
+        }
         val target = android.net.Uri.parse(uri)
         val existing = entriesOf(uri) ?: return@runCatching false
-        val (keep, tailStart) = splicePoint(existing, expected) ?: return@runCatching false
+        val (keep, tailStart) = com.xnotes.format.ZipTail.splicePoint(existing, expected) ?: return@runCatching false
 
         val encodeStart = System.nanoTime()
         val timing = com.xnotes.format.CanvasCodec.WriteTiming()
@@ -12059,9 +12041,11 @@ class Editor(
     ): com.xnotes.format.XnotesPdf.Tail? {
         val assets = codec.imageAssets(doc)
         val audio = codec.audioAssets(doc)
-        val expected = codec.storedEntries(doc, assets, audio).map { (name, file) -> name to file.length() }
+        val expected = codec.storedEntries(doc, assets, audio).map { (name, file) ->
+            com.xnotes.format.ZipTail.expectedAsset(name, file)
+        }
         val existing = com.xnotes.format.ZipTail.read(tail.window(ch)) ?: return null
-        val (keep, tailStart) = splicePoint(existing, expected) ?: return null
+        val (keep, tailStart) = com.xnotes.format.ZipTail.splicePoint(existing, expected) ?: return null
         val tmp = tailZip(doc, assets, audio, timing)
         try {
             return java.io.FileInputStream(tmp).use { zip ->
