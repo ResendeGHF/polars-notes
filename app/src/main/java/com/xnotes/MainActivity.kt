@@ -2110,8 +2110,10 @@ private fun EditorScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // Keep the bar mounted as long as a pane is open, even before the first tab
                 // metadata lands. Adding or removing it later would resize the editor under the
-                // pointer and shift the page/canvas viewport mid-gesture.
-                if (editor.openPanes.isNotEmpty() && editor.tabsVisible) {
+                // pointer and shift the page/canvas viewport mid-gesture. The full-screen paint
+                // editor hides the bar (including tabs/tray): switching notes underneath an open
+                // embedded-painting editor would detach its item and lose edits.
+                if (editor.openPanes.isNotEmpty() && editor.tabsVisible && painting == null) {
                     Row(
                         Modifier.fillMaxWidth().height(com.xnotes.ui.TOP_BAR_HEIGHT).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2546,7 +2548,7 @@ private fun EditorScreen(
             if (editor.tray.preferencesOpen) {
                 com.xnotes.ui.PreferencesSheet(
                     editor,
-                    top = if (editor.openPanes.isNotEmpty() && editor.tabsVisible) 42.dp else 0.dp,
+                    top = if (editor.openPanes.isNotEmpty() && editor.tabsVisible && painting == null) 42.dp else 0.dp,
                     onImportCodeTheme = { importCodeThemeLauncher.launch(arrayOf("*/*")) },
                     onImportFont = { importFontLauncher.launch(arrayOf("*/*")) },
                     onBackup = { export ->
