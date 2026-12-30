@@ -2323,6 +2323,30 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     @Synchronized
     fun strokeMove(x: Float, y: Float, pressure: Float) {
         if (!strokeActive) return
+        strokeMoveInternal(x, y, pressure)
+        flushDirty()
+    }
+
+    /**
+     * Apply a whole MotionEvent's historical samples plus its current point under one lock and
+     * one dirty flush: stylus events can carry a dozen historical points, and flushing/invalidating
+     * (and repairing the preview bitmap) once per sample thrashed the UI thread and the bitmap
+     * cache for a single input event. [samples] holds x/y/pressure triples.
+     */
+    @Synchronized
+    fun strokeMoveBatch(samples: FloatArray, count: Int) {
+        if (!strokeActive || count <= 0) return
+        var i = 0
+        while (i < count) {
+            val at = i * 3
+            if (at + 2 >= samples.size) break
+            strokeMoveInternal(samples[at], samples[at + 1], samples[at + 2])
+            i++
+        }
+        flushDirty()
+    }
+
+    private fun strokeMoveInternal(x: Float, y: Float, pressure: Float) {
         val p = pressure.coerceIn(0.05f, 1f)
         val targetX = x.coerceIn(0f, width.toFloat() - 0.001f)
         val targetY = y.coerceIn(0f, height.toFloat() - 0.001f)
@@ -2335,7 +2359,6 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             strokeSmoothX = targetX; strokeSmoothY = targetY
         }
         drawSymmetric(strokeX, strokeY, strokePressure, strokeSmoothX, strokeSmoothY, p)
-        flushDirty()
         strokeX = strokeSmoothX; strokeY = strokeSmoothY
         strokePressure = p
     }

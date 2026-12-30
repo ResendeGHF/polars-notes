@@ -2086,6 +2086,7 @@ private class PaintCanvasView(
     private var drag: FloatArray? = null
     private val draft = ArrayList<Float>()
     private val strokePoints = ArrayList<Pt>()
+    private var strokeBatch = FloatArray(0)
     private val slop = 4 * resources.displayMetrics.density
     private var strokeMoveX = 0f
     private var strokeMoveY = 0f
@@ -2593,14 +2594,25 @@ private class PaintCanvasView(
             }
             MotionEvent.ACTION_MOVE -> if (stroking) {
                 val n = e.historySize
+                val total = n + 1
+                if (strokeBatch.size < total * 3) strokeBatch = FloatArray(total * 3)
                 for (i in 0 until n) {
-                    val hx = e.getHistoricalX(idx, i); val hy = e.getHistoricalY(idx, i)
-                    val cxp = cx(hx); val cyp = cy(hy)
-                    engine.strokeMove(cxp, cyp, historicalPressure(e, idx, i, pen))
+                    val cxp = cx(e.getHistoricalX(idx, i))
+                    val cyp = cy(e.getHistoricalY(idx, i))
+                    val at = i * 3
+                    strokeBatch[at] = cxp
+                    strokeBatch[at + 1] = cyp
+                    strokeBatch[at + 2] = historicalPressure(e, idx, i, pen)
                     strokePoints.add(Pt(cxp.toDouble(), cyp.toDouble()))
                 }
-                engine.strokeMove(cx(x), cy(y), pressureK(e, idx, pen))
-                strokePoints.add(Pt(cx(x).toDouble(), cy(y).toDouble()))
+                val curX = cx(x)
+                val curY = cy(y)
+                val at = n * 3
+                strokeBatch[at] = curX
+                strokeBatch[at + 1] = curY
+                strokeBatch[at + 2] = pressureK(e, idx, pen)
+                engine.strokeMoveBatch(strokeBatch, total)
+                strokePoints.add(Pt(curX.toDouble(), curY.toDouble()))
                 if (hypot(x - strokeMoveX, y - strokeMoveY) > slop) {
                     strokeMoveX = x; strokeMoveY = y
                     if (toolOf() == PaintTool.BRUSH && snapOf()) {
@@ -2629,21 +2641,33 @@ private class PaintCanvasView(
         val strokes = ArrayList<FloatArray>()
         val outline = shape.strokeRgba.toArgb()
         for (p in shape.paths()) for (c in p.contours) {
-            val pts = PathFlattener.flatten(c, 0.5).let { if (c.closed && it.size > 2) it + it.first() else it }
-            if (pts.size < 2) continue
-            val xy = FloatArray(pts.size * 2) { i -> (if (i % 2 == 0) pts[i / 2].x else pts[i / 2].y).toFloat() }
+            val flat = PathFlattener.flatten(c, 0.5)
+            if (flat.size < 2) continue
+            val closed = c.closed && flat.size > 2
+            val ptCount = if (closed) flat.size + 1 else flat.size
+            val xy = FloatArray(ptCount * 2)
+            for (i in 0 until ptCount) {
+                val pt = flat[if (i == flat.size) 0 else i]
+                xy[i * 2] = pt.x.toFloat()
+                xy[i * 2 + 1] = pt.y.toFloat()
+                if (i == 0) path.moveTo(pt.x.toFloat(), pt.y.toFloat())
+                else path.lineTo(pt.x.toFloat(), pt.y.toFloat())
+            }
+            if (closed) path.close()
             val fill = if (p.role == PathRole.HEAD_FILLED) outline else shape.fillRgba?.toArgb()
             if (p.role.fills && fill != null && c.closed) fills += xy to fill
             if (p.role.strokes) strokes += xy
-            val flat = PathFlattener.flatten(c, 0.5)
-            flat.forEachIndexed { i, pt ->
-                if (i == 0) path.moveTo(pt.x.toFloat(), pt.y.toFloat()) else path.lineTo(pt.x.toFloat(), pt.y.toFloat())
-            }
-            if (c.closed) path.close()
             for (pt in flat) {
+                val x0 = pt.x.toFloat()
+                val y0 = pt.y.toFloat()
                 val r = bounds
-                bounds = if (r == null) RectF(pt.x.toFloat(), pt.y.toFloat(), pt.x.toFloat(), pt.y.toFloat())
-                else RectF(min(r.left, pt.x.toFloat()), min(r.top, pt.y.toFloat()), max(r.right, pt.x.toFloat()), max(r.bottom, pt.y.toFloat()))
+                if (r == null) bounds = RectF(x0, y0, x0, y0)
+                else {
+                    if (x0 < r.left) r.left = x0
+                    if (y0 < r.top) r.top = y0
+                    if (x0 > r.right) r.right = x0
+                    if (y0 > r.bottom) r.bottom = y0
+                }
             }
         }
         val b = bounds ?: return
