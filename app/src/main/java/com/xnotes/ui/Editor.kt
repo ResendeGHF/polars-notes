@@ -117,6 +117,7 @@ import com.xnotes.core.text.FlowFrame
 import com.xnotes.core.text.FlowLayout
 import com.xnotes.core.text.FlowMargins
 import com.xnotes.core.text.FlowPainter
+import com.xnotes.platform.AndroidRasterSurface
 import com.xnotes.platform.TemplateLibrary
 import com.xnotes.core.text.FlowPos
 import com.xnotes.core.text.FlowRange
@@ -963,6 +964,7 @@ class Editor(
     /** Release derived bitmap caches while the app is hidden or under memory pressure. Main thread. */
     fun trimMemory() {
         state.releaseCachedMemory()
+        clearFlowRasters()
         synchronized(pageThumbs) { pageThumbs.evictAll() }
         synchronized(themedFlowLock) { themedFlowCache.clear() }
         infiniteOrNull?.trimMemory()
@@ -4577,6 +4579,64 @@ class Editor(
         return if (r > l && b > t) com.xnotes.core.geometry.Rect(l, t, r - l, b - t) else null
     }
 
+    /** A per-page raster of the lifted flow shared by every idle frame of the same layout. */
+    private class FlowRaster(
+        val frame: FlowFrame,
+        val pageIndex: Int,
+        val res: Double,
+        val cover: Rect,
+        val rooms: List<Any>,
+        val inverted: Boolean,
+        var surface: AndroidRasterSurface? = null,
+    ) {
+        fun matches(frame: FlowFrame, pageIndex: Int, res: Double, cover: Rect, rooms: List<Any>, inverted: Boolean): Boolean =
+            this.frame === frame && this.pageIndex == pageIndex && this.res == res &&
+                this.cover == cover && this.rooms === rooms && this.inverted == inverted
+        fun recycle() {
+            surface?.recycle()
+            surface = null
+        }
+    }
+
+    /**
+     * Lifted-flow bitmaps, keyed by page. A laid-out page only becomes a bitmap on its *second*
+     * consecutive draw for the same frame/resolution, so a continuous layout drag or keystroke
+     * stream (where every frame is new) keeps painting directly with no extra allocation, while
+     * caret/selection blinks, pans at fixed zoom, and repeated overlays reuse one blit per page.
+     */
+    private val flowRasters = object : LinkedHashMap<Page, FlowRaster>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Page, FlowRaster>): Boolean {
+            if (size <= 4) return false
+            eldest.value.recycle()
+            return true
+        }
+    }
+
+    private fun clearFlowRasters() {
+        for (e in flowRasters.values) e.recycle()
+        flowRasters.clear()
+    }
+
+    private fun buildFlowRaster(
+        frame: FlowFrame,
+        pageIndex: Int,
+        page: Page,
+        cover: Rect,
+        res: Double,
+        inverted: Boolean,
+    ): AndroidRasterSurface? {
+        val w = kotlin.math.ceil(cover.w * res).toInt().coerceAtLeast(1)
+        val h = kotlin.math.ceil(cover.h * res).toInt().coerceAtLeast(1)
+        val surface = runCatching { AndroidRasterSurface.create(w, h, 1.0) }.getOrNull() ?: return null
+        surface.fill(Rgba(0, 0, 0, 0))
+        val base = surface.renderer()
+        val r = if (inverted) com.xnotes.core.pal.InvertingRenderer(base) else base
+        r.scale(res, res)
+        r.translate(-cover.left, -cover.top)
+        FlowPainter.paintPage(r, frame, pageIndex, cover, math = false, chrome = true, omissions = page.flowOmissions())
+        return surface
+    }
+
     /**
      * Installs the flow-text painter: it draws the PUBLISHED layout snapshot for the page
      * (never the live model — cache threads call this), under the ink and over the page
@@ -4588,7 +4648,34 @@ class Editor(
             val pf = publishedFlow
             val idx = pf?.indexOf?.get(page)
             if (pf != null && idx != null) {
-                FlowPainter.paintPage(renderer, pf.frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+                val frame = pf.frame
+                val mainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                if (!state.flowLifted) {
+                    if (mainThread && flowRasters.isNotEmpty()) clearFlowRasters()
+                    FlowPainter.paintPage(renderer, frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+                } else if (mainThread && !renderer.writesText && !state.zoomingInProgress) {
+                    val cover = state.footprint(page)
+                    var res = (state.zoom * state.renderScale).coerceAtLeast(0.01)
+                    val longEdge = maxOf(cover.w, cover.h).coerceAtLeast(1.0)
+                    res = minOf(res, state.maxCachePx / longEdge).coerceAtLeast(0.01)
+                    val inverted = page.resolvedInvertColors(state.document)
+                    val existing = flowRasters[page]
+                    if (existing != null && existing.matches(frame, idx, res, cover, page.rooms, inverted)) {
+                        var surface = existing.surface
+                        if (surface == null) {
+                            surface = buildFlowRaster(frame, idx, page, cover, res, inverted)
+                            existing.surface = surface
+                        }
+                        if (surface != null) renderer.drawRaster(surface, cover)
+                        else FlowPainter.paintPage(renderer, frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+                    } else {
+                        existing?.recycle()
+                        flowRasters[page] = FlowRaster(frame, idx, res, cover, page.rooms, inverted)
+                        FlowPainter.paintPage(renderer, frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+                    }
+                } else {
+                    FlowPainter.paintPage(renderer, frame, idx, region, math = false, chrome = true, omissions = page.flowOmissions())
+                }
             }
         }
         state.paintMath = { page, renderer, region ->
@@ -18945,6 +19032,7 @@ class Editor(
     private fun setFlowLifted(lifted: Boolean) {
         if (state.flowLifted == lifted) return
         state.flowLifted = lifted
+        if (!lifted) clearFlowRasters()
         publishedFlow?.frame?.pagesWithLines()?.forEach { i ->
             state.document.pages.getOrNull(i)?.let(state::invalidatePage)
         }
