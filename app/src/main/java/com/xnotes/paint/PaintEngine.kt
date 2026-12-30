@@ -3239,10 +3239,14 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 if (l.baseColor != 0) Canvas(full).drawColor(l.baseColor)
             }
             val c = Canvas(full)
+            // Loaded tiles are exact replacements for their source region (the untouched pixels
+            // live in the decoded source). Replace rather than src-over them: drawing an identical
+            // semi-transparent tile over itself would double-blend alpha and corrupt the saved layer.
+            val tilePaint = if (needsSource) Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) } else null
             for ((key, tile) in l.tileMap) {
                 if (tile.isRecycled) continue
                 val tx = key % l.tilesX; val ty = key / l.tilesX
-                c.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), null)
+                c.drawBitmap(tile, (tx * TILE).toFloat(), (ty * TILE).toFloat(), tilePaint)
             }
             FileOutputStream(file).use { full.compress(Bitmap.CompressFormat.PNG, 100, it) }
             full.recycle()
