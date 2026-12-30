@@ -1316,7 +1316,8 @@ class DocumentCodec(
                         // load all their encoded bytes into the heap at once.
                         if (imageDir != null) {
                             val started = System.nanoTime()
-                            val f = File.createTempFile("img", null, imageDir)
+                            val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                            val f = File.createTempFile("img", ext, imageDir)
                             FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
                             timing?.assetsMs += (System.nanoTime() - started) / 1_000_000L
@@ -1459,7 +1460,8 @@ class DocumentCodec(
                 name.startsWith("assets/image-") -> {
                     if (imageDir != null) {
                         val started = System.nanoTime()
-                        val f = File.createTempFile("img", null, imageDir)
+                        val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                        val f = File.createTempFile("img", ext, imageDir)
                         val written = BundleZip.extractTo(ch, e, f, bounded)
                         if (written == null) f.delete() else {
                             imageFiles[name] = f

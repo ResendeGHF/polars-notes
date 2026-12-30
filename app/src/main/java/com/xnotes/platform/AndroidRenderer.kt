@@ -544,13 +544,12 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         }
         canvas.restore()
         if (!badge) return
-        // Math Studio animation filmstrips carry their setup in the PNG itself: badge them so a
-        // tap on the badge can reopen the animation. Page-space coords still apply here.
-        // hasSpec stats the file (mtime) per call, so gate it to PNGs first: photos (JPG/WebP)
-        // can never carry the spec and skip the syscall entirely during pan/zoom.
+        // Math Studio animation filmstrips and 3D model previews carry their marker in the PNG
+        // itself: badge them so a tap on the badge can reopen the animation/model. Detection is
+        // content-based (work files may have no extension after a note is reopened).
         val imgPath = image.file.path
-        val isPng = imgPath.endsWith(".png", ignoreCase = true) || imgPath.endsWith(".PNG")
-        if (isPng && MathAnimPng.hasSpec(imgPath)) {
+        val badgeKind = PngBadges.kind(imgPath)
+        if (badgeKind == PngBadges.MATH_ANIM) {
             val pxPerUnit = minOf(scaleX, scaleY).toDouble().coerceAtLeast(1e-9)
             val (bx, by, br) = MathAnimPng.badge(dest.w, dest.h, pxPerUnit)
             val cx = (dest.left + bx).toFloat()
@@ -565,7 +564,7 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             tri.lineTo(cx - r * 0.28f, cy + r * 0.42f)
             tri.close()
             canvas.drawPath(tri, animBadgeGlyph)
-        } else if (isPng && com.xnotes.core.model.Model3DMarker.hasMarker(imgPath)) {
+        } else if (badgeKind == PngBadges.MODEL_3D) {
             val pxPerUnit = minOf(scaleX, scaleY).toDouble().coerceAtLeast(1e-9)
             val (bx, by, br) = com.xnotes.core.model.Model3DMarker.badge(dest.w, dest.h, pxPerUnit)
             val cx = (dest.left + bx).toFloat()

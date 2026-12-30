@@ -827,7 +827,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                         }
                     } else if (name.startsWith("assets/image-")) {
                         if (imageDir != null) {
-                            val f = File.createTempFile("img", null, imageDir)
+                            val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                            val f = File.createTempFile("img", ext, imageDir)
                             FileOutputStream(f).use { bounded.copyTo(zis, it) }
                             imageFiles[name] = f
                         }
@@ -879,7 +880,8 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 }
                 name.startsWith("assets/image-") -> {
                     if (imageDir != null) {
-                        val f = File.createTempFile("img", null, imageDir)
+                        val ext = if (name.endsWith(".svg", ignoreCase = true)) ".svg" else ".png"
+                        val f = File.createTempFile("img", ext, imageDir)
                         val written = BundleZip.extractTo(ch, e, f, bounded)
                         if (written == null) f.delete() else imageFiles[name] = f
                     } else {
