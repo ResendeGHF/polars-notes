@@ -613,6 +613,80 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             out.add(layerId)
         }
     }
+    /**
+     * Swap a layer's whole pixel state (tiles, flat colour, lazy source and preview) for an
+     * operation like crop that both rebuilds a sparse tile set and drops the old source PNG.
+     */
+    private inner class ReplaceLayerStateCmd(
+        val layerId: Int,
+        val beforeTiles: HashMap<Int, Bitmap>,
+        val beforeBase: Int,
+        val beforeSourceFile: File?,
+        val beforeSourceWidth: Int,
+        val beforeSourceHeight: Int,
+        val beforeMaterialized: Boolean,
+        val beforePreview: Bitmap?,
+        val beforePreviewStale: Boolean,
+        val beforePreviewRemoved: HashSet<Int>,
+        val afterTiles: HashMap<Int, Bitmap>,
+        val afterBase: Int,
+        val afterSourceFile: File?,
+        val afterSourceWidth: Int,
+        val afterSourceHeight: Int,
+        val afterMaterialized: Boolean,
+        val afterPreview: Bitmap?,
+        val afterPreviewStale: Boolean,
+        val afterPreviewRemoved: HashSet<Int>,
+    ) : Cmd {
+        override val bytes: Long
+            get() = beforeTiles.size * (TILE.toLong() * TILE * 4L) +
+                (beforePreview?.takeIf { !it.isRecycled }?.byteCount?.toLong() ?: 0L)
+
+        private fun apply(
+            tiles: HashMap<Int, Bitmap>,
+            base: Int,
+            sourceFile: File?,
+            sourceWidth: Int,
+            sourceHeight: Int,
+            materialized: Boolean,
+            preview: Bitmap?,
+            previewStale: Boolean,
+            previewRemoved: HashSet<Int>,
+        ) {
+            val layer = layerById(layerId) ?: return
+            closeDecoder(layer)
+            layer.tiles.clear()
+            layer.tiles.putAll(tiles)
+            layer.baseColor = base
+            layer.sourceFile = sourceFile
+            layer.sourceWidth = sourceWidth
+            layer.sourceHeight = sourceHeight
+            layer.materialized = materialized
+            layer.sourceGen = nextSourceGen++
+            layer.preview = preview
+            layer.previewStale = previewStale
+            layer.previewRemoved.clear()
+            layer.previewRemoved.addAll(previewRemoved)
+        }
+
+        override fun undo() {
+            apply(
+                beforeTiles, beforeBase, beforeSourceFile, beforeSourceWidth, beforeSourceHeight,
+                beforeMaterialized, beforePreview, beforePreviewStale, beforePreviewRemoved,
+            )
+        }
+
+        override fun redo() {
+            apply(
+                afterTiles, afterBase, afterSourceFile, afterSourceWidth, afterSourceHeight,
+                afterMaterialized, afterPreview, afterPreviewStale, afterPreviewRemoved,
+            )
+        }
+
+        override fun pixelLayers(out: MutableSet<Int>) {
+            out.add(layerId)
+        }
+    }
     private inner class ReorderLayerCmd(val layerId: Int, val from: Int, val to: Int) : Cmd {
         override val bytes: Long get() = 64L
         private fun move(a: Int, b: Int) {
@@ -711,6 +785,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 is InsertLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
                 is DeleteLayerCmd -> cmd.layer.sourceFile?.let { out.add(it) }
                 is ClearLayerCmd -> cmd.oldSourceFile?.let { out.add(it) }
+                is ReplaceLayerStateCmd -> {
+                    cmd.beforeSourceFile?.let { out.add(it) }
+                    cmd.afterSourceFile?.let { out.add(it) }
+                }
                 is CompositeCmd -> for (c in cmd.commands) walk(c)
                 else -> Unit
             }
@@ -1742,8 +1820,20 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (index <= 0) return false
         val top = layers[index]
         val bottom = layers[index - 1]
+        if (!top.visible || (top.sourceFile == null && top.tiles.isEmpty() && top.baseColor == 0)) {
+            // A hidden or empty layer contributes no pixels: merging it just removes it
+            // without decoding either layer's lazy tiles.
+            val del = DeleteLayerCmd(top, index)
+            del.redo()
+            if (activeId == top.id) activeId = bottom.id
+            push(del)
+            onDirty?.invoke(0, 0, width, height, true)
+            return true
+        }
         materializeLayer(top)
-        materializeLayer(bottom)
+        // Do not materialize the bottom layer: only tiles touched by the top layer need to
+        // be decoded (ensureTile loads those lazily), so merging a small top layer into a
+        // large lazy bottom layer no longer decodes and allocates the whole bottom canvas.
         val beforeBase = bottom.baseColor
         noteBase(bottom)
         val keys = LinkedHashSet<Int>()
@@ -3230,29 +3320,74 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun cropLayerToSelection(path: Path, bounds: RectF): Boolean {
         val layer = active() ?: return false
         if (!layer.visible) return false
-        clippedSelectionBounds(bounds) ?: return false
-        materializeLayer(layer)
-        // A flat background colour lives outside tiles; materialize it first so crop can punch holes.
-        if (layer.baseColor != 0) {
-            for (ty in 0 until tilesY) for (tx in 0 until tilesX) ensureTile(layer, tx, ty)
-            noteBase(layer)
-            layer.baseColor = 0
-        }
-        // Copy-on-write each tile before clearing it so the crop is one undoable edit.
-        for (key in layer.tiles.keys.toList()) {
-            val tx = key % tilesX
-            val ty = key / tilesX
-            val tile = ensureTile(layer, tx, ty) ?: continue
-            if (tile.isRecycled) continue
-            val c = Canvas(tile)
+        val r = clippedSelectionBounds(bounds) ?: return false
+        val oldTiles = HashMap(layer.tiles)
+        val sourceFile = layer.sourceFile
+        val baseColor = layer.baseColor
+        val hadContent = oldTiles.isNotEmpty() || sourceFile != null || baseColor != 0
+        if (!hadContent) return false
+        // Rebuild only the tiles that can contain the selection: crop discards everything
+        // outside it, so decoding/materializing the rest of a lazy or huge layer is wasted
+        // work. The old full state is kept by ReplaceLayerStateCmd for undo/redo.
+        val leftPad = (r.left - 1f).coerceAtLeast(0f)
+        val topPad = (r.top - 1f).coerceAtLeast(0f)
+        val rightPad = (r.right + 1f).coerceAtMost(width.toFloat())
+        val bottomPad = (r.bottom + 1f).coerceAtMost(height.toFloat())
+        val tx0 = floor(leftPad / TILE).toInt().coerceIn(0, tilesX - 1)
+        val tx1 = floor((rightPad - 0.001f) / TILE).toInt().coerceIn(0, tilesX - 1)
+        val ty0 = floor(topPad / TILE).toInt().coerceIn(0, tilesY - 1)
+        val ty1 = floor((bottomPad - 0.001f) / TILE).toInt().coerceIn(0, tilesY - 1)
+        val newTiles = HashMap<Int, Bitmap>()
+        for (ty in ty0..ty1) for (tx in tx0..tx1) {
+            val key = ty * tilesX + tx
+            val oldTile = oldTiles[key]?.takeIf { !it.isRecycled }
+            var decoded: Bitmap? = null
+            var source = oldTile
+            if (source == null && sourceFile != null) {
+                decoded = decodeTile(layer, tx, ty, sourceFile)
+                source = decoded
+            }
+            if (source == null && baseColor == 0) continue
+            val fresh = runCatching { Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888) }.getOrNull()
+            if (fresh == null) {
+                runCatching { decoded?.recycle() }
+                continue
+            }
+            val c = Canvas(fresh)
+            if (source != null) c.drawBitmap(source, 0f, 0f, null) else fresh.eraseColor(baseColor)
+            runCatching { decoded?.recycle() }
             c.save()
             c.translate(-(tx * TILE).toFloat(), -(ty * TILE).toFloat())
             c.clipOutPath(path)
             c.drawColor(0, PorterDuff.Mode.CLEAR)
             c.restore()
+            newTiles[key] = fresh
         }
-        val cmd = commitCapture() ?: return false
-        commitPixel(layer, cmd)
+        val cmd = ReplaceLayerStateCmd(
+            layerId = layer.id,
+            beforeTiles = oldTiles,
+            beforeBase = baseColor,
+            beforeSourceFile = sourceFile,
+            beforeSourceWidth = layer.sourceWidth,
+            beforeSourceHeight = layer.sourceHeight,
+            beforeMaterialized = layer.materialized,
+            beforePreview = layer.preview,
+            beforePreviewStale = layer.previewStale,
+            beforePreviewRemoved = HashSet(layer.previewRemoved),
+            afterTiles = newTiles,
+            afterBase = 0,
+            afterSourceFile = null,
+            afterSourceWidth = 0,
+            afterSourceHeight = 0,
+            afterMaterialized = true,
+            afterPreview = null,
+            afterPreviewStale = false,
+            afterPreviewRemoved = HashSet(),
+        )
+        cmd.redo()
+        layer.revision++
+        push(cmd)
+        onDirty?.invoke(0, 0, width, height, true)
         return true
     }
 
