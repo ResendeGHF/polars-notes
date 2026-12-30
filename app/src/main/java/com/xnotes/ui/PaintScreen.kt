@@ -616,42 +616,24 @@ internal fun PaintScreen(
         val doc = h.doc
         if (doc == null) {
             // Embedded painting: swap the item's layers in place, mark the host document dirty.
-            val old = withContext(Dispatchers.Main) {
-                if (engine.revision != snap.revision) {
-                    null
-                } else {
-                    val previous = h.item.layers.toList()
-                    h.item.layers.clear()
-                    h.item.layers.addAll(layers)
-                    h.item.contentRevision++
-                    editor.paintingChanged(h.item)
-                    previous
-                }
-            }
-            if (old == null) {
-                deleteNewPaintFiles(layers, previousLayers)
-                return@withLock false
-            }
+            // The snapshot is a coherent checkpoint even if newer edits landed while encoding;
+            // commit it and let the next autosave carry the remaining per-layer changes.
             withContext(Dispatchers.Main) {
+                h.item.layers.clear()
+                h.item.layers.addAll(layers)
+                h.item.contentRevision++
+                editor.paintingChanged(h.item)
                 engine.markSaved(snap)
                 engine.adoptSavedLayers(layers)
                 tick++
             }
             return@withLock true
         }
-        val old: List<com.xnotes.core.model.PaintLayer>? = withContext(Dispatchers.Main) {
-            if (engine.revision != snap.revision) {
-                null
-            } else {
-                val previous = h.item.layers.toList()
-                h.item.layers.clear()
-                h.item.layers.addAll(layers)
-                previous
-            }
-        }
-        if (old == null) {
-            deleteNewPaintFiles(layers, previousLayers)
-            return@withLock false
+        val old: List<com.xnotes.core.model.PaintLayer> = withContext(Dispatchers.Main) {
+            val previous = h.item.layers.toList()
+            h.item.layers.clear()
+            h.item.layers.addAll(layers)
+            previous
         }
         val targetFile = (h.target as? PaintTarget.File)?.file
         val written = if (targetFile != null) {
@@ -750,8 +732,19 @@ internal fun PaintScreen(
     LaunchedEffect(holder, tick) {
         val h = holder ?: return@LaunchedEffect
         if (tick == 0 || !h.engine.isDirty()) return@LaunchedEffect
-        delay(1200)
+        delay(2000)
         withContext(NonCancellable) { saveNow(h) }
+    }
+
+    /** Save once, then retry if edits raced the encode; used when the editor is closing. */
+    suspend fun saveUntilClean(h: PaintFileHolder): Boolean {
+        var saved = runCatching { saveNow(h) }.getOrDefault(false)
+        var attempts = 0
+        while (h.engine.isDirty() && !h.engine.busy && attempts++ < 4) {
+            if (!runCatching { saveNow(h) }.getOrDefault(false)) break
+            saved = true
+        }
+        return saved || !h.engine.isDirty()
     }
 
     // Layer thumbnails are only rebuilt when the layer stack/pixels actually change, not on every
@@ -785,8 +778,8 @@ internal fun PaintScreen(
                             }
                             withContext(Dispatchers.Main) { editor.notifyExplorerThumbnails() }
                         }
-                        val saved = runCatching { saveNow(h) }.getOrDefault(false)
-                        if (!saved && h.engine.isDirty()) {
+                        val saved = saveUntilClean(h)
+                        if (!saved) {
                             withContext(Dispatchers.Main) {
                                 editor.say(context.getString(R.string.paint_save_failed))
                             }
@@ -810,8 +803,8 @@ internal fun PaintScreen(
                 onClose()
             } else {
                 scope.launch {
-                    val saved = withContext(NonCancellable) { runCatching { saveNow(h) }.getOrDefault(false) }
-                    if (!saved && h.engine.isDirty()) editor.say(context.getString(R.string.paint_save_failed))
+                    val saved = withContext(NonCancellable) { saveUntilClean(h) }
+                    if (!saved) editor.say(context.getString(R.string.paint_save_failed))
                     onClose()
                 }
             }

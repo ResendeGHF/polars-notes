@@ -3544,13 +3544,25 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
-    /** Called after a successful save: mark current revisions clean only if nothing changed meanwhile. */
+    /**
+     * Called after a successful save: mark current revisions clean only if nothing changed meanwhile.
+     * When newer edits landed during encoding, the snapshot is still a valid checkpoint: layers
+     * whose revision is unchanged since the snapshot are marked clean and changed/new layers stay
+     * dirty for the next autosave, so one racing edit does not throw away the whole encode.
+     */
     fun markSaved(snap: PaintSnapshot): Boolean {
-        if (snap.revision != revision) return false
-        savedRevision = snap.revision
-        for (sl in snap.layers) layerById(sl.id)?.savedRevision = sl.revision
+        if (snap.revision == revision) {
+            savedRevision = snap.revision
+            for (sl in snap.layers) layerById(sl.id)?.savedRevision = sl.revision
+            onChange?.invoke()
+            return true
+        }
+        for (sl in snap.layers) {
+            val layer = layerById(sl.id) ?: continue
+            if (layer.revision == sl.revision) layer.savedRevision = sl.revision
+        }
         onChange?.invoke()
-        return true
+        return false
     }
 
     val busy: Boolean get() = strokeActive || liftActive
