@@ -1166,14 +1166,94 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
      * committed geometry's allocation is never disturbed while a stroke grows.
      */
     private fun drawWet(program: InkShader, frame: FrameState, camChunkX: Double, camChunkY: Double) {
-        // Settled runs first, then the one still under the nib over it, so the two overlap the way
-        // they were meshed to.
-        drawWetBuffer(wetStore, wetParts, program, frame, camChunkX, camChunkY)
-        drawWetBuffer(tailStore, tailParts, program, frame, camChunkX, camChunkY)
         if (wetParts.isEmpty() && tailParts.isEmpty()) return
+        val first = wetParts.firstOrNull() ?: tailParts.first()
+        val maskPass = first.pass == InkPass.TRANSLUCENT || first.pass == InkPass.MULTIPLY ||
+            first.pass == InkPass.SCREEN || first.pass == InkPass.EVEN_ODD || first.pass == InkPass.NONZERO
+        // A translucent/highlighter stroke arrives as settled runs plus a moving tail. Stencil all
+        // of them together and cover once so the shared seam disc is not blended twice, and each
+        // frame only re-meshes the tail instead of the whole stroke.
+        if (maskPass && (wetParts.isEmpty() || wetParts.last().pass == first.pass) &&
+            (tailParts.isEmpty() || tailParts.last().pass == first.pass)
+        ) {
+            drawWetMaskedCombined(program, frame, first.pass, first.coverColor, first.coverAlpha)
+        } else {
+            // Settled runs first, then the one still under the nib over it, so the two overlap the way
+            // they were meshed to.
+            drawWetBuffer(wetStore, wetParts, program, frame, camChunkX, camChunkY)
+            drawWetBuffer(tailStore, tailParts, program, frame, camChunkX, camChunkY)
+        }
         // Leave the committed buffers bound for the next frame's first draw.
+        program.resume()
         store.bindForDraw(contextGen)
         store.bindAttributes(program)
+    }
+
+    /** Stencil every wet run of one stroke, then composite its single cover over [wetBounds]. */
+    private fun drawWetMaskedCombined(
+        program: InkShader,
+        frame: FrameState,
+        pass: InkPass,
+        coverColor: Rgba,
+        coverAlpha: Double,
+    ) {
+        val quad = cover ?: return
+        val invert = pass == InkPass.EVEN_ODD
+        val winding = pass == InkPass.NONZERO
+        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+        GLES30.glStencilFunc(GLES30.GL_ALWAYS, if (invert || winding) 0 else 1, 0xFF)
+        if (winding) {
+            GLES30.glStencilOpSeparate(GLES30.GL_FRONT, GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_INCR_WRAP)
+            GLES30.glStencilOpSeparate(GLES30.GL_BACK, GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_DECR_WRAP)
+        } else {
+            GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP,
+                if (invert) GLES30.GL_INVERT else GLES30.GL_REPLACE)
+        }
+        GLES30.glStencilMask(0xFF)
+        GLES30.glColorMask(false, false, false, false)
+        var drew = false
+        if (wetParts.isNotEmpty() && wetStore.bindForDraw(contextGen)) {
+            wetStore.bindAttributes(program)
+            for (part in wetParts) {
+                wetStore.drawRange(part.slice.indexOffset, part.slice.indexCount)
+                lastDrawCalls++
+            }
+            drew = true
+        }
+        if (tailParts.isNotEmpty() && tailStore.bindForDraw(contextGen)) {
+            tailStore.bindAttributes(program)
+            for (part in tailParts) {
+                tailStore.drawRange(part.slice.indexOffset, part.slice.indexCount)
+                lastDrawCalls++
+            }
+            drew = true
+        }
+        if (!drew) {
+            GLES30.glColorMask(true, true, true, true)
+            GLES30.glDisable(GLES30.GL_STENCIL_TEST)
+            return
+        }
+
+        GLES30.glColorMask(true, true, true, true)
+        GLES30.glStencilFunc(if (invert || winding) GLES30.GL_NOTEQUAL else GLES30.GL_EQUAL, if (invert || winding) 0 else 1, 0xFF)
+        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_ZERO)
+        when (pass) {
+            InkPass.MULTIPLY -> GLES30.glBlendFunc(GLES30.GL_DST_COLOR, GLES30.GL_ZERO)
+            InkPass.SCREEN -> GLES30.glBlendFunc(GLES30.GL_ONE_MINUS_DST_COLOR, GLES30.GL_ONE)
+            else -> GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        }
+        val r = clipRect(wetBounds, frame)
+        val color = when (pass) {
+            InkPass.MULTIPLY -> ItemMesher.multiplyColor(coverColor, coverAlpha)
+            InkPass.SCREEN -> ItemMesher.screenColor(coverColor, coverAlpha)
+            else -> coverColor
+        }
+        val alpha = if (pass == InkPass.MULTIPLY || pass == InkPass.SCREEN) 1.0 else coverAlpha
+        quad.draw(r[0], r[1], r[2], r[3], color, alpha)
+        lastDrawCalls++
+
+        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
     }
 
     private fun drawWetBuffer(

@@ -3120,9 +3120,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
      * few points still in play are rebuilt each frame. The two runs overlap by a point so the quad
      * bridging them belongs to the later one and no gap can open on the join.
      *
-     * Ink the runs cannot simply be laid over each other — neon, whose halos would compound where
-     * they meet, and the highlighter, which is composited at its own alpha — is meshed whole, as
-     * are the taper pen and the straight-line tools, which have no settled run to speak of.
+     * Translucent ink and highlighters also take the run path: the scene accumulates every run's
+     * triangles into one stencil mask and composites a single cover, so the seam overlap cannot
+     * compound and the whole stroke is no longer re-meshed per frame. Neon, whose halos would
+     * compound where they meet, and the taper pen and straight-line tools, which have no settled
+     * run to speak of, are still meshed whole.
      */
     private fun publishWetStroke(stroke: Stroke?) {
         // Pen back down under the wand: the held batch goes solid again, so a long stroke cannot
@@ -3138,13 +3140,14 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             return
         }
         val ribbon = stroke.wetRibbon
-        if (ribbon == null || !stroke.wetCacheable) {
+        val neonGlow = stroke.config.neon && stroke.tool != Tool.HIGHLIGHTER
+        if (ribbon == null || neonGlow) {
             endFrontInk()
             forgetWetStroke()
-            // Neon, translucent and taper ink is meshed whole every sample, so a fast
-            // event stream re-tessellates the entire stroke per event. Collapse meshes
-            // closer together than a frame: the drawn mesh goes at most one frame stale,
-            // with identical pixels, whatever the digitizer rate.
+            // Neon and taper ink is meshed whole every sample, so a fast event stream
+            // re-tessellates the entire stroke per event. Collapse meshes closer together than
+            // a frame: the drawn mesh goes at most one frame stale, with identical pixels,
+            // whatever the digitizer rate.
             val wholeStartNs = System.nanoTime()
             if (wholeMeshStroke !== stroke || wholeStartNs - lastWholeMeshNs >= WHOLE_MESH_MIN_NS) {
                 val meshed = ItemMesher.mesh(stroke) ?: return
