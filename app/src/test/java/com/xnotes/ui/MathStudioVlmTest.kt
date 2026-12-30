@@ -323,6 +323,101 @@ class MathStudioVlmTest {
         override fun closeStudio() { closed = true }
     }
 
+    @Test fun htmlAnimationToolValidatesInsertsAndStripsFences() = runBlocking {
+        val names = MathStudioCatalog.specsForPane("HTML").map { it.name }
+        assertTrue(names.contains("math_html_insert_animation"))
+        assertTrue(MathStudioToolRouting.isPure("math_html_insert_animation"))
+
+        var capturedTitle = ""
+        var capturedHtml = ""
+        var capturedAfter: Int? = null
+        var calls = 0
+        val callbacks = MathStudioCallbacks(
+            insertHtmlAnimation = { title, html, after ->
+                calls++
+                capturedTitle = title
+                capturedHtml = html
+                capturedAfter = after
+                HtmlAnimationInsertResult(
+                    ok = true,
+                    pageNumber = 3,
+                    title = title,
+                    file = HtmlAnimationTool.fileName(title),
+                    bytes = html.toByteArray(Charsets.UTF_8).size,
+                )
+            },
+        )
+        val ctx = context(MathStudioStates(), callbacks)
+        val html = "```html\n<!doctype html><html><body><canvas id='c'></canvas><script>requestAnimationFrame(function f(){})</script></body></html>\n```"
+        val result = MathStudioApi.execute(
+            "math_html_insert_animation",
+            JSONObject().put("title", "  Pendulum   wave  ").put("html", html).put("after_page", 2),
+            ctx,
+        )
+        assertTrue(result.payload.optBoolean("ok"))
+        assertTrue(result.payload.optBoolean("inserted"))
+        assertEquals("html_animation", result.payload.optString("kind"))
+        assertEquals(3, result.payload.optInt("page"))
+        assertEquals("Pendulum wave", capturedTitle)
+        assertEquals(2, capturedAfter)
+        assertEquals(1, calls)
+        assertTrue(capturedHtml.startsWith("<!doctype html>"))
+        assertFalse(capturedHtml.contains("```"))
+        assertFalse(result.payload.optBoolean("allow_network"))
+
+        val missing = MathStudioApi.execute("math_html_insert_animation", JSONObject(), ctx)
+        assertFalse(missing.payload.optBoolean("ok"))
+        val blank = MathStudioApi.execute("math_html_insert_animation", JSONObject().put("html", "   "), ctx)
+        assertFalse(blank.payload.optBoolean("ok"))
+        val noMarkup = MathStudioApi.execute("math_html_insert_animation", JSONObject().put("html", "alert(1)"), ctx)
+        assertFalse(noMarkup.payload.optBoolean("ok"))
+        val tooBig = MathStudioApi.execute(
+            "math_html_insert_animation",
+            JSONObject().put("html", "<html>" + "x".repeat(HtmlAnimationTool.MAX_BYTES) + "</html>"),
+            ctx,
+        )
+        assertFalse(tooBig.payload.optBoolean("ok"))
+        assertEquals(1, calls)
+
+        val defaultTitle = MathStudioApi.execute(
+            "math_html_insert_animation",
+            JSONObject().put("html", "<html><body>ok</body></html>"),
+            ctx,
+        )
+        assertTrue(defaultTitle.payload.optBoolean("ok"))
+        assertEquals("HTML Animation", capturedTitle)
+        assertNull(capturedAfter)
+
+        val failedCtx = context(
+            MathStudioStates(),
+            MathStudioCallbacks(
+                insertHtmlAnimation = { _, _, _ ->
+                    HtmlAnimationInsertResult(false, error = "Interactive HTML animation pages require a paged note")
+                },
+            ),
+        )
+        val failed = MathStudioApi.execute(
+            "math_html_insert_animation",
+            JSONObject().put("html", "<html><body>ok</body></html>"),
+            failedCtx,
+        )
+        assertFalse(failed.payload.optBoolean("ok"))
+        assertTrue(failed.payload.optString("error").contains("paged note"))
+    }
+
+    @Test fun htmlAnimationHelperSanitizesNamesAndSources() {
+        assertEquals("HTML Animation", HtmlAnimationTool.cleanTitle(null))
+        assertEquals("My graph", HtmlAnimationTool.cleanTitle("  My \n graph  "))
+        assertEquals("Pendulum_wave.html", HtmlAnimationTool.fileName("Pendulum wave"))
+        assertEquals("Pendulum_wave.html", HtmlAnimationTool.fileName("Pendulum wave.html"))
+        assertEquals("abc.html", HtmlAnimationTool.fileName("a/b:c?"))
+        assertEquals("animation.html", HtmlAnimationTool.fileName("///"))
+        assertEquals("<div>x</div>", HtmlAnimationTool.normalizeSource("```html\n<div>x</div>\n```"))
+        assertEquals("<div>x</div>", HtmlAnimationTool.normalizeSource("  <div>x</div>  "))
+        assertNull(HtmlAnimationTool.validate("<div>x</div>"))
+        assertTrue(HtmlAnimationTool.validate("plain text") != null)
+    }
+
     @Test fun leanPaneToolsAreCataloguedAndOperateThroughBridge() = runBlocking {
         val names = MathStudioCatalog.specsForPane("Lean 4").map { it.name }
         assertTrue(names.containsAll(listOf(

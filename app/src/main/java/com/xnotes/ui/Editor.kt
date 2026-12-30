@@ -10772,6 +10772,20 @@ class Editor(
         return try { source.allPageSizePoints() } finally { source.close() }
     }
 
+    /** Insert an already-imported interactive HTML page at index [at], undoably. */
+    private fun insertHtmlPageObject(html: com.xnotes.core.model.HtmlPage, at: Int): Page? {
+        val doc = state.document
+        val ref = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.lastOrNull()
+        val (w, h) = doc.blankPageSize(ref)
+        val page = Page(w, h, htmlPage = html)
+        val i = at.coerceIn(0, doc.pages.size)
+        doc.pages.add(i, page)
+        history.push(AddPage(doc, page, i))
+        afterPageEdit()
+        goToPage(i)
+        return page
+    }
+
     /** Import a single HTML file or a ZIP site and add it as a dedicated interactive HTML page. */
     suspend fun insertHtmlPage(uri: android.net.Uri, name: String, at: Int): Boolean {
         val doc = state.document
@@ -10787,15 +10801,46 @@ class Editor(
             html.directory?.let { discardWorkDir(it) }
             return false
         }
-        val ref = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.lastOrNull()
-        val (w, h) = doc.blankPageSize(ref)
-        val page = Page(w, h, htmlPage = html)
-        val i = at.coerceIn(0, doc.pages.size)
-        doc.pages.add(i, page)
-        history.push(AddPage(doc, page, i))
-        afterPageEdit()
-        goToPage(i)
-        return true
+        html.snapshotFile = null
+        return insertHtmlPageObject(html, at) != null
+    }
+
+    /**
+     * Create a dedicated interactive HTML page from generated HTML source (the same bounded
+     * import and sandboxed page host as the toolbar's insert HTML tool). [afterPage] is a 1-based
+     * page number to insert after, 0 inserts at the beginning, and null appends at the end.
+     * Only available on paged notes; returns null on the infinite canvas or when import fails.
+     */
+    suspend fun insertHtmlSourcePage(source: String, title: String, afterPage: Int? = null): Page? {
+        if (canvasOpen) return null
+        val bytes = source.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > com.xnotes.core.model.HtmlPageAssets.MAX_HTML_BYTES) return null
+        val cleanTitle = HtmlAnimationTool.cleanTitle(title)
+        val doc = state.document
+        val html = withContext(Dispatchers.IO) {
+            runCatching {
+                com.xnotes.core.model.HtmlPageAssets.import(
+                    bytes.inputStream(),
+                    HtmlAnimationTool.fileName(cleanTitle),
+                    imageDir,
+                )
+            }.getOrNull()
+        } ?: return null
+        if (state.document !== doc) {
+            html.snapshotFile = null
+            html.directory?.let { discardWorkDir(it) }
+            return null
+        }
+        html.title = cleanTitle
+        val at = afterPage?.coerceIn(0, doc.pages.size) ?: doc.pages.size
+        val page = insertHtmlPageObject(html, at)
+        if (page == null) {
+            html.snapshotFile = null
+            html.directory?.let { discardWorkDir(it) }
+            return null
+        }
+        message = appContext.getString(R.string.html_animation_inserted, cleanTitle)
+        return page
     }
 
     /** Replace an existing HTML page's imported site with a freshly imported file or ZIP. */
@@ -16429,6 +16474,28 @@ class Editor(
                     }
                 },
                 lean = EditorLeanToolBridge(this@Editor),
+                insertHtmlAnimation = { title, html, afterPage ->
+                    if (canvasOpen) {
+                        HtmlAnimationInsertResult(
+                            ok = false,
+                            error = "Interactive HTML animation pages require a paged note; the infinite canvas is not supported",
+                        )
+                    } else {
+                        val page = insertHtmlSourcePage(html, title, afterPage)
+                        val body = page?.htmlPage
+                        if (page == null || body == null) {
+                            HtmlAnimationInsertResult(ok = false, error = "Could not insert the HTML animation page")
+                        } else {
+                            HtmlAnimationInsertResult(
+                                ok = true,
+                                pageNumber = state.document.pages.indexOf(page) + 1,
+                                title = body.title,
+                                file = HtmlAnimationTool.fileName(body.title),
+                                bytes = html.toByteArray(Charsets.UTF_8).size,
+                            )
+                        }
+                    }
+                },
             )
             val ctx = MathStudioApiContext(
                 calculator = states.calculator,

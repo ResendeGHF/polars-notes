@@ -3655,6 +3655,7 @@
     <string name="html_allow_network">Allow internet access</string>
     <string name="html_allow_network_hint">Off keeps the page strictly offline. Local JS, CSS and assets always work.</string>
     <string name="html_import_failed">Could not import the HTML page</string>
+    <string name="html_animation_inserted">Inserted HTML animation: %1$s</string>
     <string name="html_export_title">Interactive HTML pages</string>
     <string name="html_export_message">Choose how interactive HTML pages are handled in this export.</string>
     <string name="html_export_image">Include as image</string>

@@ -419,6 +419,18 @@ internal object MathStudioCatalog {
             schema(emptyMap()),
         ),
 
+        // Interactive HTML animations
+        spec(
+            "math_html_insert_animation", "HTML", "Insert HTML animation",
+            "Create a self-contained animated HTML page (one .html file with inline CSS/JavaScript/SVG/canvas) and insert it into the active paged note using the Interactive HTML page tool. The page runs in the sandboxed offline HTML page host with no network access and no JavaScript bridge. Provide the complete HTML markup in html; external URLs/scripts will not load. The new page becomes active and is persisted in the note archive. Fails on the infinite canvas, where interactive HTML pages are not supported.",
+            schema(mapOf(
+                "title" to str("Short page title shown in the HTML page header and thumbnails (optional, default HTML Animation)."),
+                "html" to str("Complete self-contained HTML document with inline CSS/JS for the animation. Max 512 KB; do not rely on external files or network."),
+                "after_page" to num("Optional 1-based page number to insert after; 0 inserts at the beginning; omit to append at the end."),
+            ), listOf("html")),
+            targetable = false,
+        ),
+
         // Lean 4 proof studio
         spec(
             "math_lean_list_projects", "Lean 4", "List Lean projects",
@@ -649,6 +661,9 @@ internal data class MathStudioCallbacks(
     val listInstances: () -> List<MathStudioInstanceRef> = { emptyList() },
     /** Bridge to the note's Lean 4 projects for the Lean pane tool API. */
     val lean: LeanToolBridge? = null,
+    /** Inserts a self-contained interactive HTML animation page via the HTML insert tool. */
+    val insertHtmlAnimation: suspend (title: String, html: String, afterPage: Int?) -> HtmlAnimationInsertResult =
+        { _, _, _ -> HtmlAnimationInsertResult(false, error = "HTML page insertion is not available in this context") },
 )
 
 internal class MathStudioStates {
@@ -763,6 +778,7 @@ internal object MathStudioApi {
                 "math_python_interrupt" -> pythonInterrupt(ctx)
                 "math_python_clear_outputs" -> { ctx.python.clearAllOutputs(); MathStudioToolResult(ok("ok" to true), true) }
                 "math_python_read_notebook" -> pythonReadNotebook(ctx)
+                "math_html_insert_animation" -> htmlInsertAnimation(args, ctx)
                 "math_lean_list_projects" -> leanListProjects(ctx)
                 "math_lean_open_project" -> leanOpenProject(args, ctx)
                 "math_lean_create_project" -> leanCreateProject(args, ctx)
@@ -1566,6 +1582,38 @@ internal object MathStudioApi {
             cells.put(o)
         }
         return MathStudioToolResult(ok("ok" to true, "cells" to cells), false)
+    }
+
+    private suspend fun htmlInsertAnimation(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val rawHtml = args.str("html") ?: return MathStudioToolResult(fail("Missing html"), false)
+        val html = HtmlAnimationTool.normalizeSource(rawHtml)
+        HtmlAnimationTool.validate(html)?.let { return MathStudioToolResult(fail(it), false) }
+        val title = HtmlAnimationTool.cleanTitle(args.str("title") ?: args.str("name"))
+        val afterPage = when {
+            !args.has("after_page") || args.isNull("after_page") -> null
+            else -> {
+                val raw = args.num("after_page")
+                    ?: return MathStudioToolResult(fail("after_page must be a page number"), false)
+                raw.toInt().coerceAtLeast(0)
+            }
+        }
+        val result = ctx.callbacks.insertHtmlAnimation(title, html, afterPage)
+        if (!result.ok) {
+            return MathStudioToolResult(fail(result.error ?: "Could not insert the HTML animation page"), false)
+        }
+        val bytes = html.toByteArray(Charsets.UTF_8).size
+        val payload = ok(
+            "ok" to true,
+            "inserted" to true,
+            "kind" to "html_animation",
+            "page" to result.pageNumber,
+            "title" to result.title.ifBlank { title },
+            "file" to result.file.ifBlank { HtmlAnimationTool.fileName(title) },
+            "bytes" to (result.bytes.takeIf { it > 0 } ?: bytes),
+            "allow_network" to false,
+            "hint" to "The page is sandboxed offline; press Run simulation in the page header to start the animation.",
+        )
+        return MathStudioToolResult(payload, true)
     }
 
     private fun leanPayload(project: com.xnotes.core.model.LeanProject, activeFile: String? = null, includeSource: Boolean = false): JSONObject {
