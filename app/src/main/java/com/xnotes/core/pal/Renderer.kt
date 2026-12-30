@@ -244,6 +244,14 @@ interface Renderer {
         fillDiskRibbon(centers, radii, 0, minOf(centers.size / 2, radii.size), color)
 
     /**
+     * [fillDiskRibbon] for an immutable full ribbon identified by [key]: a backend may cache the
+     * native path built from these arrays by key, so redrawing the same committed stroke during a
+     * selection drag or repair reuses its ribbon geometry instead of rebuilding a path per frame.
+     */
+    fun fillDiskRibbonCached(key: Any, centers: FloatArray, radii: FloatArray, color: Rgba) =
+        fillDiskRibbon(centers, radii, color)
+
+    /**
      * [fillDiskRibbon] over the [count] points starting at [from], so a run of a ribbon can be
      * drawn without slicing its arrays. The wet cache paints in two runs — the settled prefix into
      * a raster, the moving tail live over it — and a live stroke's arrays are over-allocated, so
@@ -643,6 +651,8 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
         next.fillCircleGlow(center, radius, color.inverted(), blurRadius, inner)
     override fun fillDiskRibbon(centers: FloatArray, radii: FloatArray, from: Int, count: Int, color: Rgba) =
         next.fillDiskRibbon(centers, radii, from, count, color.inverted())
+    override fun fillDiskRibbonCached(key: Any, centers: FloatArray, radii: FloatArray, color: Rgba) =
+        next.fillDiskRibbonCached(key, centers, radii, color.inverted())
     override fun fillRibbonUnion(
         centers: FloatArray,
         radii: FloatArray,

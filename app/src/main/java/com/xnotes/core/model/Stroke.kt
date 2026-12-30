@@ -625,7 +625,7 @@ class Stroke(
     // highlighter's square tip swaps the disc for the convex hull of its two end squares.
     private fun paintFills(r: Renderer, g: StrokeGeometry, color: Rgba) {
         if (squareTip) return paintSquare(r, g, 0, g.pointCount, color)
-        r.fillDiskRibbon(g.centerline, g.halfWidths, color)
+        r.fillDiskRibbonCached(g, g.centerline, g.halfWidths, color)
     }
 
     private fun paintSquare(r: Renderer, g: RibbonPoints, from: Int, count: Int, color: Rgba) {
@@ -792,8 +792,7 @@ class Stroke(
 
         // 4) Solid white-hot core (no blur, so thin lines still read pure white): the same swept
         //    disc at a fraction of the width, so it rounds with the body on every pen.
-        val core = FloatArray(g.halfWidths.size) { (g.halfWidths[it] * NEON_CORE_FRAC).toFloat() }
-        r.fillDiskRibbon(g.centerline, core, Rgba(255, 255, 255, 255))
+        r.fillDiskRibbon(g.centerline, g.neonCoreHalfWidths, Rgba(255, 255, 255, 255))
     }
 
     /** One bloom pass: the blurred ribbon body plus its two rounded ends, composited once at [alpha]. */

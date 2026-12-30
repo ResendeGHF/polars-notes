@@ -124,6 +124,15 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     private val scratchDst = RectF()
     private val scratchPath = Path()
     private val scratchContourPath = Path()
+    /**
+     * Native ribbon paths for committed strokes, keyed by their immutable geometry. Rebuilding a
+     * dense stroke's capsule path on every overlay drag frame was CPU and allocation churn; bounded
+     * so cache workers and the screen renderer cannot retain an unbounded number of native paths.
+     */
+    private val ribbonPaths = object : LinkedHashMap<Any, Path>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Any, Path>): Boolean =
+            size > MAX_RIBBON_PATHS
+    }
     private var scaleStack = FloatArray(64)
     private var scaleDepth = 0
     private var scaleX = 1f
@@ -263,15 +272,37 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
 
     override fun fillDiskRibbon(centers: FloatArray, radii: FloatArray, from: Int, count: Int, color: Rgba) {
         if (count <= 0) return
-        fillPaint.color = color.toArgb()
         val path = scratchPath
+        buildRibbonPath(path, centers, radii, from, count)
+        fillPaint.color = color.toArgb()
+        canvas.drawPath(path, fillPaint)
+    }
+
+    override fun fillDiskRibbonCached(key: Any, centers: FloatArray, radii: FloatArray, color: Rgba) {
+        val count = minOf(centers.size / 2, radii.size)
+        if (count <= 0) return
+        fillPaint.color = color.toArgb()
+        val cached = ribbonPaths[key]
+        if (cached != null) {
+            canvas.drawPath(cached, fillPaint)
+            return
+        }
+        val path = Path()
+        buildRibbonPath(path, centers, radii, 0, count)
+        ribbonPaths[key] = path
+        canvas.drawPath(path, fillPaint)
+    }
+
+    private fun buildRibbonPath(path: Path, centers: FloatArray, radii: FloatArray, from: Int, count: Int) {
         path.rewind()
         path.fillType = Path.FillType.WINDING
-        if (count == 1 && radii[from] > 0f) path.addCircle(centers[2 * from], centers[2 * from + 1], radii[from], Path.Direction.CW)
+        if (count == 1 && radii[from] > 0f) {
+            path.addCircle(centers[2 * from], centers[2 * from + 1], radii[from], Path.Direction.CW)
+            return
+        }
         for (i in from until from + count - 1) {
             addCapsule(path, centers[2 * i], centers[2 * i + 1], radii[i], centers[2 * i + 2], centers[2 * i + 3], radii[i + 1])
         }
-        canvas.drawPath(path, fillPaint)
     }
 
     private val tangents = DoubleArray(4) // scratch, so a dense page allocates nothing per point
@@ -721,6 +752,9 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
     companion object {
         /** Long-edge cap (device px) for an on-screen image decode, so extreme zoom can't OOM. */
         private const val DECODE_CAP_PX = 4096
+
+        /** Native ribbon paths kept per renderer for repeated draws of committed strokes. */
+        private const val MAX_RIBBON_PATHS = 16
 
         /** BlurMaskFilter cache: one entry per quantized radius + style. `applyPen` and the
          *  neon glow path run per stroke per frame during pan/zoom; allocating a filter per

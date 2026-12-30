@@ -102,6 +102,16 @@ class StrokeGeometry(
     @Volatile
     private var packedOutline: FloatArray? = null
 
+    /** Narrowed radii for neon's white-hot core, built once per geometry instead of per draw. */
+    @Volatile
+    private var coreWidths: FloatArray? = null
+    val neonCoreHalfWidths: FloatArray
+        get() {
+            coreWidths?.let { return it }
+            val out = FloatArray(halfWidths.size) { (halfWidths[it] * 0.3).toFloat() }
+            return out.also { coreWidths = it }
+        }
+
     /**
      * The ribbon as one closed polygon, interleaved x,y: the left edge in order, then the right
      * reversed. Only the neon bloom, which hands a packed ring to the renderer, needs it.
