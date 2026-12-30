@@ -268,6 +268,130 @@ class MathStudioVlmTest {
         assertEquals("GRAPH_2D", list.getJSONObject(0).getString("tab"))
     }
 
+    private class FakeLeanBridge : LeanToolBridge {
+        val projects = ArrayList<com.xnotes.core.model.LeanProject>()
+        var opened: String? = null
+        var insertedMarkdown = 0
+        var insertedSnapshot = 0
+        var updatedBlocks = 0
+        var closed = false
+        override fun projects(): List<com.xnotes.core.model.LeanProject> = projects
+        override fun activeProject(): com.xnotes.core.model.LeanProject? = projects.lastOrNull()
+        override fun openProject(projectId: String?): com.xnotes.core.model.LeanProject? {
+            val p = com.xnotes.ui.LeanToolSelection.project(projects, projectId)
+            if (p != null) opened = p.id
+            return p
+        }
+        override fun createProject(name: String?, source: String?, fileName: String?, toolchain: String?, serverUrl: String?): com.xnotes.core.model.LeanProject? {
+            val p = com.xnotes.core.model.LeanProject(
+                name = com.xnotes.ui.LeanToolSelection.cleanFileName(fileName ?: name ?: "Untitled.lean"),
+                files = mutableListOf(com.xnotes.core.model.LeanFile("Main.lean", source ?: com.xnotes.core.model.LeanTemplates.EXAMPLE)),
+                toolchain = toolchain ?: com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN,
+                serverUrl = serverUrl.orEmpty(),
+            )
+            projects.add(p); opened = p.id
+            return p
+        }
+        override fun setSource(projectId: String?, fileName: String?, source: String, append: Boolean): com.xnotes.core.model.LeanProject? {
+            val p = com.xnotes.ui.LeanToolSelection.project(projects, projectId) ?: return null
+            val f = com.xnotes.ui.LeanToolSelection.file(p, fileName)
+            f.source = if (append) f.source + source else source
+            return p
+        }
+        override fun addFile(projectId: String?, name: String?, source: String?): com.xnotes.core.model.LeanProject? {
+            val p = com.xnotes.ui.LeanToolSelection.project(projects, projectId) ?: return null
+            p.files.add(com.xnotes.core.model.LeanFile(com.xnotes.ui.LeanToolSelection.cleanFileName(name), source.orEmpty()))
+            return p
+        }
+        override fun setServer(projectId: String?, serverUrl: String): com.xnotes.core.model.LeanProject? {
+            val p = com.xnotes.ui.LeanToolSelection.project(projects, projectId) ?: return null
+            val url = serverUrl.trim()
+            if (url.isNotEmpty() && runCatching { com.xnotes.platform.LeanLspClient.parseEndpoint(url) }.isFailure) return null
+            p.serverUrl = url
+            return p
+        }
+        override fun check(projectId: String?, fileName: String?): String {
+            val p = com.xnotes.ui.LeanToolSelection.project(projects, projectId) ?: return "unchecked"
+            val f = com.xnotes.ui.LeanToolSelection.file(p, fileName)
+            val st = if (Regex("\\b(sorry|admit)\\b").containsMatchIn(f.source)) com.xnotes.core.model.LeanStatus.SORRY else com.xnotes.core.model.LeanStatus.UNCHECKED
+            p.status = st.id
+            return st.id
+        }
+        override fun placeMarkdown(projectId: String?, fileName: String?): Boolean { insertedMarkdown++; return true }
+        override fun placeSnapshot(projectId: String?, fileName: String?, useGoal: Boolean): Boolean { insertedSnapshot++; return true }
+        override fun updateBlocks(projectId: String?): Int { updatedBlocks++; return 1 }
+        override fun closeStudio() { closed = true }
+    }
+
+    @Test fun leanPaneToolsAreCataloguedAndOperateThroughBridge() = runBlocking {
+        val names = MathStudioCatalog.specsForPane("Lean 4").map { it.name }
+        assertTrue(names.containsAll(listOf(
+            "math_lean_list_projects", "math_lean_create_project", "math_lean_get_source",
+            "math_lean_set_source", "math_lean_check", "math_lean_insert_markdown",
+            "math_lean_insert_snapshot", "math_lean_set_server", "math_lean_close_studio",
+        )))
+        assertTrue(MathStudioToolRouting.isPure("math_lean_set_source"))
+        val bridge = FakeLeanBridge()
+        val ctx = context(MathStudioStates(), MathStudioCallbacks(lean = bridge))
+        val created = MathStudioApi.execute(
+            "math_lean_create_project",
+            JSONObject().put("name", "GroupProof").put("source", "theorem foo : True := by sorry\n"),
+            ctx,
+        )
+        assertTrue(created.payload.optBoolean("ok"))
+        val pid = created.payload.getJSONObject("project").getString("project_id")
+        assertTrue(pid.isNotBlank())
+        assertEquals(1, bridge.projects.size)
+
+        val read = MathStudioApi.execute("math_lean_get_source", JSONObject().put("project_id", pid), ctx)
+        assertTrue(read.payload.optBoolean("ok"))
+        assertTrue(read.payload.getString("source").contains("theorem foo"))
+
+        val set = MathStudioApi.execute(
+            "math_lean_set_source",
+            JSONObject().put("project_id", pid).put("source", "theorem foo : True := by trivial\n"),
+            ctx,
+        )
+        assertTrue(set.payload.optBoolean("ok"))
+        assertEquals("unchecked", set.payload.optString("status"))
+
+        val check = MathStudioApi.execute("math_lean_check", JSONObject().put("project_id", pid), ctx)
+        assertTrue(check.payload.optBoolean("ok"))
+        assertEquals("unchecked", check.payload.optString("status"))
+        assertTrue(check.payload.optString("note").contains("No Lean LSP"))
+
+        val add = MathStudioApi.execute(
+            "math_lean_add_file",
+            JSONObject().put("project_id", pid).put("name", "Lemma.lean").put("source", "lemma l : True := trivial\n"),
+            ctx,
+        )
+        assertTrue(add.payload.optBoolean("ok"))
+
+        val badUrl = MathStudioApi.execute(
+            "math_lean_set_server",
+            JSONObject().put("project_id", pid).put("server_url", "ws://evil.example.test/lsp"),
+            ctx,
+        )
+        assertFalse(badUrl.payload.optBoolean("ok"))
+        val goodUrl = MathStudioApi.execute(
+            "math_lean_set_server",
+            JSONObject().put("project_id", pid).put("server_url", "wss://lean.example.test/lsp"),
+            ctx,
+        )
+        assertTrue(goodUrl.payload.optBoolean("ok"))
+        assertEquals("wss://lean.example.test/lsp", bridge.projects.single().serverUrl)
+
+        assertTrue(MathStudioApi.execute("math_lean_insert_markdown", JSONObject().put("project_id", pid), ctx).payload.optBoolean("ok"))
+        assertTrue(MathStudioApi.execute("math_lean_insert_snapshot", JSONObject().put("project_id", pid).put("goal", true), ctx).payload.optBoolean("ok"))
+        assertEquals(1, bridge.insertedMarkdown)
+        assertEquals(1, bridge.insertedSnapshot)
+        assertEquals(1, MathStudioApi.execute("math_lean_update_canvas", JSONObject().put("project_id", pid), ctx).payload.optInt("updated"))
+        assertTrue(MathStudioApi.execute("math_lean_close_studio", JSONObject(), ctx).payload.optBoolean("ok"))
+        assertTrue(bridge.closed)
+        val missingBridge = MathStudioApi.execute("math_lean_list_projects", JSONObject(), context())
+        assertFalse(missingBridge.payload.optBoolean("ok"))
+    }
+
     @Test fun automaticInstanceNamesAreDescriptiveAndNormalized() {
         val calc = JSONObject().put("expression", "2 + 3 * 4")
         assertEquals(

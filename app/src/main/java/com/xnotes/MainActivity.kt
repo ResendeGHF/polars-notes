@@ -2492,6 +2492,7 @@ private fun EditorScreen(
                                     if (ok) target.say(context.getString(R.string.math_result_inserted))
                                     else target.say(context.getString(R.string.matrix_place_failed))
                                 },
+                                leanBridge = com.xnotes.ui.EditorLeanToolBridge(targetPane ?: editor.active),
                             )
                         }
                     }

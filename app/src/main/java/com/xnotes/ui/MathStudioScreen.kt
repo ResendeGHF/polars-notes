@@ -242,6 +242,7 @@ internal fun MathStudioScreen(
     onPlacePython: (PythonOutput) -> Unit = {},
     onPlaceMatrix: (MatrixEvalValue, Boolean) -> Unit = { _, _ -> },
     onPersist: ((String) -> Unit)? = null,
+    leanBridge: LeanToolBridge? = null,
 ) {
     val palette = LocalPalette.current
 
@@ -322,6 +323,7 @@ internal fun MathStudioScreen(
             selectTab = { requested ->
                 MathTab.entries.firstOrNull { it.name == requested }?.let { tabName = it.name }
             },
+            lean = leanBridge,
         )
         val ctx = MathStudioApiContext(
             calculator = calculator,

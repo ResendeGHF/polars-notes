@@ -419,6 +419,111 @@ internal object MathStudioCatalog {
             schema(emptyMap()),
         ),
 
+        // Lean 4 proof studio
+        spec(
+            "math_lean_list_projects", "Lean 4", "List Lean projects",
+            "List the Lean 4 projects stored in the current note (id, name, files, active_file, status, toolchain, server_url, cached goal).",
+            schema(emptyMap()),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_open_project", "Lean 4", "Open Lean project",
+            "Open the floating Lean 4 studio on a project by project_id (or name), or on the latest/new project when omitted.",
+            schema(mapOf("project_id" to str("Project id or project name; omit for the latest project."))),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_create_project", "Lean 4", "Create Lean project",
+            "Create a new Lean 4 project with .lean source, pin its status anchor card on the active page and open it in the floating studio.",
+            schema(mapOf(
+                "name" to str("Project / theorem name."),
+                "file" to str("Optional entry file name, e.g. Main.lean."),
+                "source" to str("Initial Lean 4 source code."),
+                "toolchain" to str("Optional lean-toolchain value, e.g. leanprover/lean4:v4.10.0."),
+                "server_url" to str("Optional Lean LSP WebSocket endpoint (wss://... or ws://localhost...)."),
+            )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_get_source", "Lean 4", "Read Lean source",
+            "Read a Lean project's active (or named) .lean file source, file list, verification status, cached goal and server URL.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit to use the active/latest project."),
+                "file" to str("Optional file name; omit for the active file."),
+            )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_set_source", "Lean 4", "Set Lean source",
+            "Replace or append to a Lean project's .lean file source. Persists in the note archive and refreshes the anchor status.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "file" to str("Optional file name; omit for the active file."),
+                "source" to str("Lean 4 source text."),
+                "append" to bool("Append to existing source instead of replacing it."),
+            ), listOf("source")),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_add_file", "Lean 4", "Add Lean file",
+            "Add another .lean file to a Lean project.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "name" to str("File name, e.g. Lemma.lean."),
+                "source" to str("Optional initial source."),
+            ), listOf("name")),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_set_server", "Lean 4", "Configure Lean LSP server",
+            "Set or clear the remote Lean 4 LSP WebSocket bridge URL for a project. Remote servers require wss:// (ws:// is only allowed for localhost).",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "server_url" to str("WebSocket URL, or empty/blank to clear."),
+            ), listOf("server_url")),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_check", "Lean 4", "Check Lean proof",
+            "Check a Lean file: reports local sorry/error status and cached live infoview goal, and opens the studio to attach a configured live LSP bridge. Honest result: offline checking cannot claim full Lean verification without a connected server.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "file" to str("Optional file name."),
+            )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_insert_markdown", "Lean 4", "Insert Lean theorem Markdown",
+            "Insert a Lean project's theorem/definition as a linked Markdown + LaTeX equation block on the active note page.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "file" to str("Optional file name."),
+            )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_insert_snapshot", "Lean 4", "Insert Lean proof snapshot",
+            "Insert a syntax-highlighted proof snippet or Infoview goal state as a linked image for stylus annotation.",
+            schema(mapOf(
+                "project_id" to str("Project id or name; omit for the active/latest project."),
+                "file" to str("Optional file name."),
+                "goal" to bool("Use the cached Infoview goal instead of the proof source (default false)."),
+            )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_update_canvas", "Lean 4", "Update linked Lean blocks",
+            "Regenerate canvas Markdown blocks linked to the Lean project after source edits.",
+            schema(mapOf("project_id" to str("Project id or name; omit for the active/latest project."))),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_close_studio", "Lean 4", "Close Lean studio",
+            "Close the floating Lean studio window and tear down its LSP connection.",
+            schema(emptyMap()),
+            targetable = false,
+        ),
+
         // Instances / workspace persistence
         spec(
             "math_studio_create_instance", "Math Studio", "Create Math Studio instance",
@@ -542,6 +647,8 @@ internal data class MathStudioCallbacks(
     val createInstance: (name: String, colorIndex: Int?) -> String? = { _, _ -> null },
     /** Existing instance buttons on the active note/canvas. */
     val listInstances: () -> List<MathStudioInstanceRef> = { emptyList() },
+    /** Bridge to the note's Lean 4 projects for the Lean pane tool API. */
+    val lean: LeanToolBridge? = null,
 )
 
 internal class MathStudioStates {
@@ -656,6 +763,18 @@ internal object MathStudioApi {
                 "math_python_interrupt" -> pythonInterrupt(ctx)
                 "math_python_clear_outputs" -> { ctx.python.clearAllOutputs(); MathStudioToolResult(ok("ok" to true), true) }
                 "math_python_read_notebook" -> pythonReadNotebook(ctx)
+                "math_lean_list_projects" -> leanListProjects(ctx)
+                "math_lean_open_project" -> leanOpenProject(args, ctx)
+                "math_lean_create_project" -> leanCreateProject(args, ctx)
+                "math_lean_get_source" -> leanGetSource(args, ctx)
+                "math_lean_set_source" -> leanSetSource(args, ctx)
+                "math_lean_add_file" -> leanAddFile(args, ctx)
+                "math_lean_set_server" -> leanSetServer(args, ctx)
+                "math_lean_check" -> leanCheck(args, ctx)
+                "math_lean_insert_markdown" -> leanInsertMarkdown(args, ctx)
+                "math_lean_insert_snapshot" -> leanInsertSnapshot(args, ctx)
+                "math_lean_update_canvas" -> leanUpdateCanvas(args, ctx)
+                "math_lean_close_studio" -> leanCloseStudio(ctx)
                 "math_studio_create_instance" -> studioCreateInstance(args, ctx)
                 "math_studio_list_instances" -> studioListInstances(ctx)
                 "math_catalog_search" -> catalogSearch(args)
@@ -1447,6 +1566,161 @@ internal object MathStudioApi {
             cells.put(o)
         }
         return MathStudioToolResult(ok("ok" to true, "cells" to cells), false)
+    }
+
+    private fun leanPayload(project: com.xnotes.core.model.LeanProject, activeFile: String? = null, includeSource: Boolean = false): JSONObject {
+        val files = JSONArray()
+        for (f in project.files.take(32)) {
+            val o = JSONObject().put("name", f.name).put("chars", f.source.length)
+            if (includeSource && (activeFile == null || f.name == activeFile)) o.put("source", f.source.take(120_000))
+            files.put(o)
+        }
+        val body = ok(
+            "project_id" to project.id,
+            "name" to project.name,
+            "active_file" to project.activeFile(),
+            "files" to files,
+            "status" to project.status,
+            "verified" to (project.leanStatus == com.xnotes.core.model.LeanStatus.VERIFIED),
+            "toolchain" to project.toolchain,
+            "server_url" to project.serverUrl,
+            "goal" to project.cachedGoal.take(4000),
+        )
+        if (includeSource) body.put("source", LeanToolSelection.file(project, activeFile).source.take(120_000))
+        return body
+    }
+
+    private fun leanListProjects(ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val arr = JSONArray()
+        for (p in bridge.projects().take(64)) {
+            arr.put(JSONObject()
+                .put("project_id", p.id)
+                .put("name", p.name)
+                .put("title", p.displayTitle())
+                .put("active_file", p.activeFile().name)
+                .put("files", JSONArray(p.files.map { it.name }))
+                .put("status", p.status)
+                .put("toolchain", p.toolchain)
+                .put("server_url", p.serverUrl)
+                .put("goal", p.cachedGoal.take(1000)))
+        }
+        return MathStudioToolResult(ok("ok" to true, "projects" to arr, "count" to arr.length()), false)
+    }
+
+    private fun leanOpenProject(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val id = args.str("project_id") ?: args.str("name")
+        val opened = bridge.openProject(id)
+            ?: return MathStudioToolResult(fail("Lean project '$id' was not found"), false)
+        return MathStudioToolResult(ok("ok" to true, "project" to leanPayload(opened, includeSource = false)), false)
+    }
+
+    private fun leanCreateProject(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val created = bridge.createProject(
+            name = args.str("name"),
+            source = args.str("source"),
+            fileName = args.str("file"),
+            toolchain = args.str("toolchain"),
+            serverUrl = args.str("server_url"),
+        ) ?: return MathStudioToolResult(fail("Could not create the Lean project (check the file name and server URL)"), false)
+        return MathStudioToolResult(ok("ok" to true, "project" to leanPayload(created, includeSource = true)), true)
+    }
+
+    private fun leanResolve(args: JSONObject, ctx: MathStudioApiContext): Pair<LeanToolBridge, com.xnotes.core.model.LeanProject>? {
+        val bridge = ctx.callbacks.lean ?: return null
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id")) ?: return null
+        return bridge to project
+    }
+
+    private fun leanGetSource(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val (_, project) = leanResolve(args, ctx) ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val file = LeanToolSelection.file(project, args.str("file"))
+        return MathStudioToolResult(leanPayload(project, activeFile = file.name, includeSource = true).put("ok", true), false)
+    }
+
+    private fun leanSetSource(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val source = args.str("source") ?: return MathStudioToolResult(fail("Missing source"), false)
+        if (source.length > 200_000) return MathStudioToolResult(fail("Lean source is too large (max 200,000 chars)"), false)
+        val fileArg = args.str("file")
+        val updated = bridge.setSource(args.str("project_id"), fileArg, source, args.flag("append") ?: false)
+            ?: return MathStudioToolResult(fail("No Lean project/file found"), false)
+        val status = bridge.check(updated.id, fileArg ?: LeanToolSelection.file(updated, fileArg).name)
+        val result = leanPayload(updated, activeFile = LeanToolSelection.file(updated, fileArg).name, includeSource = false).put("ok", true).put("status", status)
+        return MathStudioToolResult(result, true)
+    }
+
+    private fun leanAddFile(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val name = args.str("name") ?: return MathStudioToolResult(fail("Missing file name"), false)
+        val source = args.str("source")
+        if (source != null && source.length > 200_000) return MathStudioToolResult(fail("Lean source is too large"), false)
+        val updated = bridge.addFile(args.str("project_id"), name, source)
+            ?: return MathStudioToolResult(fail("Could not add the Lean file"), false)
+        return MathStudioToolResult(ok("ok" to true, "project" to leanPayload(updated, includeSource = false)), true)
+    }
+
+    private fun leanSetServer(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val raw = args.str("server_url") ?: ""
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id"))
+            ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val updated = bridge.setServer(project.id, raw)
+            ?: return MathStudioToolResult(fail("Invalid Lean LSP URL; use wss:// (or ws://localhost)"), false)
+        return MathStudioToolResult(ok("ok" to true, "project" to leanPayload(updated, includeSource = false)), true)
+    }
+
+    private fun leanCheck(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id"))
+            ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val fileArg = args.str("file")
+        val status = bridge.check(project.id, fileArg)
+        val updated = LeanToolSelection.project(bridge.projects(), project.id) ?: project
+        val payload = leanPayload(updated, activeFile = LeanToolSelection.file(updated, fileArg).name, includeSource = false)
+            .put("ok", status != "error")
+            .put("status", status)
+        if (updated.serverUrl.isBlank()) {
+            payload.put("note", "No Lean LSP server is configured; offline status only detects sorry/admit and cannot prove the theorem. Configure a wss:// Lean 4 LSP bridge for live verification.")
+        } else {
+            payload.put("note", "The Lean studio was opened to connect the configured LSP server; live goals/diagnostics appear in the Infoview and update the cached goal.")
+        }
+        return MathStudioToolResult(payload, true)
+    }
+
+    private fun leanInsertMarkdown(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id"))
+            ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val file = LeanToolSelection.file(project, args.str("file"))
+        val ok = bridge.placeMarkdown(project.id, file.name)
+        return MathStudioToolResult(ok("ok" to ok, "inserted" to ok, "project_id" to project.id, "file" to file.name), ok)
+    }
+
+    private fun leanInsertSnapshot(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id"))
+            ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val file = LeanToolSelection.file(project, args.str("file"))
+        val useGoal = args.flag("goal") ?: false
+        val ok = bridge.placeSnapshot(project.id, file.name, useGoal)
+        return MathStudioToolResult(ok("ok" to ok, "inserted" to ok, "kind" to if (useGoal) "goal" else "proof"), ok)
+    }
+
+    private fun leanUpdateCanvas(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val project = LeanToolSelection.project(bridge.projects(), args.str("project_id"))
+            ?: return MathStudioToolResult(fail("No Lean project found on this note"), false)
+        val updated = bridge.updateBlocks(project.id)
+        return MathStudioToolResult(ok("ok" to true, "updated" to updated), updated > 0)
+    }
+
+    private fun leanCloseStudio(ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        bridge.closeStudio()
+        return MathStudioToolResult(ok("ok" to true), false)
     }
 
     private fun studioCreateInstance(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {

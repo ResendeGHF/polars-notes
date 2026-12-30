@@ -16428,6 +16428,7 @@ class Editor(
                         MathStudioInstanceRef(item.workspaceKey, item.name, mathStudioTabOf(item.studioJson).orEmpty())
                     }
                 },
+                lean = EditorLeanToolBridge(this@Editor),
             )
             val ctx = MathStudioApiContext(
                 calculator = states.calculator,
