@@ -16,6 +16,18 @@ class GlowShader(contextGen: Int) {
     private val composite = GlProgram.build(FULLSCREEN_VERTEX_SRC, COMPOSITE_FRAGMENT_SRC, contextGen)
 
     val contextGen: Int get() = blur.contextGen
+    private val uBlurTexture = blur.uniform("uTexture")
+    private val uBlurTaps = blur.uniform("uTaps")
+    private val uBlurStep = blur.uniform("uStep")
+    private val uBlurSigma = blur.uniform("uSigma")
+    private val uBlurDirection = blur.uniform("uDirection")
+    private val uCompTexture = composite.uniform("uTexture")
+    private val uCompAlpha = composite.uniform("uAlpha")
+    private val uCompUvScale = composite.uniform("uUvScale")
+    private val uCompUvOffset = composite.uniform("uUvOffset")
+    private val uCompUvMap = composite.uniform("uUvMap")
+    private val uCompUvPivot = composite.uniform("uUvPivot")
+    private val uCompUvSize = composite.uniform("uUvSize")
 
     fun release() {
         blur.release()
@@ -30,15 +42,15 @@ class GlowShader(contextGen: Int) {
         blur.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-        blur.set("uTexture", 0)
+        blur.set(uBlurTexture, 0)
         val taps = tapsFor(radiusPx)
-        blur.set("uTaps", taps)
+        blur.set(uBlurTaps, taps)
         // Past the tap cap the step widens instead of the count growing, so a very wide halo stays
         // one pass rather than becoming unaffordable.
-        blur.set("uStep", (radiusPx / taps).coerceAtLeast(1.0).toFloat())
-        blur.set("uSigma", (radiusPx / 2.0).coerceAtLeast(0.5).toFloat())
+        blur.set(uBlurStep, (radiusPx / taps).coerceAtLeast(1.0).toFloat())
+        blur.set(uBlurSigma, (radiusPx / 2.0).coerceAtLeast(0.5).toFloat())
         blur.set(
-            "uDirection",
+            uBlurDirection,
             if (horizontal) 1f / bufferW else 0f,
             if (horizontal) 0f else 1f / bufferH,
         )
@@ -79,21 +91,21 @@ class GlowShader(contextGen: Int) {
         composite.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-        composite.set("uTexture", 0)
-        composite.set("uAlpha", alpha.coerceIn(0.0, 1.0).toFloat())
+        composite.set(uCompTexture, 0)
+        composite.set(uCompAlpha, alpha.coerceIn(0.0, 1.0).toFloat())
         // Sample only the part of the buffer the viewport occupied, so rounding the buffer up
         // cannot stretch the halo away from the stroke it belongs to.
-        composite.set("uUvScale", uvScaleX, uvScaleY)
+        composite.set(uCompUvScale, uvScaleX, uvScaleY)
         // Slide the whole blurred picture, which is how a dragged selection's halo follows its ink
         // without being blurred again: a blur commutes with a translation.
-        composite.set("uUvOffset", uvOffsetX, uvOffsetY)
+        composite.set(uCompUvOffset, uvOffsetX, uvOffsetY)
         // And map it, for the same reason: an isotropic Gaussian commutes with a rotation, and with
         // a uniform scale once the radius goes along for the ride, so a selection being turned or
         // resized also gets one blur for the whole gesture rather than one a frame. A single-axis
         // scale is the one case this only approximates, and the caller re-blurs past a threshold.
-        composite.setMat2("uUvMap", uvMapA, uvMapB, uvMapC, uvMapD)
-        composite.set("uUvPivot", uvPivotX, uvPivotY)
-        composite.set("uUvSize", uvSizeX, uvSizeY)
+        composite.setMat2(uCompUvMap, uvMapA, uvMapB, uvMapC, uvMapD)
+        composite.set(uCompUvPivot, uvPivotX, uvPivotY)
+        composite.set(uCompUvSize, uvSizeX, uvSizeY)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)

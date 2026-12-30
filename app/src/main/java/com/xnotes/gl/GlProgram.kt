@@ -30,11 +30,21 @@ class GlProgram private constructor(val id: Int, val contextGen: Int) {
     fun set(name: String, x: Float, y: Float, z: Float, w: Float) =
         GLES30.glUniform4f(uniform(name), x, y, z, w)
 
+    /** Direct cached-location overloads for shaders that keep their locations in int fields. */
+    fun set(loc: Int, v: Float) = GLES30.glUniform1f(loc, v)
+    fun set(loc: Int, v: Int) = GLES30.glUniform1i(loc, v)
+    fun set(loc: Int, x: Float, y: Float) = GLES30.glUniform2f(loc, x, y)
+    fun set(loc: Int, x: Float, y: Float, z: Float, w: Float) =
+        GLES30.glUniform4f(loc, x, y, z, w)
+
     /** A 2x2 in column-major order: the columns are (a, b) and (c, d). */
-    fun setMat2(name: String, a: Float, b: Float, c: Float, d: Float) {
+    fun setMat2(name: String, a: Float, b: Float, c: Float, d: Float) =
+        setMat2(uniform(name), a, b, c, d)
+
+    fun setMat2(loc: Int, a: Float, b: Float, c: Float, d: Float) {
         val m = mat2Scratch
         m[0] = a; m[1] = b; m[2] = c; m[3] = d
-        GLES30.glUniformMatrix2fv(uniform(name), 1, false, m, 0)
+        GLES30.glUniformMatrix2fv(loc, 1, false, m, 0)
     }
 
     fun release() {

@@ -19,14 +19,16 @@ class CoverShader(contextGen: Int) {
     private val program = GlProgram.build(VERTEX_SRC, FRAGMENT_SRC, contextGen)
 
     val contextGen: Int get() = program.contextGen
+    private val uRect = program.uniform("uRect")
+    private val uColor = program.uniform("uColor")
 
     fun release() = program.release()
 
     /** Draw [color] over the clip-space rectangle spanning [x0]..[x1] and [y0]..[y1]. */
     fun draw(x0: Float, y0: Float, x1: Float, y1: Float, color: Rgba, alpha: Double) {
         program.use()
-        program.set("uRect", x0, y0, x1, y1)
-        program.set("uColor", color.r / 255f, color.g / 255f, color.b / 255f, (alpha.coerceIn(0.0, 1.0)).toFloat())
+        program.set(uRect, x0, y0, x1, y1)
+        program.set(uColor, color.r / 255f, color.g / 255f, color.b / 255f, (alpha.coerceIn(0.0, 1.0)).toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 

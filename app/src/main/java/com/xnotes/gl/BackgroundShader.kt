@@ -23,6 +23,17 @@ class BackgroundShader(contextGen: Int) {
 
     private val program = GlProgram.build(VERTEX_SRC, FRAGMENT_SRC, contextGen)
     val contextGen: Int get() = program.contextGen
+    private val uViewport = program.uniform("uViewport")
+    private val uPaper = program.uniform("uPaper")
+    private val uInk = program.uniform("uInk")
+    private val uMode = program.uniform("uMode")
+    private val uPeriod = program.uniform("uPeriod")
+    private val uPhase = program.uniform("uPhase")
+    private val uSubPeriod = program.uniform("uSubPeriod")
+    private val uSubPhase = program.uniform("uSubPhase")
+    private val uSubAlpha = program.uniform("uSubAlpha")
+    private val uLineWidth = program.uniform("uLineWidth")
+    private val uDotRadius = program.uniform("uDotRadius")
 
     fun release() = program.release()
 
@@ -38,21 +49,21 @@ class BackgroundShader(contextGen: Int) {
         viewportH: Int,
     ) {
         program.use()
-        program.set("uViewport", viewportW.toFloat(), viewportH.toFloat())
+        program.set(uViewport, viewportW.toFloat(), viewportH.toFloat())
         // Color inversion shows the paper and the ruling lightness-inverted, alpha untouched.
         val paperEff = if (background.invertColors) paper.inverted() else paper
-        program.set("uPaper", paperEff.r / 255f, paperEff.g / 255f, paperEff.b / 255f, paperEff.a / 255f)
+        program.set(uPaper, paperEff.r / 255f, paperEff.g / 255f, paperEff.b / 255f, paperEff.a / 255f)
         val ink = background.patternColor
         val inkEff = if (background.invertColors) ink.inverted() else ink
-        program.set("uInk", inkEff.r / 255f, inkEff.g / 255f, inkEff.b / 255f, inkEff.a / 255f)
-        program.set("uMode", modeOf(background.pattern))
-        program.set("uPeriod", resolved.periodPx.toFloat())
-        program.set("uPhase", resolved.phaseXPx.toFloat(), resolved.phaseYPx.toFloat())
-        program.set("uSubPeriod", resolved.subPeriodPx.toFloat())
-        program.set("uSubPhase", resolved.subPhaseXPx.toFloat(), resolved.subPhaseYPx.toFloat())
-        program.set("uSubAlpha", resolved.subdivisionAlpha.toFloat())
-        program.set("uLineWidth", BackgroundPattern.LINE_WIDTH_PX.toFloat())
-        program.set("uDotRadius", BackgroundPattern.DOT_RADIUS_PX.toFloat())
+        program.set(uInk, inkEff.r / 255f, inkEff.g / 255f, inkEff.b / 255f, inkEff.a / 255f)
+        program.set(uMode, modeOf(background.pattern))
+        program.set(uPeriod, resolved.periodPx.toFloat())
+        program.set(uPhase, resolved.phaseXPx.toFloat(), resolved.phaseYPx.toFloat())
+        program.set(uSubPeriod, resolved.subPeriodPx.toFloat())
+        program.set(uSubPhase, resolved.subPhaseXPx.toFloat(), resolved.subPhaseYPx.toFloat())
+        program.set(uSubAlpha, resolved.subdivisionAlpha.toFloat())
+        program.set(uLineWidth, BackgroundPattern.LINE_WIDTH_PX.toFloat())
+        program.set(uDotRadius, BackgroundPattern.DOT_RADIUS_PX.toFloat())
 
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)

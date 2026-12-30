@@ -24,6 +24,7 @@ class GlWetPadCover(contextGen: Int) {
     private val program = GlProgram.build(VERTEX_SRC, FRAGMENT_SRC, contextGen)
 
     val contextGen: Int get() = program.contextGen
+    private val uTex = program.uniform("uTex")
 
     fun release() = program.release()
 
@@ -39,7 +40,7 @@ class GlWetPadCover(contextGen: Int) {
         )
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-        program.set("uTex", 0)
+        program.set(uTex, 0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
     }
 

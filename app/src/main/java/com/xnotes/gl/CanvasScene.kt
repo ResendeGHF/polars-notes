@@ -579,12 +579,12 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         }
         for (d in deferred) {
             drawMasked(store, d.part.slice, d.record.bounds, d.part.coverColor, d.part.coverAlpha, frame, d.part.pass, d.under)
-            rebind(program, frame, camChunkX, camChunkY)
+            program.resume()
         }
         drawCommittedBatch(program, frame, camChunkX, camChunkY, fade, stickyOnly = true, stickyDeferred)
         for (d in stickyDeferred) {
             drawMasked(store, d.part.slice, d.record.bounds, d.part.coverColor, d.part.coverAlpha, frame, d.part.pass, d.under)
-            rebind(program, frame, camChunkX, camChunkY)
+            program.resume()
         }
         val commitDone = System.nanoTime()
         lastCommitMs = (commitDone - cullDone) / 1_000_000.0
@@ -659,9 +659,9 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 drawText(record, frame, alpha = if (faded) com.xnotes.core.audio.InkFade.ALPHA else 1.0)
-                rebind(program, frame, camChunkX, camChunkY)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                // ImageShader did not touch the ink uniforms, VBO or vertex attributes; only the
+                // active program changed, so just switch back instead of re-uploading the view.
+                program.resume()
                 continue
             }
             if (record.paintBitmap != null) {
@@ -669,9 +669,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 drawPaint(record, frame, alpha = if (faded) com.xnotes.core.audio.InkFade.ALPHA else 1.0)
-                rebind(program, frame, camChunkX, camChunkY)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                program.resume()
                 continue
             }
             if (record.image != null) {
@@ -679,9 +677,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 runStart = -1
                 runCount = 0
                 drawImage(record, record.image, frame, alpha = if (faded) com.xnotes.core.audio.InkFade.ALPHA else 1.0)
-                rebind(program, frame, camChunkX, camChunkY)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                program.resume()
                 continue
             }
             if (faded) {
@@ -695,7 +691,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                     }
                     drawMasked(store, part.slice, record.bounds, part.coverColor, part.coverAlpha * com.xnotes.core.audio.InkFade.ALPHA, frame, pass)
                 }
-                rebind(program, frame, camChunkX, camChunkY)
+                program.resume()
                 continue
             }
             for (part in record.parts) {
@@ -718,7 +714,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             runStart = -1
                             runCount = 0
                             drawMasked(record, part, frame, part.pass)
-                            rebind(program, frame, camChunkX, camChunkY)
+                            program.resume()
                         } else {
                             deferred.add(Deferred(record, part))
                         }
@@ -737,7 +733,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                         runStart = -1
                         runCount = 0
                         drawMasked(record, part, frame, part.pass)
-                        rebind(program, frame, camChunkX, camChunkY)
+                        program.resume()
                     }
                     InkPass.GLOW -> {
                         // The halo is already on screen from the cached layer; this draws the lit
@@ -796,18 +792,17 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val extent = minimapExtent ?: return
         val panel = minimapPanel
         val paperDim = Rgba(frame.paper.r, frame.paper.g, frame.paper.b, 210)
-        shader.fill(panel, paperDim, frame.widthPx, frame.heightPx)
-        shader.outline(panel, 1.0, frame.accent.withAlpha(90), frame.widthPx, frame.heightPx)
+        shader.begin(frame.widthPx, frame.heightPx)
+        shader.fill(panel, paperDim)
+        shader.outline(panel, 1.0, frame.accent.withAlpha(90))
 
         val dot = frame.accent.withAlpha(150)
         for (mapped in minimapDots) {
-            shader.fill(mapped, dot, frame.widthPx, frame.heightPx)
+            shader.fill(mapped, dot)
         }
-        shader.outline(
-            Minimap.toPanel(view, extent, panel), 1.5, frame.accent,
-            frame.widthPx, frame.heightPx,
-        )
-        lastDrawCalls += minimapDots.size + 6
+        shader.outline(Minimap.toPanel(view, extent, panel), 1.5, frame.accent)
+        shader.flush()
+        lastDrawCalls += 1
     }
 
     /**
@@ -849,25 +844,19 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             if (record.textBitmap != null) {
                 flushRun()
                 drawText(record, frame, liftAt)
-                applyView(program, frame, camChunkX, camChunkY, liftAt)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                program.resume()
                 continue
             }
             if (record.paintBitmap != null) {
                 flushRun()
                 drawPaint(record, frame, liftAt)
-                applyView(program, frame, camChunkX, camChunkY, liftAt)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                program.resume()
                 continue
             }
             if (record.image != null) {
                 flushRun()
                 drawImage(record, record.image, frame, liftAt)
-                applyView(program, frame, camChunkX, camChunkY, liftAt)
-                store.bindForDraw(contextGen)
-                store.bindAttributes(program)
+                program.resume()
                 continue
             }
             for (part in drawParts) {
@@ -887,9 +876,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             store, part.slice, bounds, part.coverColor, part.coverAlpha,
                             frame, part.pass,
                         )
-                        applyView(program, frame, camChunkX, camChunkY, liftAt)
-                        store.bindForDraw(contextGen)
-                        store.bindAttributes(program)
+                        program.resume()
                     }
                     // The halo is already down from the layer above; this is the lit body and core.
                     InkPass.GLOW -> {
@@ -1045,15 +1032,16 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             flush()
             if (part.pass == InkPass.GLOW) {
                 drawGlow(program, buffer, wetRecord(), part, frame, camChunkX, camChunkY)
+                rebind(program, frame, camChunkX, camChunkY)
+                buffer.bindForDraw(contextGen)
+                buffer.bindAttributes(program)
             } else {
                 drawMasked(
                     buffer, part.slice, wetBounds, part.coverColor, part.coverAlpha,
                     frame, part.pass,
                 )
+                program.resume()
             }
-            rebind(program, frame, camChunkX, camChunkY)
-            buffer.bindForDraw(contextGen)
-            buffer.bindAttributes(program)
         }
         flush()
     }
@@ -1261,9 +1249,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             lastHaloScrollY = frame.scrollY
             lastHaloW = frame.widthPx
             lastHaloH = frame.heightPx
-            rebind(program, frame, camChunkX, camChunkY)
-            store.bindForDraw(contextGen)
-            store.bindAttributes(program)
             shader.compositeOver(glowTarget.texture(glowTarget.layerIndex), 1.0)
         } else {
             // Slide the previously blurred picture with the pan. Device y runs down while the
@@ -1276,9 +1261,12 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             )
         }
         lastDrawCalls++
-        rebind(program, frame, camChunkX, camChunkY)
-        store.bindForDraw(contextGen)
-        store.bindAttributes(program)
+        program.resume()
+        if (needsRebuild) {
+            // drawGlow disables the ink attributes and binds the store it has just drawn from.
+            store.bindForDraw(contextGen)
+            store.bindAttributes(program)
+        }
     }
 
     /** Blur every committed halo into the shared layer, once, for this view. */

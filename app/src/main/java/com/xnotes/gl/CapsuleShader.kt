@@ -20,6 +20,7 @@ class CapsuleShader(contextGen: Int) {
     private val attribP1 = program.attrib("aP1")
     private val attribRadii = program.attrib("aRadii")
     private val attribColor = program.attrib("aColor")
+    private val uSurface = program.uniform("uSurface")
 
     private var vbo = 0
     private var capacity = 256
@@ -78,7 +79,7 @@ class CapsuleShader(contextGen: Int) {
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, bytes, buffer)
 
         program.use()
-        program.set("uSurface", surfaceW.toFloat(), surfaceH.toFloat())
+        program.set(uSurface, surfaceW.toFloat(), surfaceH.toFloat())
 
         if (attribP0 >= 0) {
             GLES30.glEnableVertexAttribArray(attribP0)

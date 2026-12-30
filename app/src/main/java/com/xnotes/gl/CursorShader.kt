@@ -16,6 +16,12 @@ class CursorShader(contextGen: Int) {
     private val program = GlProgram.build(VERTEX_SRC, FRAGMENT_SRC, contextGen)
 
     val contextGen: Int get() = program.contextGen
+    private val uRect = program.uniform("uRect")
+    private val uCenter = program.uniform("uCenter")
+    private val uRadius = program.uniform("uRadius")
+    private val uWidth = program.uniform("uWidth")
+    private val uViewportH = program.uniform("uViewportH")
+    private val uColor = program.uniform("uColor")
 
     fun release() = program.release()
 
@@ -28,12 +34,12 @@ class CursorShader(contextGen: Int) {
         val y0 = (1.0 - (cy - radius - pad) / viewportH * 2.0).coerceIn(-1.0, 1.0)
         val y1 = (1.0 - (cy + radius + pad) / viewportH * 2.0).coerceIn(-1.0, 1.0)
         program.use()
-        program.set("uRect", x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat())
-        program.set("uCenter", cx.toFloat(), cy.toFloat())
-        program.set("uRadius", radius.toFloat())
-        program.set("uWidth", RING_WIDTH_PX.toFloat())
-        program.set("uViewportH", viewportH.toFloat())
-        program.set("uColor", color.r / 255f, color.g / 255f, color.b / 255f, color.a / 255f)
+        program.set(uRect, x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat())
+        program.set(uCenter, cx.toFloat(), cy.toFloat())
+        program.set(uRadius, radius.toFloat())
+        program.set(uWidth, RING_WIDTH_PX.toFloat())
+        program.set(uViewportH, viewportH.toFloat())
+        program.set(uColor, color.r / 255f, color.g / 255f, color.b / 255f, color.a / 255f)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)

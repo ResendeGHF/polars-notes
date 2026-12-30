@@ -24,12 +24,36 @@ class InkShader(contextGen: Int) {
     val attribColor = program.attrib("aColor")
     val attribOffset = program.attrib("aOffset")
 
+    private val uChunkSize = program.uniform("uChunkSize")
+    private val uOffsetScale = program.uniform("uOffsetScale")
+    private val uMinHalfPx = program.uniform("uMinHalfPx")
+    private val uWidthScale = program.uniform("uWidthScale")
+    private val uLifted = program.uniform("uLifted")
+    private val uTranslate = program.uniform("uTranslate")
+    private val uOverrideMix = program.uniform("uOverrideMix")
+    private val uOrigin = program.uniform("uOrigin")
+    private val uCamChunk = program.uniform("uCamChunk")
+    private val uLocalScroll = program.uniform("uLocalScroll")
+    private val uZoom = program.uniform("uZoom")
+    private val uViewport = program.uniform("uViewport")
+    private val uPivot = program.uniform("uPivot")
+    private val uLin = program.uniform("uLin")
+    private val uLinScale = program.uniform("uLinScale")
+    private val uOverride = program.uniform("uOverride")
+
     private var staticUniformsSet = false
     private var widthScale = 1.0
     private var liftActive = false
     private var overrideActive = false
 
     fun release() = program.release()
+
+    /**
+     * Make this program current again after ImageShader/CoverShader/GlowShader took over, without
+     * re-sending view, lift or width uniforms: those are per-program state that the other programs
+     * never touched. Used on the hot per-item path instead of a full [begin].
+     */
+    fun resume() = program.use()
 
     /**
      * Bind the program for a frame. [camChunkX]/[camChunkY] are the chunk the viewport's origin
@@ -49,20 +73,20 @@ class InkShader(contextGen: Int) {
     ) {
         program.use()
         if (!staticUniformsSet) {
-            program.set("uChunkSize", GeometryStore.CHUNK_SIZE.toFloat())
-            program.set("uOffsetScale", (1.0 / GeometryStore.OFFSET_SCALE).toFloat())
-            program.set("uMinHalfPx", MIN_HALF_WIDTH_PX)
-            program.set("uWidthScale", 1f)
-            program.set("uLifted", 0f)
-            program.set("uTranslate", 0f, 0f)
-            program.set("uOverrideMix", 0f)
+            program.set(uChunkSize, GeometryStore.CHUNK_SIZE.toFloat())
+            program.set(uOffsetScale, (1.0 / GeometryStore.OFFSET_SCALE).toFloat())
+            program.set(uMinHalfPx, MIN_HALF_WIDTH_PX)
+            program.set(uWidthScale, 1f)
+            program.set(uLifted, 0f)
+            program.set(uTranslate, 0f, 0f)
+            program.set(uOverrideMix, 0f)
             staticUniformsSet = true
         }
-        program.set("uOrigin", originX.toFloat(), originY.toFloat())
-        program.set("uCamChunk", camChunkX.toFloat(), camChunkY.toFloat())
-        program.set("uLocalScroll", localScrollX.toFloat(), localScrollY.toFloat())
-        program.set("uZoom", zoom.toFloat())
-        program.set("uViewport", viewportW.toFloat(), viewportH.toFloat())
+        program.set(uOrigin, originX.toFloat(), originY.toFloat())
+        program.set(uCamChunk, camChunkX.toFloat(), camChunkY.toFloat())
+        program.set(uLocalScroll, localScrollX.toFloat(), localScrollY.toFloat())
+        program.set(uZoom, zoom.toFloat())
+        program.set(uViewport, viewportW.toFloat(), viewportH.toFloat())
         if (widthScale != 1.0) setWidthScale(1.0)
         if (liftActive) clearLift()
         if (overrideActive) clearOverride()
@@ -89,18 +113,18 @@ class InkShader(contextGen: Int) {
         dx: Double,
         dy: Double,
     ) {
-        program.set("uPivot", pivotX.toFloat(), pivotY.toFloat())
-        program.setMat2("uLin", a.toFloat(), b.toFloat(), c.toFloat(), d.toFloat())
-        program.set("uLinScale", linearScale.toFloat())
-        program.set("uLifted", 1f)
-        program.set("uTranslate", dx.toFloat(), dy.toFloat())
+        program.set(uPivot, pivotX.toFloat(), pivotY.toFloat())
+        program.setMat2(uLin, a.toFloat(), b.toFloat(), c.toFloat(), d.toFloat())
+        program.set(uLinScale, linearScale.toFloat())
+        program.set(uLifted, 1f)
+        program.set(uTranslate, dx.toFloat(), dy.toFloat())
         liftActive = true
     }
 
     fun clearLift() {
         if (!liftActive) return
-        program.set("uLifted", 0f)
-        program.set("uTranslate", 0f, 0f)
+        program.set(uLifted, 0f)
+        program.set(uTranslate, 0f, 0f)
         liftActive = false
     }
 
@@ -111,20 +135,20 @@ class InkShader(contextGen: Int) {
      */
     fun setWidthScale(scale: Double) {
         if (widthScale == scale) return
-        program.set("uWidthScale", scale.toFloat())
+        program.set(uWidthScale, scale.toFloat())
         widthScale = scale
     }
 
     /** Draw with [color] instead of the baked vertex colour, for neon's body and core layers. */
     fun setOverride(color: Rgba) {
-        program.set("uOverride", color.r / 255f, color.g / 255f, color.b / 255f, color.a / 255f)
-        program.set("uOverrideMix", 1f)
+        program.set(uOverride, color.r / 255f, color.g / 255f, color.b / 255f, color.a / 255f)
+        program.set(uOverrideMix, 1f)
         overrideActive = true
     }
 
     fun clearOverride() {
         if (!overrideActive) return
-        program.set("uOverrideMix", 0f)
+        program.set(uOverrideMix, 0f)
         overrideActive = false
     }
 
