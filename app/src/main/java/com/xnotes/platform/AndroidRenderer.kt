@@ -83,6 +83,10 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
      */
     var asyncImages: Boolean = false
     var onImageReady: (() -> Unit)? = null
+    override fun setAsyncImageDecoding(enabled: Boolean, onReady: (() -> Unit)?) {
+        asyncImages = enabled
+        onImageReady = onReady
+    }
     private val invertFilter by lazy {
         // The notes app's invert matrix (same as InvertWidget.filter): flips luminance,
         // keeps hue, alpha untouched. Reds stay red instead of turning cyan.
@@ -506,12 +510,16 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         val ph = p?.h ?: 1.0
         val reqW = ((if (turned) devH else devW) / pw).toInt().coerceIn(1, DECODE_CAP_PX)
         val reqH = ((if (turned) devW else devH) / ph).toInt().coerceIn(1, DECODE_CAP_PX)
-        // Cached, since a lifted picture lands here every frame of a drag.
-        val bmp = ImageDecoder.cachedSampledFile(image.file.path, reqW, reqH) ?: run {
-            if (asyncImages) {
+        // Cached, since a lifted picture lands here every frame of a drag. Async renderers (page
+        // caches/live frame) never decode on the render thread: they request a parallel prefetch
+        // and skip this draw; the cache is refreshed when the decode completes.
+        val bmp = if (asyncImages) {
+            ImageDecoder.cachedSampledFileOrNull(image.file.path, reqW, reqH) ?: run {
                 ImageDecoder.prefetchSampledFile(image.file.path, reqW, reqH) { onImageReady?.invoke() }
+                return
             }
-            return
+        } else {
+            ImageDecoder.cachedSampledFile(image.file.path, reqW, reqH) ?: return
         }
         val uw = (if (turned) dest.h else dest.w).toFloat()
         val uh = (if (turned) dest.w else dest.h).toFloat()

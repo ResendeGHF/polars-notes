@@ -93,34 +93,83 @@ object ImageDecoder {
         return bmp
     }
 
+    /**
+     * Non-blocking cache lookup for raster decode targets: returns the cached bitmap when ready,
+     * null when it still needs decoding. SVGs stay synchronous until a rasterized bucket exists
+     * (their parser/rasterizer has its own bucket cache); this lets a page cache build publish
+     * immediately while raster photos/paint layers decode on parallel workers.
+     */
+    fun cachedSampledFileOrNull(path: String, maxWidth: Int, maxHeight: Int): Bitmap? {
+        val mw = maxWidth.coerceAtLeast(1)
+        val mh = maxHeight.coerceAtLeast(1)
+        if (isVector(path)) {
+            val svg = runCatching { cachedSvg(path) }.getOrNull() ?: return null
+            val size = svgSize(svg)
+            val fit = minOf(mw.toDouble() / size.width, mh.toDouble() / size.height)
+            val longSide = (max(size.width, size.height) * fit).toInt().coerceAtLeast(1)
+            val bucket = pow2AtLeast(longSide).coerceAtMost(VECTOR_RENDER_CAP_PX)
+            bitmapCache.get("$path#$bucket")?.let { return it }
+            // Not rasterized at this bucket yet: fall back to the normal synchronous render so a
+            // vector never disappears; complex vectors keep their own bucket cache after this.
+            return renderSvg(path, mw, mh)
+        }
+        val size = rasterSize(path) ?: return null
+        val ss = sampleSize(size.width, size.height, mw, mh)
+        return bitmapCache.get("$path@$ss")
+    }
+
     // --- asynchronous page-image prefetch ---
+    // Decode a page's images/layers in parallel (bounded) instead of queueing every asset on one
+    // worker. The callbacks are coalesced per request key and shared by every waiter, so two pages
+    // referencing the same photo only decode once and both are notified when it lands.
     private val prefetchExecutor by lazy {
-        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        java.util.concurrent.Executors.newFixedThreadPool(threads) { r ->
             Thread(r, "xnotes-image-decode").apply { isDaemon = true }
         }
     }
-    private val prefetchInFlight = java.util.Collections.newSetFromMap(
-        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
-    )
+    private val prefetchWaiters = HashMap<String, MutableList<() -> Unit>>()
+    private val prefetchLock = Any()
 
     /**
      * Decode [path] at the requested box off the UI thread and invoke [onReady] when the bitmap is
-     * in the cache (or decoding failed). Duplicate requests for the same key are coalesced.
+     * in the cache. Duplicate requests for the same key are coalesced; a failed decode does not
+     * fire [onReady], so a corrupt file cannot cause render/refresh loops.
      */
     fun prefetchSampledFile(path: String, maxWidth: Int, maxHeight: Int, onReady: () -> Unit) {
         val key = "$path@${maxWidth.coerceAtLeast(1)}x${maxHeight.coerceAtLeast(1)}"
-        if (!prefetchInFlight.add(key)) return
+        val start = synchronized(prefetchLock) {
+            val existing = prefetchWaiters[key]
+            if (existing != null) {
+                existing.add(onReady)
+                false
+            } else {
+                prefetchWaiters[key] = mutableListOf(onReady)
+                true
+            }
+        }
+        if (!start) return
         runCatching {
             prefetchExecutor.execute {
+                var ok = false
                 try {
-                    cachedSampledFile(path, maxWidth, maxHeight)
+                    ok = cachedSampledFile(path, maxWidth, maxHeight) != null
                 } catch (_: Throwable) {
+                    ok = false
                 } finally {
-                    prefetchInFlight.remove(key)
-                    runCatching { onReady() }
+                    val waiters = synchronized(prefetchLock) { prefetchWaiters.remove(key) }.orEmpty()
+                    if (ok) for (cb in waiters) runCatching { cb() }
                 }
             }
-        }.onFailure { prefetchInFlight.remove(key) }
+        }.onFailure {
+            val waiters = synchronized(prefetchLock) { prefetchWaiters.remove(key) }.orEmpty()
+            if (waiters.isNotEmpty()) {
+                // Fall back to a direct decode on the caller if the pool refused the task.
+                if (runCatching { cachedSampledFile(path, maxWidth, maxHeight) != null }.getOrDefault(false)) {
+                    for (cb in waiters) runCatching { cb() }
+                }
+            }
+        }
     }
 
     // A whole 50 MP photo is past the hardware canvas's 100 MB draw limit, so the cap holds it to 64 MB.

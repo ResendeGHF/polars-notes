@@ -417,6 +417,13 @@ interface Renderer {
     fun drawImage(image: ImageData, dest: Rect, orientation: Int = 0, angle: Double = 0.0, flip: Flip = Flip.NONE, part: Rect? = null) {}
 
     /**
+     * When [enabled], a backend may defer decoding missing raster assets and call [onReady] off the
+     * render path when one has finished, instead of blocking this render. Used to publish page ink
+     * caches immediately and fill in images as they decode in parallel. Default no-op.
+     */
+    fun setAsyncImageDecoding(enabled: Boolean, onReady: (() -> Unit)? = null) {}
+
+    /**
      * Draw one paint layer [image] at [angle], composited at [alpha] and [blend]. Since a paint
      * layer is a single bitmap, backends that can blend directly should do so instead of allocating
      * a full offscreen `saveLayer` per translucent/blended layer; this default preserves the old
@@ -689,6 +696,8 @@ class InvertingRenderer(private val next: Renderer) : Renderer {
         next.drawRasterBlended(raster, dest, alpha, blend, src)
     override fun drawImage(image: ImageData, dest: Rect, orientation: Int, angle: Double, flip: Flip, part: Rect?) =
         next.drawImage(image, dest, orientation, angle, flip, part)
+    override fun setAsyncImageDecoding(enabled: Boolean, onReady: (() -> Unit)?) =
+        next.setAsyncImageDecoding(enabled, onReady)
     override fun drawImageLayer(image: ImageData, dest: Rect, angle: Double, alpha: Double, blend: BlendMode) =
         next.drawImageLayer(image, dest, angle, alpha, blend)
 
