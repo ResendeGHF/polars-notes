@@ -3774,5 +3774,11 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="lean_backend_apply">Apply &amp; connect</string>
     <string name="lean_backend_clear">Disconnect</string>
     <string name="lean_backend_lean4web_hint">lean4web URLs end with /websocket/&lt;project&gt;, for example /websocket/mathlib.</string>
+    <string name="lean_local_runtime_use">Use built-in runtime</string>
+    <string name="lean_local_runtime_ready">Built-in Lean 4 runtime is available: Core Lean 4 + Std run completely offline with no server or network.</string>
+    <string name="lean_local_runtime_missing">Built-in Lean 4 runtime is not packaged in this build (%1$s). Add liblean.so and Core/Std .olean files, or use a loopback/companion server.</string>
+    <string name="lean_local_runtime_error">Could not start the built-in Lean 4 runtime</string>
+    <string name="lean_server_local_placeholder">Built-in local runtime (leave blank)</string>
+    <string name="lean_backend_hybrid_hint">Best hybrid setup: Core/Std proofs run locally on-device; switch to Companion only for Mathlib or heavy projects.</string>
     <string name="lean_server_url">wss://… or ws://127.0.0.1:…/websocket/mathlib</string>
 </resources>

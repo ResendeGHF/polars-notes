@@ -82,6 +82,7 @@ import com.xnotes.core.model.LeanText
 import com.xnotes.core.model.LeanTokenKind
 import com.xnotes.platform.LeanBackend
 import com.xnotes.platform.LeanDiagnostic
+import com.xnotes.platform.LeanLocalRuntime
 import com.xnotes.platform.LeanLspClient
 import com.xnotes.platform.LeanLspState
 import com.xnotes.ui.icons.XnotesIcons
@@ -300,9 +301,9 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
 
     var serverInput by remember(project.id) { mutableStateOf(project.serverUrl) }
     var connectGen by remember(project.id) { mutableIntStateOf(0) }
-    var lspState by remember(project.id, file, project.serverUrl) { mutableStateOf(LeanLspState("offline")) }
-    var lspClient by remember(project.id, file, file.name, project.serverUrl, connectGen) { mutableStateOf<LeanLspClient?>(null) }
-    var lspKey by remember(project.id, file, file.name, project.serverUrl) { mutableStateOf(project.serverUrl) }
+    var lspState by remember(project.id, file, project.serverUrl, project.backendMode) { mutableStateOf(LeanLspState("offline")) }
+    var lspClient by remember(project.id, file, file.name, project.serverUrl, project.backendMode, connectGen) { mutableStateOf<LeanLspClient?>(null) }
+    var lspKey by remember(project.id, file, file.name, project.serverUrl, project.backendMode) { mutableStateOf(project.serverUrl) }
     val lspConnected = lspState.status == "connected"
     val docUri = remember(project.id, file.name) { LeanLspClient.documentUri(project.id, file.name) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -322,16 +323,25 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     }
     fun connectBackend(raw: String, mode: String = "") {
         val url = LeanBackend.normalizeEndpoint(raw)
+        val requested = mode.takeIf { it == LeanBackend.MODE_COMPANION || it == LeanBackend.MODE_ON_DEVICE }
         if (url.isEmpty()) {
-            lspKey = ""
-            serverInput = ""
-            lspState = LeanLspState("offline")
-            editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
+            if (requested == LeanBackend.MODE_ON_DEVICE) {
+                // Built-in on-device runtime: no URL, no network; the LSP effect spawns lean --server.
+                serverInput = ""
+                lspKey = ""
+                lspState = LeanLspState("connecting")
+                editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_ON_DEVICE)
+                connectGen++
+            } else {
+                lspKey = ""
+                serverInput = ""
+                lspState = LeanLspState("offline")
+                editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
+            }
             return
         }
         runCatching { LeanLspClient.parseEndpoint(url) }.onSuccess {
-            val chosen = mode.takeIf { it == LeanBackend.MODE_COMPANION || it == LeanBackend.MODE_ON_DEVICE }
-                ?: LeanBackend.modeFor(url, project.backendMode)
+            val chosen = requested ?: LeanBackend.modeFor(url, project.backendMode)
             serverInput = url
             lspKey = url
             editor.updateLeanProjectMeta(project.id, serverUrl = url, backendMode = chosen)
@@ -345,25 +355,42 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
     }
 
-    // Live LSP session; disposed/closed when the project/file changes, URL changes, or the window minimizes/closes.
-    LaunchedEffect(project.id, file, file.name, lspKey, connectGen) {
-        val url = LeanBackend.normalizeEndpoint(lspKey)
-        if (url.isEmpty()) {
+    // Live LSP session; disposed/closed when the project/file changes, URL/backend changes, or
+    // the window minimizes/closes. Built-in on-device mode starts the local lean --server bridge.
+    LaunchedEffect(project.id, file, file.name, lspKey, project.backendMode, connectGen) {
+        val localRequested = lspKey.trim().isEmpty() && project.backendMode == LeanBackend.MODE_ON_DEVICE
+        if (lspKey.trim().isEmpty() && !localRequested) {
             lspState = LeanLspState("offline")
             lspClient = null
             return@LaunchedEffect
         }
-        val client = LeanLspClient(url) { state ->
-            mainHandler.post { lspState = state }
-        }
-        lspClient = client
-        lspState = LeanLspState("connecting")
+        var runtime: LeanLocalRuntime.Session? = null
+        var client: LeanLspClient? = null
         try {
+            val url = if (localRequested) {
+                val opened = withContext(Dispatchers.IO) { LeanLocalRuntime.start(context.applicationContext) }
+                if (opened == null) {
+                    lspState = LeanLspState("error", message = context.getString(R.string.lean_local_runtime_error))
+                    lspClient = null
+                    return@LaunchedEffect
+                }
+                runtime = opened
+                opened.endpoint
+            } else {
+                LeanBackend.normalizeEndpoint(lspKey)
+            }
+            val active = LeanLspClient(url) { state ->
+                mainHandler.post { lspState = state }
+            }
+            client = active
+            lspClient = active
+            lspState = LeanLspState("connecting")
             val pos = LeanText.lspPosition(sourceField.text, sourceField.selection.start)
-            client.start(docUri, sourceField.text, pos.first, pos.second)
+            active.start(docUri, sourceField.text, pos.first, pos.second)
             awaitCancellation()
         } finally {
-            client.close()
+            client?.close()
+            runtime?.close()
             if (lspClient === client) lspClient = null
         }
     }
@@ -610,9 +637,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         )
     }
     if (showBackend) {
+        val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
         LeanBackendDialog(
             currentUrl = serverInput,
             currentMode = LeanBackend.modeFor(project.serverUrl, project.backendMode),
+            localRuntimeAvailable = localRuntime.available,
+            localRuntimeReason = localRuntime.reason,
             palette = palette,
             onDisconnect = { disconnectBackend() },
             onApply = { url, mode -> connectBackend(url, mode) },

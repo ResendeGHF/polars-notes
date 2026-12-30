@@ -183,6 +183,7 @@ class LeanLspClient(
                 send(JSONObject().put("jsonrpc", "2.0").put("id", initId).put("method", "initialize").put("params", params))
             }
             readFrames(input)
+            if (!closed) emit(LeanLspState("disconnected"))
         } catch (e: Throwable) {
             if (!closed) emit(LeanLspState("error", message = e.message ?: e.javaClass.simpleName))
         } finally {

@@ -37,7 +37,7 @@ object LeanBackend {
 
     fun modeFor(raw: String, explicitMode: String = ""): String {
         val url = normalizeEndpoint(raw)
-        if (url.isEmpty()) return MODE_OFFLINE
+        if (url.isEmpty()) return if (explicitMode == MODE_ON_DEVICE) MODE_ON_DEVICE else MODE_OFFLINE
         if (explicitMode == MODE_COMPANION || explicitMode == MODE_ON_DEVICE) return explicitMode
         return if (isLoopback(url)) MODE_ON_DEVICE else MODE_COMPANION
     }
