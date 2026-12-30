@@ -343,7 +343,7 @@ internal fun ThumbBadges(b: ExplorerBody, e: BrowseEntry, inset: Dp = 8.dp) {
 @Composable
 internal fun ExportRing(e: BrowseEntry, modifier: Modifier = Modifier) {
     if (e.isDir || DocumentKind.ofName(e.name) != DocumentKind.PDF) return
-    val running by com.xnotes.platform.PdfExports.progress.collectAsState()
+    val running = com.xnotes.platform.PdfExports.progressSnapshot.value
     if (running.isEmpty()) return
     val key = remember(e.documentUri) { com.xnotes.platform.PdfExports.keyOf(e.documentUri) }
     val fraction = running[key] ?: return

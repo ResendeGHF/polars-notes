@@ -1,8 +1,6 @@
 package com.xnotes.ui.glass
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.currentCompositionLocalContext
@@ -39,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -151,8 +147,6 @@ private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
     val shape = MaterialTheme.shapes.large
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
     val glassy = glassHere()
     val edge = LocalPalette.current.border.toComposeColor()
     // Glass where the page passes under it; otherwise the solid sheet a popup menu had.
@@ -162,10 +156,6 @@ private fun GlassMenuSheet(entry: GlassMenuEntry, host: LayoutCoordinates?) {
             Column(
                 Modifier
                     .placeBy(entry, host, density.run { EDGE.roundToPx() }, rtl)
-                    .graphicsLayer {
-                        alpha = rise.value.coerceIn(0f, 1f)
-                        translationY = (1f - rise.value) * -10.dp.toPx()
-                    }
                     .then(sheet)
                     .clip(shape)
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }

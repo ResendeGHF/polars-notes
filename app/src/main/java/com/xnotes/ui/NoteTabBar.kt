@@ -1,9 +1,5 @@
 package com.xnotes.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
@@ -24,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,15 +52,11 @@ fun NoteTabBar(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val visibleSlots = visibleTabSlots(maxWidth.value, tabs.tabs.size)
         val tabWidth = maxWidth / visibleSlots
-        val animatedWidth by animateDpAsState(tabWidth, tween(240), label = "tabWidth")
         val activeIndex = tabs.tabs.indexOfFirst { it.uri == activeUri }
         val density = LocalDensity.current
-        val selection = tabSelectionBounds(animatedWidth.value, activeIndex)
-        val targetX = with(density) { selection.x.dp.toPx() }
-        val targetWidth = with(density) { selection.width.dp.toPx() }
-        val highlightMotion = tween<Float>(220, easing = TOP_BAR_SELECTION_EASE)
-        val highlightX by animateFloatAsState(targetX, highlightMotion, label = "tabHighlightX")
-        val highlightWidth by animateFloatAsState(targetWidth, highlightMotion, label = "tabHighlightWidth")
+        val selection = tabSelectionBounds(tabWidth.value, activeIndex)
+        val highlightX = with(density) { selection.x.dp.toPx() }
+        val highlightWidth = with(density) { selection.width.dp.toPx() }
     Row(
         Modifier.fillMaxWidth()
             // The strip is transparent so the bar's panel color shows through its gaps; every
@@ -88,14 +79,10 @@ fun NoteTabBar(
     ) {
         tabs.tabs.forEach { tab ->
             key(tab.uri) {
-            val tabTint by animateColorAsState(
-                targetValue = if (tab.uri == activeUri) palette.selectionForeground.toComposeColor()
-                    else palette.textDim.toComposeColor(),
-                animationSpec = tween(300),
-                label = "tabTint",
-            )
+            val tabTint = if (tab.uri == activeUri) palette.selectionForeground.toComposeColor()
+                else palette.textDim.toComposeColor()
             Row(
-                Modifier.width(animatedWidth)
+                Modifier.width(tabWidth)
                     .padding(horizontal = 2.dp)
                     .clip(RoundedCornerShape(8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -119,7 +106,7 @@ fun NoteTabBar(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        tab.title.replace(Regex("(?i)\\.(pnote|pcanva|xnote|xcanvas)$"), ""),
+                        tabTitle(tab.title),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = 12.sp,
@@ -136,6 +123,10 @@ fun NoteTabBar(
     }
     }
 }
+
+/** A tab's title without its document extension; compiled once instead of per tab per frame. */
+private val TAB_EXTENSION = Regex("(?i)\\.(pnote|pcanva|xnote|xcanvas)$")
+private fun tabTitle(title: String): String = title.replace(TAB_EXTENSION, "")
 
 /** Equal-width tabs until five fit, but never below 144 dp per visible tab. */
 internal fun visibleTabSlots(widthDp: Float, tabCount: Int): Int =

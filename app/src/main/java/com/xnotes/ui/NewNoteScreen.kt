@@ -1,8 +1,6 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -356,10 +354,9 @@ internal fun NewNoteScreen(
                         TemplateThumbs.Spec(key, pageMm, d.look.ink, d.look.accent, paper, d.values.numbers, d.values.colors, thumbPx(w))
                     }
                     val bmp = rememberTemplateThumb(t, spec, keep)
-                    // A picture drawn just now fades in; one drawn before shows at once.
-                    val shown by animateFloatAsState(if (bmp != null) 1f else 0f, tween(180), label = "thumb")
                     // Cropping, not fitting: a pixel of rounding between the bitmap and its box never shows as a band.
-                    if (bmp != null) Image(bmp, contentDescription = t.name, Modifier.size(w, h), contentScale = ContentScale.Crop, alpha = shown)
+                    // Show it the frame it lands instead of fading every tile in over 180 ms.
+                    if (bmp != null) Image(bmp, contentDescription = t.name, Modifier.size(w, h), contentScale = ContentScale.Crop)
                 }
             }
         }

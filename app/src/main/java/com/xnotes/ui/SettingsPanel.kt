@@ -1,14 +1,6 @@
 package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,7 +58,6 @@ import com.xnotes.ui.theme.toComposeColor
 /** Wide enough for four template tiles and a peek of the fifth. */
 internal val PANEL_WIDTH = 380.dp
 
-private const val PAGE_MS = 220
 
 /**
  * The panel's three layers: the sheet, a card on it, and a button raised off a card. Dark sits each
@@ -121,19 +112,14 @@ internal fun SettingsButton(
     }
 }
 
-/** Shows [page]; a deeper one (by [depth]) slides in from the end and Back slides it out again. */
+/**
+ * Shows [page]. Pages swap in the same frame instead of sliding / height-animating: settings are
+ * built from many controls, and running the outgoing and incoming pages together during a slide
+ * made opening a sub-page feel stuck before it settled.
+ */
 @Composable
 internal fun <P> PanelPages(page: P, depth: (P) -> Int, content: @Composable ColumnScope.(P) -> Unit) {
-    AnimatedContent(
-        targetState = page,
-        transitionSpec = {
-            val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
-            (slideInHorizontally(tween(PAGE_MS)) { w -> dir * w / 6 } + fadeIn(tween(PAGE_MS))) togetherWith
-                (slideOutHorizontally(tween(PAGE_MS)) { w -> -dir * w / 6 } + fadeOut(tween(PAGE_MS / 2))) using
-                SizeTransform { _, _ -> tween(PAGE_MS) }
-        },
-        label = "settingsPage",
-    ) { p -> Column(Modifier.fillMaxWidth()) { content(p) } }
+    Column(Modifier.fillMaxWidth()) { content(page) }
 }
 
 /** A block of related controls on the panel: a raised card in dark, flat on the white sheet in light. */

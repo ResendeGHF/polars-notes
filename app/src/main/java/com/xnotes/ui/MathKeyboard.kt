@@ -21,6 +21,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,50 +39,67 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hrm.latex.renderer.Latex
-import com.hrm.latex.renderer.model.LatexConfig
 import com.hrm.latex.renderer.model.LatexTheme
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
 /**
- * One key of the maths keyboard: [label] is LaTeX drawn on the key, [insert] the source put in, in
- * which `#` marks where the cursor lands (and where a selection is wrapped).
+ * One key of the maths keyboard: [label] is the glyph text drawn on the key, [insert] the LaTeX
+ * source put in, in which `#` marks where the cursor lands (and where a selection is wrapped).
+ *
+ * The labels are plain Unicode rather than per-key LaTeX layouts: the public LaTeX composable
+ * measures and loads fonts asynchronously for every key, which made the keyboard's rows, separators
+ * and labels appear in waves a moment after the panel opened. Text keys paint in the first frame.
  */
 internal class MathKey(val label: String, val insert: String)
 
-private fun k(insert: String, label: String = insert.replace("#", "\\square").replace("{}", "{\\square}")) = MathKey(label, insert)
+private fun k(insert: String, label: String = insert) = MathKey(label, insert)
 
 /** Digits and the everyday operators, the first page a phone shows. */
-private val MATH_NUMBER_KEYS =
-    listOf("7", "8", "9", "\\div", "4", "5", "6", "\\cdot", "1", "2", "3", "-", "0", ".", "=", "+", "x", "y", "(", ")").map { k(it) }
+internal val MATH_NUMBER_KEYS = listOf(
+    "7", "8", "9", "\\div",
+    "4", "5", "6", "\\cdot",
+    "1", "2", "3", "-",
+    "0", ".", "=", "+",
+    "x", "y", "(", ")",
+).map {
+    when (it) {
+        "\\div" -> k(it, "÷")
+        "\\cdot" -> k(it, "·")
+        "-" -> k(it, "−")
+        else -> k(it)
+    }
+}
+
+private val MATH_NUMBER_ROWS: List<List<MathKey>> = MATH_NUMBER_KEYS.chunked(4)
 
 /** Structures, calculus, functions and symbols, in that order; the pager fills each page before the next. */
 internal val MATH_FUNCTION_KEYS = listOf(
     listOf(
-        k("\\frac{#}{}"), k("^{2}", "\\square^{2}"), k("^{#}", "\\square^{\\square}"), k("_{#}", "\\square_{\\square}"),
-        k("\\sqrt{#}"), k("\\sqrt[3]{#}"), k("\\sqrt[#]{}", "\\sqrt[\\square]{\\square}"),
-        k("\\left(#\\right)", "(\\square)"), k("\\left|#\\right|", "|\\square|"), k("\\left(#\\right)'", "(\\square)'"),
+        k("\\frac{#}{}", "□/□"), k("^{2}", "□²"), k("^{#}", "□ⁿ"), k("_{#}", "□ₙ"),
+        k("\\sqrt{#}", "√□"), k("\\sqrt[3]{#}", "∛□"), k("\\sqrt[#]{}", "ⁿ√□"),
+        k("\\left(#\\right)", "(□)"), k("\\left|#\\right|", "|□|"), k("\\left(#\\right)'", "(□)′"),
     ),
     listOf(
-        k("\\frac{d}{dx}#", "\\frac{d}{dx}"), k("\\frac{d}{d#}", "\\frac{d}{d\\square}"), k("\\frac{d^{2}}{dx^{2}}#", "\\frac{d^2}{dx^2}"),
-        k("\\int # \\, dx", "\\int \\square\\,dx"), k("\\int_{#}^{} \\, dx", "\\int_{\\square}^{\\square}"),
-        k("\\sum_{#}^{}", "\\sum_{\\square}^{\\square}"), k("\\lim_{# \\to }", "\\lim_{\\square}"), k("\\infty"), k("\\to"),
+        k("\\frac{d}{dx}#", "d/dx"), k("\\frac{d}{d#}", "d/d□"), k("\\frac{d^{2}}{dx^{2}}#", "d²/dx²"),
+        k("\\int # \\, dx", "∫ dx"), k("\\int_{#}^{} \\, dx", "∫ₐᵇ"),
+        k("\\sum_{#}^{}", "∑ₐᵇ"), k("\\lim_{# \\to }", "lim"), k("\\infty", "∞"), k("\\to", "→"),
     ),
     listOf(
-        k("\\sin #", "\\sin"), k("\\cos #", "\\cos"), k("\\tan #", "\\tan"), k("\\cot #", "\\cot"),
-        k("\\ln #", "\\ln"), k("\\log_{#}", "\\log_{\\square}"), k("e^{#}", "e^{\\square}"), k("\\pi"), k("e"),
+        k("\\sin #", "sin"), k("\\cos #", "cos"), k("\\tan #", "tan"), k("\\cot #", "cot"),
+        k("\\ln #", "ln"), k("\\log_{#}", "logₙ"), k("e^{#}", "eⁿ"), k("\\pi", "π"), k("e", "e"),
     ),
     listOf(
-        "\\neq", "<", ">", "\\le", "\\ge", "\\pm", "\\approx", "\\alpha", "\\beta", "\\gamma", "\\theta",
-        "\\lambda", "\\mu", "\\sigma", "\\varphi", "\\omega", "\\Delta",
-    ).map { k(it) },
+        k("\\neq", "≠"), k("<", "<"), k(">", ">"), k("\\le", "≤"), k("\\ge", "≥"), k("\\pm", "±"), k("\\approx", "≈"),
+        k("\\alpha", "α"), k("\\beta", "β"), k("\\gamma", "γ"), k("\\theta", "θ"),
+        k("\\lambda", "λ"), k("\\mu", "μ"), k("\\sigma", "σ"), k("\\varphi", "φ"), k("\\omega", "ω"), k("\\Delta", "Δ"),
+    ),
 ).flatten()
 
 /** Letters, Greek and differential operators: the ABC screen of the keyboard. */
 internal val LETTER_KEYS: List<MathKey> = buildList {
-    for (c in 'A'..'Z') add(k(c.toString()))
-    for (c in 'a'..'z') add(k(c.toString()))
+    for (c in 'A'..'Z') add(k(c.toString(), c.toString()))
+    for (c in 'a'..'z') add(k(c.toString(), c.toString()))
     for (g in listOf(
         "alpha" to "α", "beta" to "β", "gamma" to "γ", "delta" to "δ",
         "epsilon" to "ε", "zeta" to "ζ", "eta" to "η", "theta" to "θ",
@@ -89,7 +108,7 @@ internal val LETTER_KEYS: List<MathKey> = buildList {
         "rho" to "ρ", "sigma" to "σ", "varsigma" to "ς", "tau" to "τ",
         "upsilon" to "υ", "phi" to "φ", "chi" to "χ", "psi" to "ψ",
         "omega" to "ω",
-    )) add(MathKey("\\" + g.first, "\\" + g.first + " "))
+    )) add(MathKey(g.second, "\\" + g.first + " "))
     for (g in listOf(
         "Alpha" to "Α", "Beta" to "Β", "Gamma" to "Γ", "Delta" to "Δ",
         "Epsilon" to "Ε", "Zeta" to "Ζ", "Eta" to "Η", "Theta" to "Θ",
@@ -97,9 +116,9 @@ internal val LETTER_KEYS: List<MathKey> = buildList {
         "Nu" to "Ν", "Xi" to "Ξ", "Omicron" to "Ο", "Pi" to "Π",
         "Rho" to "Ρ", "Sigma" to "Σ", "Tau" to "Τ", "Upsilon" to "Υ",
         "Phi" to "Φ", "Chi" to "Χ", "Psi" to "Ψ", "Omega" to "Ω",
-    )) add(MathKey("\\" + g.first, "\\" + g.first + " "))
-    add(MathKey("\\partial", "\\partial "))
-    add(MathKey("\\nabla", "\\nabla "))
+    )) add(MathKey(g.second, "\\" + g.first + " "))
+    add(MathKey("∂", "\\partial "))
+    add(MathKey("∇", "\\nabla "))
 }
 
 /**
@@ -124,16 +143,35 @@ internal class MathKeySize(val minW: Dp, val minH: Dp, val font: TextUnit, val g
 }
 
 private val LocalMathKeySize = staticCompositionLocalOf { MathKeySize.NORMAL }
+private val LocalMathKeyFill = staticCompositionLocalOf { Color.Transparent }
+private val LocalMathKeyRaisedFill = staticCompositionLocalOf { Color.Transparent }
 
 /** LaTeX in the palette's text colour with nothing painted behind it, so it sits on any surface. */
 @Composable
 internal fun latexTheme(): LatexTheme = LatexTheme.light(LocalPalette.current.text.toComposeColor(), Color.Transparent)
 
-/** A maths key with its LaTeX label, at least the key size, growing to fit what it shows. */
+/** A maths key with its label, at least the key size, growing to fit what it shows. */
 @Composable
 internal fun MathKeyButton(key: MathKey, onKey: (MathKey) -> Unit, modifier: Modifier = Modifier) {
-    val config = LatexConfig(fontSize = LocalMathKeySize.current.font, theme = latexTheme())
-    KeyFrame(onClick = { onKey(key) }, modifier = modifier) { Latex(latex = key.label, config = config) }
+    val palette = LocalPalette.current
+    val size = LocalMathKeySize.current
+    val label = key.label
+    val scale = when {
+        label.length >= 5 -> 0.72f
+        label.length >= 3 -> 0.86f
+        else -> 1f
+    }
+    KeyFrame(onClick = { onKey(key) }, modifier = modifier) {
+        Text(
+            label,
+            color = palette.text.toComposeColor(),
+            fontSize = size.font * scale,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+        )
+    }
 }
 
 /** A plain-text key (ABC, backspace, arrows) matching the maths keys. */
@@ -156,7 +194,7 @@ private fun KeyFrame(onClick: () -> Unit, modifier: Modifier, raised: Boolean = 
         modifier = modifier
             .defaultMinSize(minWidth = size.minW, minHeight = size.minH)
             .clip(shape)
-            .background(if (raised) panelColors().raised else panelColors().card)
+            .background(if (raised) LocalMathKeyRaisedFill.current else LocalMathKeyFill.current)
             .border(1.dp, palette.border.toComposeColor(), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -174,7 +212,7 @@ internal fun MathKeyPager(keys: List<MathKey>, onKey: (MathKey) -> Unit, modifie
         val dots = 18.dp
         val cols = ((maxWidth + size.gap) / (size.minW + size.gap)).toInt().coerceAtLeast(1)
         val rows = if (constraints.hasBoundedHeight) ((maxHeight - dots + size.gap) / (size.minH + size.gap)).toInt().coerceAtLeast(1) else 3
-        val pages = keys.chunked(cols * rows)
+        val pages = remember(keys, cols, rows) { keys.chunked(cols * rows) }
         val pager = rememberPagerState { pages.size }
         Column {
             HorizontalPager(pager, verticalAlignment = Alignment.Top) { page ->
@@ -213,7 +251,7 @@ internal fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 private fun NumberGrid(onKey: (MathKey) -> Unit, modifier: Modifier = Modifier) {
     val gap = LocalMathKeySize.current.gap
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        MATH_NUMBER_KEYS.chunked(4).forEach { row ->
+        MATH_NUMBER_ROWS.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 row.forEach { MathKeyButton(it, onKey, Modifier.weight(1f)) }
             }
@@ -242,7 +280,12 @@ internal fun MathKeys(actions: MathKeyActions, modifier: Modifier = Modifier) {
     var functions by remember { mutableStateOf(false) }
     var letters by remember { mutableStateOf(false) }
     val onKey: (MathKey) -> Unit = { actions.onKey(it.insert) }
-    CompositionLocalProvider(LocalMathKeySize provides size) {
+    val panel = panelColors()
+    CompositionLocalProvider(
+        LocalMathKeySize provides size,
+        LocalMathKeyFill provides panel.card,
+        LocalMathKeyRaisedFill provides panel.raised,
+    ) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(size.gap)) {
             // Tall enough for the number block's five rows, so switching pages never jumps.
             Box(Modifier.fillMaxWidth().height(size.minH * 5 + size.gap * 4 + 4.dp)) {

@@ -10,13 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -74,6 +71,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -429,18 +427,7 @@ private fun BackstageContent(
         }
     }
     val colors = editor.colorNames.entries.sortedBy { it.value.lowercase() }.map { it.key to it.value }
-    val activeColor = if (view == BackstageView.HOME) explorer.colorFilter else null
-    val recentActive = view == BackstageView.HOME && explorer.showRecent
-    val templatesActive = view == BackstageView.HOME && explorer.showTemplates
     val pins = if (prefs.sidebarPinned) editor.sidebarPins else emptyList()
-    val folderDocId = explorer.stack.lastOrNull()?.first
-    val activePin = if (view != BackstageView.HOME || folderDocId == null || activeColor != null || recentActive || templatesActive) -1
-    else {
-        val pending = explorer.pendingFolderUri
-        val pendingPin = if (pending != null) pins.indexOfFirst { it.uri == pending } else -1
-        if (pendingPin >= 0) pendingPin
-        else pins.indexOfFirst { runCatching { editor.browseDocId(it.uri) }.getOrNull() == folderDocId }
-    }
     val shownColors = if (prefs.sidebarColours) colors else emptyList()
     // With Trash off it leaves the sidebar, once whatever was already in it is restored or emptied.
     val trashCount = if (prefs.sidebarTrash && explorerRoot != null && (prefs.trashDays != 0 || editor.trashCount > 0)) editor.trashCount else -1
@@ -452,19 +439,34 @@ private fun BackstageContent(
     val syncAlert by remember { com.xnotes.platform.sync.SyncEngine.state.map { it.needsYou }.distinctUntilChanged().flowOn(Dispatchers.Default) }.collectAsState(false)
     // Hidden from the sidebar, Sync still shows while something there needs the user.
     val sync = if (prefs.sidebarSync || syncAlert) syncAlert else null
-    val pendingFolder = explorer.pendingFolderUri != null
-    val nav = remember(view, shownColors, activeColor, pins, activePin, trashCount, showRecentItem, showTemplatesItem, recentActive, templatesActive, pendingFolder, compact, prefs, sync, explorerRoot) {
+    // Selection flags are lambdas read inside the individual sidebar rows: switching between
+    // Browse / Home(Recent) / Templates must not recompose the whole backstage and sidebar tree.
+    val nav = remember(view, shownColors, pins, trashCount, showRecentItem, showTemplatesItem, compact, prefs, sync, explorerRoot) {
+        fun activePinNow(): Int {
+            if (view != BackstageView.HOME || explorer.colorFilter != null || explorer.showRecent || explorer.showTemplates) return -1
+            val folderDocId = explorer.stack.lastOrNull()?.first ?: return -1
+            val pending = explorer.pendingFolderUri
+            val pendingPin = if (pending != null) pins.indexOfFirst { it.uri == pending } else -1
+            if (pendingPin >= 0) return pendingPin
+            return pins.indexOfFirst { runCatching { editor.browseDocId(it.uri) }.getOrNull() == folderDocId }
+        }
         SidebarNav(
             view = view,
-            homeSelected = view == BackstageView.HOME && !pendingFolder && activePin < 0 && activeColor == null && !recentActive && !templatesActive,
-            recent = if (!showRecentItem) null else recentActive,
+            homeSelected = {
+                view == BackstageView.HOME && explorer.pendingFolderUri == null &&
+                    explorer.colorFilter == null && !explorer.showRecent && !explorer.showTemplates &&
+                    activePinNow() < 0
+            },
+            recent = if (!showRecentItem) null else true,
+            recentSelected = { view == BackstageView.HOME && explorer.showRecent },
             onRecent = { selectView(BackstageView.HOME); openExplorerFilter(recent = true) },
-            templates = if (!showTemplatesItem) null else templatesActive,
+            templates = if (!showTemplatesItem) null else true,
+            templatesSelected = { view == BackstageView.HOME && explorer.showTemplates },
             onTemplates = { selectView(BackstageView.HOME); openExplorerFilter(templates = true) },
             colors = shownColors,
-            activeColor = activeColor,
+            activeColor = { if (view == BackstageView.HOME) explorer.colorFilter else null },
             pins = pins,
-            activePin = activePin,
+            activePin = { activePinNow() },
             trashCount = trashCount,
             sync = sync,
             syncLive = { !editor.homeCovered },
@@ -629,21 +631,24 @@ private class ExplorerState {
 }
 
 /** What the sidebar and its rail show and do, shared so the two never drift apart. */
+@Stable
 private class SidebarNav(
     val view: BackstageView,
-    val homeSelected: Boolean,
-    /** Whether Recent is showing; null leaves Recent out of the sidebar. */
+    val homeSelected: () -> Boolean,
+    /** Present when Recent is shown; null leaves Recent out of the sidebar. */
     val recent: Boolean?,
+    val recentSelected: () -> Boolean,
     val onRecent: () -> Unit,
-    /** Whether Templates is showing; null leaves Templates out of the sidebar. */
+    /** Present when Templates is shown; null leaves Templates out of the sidebar. */
     val templates: Boolean?,
+    val templatesSelected: () -> Boolean,
     val onTemplates: () -> Unit,
     /** Named colours only, by name; unnamed ones never reach the sidebar. */
     val colors: List<Pair<Rgba, String>>,
-    val activeColor: Rgba?,
+    val activeColor: () -> Rgba?,
     val pins: List<PinnedFolder>,
     /** Index into [pins] of the folder the explorer is showing, or -1. */
-    val activePin: Int,
+    val activePin: () -> Int,
     /** How many items wait in Trash, or -1 to leave Trash out of the sidebar. */
     val trashCount: Int,
     /** Whether Sync needs the user, its red dot; null leaves Sync out of the sidebar. */
@@ -689,9 +694,9 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
         }
         Spacer(Modifier.height(4.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            nav.recent?.let { on -> Command(XnotesIcons.home, stringResource(R.string.home), selected = on) { nav.onRecent() } }
-            nav.templates?.let { on -> Command(XnotesIcons.pages, stringResource(R.string.note_templates), selected = on) { nav.onTemplates() } }
-            Command(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
+            nav.recent?.let { CommandState(XnotesIcons.home, stringResource(R.string.home), selected = nav.recentSelected) { nav.onRecent() } }
+            nav.templates?.let { CommandState(XnotesIcons.pages, stringResource(R.string.note_templates), selected = nav.templatesSelected) { nav.onTemplates() } }
+            CommandState(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
             Command(XnotesIcons.link, stringResource(R.string.companion_title), selected = nav.view == BackstageView.COMPANION) { nav.onSelectView(BackstageView.COMPANION) }
             Command(XnotesIcons.graph, stringResource(R.string.graph), selected = nav.view == BackstageView.GRAPH) { nav.onSelectView(BackstageView.GRAPH) }
             Command(XnotesIcons.timeline, stringResource(R.string.task_dashboard), selected = nav.view == BackstageView.DASHBOARD) { nav.onSelectView(BackstageView.DASHBOARD) }
@@ -705,7 +710,7 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
                 Command(XnotesIcons.pin, stringResource(R.string.pinned), folded = !pinsOpen) { pinsOpen = !pinsOpen }
                 if (pinsOpen) nav.pins.forEachIndexed { i, pin ->
                     key(pin.uri) {
-                        PinnedCommand(pin.name, selected = i == nav.activePin, onClick = { nav.onOpenPin(pin) }, onUnpin = { nav.onUnpin(pin) })
+                        PinnedCommand(pin.name, selected = { i == nav.activePin() }, onClick = { nav.onOpenPin(pin) }, onUnpin = { nav.onUnpin(pin) })
                     }
                 }
             }
@@ -718,7 +723,7 @@ private fun BackstageSidebar(modifier: Modifier, editor: Editor, nav: SidebarNav
                 nav.colors.forEach { (color, name) ->
                     key(color) {
                         ColorCommand(
-                            color, name, selected = color == nav.activeColor,
+                            color, name, selected = { color == nav.activeColor() },
                             onClick = { nav.onOpenColor(color) }, onRename = { nav.onRenameColor(color) }, onForget = { nav.onForgetColor(color) },
                         )
                     }
@@ -764,9 +769,9 @@ private fun BackstageRail(modifier: Modifier, editor: Editor, nav: SidebarNav, o
         }
         Spacer(Modifier.height(6.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-            nav.recent?.let { on -> RailItem(XnotesIcons.home, stringResource(R.string.home), selected = on) { nav.onRecent() } }
-            nav.templates?.let { on -> RailItem(XnotesIcons.pages, stringResource(R.string.note_templates), selected = on) { nav.onTemplates() } }
-            RailItem(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
+            nav.recent?.let { RailItemState(XnotesIcons.home, stringResource(R.string.home), selected = nav.recentSelected) { nav.onRecent() } }
+            nav.templates?.let { RailItemState(XnotesIcons.pages, stringResource(R.string.note_templates), selected = nav.templatesSelected) { nav.onTemplates() } }
+            RailItemState(XnotesIcons.folder, stringResource(R.string.browse), selected = nav.homeSelected) { nav.onHome() }
             RailItem(XnotesIcons.link, stringResource(R.string.companion_title), selected = nav.view == BackstageView.COMPANION) { nav.onSelectView(BackstageView.COMPANION) }
             RailItem(XnotesIcons.graph, stringResource(R.string.graph), selected = nav.view == BackstageView.GRAPH) { nav.onSelectView(BackstageView.GRAPH) }
             RailItem(XnotesIcons.timeline, stringResource(R.string.task_dashboard), selected = nav.view == BackstageView.DASHBOARD) { nav.onSelectView(BackstageView.DASHBOARD) }
@@ -776,7 +781,7 @@ private fun BackstageRail(modifier: Modifier, editor: Editor, nav: SidebarNav, o
                 key(pin.uri) {
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
-                        RailItem(XnotesIcons.folder, pin.name, selected = i == nav.activePin, labelled = true, onLongClick = { menuOpen = true }) { nav.onOpenPin(pin) }
+                        RailItemState(XnotesIcons.folder, pin.name, selected = { i == nav.activePin() }, labelled = true, onLongClick = { menuOpen = true }) { nav.onOpenPin(pin) }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.unpin_from_sidebar)) }, onClick = { menuOpen = false; nav.onUnpin(pin) })
                         }
@@ -879,6 +884,30 @@ private fun Modifier.sidebarRow(selected: Boolean): Modifier {
 
 /** Content padding inside a sidebar row's pill, wider on the text side (see the menus' rows). */
 private val SIDEBAR_ROW_PADDING = PaddingValues(start = 12.dp, end = 16.dp)
+
+/** [Command] whose selected flag is read in this child scope, isolating state reads from the sidebar column. */
+@Composable
+private fun CommandState(
+    icon: ImageVector,
+    label: String,
+    selected: () -> Boolean,
+    onClick: () -> Unit,
+) {
+    Command(icon, label, selected = selected(), onClick = onClick)
+}
+
+/** [RailItem] with an isolated selected-state read. */
+@Composable
+private fun RailItemState(
+    icon: ImageVector,
+    label: String,
+    selected: () -> Boolean,
+    labelled: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    RailItem(icon, label, selected = selected(), labelled = labelled, onLongClick = onLongClick, onClick = onClick)
+}
 
 @Composable
 private fun Command(
@@ -1041,13 +1070,14 @@ private fun SidebarLabel(text: String) {
 /** A named colour in the sidebar: shows everything carrying it; long-press to rename or forget the name. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorCommand(color: Rgba, name: String, selected: Boolean, onClick: () -> Unit, onRename: () -> Unit, onForget: () -> Unit) {
+private fun ColorCommand(color: Rgba, name: String, selected: () -> Boolean, onClick: () -> Unit, onRename: () -> Unit, onForget: () -> Unit) {
     val palette = LocalPalette.current
+    val isSelected = selected()
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
             Modifier
-                .sidebarRow(selected)
+                .sidebarRow(isSelected)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
                 .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
@@ -1058,9 +1088,9 @@ private fun ColorCommand(color: Rgba, name: String, selected: Boolean, onClick: 
             Spacer(Modifier.width(14.dp))
             Text(
                 name,
-                color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                color = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
                 fontSize = 15.sp,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1093,24 +1123,25 @@ internal fun ColorNameDialog(editor: Editor, color: Rgba, onDone: () -> Unit) {
 /** A pinned folder in the sidebar; long-press offers to unpin it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedCommand(label: String, selected: Boolean, onClick: () -> Unit, onUnpin: () -> Unit) {
+private fun PinnedCommand(label: String, selected: () -> Boolean, onClick: () -> Unit, onUnpin: () -> Unit) {
     val palette = LocalPalette.current
+    val isSelected = selected()
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
             Modifier
-                .sidebarRow(selected)
+                .sidebarRow(isSelected)
                 .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
                 .padding(SIDEBAR_ROW_PADDING),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(XnotesIcons.folder, null, tint = (if (selected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
+            Icon(XnotesIcons.folder, null, tint = (if (isSelected) palette.selectionForeground else palette.accent).toComposeColor(), modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(14.dp))
             Text(
                 label,
-                color = (if (selected) palette.selectionForeground else palette.text).toComposeColor(),
+                color = (if (isSelected) palette.selectionForeground else palette.text).toComposeColor(),
                 fontSize = 15.sp,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1315,9 +1346,7 @@ private fun CreateButton(
             ExtendedFloatingActionButton(
                 text = { Text(exportLabel) },
                 icon = {
-                    Crossfade(exporting, label = "createButtonIcon") { e ->
-                        Icon(if (e) XnotesIcons.pdfFile else XnotesIcons.edit, if (e) exportLabel else createLabel, Modifier.size(24.dp))
-                    }
+                    Icon(if (exporting) XnotesIcons.pdfFile else XnotesIcons.edit, if (exporting) exportLabel else createLabel, Modifier.size(24.dp))
                 },
                 onClick = { if (exporting) onExport() else menuOpen = true },
                 expanded = exporting,
@@ -3355,12 +3384,9 @@ internal fun ExplorerSearchField(query: String, onQueryChange: (String) -> Unit,
     var active by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val expanded = active || focused
-    // 0 is the bare icon, 1 the open pill; eased so it decelerates into place with no rebound.
-    val open by animateFloatAsState(
-        if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "searchOpen",
-    )
+    // Open and close in place: a 260 ms width animation delayed showing the field and made the
+    // header feel unresponsive while the rest of the page was already interactive.
+    val open = if (expanded) 1f else 0f
     val surface = panelColors().sheet
     val border = palette.border.toComposeColor()
     val shape = MaterialTheme.shapes.large

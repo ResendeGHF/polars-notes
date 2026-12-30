@@ -108,6 +108,12 @@ object PdfExports {
     /** How far along each running export is, from 0 to 1, by document key: what a tile's ring shows. */
     val progress: StateFlow<Map<String, Float>> = running
 
+    /**
+     * Snapshot of [progress] for Compose tiles. Reading a plain state avoids giving every PDF tile
+     * in the explorer its own flow collector and coroutine just to discover there is no export.
+     */
+    val progressSnapshot = androidx.compose.runtime.mutableStateOf<Map<String, Float>>(emptyMap())
+
     fun init(context: Context) {
         if (ready) return
         synchronized(this) {
@@ -460,12 +466,16 @@ object PdfExports {
         val f = fraction.coerceIn(0f, 1f)
         val old = running.value[key]
         if (old != null && f < 1f && kotlin.math.abs(f - old) < 0.01f) return
-        running.value = running.value + (key to f)
+        val next = running.value + (key to f)
+        running.value = next
+        progressSnapshot.value = next
         service?.let { s -> runCatching { app.getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(s)) } }
     }
 
     private fun hide(key: String) {
-        running.value = running.value - key
+        val next = running.value - key
+        running.value = next
+        progressSnapshot.value = next
     }
 
     private fun startService() {

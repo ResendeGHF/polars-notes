@@ -2,13 +2,6 @@ package com.xnotes.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.selection.selectable
@@ -266,39 +259,29 @@ fun PreferencesPane(
                 }
             }
         } else {
-            // Each screen keeps the page it shows while it slides away, so the list never flashes into a leaving page.
-            val screen = if (query.isNotBlank() || category == null) null to null else category to sub
-            fun depth(at: Pair<PrefCategory?, PrefSub?>) = when { at.first == null -> 0; at.second == null -> 1; else -> 2 }
-            AnimatedContent(
-                targetState = screen,
-                transitionSpec = {
-                    val dir = if (depth(targetState) >= depth(initialState)) 1 else -1
-                    (slideInHorizontally(tween(220)) { w -> dir * w / 6 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(220)) { w -> -dir * w / 6 } + fadeOut(tween(110)))
-                },
-                label = "prefsPage",
-            ) { (c, p) ->
-                if (c == null) {
-                    Column(Modifier.fillMaxSize()) {
-                        ListTitle(leading)
-                        SearchField(query, modifier = tutorialSearchModifier) { query = it }
-                        if (query.isNotBlank()) {
-                            PrefScroll("search") { SearchResults(s, query.trim()) }
-                        } else {
-                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                PrefCategory.entries.forEach { cat ->
-                                    CategoryRow(
-                                        cat, selected = false, chevron = true,
-                                        modifier = if (cat == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
-                                    ) { s.open(cat, null) }
-                                }
-                                Spacer(Modifier.height(12.dp))
+            // Swap the phone pages in place; the old slide kept both pages composed for 220 ms,
+            // which made opening a category or a sub-page feel like it hung before appearing.
+            val c = if (query.isNotBlank()) null else category
+            if (c == null) {
+                Column(Modifier.fillMaxSize()) {
+                    ListTitle(leading)
+                    SearchField(query, modifier = tutorialSearchModifier) { query = it }
+                    if (query.isNotBlank()) {
+                        PrefScroll("search") { SearchResults(s, query.trim()) }
+                    } else {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            PrefCategory.entries.forEach { cat ->
+                                CategoryRow(
+                                    cat, selected = false, chevron = true,
+                                    modifier = if (cat == PrefCategory.APPEARANCE) tutorialCategoryModifier else Modifier,
+                                ) { s.open(cat, null) }
                             }
+                            Spacer(Modifier.height(12.dp))
                         }
                     }
-                } else {
-                    PageContent(s, c, p, onBack = { if (sub != null) sub = null else category = null })
                 }
+            } else {
+                PageContent(s, c, sub, onBack = { if (sub != null) sub = null else category = null })
             }
         }
     }
