@@ -954,6 +954,7 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
             InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert_page)) { onInsertHtmlPage() },
             InsertRow(XnotesIcons.cube, stringResource(R.string.model_insert)) { onInsertModel3D() },
+            InsertRow(XnotesIcons.diagram, stringResource(R.string.mermaid_insert)) { editor.startMermaidInsert() },
             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },

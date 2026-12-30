@@ -725,6 +725,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     /** Host hook: reopen the paint editor on an embedded painting selected on this canvas. */
     var onPaintEdit: ((com.xnotes.core.model.PaintItem) -> Unit)? = null
 
+    /** Host hook: reopen the Mermaid editor on a selected diagram image. */
+    var onMermaidEdit: ((com.xnotes.core.model.ImageItem) -> Unit)? = null
+
     private data class PaintRasterState(
         var revision: Long,
         var bitmap: android.graphics.Bitmap?,
@@ -1835,6 +1838,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override fun editSelectedPainting() {
         val item = selection.items.singleOrNull() as? com.xnotes.core.model.PaintItem ?: return
         onPaintEdit?.invoke(item)
+    }
+
+    override val selectionMermaid: com.xnotes.core.model.MermaidSpec?
+        get() = (selection.items.singleOrNull() as? com.xnotes.core.model.ImageItem)
+            ?.let { com.xnotes.core.model.MermaidPng.readSpec(it.image.file) }
+
+    override fun editSelectedMermaid() {
+        val item = selection.items.singleOrNull() as? com.xnotes.core.model.ImageItem ?: return
+        if (com.xnotes.core.model.MermaidPng.readSpec(item.image.file) == null) return
+        onMermaidEdit?.invoke(item)
     }
 
     private var boxStyleWas: Pair<TextItem, BoxStyle>? = null
@@ -3782,7 +3795,16 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         // Land it at a comfortable size for the current view rather than at its pixel size, which
         // on an unbounded canvas would be arbitrary.
         val turn = com.xnotes.platform.ImageDecoder.exifTurn(file.path)
-        val (iw, ih) = if (turn % 180 != 0) size.height to size.width else size.width to size.height
+        val added = insertImageData(ImageData(file, size.width, size.height), atContent, orientation = turn)
+        if (!added) file.delete()
+        return added
+    }
+
+    /** Place an already materialized image file at the centre of the view (or [atContent]). */
+    fun insertImageData(image: ImageData, atContent: com.xnotes.core.geometry.Pt? = null, orientation: Int = 0): Boolean {
+        if (layerBlocked()) return false
+        if (image.width <= 0 || image.height <= 0) return false
+        val (iw, ih) = if (orientation % 180 != 0) image.height to image.width else image.width to image.height
         val visible = viewport.visibleContentRect()
         val maxW = visible.w * 0.6
         val maxH = visible.h * 0.6
@@ -3791,9 +3813,23 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         val h = ih * scale
         val centre = atContent ?: viewport.centerContent
         val rect = Rect(centre.x - w / 2.0, centre.y - h / 2.0, w, h)
-        val added = commitItem(ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn))
-        if (!added) file.delete()
-        return added
+        return commitItem(ImageItem(image, rect, orientation = orientation))
+    }
+
+    /** Replace a diagram image via an undoable history step, keeping the old file for undo. */
+    fun replaceImageForEdit(item: ImageItem, newImage: ImageData, newRect: Rect): Boolean {
+        if (!document.holds(item) || layerBlocked()) return false
+        val cmd = com.xnotes.core.infinite.OnCanvas(
+            document,
+            com.xnotes.core.history.ReplaceImage(item, item.image to item.rect, newImage to newRect),
+            listOf(item),
+        )
+        cmd.redo()
+        history.push(cmd)
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
     }
 
     /** Place [audio] as a pill in the middle of the view, sized for this zoom, selected so it can be dragged at once. */

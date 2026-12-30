@@ -1447,6 +1447,22 @@ class Editor(
         selectedPaintItem()?.let { onPaintEdit?.invoke(it) }
     }
 
+    private fun selectedImageItem(): ImageItem? =
+        if (canvasOpen) {
+            infiniteOrNull?.selection?.items?.singleOrNull() as? ImageItem
+        } else {
+            controller.singleSelectedImage()
+        }
+
+    override val selectionMermaid: com.xnotes.core.model.MermaidSpec?
+        get() = selectedImageItem()?.let { com.xnotes.core.model.MermaidPng.readSpec(it.image.file) }
+
+    override fun editSelectedMermaid() {
+        val item = selectedImageItem() ?: return
+        if (com.xnotes.core.model.MermaidPng.readSpec(item.image.file) == null) return
+        openMermaidEditor(item)
+    }
+
     override fun selectedTextBox(): TextItem? =
         if (hasSelection) controller.selectedItems().singleOrNull() as? TextItem else null
 
@@ -2004,6 +2020,7 @@ class Editor(
             }
             it.onMathInstanceOpen = { item -> openMathInstance(item) }
             it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
+            it.onMermaidEdit = { item -> openMermaidEditor(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
             it.view.onTwoFingerTap = { dispatchTapGesture(preferences.twoFingerTap) }
             it.view.onThreeFingerTap = { dispatchTapGesture(preferences.threeFingerTap) }
@@ -2307,6 +2324,86 @@ class Editor(
         private set
 
     /** The interactive 3D model preview whose floating viewer is open, if any. */
+    /** A Mermaid diagram editor request: null item inserts a new diagram, otherwise edits it. */
+    class MermaidEditRequest(val item: com.xnotes.core.model.ImageItem?)
+
+    var mermaidRequest by mutableStateOf<MermaidEditRequest?>(null)
+        private set
+
+    /** Open the Mermaid editor to create a new diagram in the active note/canvas. */
+    fun startMermaidInsert() {
+        if (!noteOpen) {
+            say(appContext.getString(R.string.mermaid_no_target))
+            return
+        }
+        if (!canvasOpen && controller.readOnly) {
+            say(appContext.getString(R.string.mermaid_no_target))
+            return
+        }
+        mermaidRequest = MermaidEditRequest(null)
+    }
+
+    /** Open the Mermaid editor prefilled with an existing diagram image's stored source. */
+    fun openMermaidEditor(item: com.xnotes.core.model.ImageItem) {
+        if (com.xnotes.core.model.MermaidPng.readSpec(item.image.file) == null) return
+        mermaidRequest = MermaidEditRequest(item)
+    }
+
+    fun closeMermaidEditor() {
+        mermaidRequest = null
+    }
+
+    /** Insert a freshly rendered, source-marked Mermaid PNG into the open note or canvas. Main thread. */
+    fun insertMermaidDiagram(image: ImageData): Boolean {
+        if (!noteOpen) {
+            discardWorkFile(image.file)
+            return false
+        }
+        val ok = when {
+            canvasOpen -> infinite.insertImageData(image, null)
+            controller.readOnly || layerBlocked() -> false
+            else -> insertPageImage(image, 0, null)
+        }
+        if (!ok) {
+            discardWorkFile(image.file)
+            return false
+        }
+        mermaidRequest = null
+        return true
+    }
+
+    /** Replace an existing diagram image (and keep its source marker) as one undoable edit. Main thread. */
+    fun replaceMermaidDiagram(item: com.xnotes.core.model.ImageItem, image: ImageData): Boolean {
+        val canvas = infiniteOrNull?.takeIf { it.document.holds(item) }
+        val page = if (canvas == null) state.document.pages.firstOrNull { p -> p.items.any { it === item } } else null
+        if (canvas == null && page == null) {
+            discardWorkFile(image.file)
+            return false
+        }
+        val oldRect = item.rect
+        val newRect = if (image.width > 0 && image.height > 0 && oldRect.w > 0.0) {
+            val newH = oldRect.w * image.height.toDouble() / image.width.toDouble()
+            Rect(oldRect.x, oldRect.centerY - newH / 2.0, oldRect.w, newH)
+        } else oldRect
+        if (canvas != null) {
+            if (!canvas.replaceImageForEdit(item, image, newRect)) {
+                discardWorkFile(image.file)
+                return false
+            }
+        } else {
+            val cmd = com.xnotes.core.history.ReplaceImage(item, item.image, oldRect, image, newRect)
+            cmd.redo()
+            history.push(cmd)
+            state.invalidatePage(page!!)
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+        }
+        message = appContext.getString(R.string.mermaid_updated)
+        mermaidRequest = null
+        return true
+    }
+
     var modelViewerTarget by mutableStateOf<com.xnotes.core.model.ImageItem?>(null)
         private set
 
@@ -3744,6 +3841,7 @@ class Editor(
         controller.onAudioTap = { pageIndex, local -> tapAudio(pageIndex, local) }
         controller.onMathAnimTap = { pageIndex, local -> tapMathAnim(pageIndex, local) }
         controller.onModel3DTap = { pageIndex, local -> tapModel3D(pageIndex, local) }
+        controller.onMermaidTap = { pageIndex, local -> tapMermaid(pageIndex, local) }
         controller.onStickyEditText = { item, _ ->
             requestStickyEdit(item)
             true
@@ -4078,6 +4176,21 @@ class Editor(
         val lx = local.x - item.rect.left; val ly = local.y - item.rect.top
         if (!com.xnotes.core.model.Model3DMarker.hitsBadge(item.rect.w, item.rect.h, pxPerUnit, lx, ly)) return false
         openModelViewer(item)
+        return true
+    }
+
+    /** Reopens the Mermaid editor when the badge of an editable diagram picture is tapped. */
+    private fun tapMermaid(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return false
+        val item = page.items.lastOrNull {
+            state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem &&
+                com.xnotes.platform.PngBadges.kind(it.image.file.path) == com.xnotes.platform.PngBadges.MERMAID &&
+                it.contains(local)
+        } as? com.xnotes.core.model.ImageItem ?: return false
+        val pxPerUnit = state.devicePxPerDp * state.zoom
+        val lx = local.x - item.rect.left; val ly = local.y - item.rect.top
+        if (!com.xnotes.core.model.MermaidPng.hitsBadge(item.rect.w, item.rect.h, pxPerUnit, lx, ly)) return false
+        openMermaidEditor(item)
         return true
     }
 
@@ -5150,13 +5263,22 @@ class Editor(
             message = appContext.getString(R.string.err_read_image)
             return
         }
+        // A photo stands the way its camera's EXIF data says, turned in place rather than re-encoded.
+        val turn = com.xnotes.platform.ImageDecoder.exifTurn(file.path)
+        if (!insertPageImage(ImageData(file, size.width, size.height), turn, atContent)) {
+            runCatching { file.delete() }
+        }
+    }
+
+    /** Place an already materialized image file on the page at [atContent], using its own pixel size. */
+    private fun insertPageImage(image: ImageData, orientation: Int, atContent: com.xnotes.core.geometry.Pt?): Boolean {
+        if (layerBlocked()) return false
+        if (image.width <= 0 || image.height <= 0 || state.document.pages.isEmpty()) return false
         val index = (atContent?.let { state.pageIndexAtContent(it) } ?: state.currentPageIndex())
             .coerceIn(0, state.document.pages.lastIndex)
         val page = state.document.pages[index]
         val pr = state.pageRects.getOrNull(index)
-        // A photo stands the way its camera's EXIF data says, turned in place rather than re-encoded.
-        val turn = com.xnotes.platform.ImageDecoder.exifTurn(file.path)
-        val (iw, ih) = if (turn % 180 != 0) size.height to size.width else size.width to size.height
+        val (iw, ih) = if (orientation % 180 != 0) image.height to image.width else image.width to image.height
         val maxW = page.width * 0.6
         val maxH = page.height * 0.6
         val scale = minOf(1.0, maxW / iw, maxH / ih)
@@ -5173,7 +5295,7 @@ class Editor(
         } else {
             Rect((page.width - w) / 2.0, (page.height - h) / 2.0, w, h)
         }
-        val item = ImageItem(ImageData(file, size.width, size.height), rect, orientation = turn)
+        val item = ImageItem(image, rect, orientation = orientation)
         addNewPageItem(page, item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item, state.document.layers))
@@ -5181,6 +5303,7 @@ class Editor(
         refreshContent()
         view.requestRender()
         onImageInserted?.invoke(index, item)
+        return true
     }
 
     // --- table tool ---

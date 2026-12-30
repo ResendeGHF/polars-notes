@@ -3720,6 +3720,7 @@ private fun EditorPane(
                         }
                         com.xnotes.ui.HtmlPageHost(editor)
                         com.xnotes.ui.Model3DViewerDialog(editor)
+                        com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
@@ -3867,6 +3868,7 @@ private fun EditorPane(
                             }
                             com.xnotes.ui.HtmlPageHost(editor)
                             com.xnotes.ui.Model3DViewerDialog(editor)
+                            com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
                             floatingBar()
                             WorkspaceFloatingBars(

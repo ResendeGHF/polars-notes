@@ -598,6 +598,26 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
             cube.lineTo(cx, cy + s)
             modelBadgeStroke.strokeWidth = (r * 0.105f).coerceAtLeast(1.2f)
             canvas.drawPath(cube, modelBadgeStroke)
+        } else if (badgeKind == PngBadges.MERMAID) {
+            val pxPerUnit = minOf(scaleX, scaleY).toDouble().coerceAtLeast(1e-9)
+            val (bx, by, br) = com.xnotes.core.model.MermaidPng.badge(dest.w, dest.h, pxPerUnit)
+            val cx = (dest.left + bx).toFloat()
+            val cy = (dest.top + by).toFloat()
+            val r = br.toFloat()
+            canvas.drawCircle(cx, cy, r, animBadgeFill)
+            canvas.drawCircle(cx, cy, r, animBadgeRing)
+            val s = r * 0.42f
+            val diagram = scratchPath
+            diagram.rewind()
+            // Two linked boxes: a compact flowchart/diagram mark for an editable Mermaid image.
+            diagram.addRect(cx - s * 0.95f, cy - s * 0.95f, cx + s * 0.05f, cy - s * 0.35f, android.graphics.Path.Direction.CW)
+            diagram.addRect(cx - s * 0.05f, cy + s * 0.35f, cx + s * 0.95f, cy + s * 0.95f, android.graphics.Path.Direction.CW)
+            diagram.moveTo(cx - s * 0.45f, cy - s * 0.35f)
+            diagram.lineTo(cx - s * 0.45f, cy + s * 0.05f)
+            diagram.lineTo(cx + s * 0.45f, cy + s * 0.05f)
+            diagram.lineTo(cx + s * 0.45f, cy + s * 0.35f)
+            modelBadgeStroke.strokeWidth = (r * 0.105f).coerceAtLeast(1.2f)
+            canvas.drawPath(diagram, modelBadgeStroke)
         }
     }
 

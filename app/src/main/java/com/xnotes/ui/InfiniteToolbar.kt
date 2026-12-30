@@ -199,6 +199,7 @@ fun InfiniteToolbar(
                             InsertRow(XnotesIcons.traceScan, stringResource(R.string.scan_pages)) { onScanPages() },
                             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
                             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
+                            InsertRow(XnotesIcons.diagram, stringResource(R.string.mermaid_insert)) { owner.startMermaidInsert() },
                             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
                         ),
                         onAudioFromFile = onInsertAudio,

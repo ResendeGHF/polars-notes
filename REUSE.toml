@@ -101,6 +101,12 @@ SPDX-FileCopyrightText = "2019 GitHub, Inc."
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
+path = ["app/src/main/assets/mermaid/**", "app/src/main/assets/licenses/mermaid.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2014 - 2022 Knut Sveidqvist"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
 path = "app/src/main/assets/scm/**"
 precedence = "override"
 SPDX-FileCopyrightText = "tree-sitter grammar authors"

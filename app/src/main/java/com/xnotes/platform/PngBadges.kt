@@ -1,5 +1,6 @@
 package com.xnotes.platform
 
+import com.xnotes.core.model.MermaidPng
 import com.xnotes.core.model.Model3DMarker
 import java.io.File
 import java.io.FileInputStream
@@ -16,6 +17,7 @@ object PngBadges {
     const val NONE = 0
     const val MATH_ANIM = 1
     const val MODEL_3D = 2
+    const val MERMAID = 3
 
     private const val PREFIX_CAP = 262_144
 
@@ -35,6 +37,7 @@ object PngBadges {
             when {
                 MathAnimPng.readSpec(prefix) != null -> MATH_ANIM
                 Model3DMarker.hasMarker(prefix) -> MODEL_3D
+                MermaidPng.readSpec(prefix) != null -> MERMAID
                 else -> NONE
             }
         }.getOrDefault(NONE)
