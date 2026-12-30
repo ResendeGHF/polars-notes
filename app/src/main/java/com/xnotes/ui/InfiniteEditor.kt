@@ -2046,7 +2046,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     override fun selectionImageForShare(): java.io.File? {
-        val file = renderSelectionBitmap()?.let { com.xnotes.platform.ShareFiles.png(appContext, it, document.title) }
+        val bmp = renderSelectionBitmap()
+        val file = try {
+            bmp?.let { com.xnotes.platform.ShareFiles.png(appContext, it, document.title) }
+        } finally {
+            bmp?.let { if (!it.isRecycled) it.recycle() }
+        }
         if (file == null) onMessage?.invoke(appContext.getString(R.string.err_share_image), null)
         return file
     }

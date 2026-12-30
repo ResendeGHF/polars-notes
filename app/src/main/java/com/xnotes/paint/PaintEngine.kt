@@ -2050,7 +2050,6 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (!strokeActive) return
         val layerId = strokeLayerId
         strokeActive = false
-        clearStampCache()
         clearSmudgeState()
         val layer = layerById(layerId)
         if (layer != null) {
@@ -2073,7 +2072,6 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun cancelStroke() {
         if (!strokeActive) return
         strokeActive = false
-        clearStampCache()
         clearSmudgeState()
         revertCapture()
         onDirty?.invoke(0, 0, width, height, true)
@@ -2163,6 +2161,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
     }
 
+    /** Drop generated brush stamps only when the brush style key changes (or the engine closes). */
     private fun clearStampCache() {
         for (i in stampBitmaps.indices) {
             stampBitmaps[i]?.let { runCatching { it.recycle() } }
@@ -2170,6 +2169,10 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         }
         stampKey = ""
         stampKeySize = Float.NaN
+        stampKeyErase = false
+        stampKeyBrush = ""
+        stampKeyColor = 0
+        stampKeyOpacity = Float.NaN
     }
 
     private fun grainPaint(layer: PLayer, pressure: Float, stroke: Boolean): Paint {
@@ -3589,6 +3592,12 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (closed) return
         if (strokeActive) cancelStroke()
         closed = true
+        clearStampCache()
+        clearSmudgeState()
+        grainTile?.let { runCatching { it.recycle() } }
+        grainTile = null
+        grainShader = null
+        grainKey = ""
         runCatching { tileExecutor.shutdownNow() }
         runCatching { previewExecutor.shutdownNow() }
         pendingDecodes.clear()

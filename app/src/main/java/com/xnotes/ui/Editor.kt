@@ -4175,12 +4175,18 @@ class Editor(
         if (layerBlocked()) return
         val rect = controller.screenshotRect ?: return
         val bmp = renderRegionBitmap(rect)
+        val bw = bmp?.width ?: 0
+        val bh = bmp?.height ?: 0
         val file = bmp?.let { b ->
-            runCatching {
-                java.io.File.createTempFile("img", ".png", imageDir).also { f ->
-                    java.io.FileOutputStream(f).use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                }
-            }.getOrNull()
+            try {
+                runCatching {
+                    java.io.File.createTempFile("img", ".png", imageDir).also { f ->
+                        java.io.FileOutputStream(f).use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }.getOrNull()
+            } finally {
+                if (!b.isRecycled) b.recycle()
+            }
         }
         controller.clearScreenshot()
         controller.switchBackAfterScreenshot()
@@ -4208,7 +4214,7 @@ class Editor(
             y.coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top)),
             w, h,
         )
-        val item = ImageItem(ImageData(file, bmp.width, bmp.height), placed)
+        val item = ImageItem(ImageData(file, bw, bh), placed)
         addNewPageItem(page, item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item, state.document.layers))
@@ -4221,7 +4227,12 @@ class Editor(
     /** The screenshot tool's capture as a PNG for the share sheet, putting the capture away; null when it failed. */
     fun screenshotImageForShare(): java.io.File? {
         val rect = controller.screenshotRect ?: return null
-        val file = renderRegionBitmap(rect)?.let { com.xnotes.platform.ShareFiles.png(appContext, it, state.document.title) }
+        val bmp = renderRegionBitmap(rect)
+        val file = try {
+            bmp?.let { com.xnotes.platform.ShareFiles.png(appContext, it, state.document.title) }
+        } finally {
+            bmp?.let { if (!it.isRecycled) it.recycle() }
+        }
         controller.clearScreenshot()
         controller.switchBackAfterScreenshot()
         if (file == null) message = appContext.getString(R.string.err_share_image)
@@ -4285,7 +4296,12 @@ class Editor(
     }
 
     override fun selectionImageForShare(): java.io.File? {
-        val file = renderSelectionBitmap()?.let { com.xnotes.platform.ShareFiles.png(appContext, it, state.document.title) }
+        val bmp = renderSelectionBitmap()
+        val file = try {
+            bmp?.let { com.xnotes.platform.ShareFiles.png(appContext, it, state.document.title) }
+        } finally {
+            bmp?.let { if (!it.isRecycled) it.recycle() }
+        }
         if (file == null) message = appContext.getString(R.string.err_share_image)
         return file
     }
@@ -7141,7 +7157,9 @@ class Editor(
         val deg = viewSettings.rotation
         if (deg == 0) return bmp
         val m = android.graphics.Matrix().apply { postRotate(deg.toFloat()) }
-        return android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val turned = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (turned !== bmp) bmp.recycle()
+        return turned
     }
 
     fun addBookmark(label: String) {
@@ -7766,7 +7784,9 @@ class Editor(
         val bmp = surface.bitmap
         if (rotation == 0) return bmp
         val m = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
-        return android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val turned = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (turned !== bmp) bmp.recycle()
+        return turned
     }
 
     /**
