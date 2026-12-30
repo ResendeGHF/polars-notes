@@ -437,6 +437,8 @@ internal fun presetLabel(key: String): Int = when (key) {
     "math_curly_brace" -> R.string.shape_math_curly_brace
     "math_square_bracket" -> R.string.shape_math_square_bracket
     "math_round_bracket" -> R.string.shape_math_round_bracket
+    "math_capital_pi" -> R.string.shape_math_capital_pi
+    "math_capital_sigma" -> R.string.shape_math_capital_sigma
     "uml_class" -> R.string.shape_uml_class
     "uml_object" -> R.string.shape_uml_object
     "uml_module" -> R.string.shape_uml_module

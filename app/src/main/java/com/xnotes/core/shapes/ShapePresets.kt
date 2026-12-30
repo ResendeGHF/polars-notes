@@ -152,6 +152,8 @@ object ShapePresets {
             ShapePreset("math_curly_brace", SolidMathKinds.CURLY_BRACE),
             ShapePreset("math_square_bracket", SolidMathKinds.SQUARE_BRACKET),
             ShapePreset("math_round_bracket", SolidMathKinds.ROUND_BRACKET),
+            ShapePreset("math_capital_pi", SolidMathKinds.CAPITAL_PI),
+            ShapePreset("math_capital_sigma", SolidMathKinds.CAPITAL_SIGMA),
         ),
     )
 

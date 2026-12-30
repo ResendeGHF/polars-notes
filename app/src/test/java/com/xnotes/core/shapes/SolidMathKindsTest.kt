@@ -91,7 +91,8 @@ class SolidMathKindsTest {
 
     @Test fun notationLinesNeverFill() {
         for (k in listOf(SolidMathKinds.AXES_2D, SolidMathKinds.AXES_3D, SolidMathKinds.NUMBER_LINE, SolidMathKinds.ANGLE,
-            SolidMathKinds.RIGHT_ANGLE, SolidMathKinds.CURLY_BRACE, SolidMathKinds.SQUARE_BRACKET, SolidMathKinds.ROUND_BRACKET)) {
+            SolidMathKinds.RIGHT_ANGLE, SolidMathKinds.CURLY_BRACE, SolidMathKinds.SQUARE_BRACKET, SolidMathKinds.ROUND_BRACKET,
+            SolidMathKinds.CAPITAL_PI, SolidMathKinds.CAPITAL_SIGMA)) {
             assertFalse("$k fills", k.isClosed)
             val r = FakeRenderer()
             ShapeItem(k, box.topLeft, Pt(box.right, box.bottom), ink, 2.0, Rgba(1, 2, 3, 80)).paint(r)
@@ -101,11 +102,13 @@ class SolidMathKindsTest {
 
     @Test fun theMergedPageHoldsBothFamiliesInOrder() {
         val keys = ShapePresets.solidsMath.presets.map { it.key }
-        assertEquals(19, keys.size)
+        assertEquals(21, keys.size)
         assertEquals("solid_cube", keys.first())
         assertEquals("solid_hemisphere", keys[9])
         assertEquals("math_axes_2d", keys[10])
-        assertEquals("math_round_bracket", keys.last())
+        assertEquals("math_round_bracket", keys[18])
+        assertEquals("math_capital_pi", keys[19])
+        assertEquals("math_capital_sigma", keys.last())
         assertEquals(ShapePresets.solidsMath, ShapePresets.pages[3])
     }
 }

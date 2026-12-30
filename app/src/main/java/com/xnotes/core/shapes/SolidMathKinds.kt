@@ -498,6 +498,26 @@ internal object SolidMathKinds {
         listOf(ShapePath(listOf(VectorContour(Pt(b.right, b.top), arcSegments(Pt(b.right, b.centerY), b.w, b.h / 2.0, -PI / 2.0, -PI), false)), PathRole.STROKE_ONLY))
     }
 
+    /** Greek capital Pi (Π), the product symbol: a top bar with two vertical legs down. */
+    val CAPITAL_PI: ShapeKind = NotationKind(
+        "math_capital_pi", 0.9, flips = Flip.NONE,
+        corners = { b -> listOf(Pt(b.left, b.bottom), b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom)) },
+    ) { b, _ ->
+        listOf(ShapePath.polyline(listOf(Pt(b.left, b.bottom), b.topLeft, Pt(b.right, b.top), Pt(b.right, b.bottom))))
+    }
+
+    /** Greek capital Sigma (Σ), the summation symbol: top/bottom bars and a right-pointing middle chevron. */
+    val CAPITAL_SIGMA: ShapeKind = NotationKind(
+        "math_capital_sigma", 0.9, flips = Flip.NONE,
+        corners = { b ->
+            val mid = Pt(b.left + 0.58 * b.w, b.centerY)
+            listOf(Pt(b.right, b.top), b.topLeft, mid, Pt(b.left, b.bottom), Pt(b.right, b.bottom))
+        },
+    ) { b, _ ->
+        val mid = Pt(b.left + 0.58 * b.w, b.centerY)
+        listOf(ShapePath.polyline(listOf(Pt(b.right, b.top), b.topLeft, mid, Pt(b.left, b.bottom), Pt(b.right, b.bottom))))
+    }
+
     /** Where an angle of [deg] puts its vertex: the bottom left, slid right just enough for an obtuse ray to fit. */
     private fun vertex(b: Rect, deg: Double): Pt {
         val d = ray(deg)
@@ -511,5 +531,6 @@ internal object SolidMathKinds {
     val all: List<ShapeKind> = listOf(
         CUBE, CYLINDER, CONE, SPHERE, PYRAMID, TETRAHEDRON, TRI_PRISM, HEX_PRISM, FRUSTUM, HEMISPHERE,
         AXES_2D, AXES_3D, NUMBER_LINE, GRID, ANGLE, RIGHT_ANGLE, CURLY_BRACE, SQUARE_BRACKET, ROUND_BRACKET,
+        CAPITAL_PI, CAPITAL_SIGMA,
     )
 }

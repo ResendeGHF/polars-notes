@@ -1,12 +1,18 @@
 package com.xnotes.core.stroke
 
+import com.xnotes.core.geometry.Flip
 import com.xnotes.core.geometry.Geometry
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.FunctionSpec
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
+import com.xnotes.core.shapes.Head
+import com.xnotes.core.shapes.PathRole
 import com.xnotes.core.shapes.ShapeKind
+import com.xnotes.core.shapes.ShapeParams
+import com.xnotes.core.shapes.SolidMathKinds
+import com.xnotes.core.vector.PathFlattener
 import com.xnotes.core.vector.VectorContour
 import com.xnotes.core.vector.VectorSeg
 import kotlin.math.PI
@@ -37,6 +43,11 @@ data class RecognizedShape(
     val controls: List<Pt>? = null,
     val rotation: Double = 0.0,
     val function: FunctionSpec? = null,
+    /** Mirrors a box kind inside its box (for `}`/`]` from the left-facing kinds). */
+    val flip: Flip = Flip.NONE,
+    /** Explicit open-shape heads for recognized arrows; null keeps the kind's defaults. */
+    val headStart: Head? = null,
+    val headEnd: Head? = null,
 ) {
     /** The shape this stands for, in the style of the stroke it replaces. */
     fun toShape(
@@ -58,6 +69,9 @@ data class RecognizedShape(
             else -> ShapeItem(kind, start, end, color, width, rotation = rotation)
         }
         function?.let { shape.setFunction(it) }
+        if (flip != Flip.NONE) shape.flip = flip
+        headStart?.let { shape.headStart = it }
+        headEnd?.let { shape.headEnd = it }
         return shape.also {
             it.fillRgba = fill
             it.neon = neon
@@ -188,6 +202,16 @@ object ShapeRecognizer {
     /** Points the single fitted cubic is sampled to when turned back into a polyline. */
     private const val CURVE_SAMPLES = 64
 
+    /** Resampled path used to find arrow tips/barbs and glyph templates. */
+    private const val ARROW_RESAMPLE_N = 112
+    private const val GLYPH_RESAMPLE_N = 96
+    private const val GLYPH_TEMPLATE_N = 56
+
+    /** Long brackets/braces and Greek glyphs must be elongated or clearly proportioned. */
+    private const val GLYPH_BRACKET_MIN_ASPECT = 1.18
+    private const val GLYPH_LETTER_MIN_ASPECT = 0.38
+    private const val GLYPH_LETTER_MAX_ASPECT = 2.6
+
     /** Shorter side / longer side above this is too round for a capsule; it is an oval or a circle. */
     private const val CAPSULE_MAX_ASPECT = 0.75
 
@@ -226,6 +250,10 @@ object ShapeRecognizer {
         val tol = edgeTol(bbox, diag)
         val first = points.first()
         val last = points.last()
+        // Arrows carry barbs at one or both ends; detect them before the plain line/polyline/curve tests.
+        arrowFrom(points, bbox, diag)?.let { return it }
+        // Brackets, braces and Greek capital Pi/Sigma snap to their clean vector kinds.
+        glyphFrom(points, bbox, diag)?.let { return it }
         // A stroke hugging its chord snaps to a straight line.
         val chord = first.distanceTo(last)
         if (chord > 1e-6) {
@@ -268,6 +296,250 @@ object ShapeRecognizer {
         val box = Rect.bounding(verts)
         if (min(box.w, box.h) < 1e-9) return null // snapped flat: a straight line, not a zig-zag
         return RecognizedShape(ShapeKind.POLYLINE, box.topLeft, Pt(box.right, box.bottom), verts)
+    }
+
+    // --- arrows (straight/curved, one or both ends) ---
+
+    private fun arrowFrom(points: List<Pt>, bbox: Rect, diag: Double): RecognizedShape? {
+        val path = resample(points, ARROW_RESAMPLE_N)
+        if (path.size < 24) return null
+        val corners = sortedSetOf<Int>()
+        for (w in intArrayOf(5, 3, 2)) corners.addAll(cornerPeaks(path, wrap = false, window = w))
+        val usable = corners.filter { it in 2 until path.size - 2 }
+        if (usable.isEmpty()) return null
+        val n = path.size
+        var best: RecognizedShape? = null
+        var bestScore = Double.MAX_VALUE
+        fun consider(a: Int, b: Int) {
+            val (shape, score) = arrowCandidate(path, a, b, diag) ?: return
+            if (score < bestScore) {
+                bestScore = score
+                best = shape
+            }
+        }
+        for (b in usable) consider(0, b)
+        for (a in usable) consider(a, n - 1)
+        for (a in usable) for (b in usable) if (a < b) consider(a, b)
+        return best
+    }
+
+    private fun arrowCandidate(path: List<Pt>, a: Int, b: Int, diag: Double): Pair<RecognizedShape, Double>? {
+        val n = path.size
+        val startHead = a > 0
+        val endHead = b < n - 1
+        if (!startHead && !endHead) return null
+        if (b - a < 8) return null
+        val shaft = path.subList(a, b + 1)
+        val shaftArc = pathLength(shaft)
+        if (shaftArc < 0.42 * diag) return null
+        val startPt = path[a]
+        val endPt = path[b]
+        val chord = startPt.distanceTo(endPt)
+        if (chord < 0.18 * diag) return null
+        val straightDev = shaft.maxOf { Geometry.distancePointToSegment(it, startPt, endPt) }
+        val straight = straightDev / chord <= LINE_DEV_FRAC
+        val controls: List<Pt>?
+        var score: Double
+        if (straight) {
+            controls = null
+            score = straightDev / chord
+        } else {
+            val fit = CubicFit.fit(shaft, CURVE_FIT_TOL_FRAC * diag) ?: return null
+            controls = fit
+            val sampled = CubicFit.sample(fit, 32)
+            var maxErr = 0.0
+            for (p in shaft) {
+                var d = Double.MAX_VALUE
+                for (j in 0 until sampled.size - 1) {
+                    val s = Geometry.distancePointToSegment(p, sampled[j], sampled[j + 1])
+                    if (s < d) d = s
+                }
+                if (d > maxErr) maxErr = d
+            }
+            score = 0.02 + maxErr / diag
+        }
+        val step = ((b - a) / 12).coerceIn(2, 10)
+        if (startHead) {
+            val h = arrowHeadScore(path.subList(0, a + 1), shaft, atStart = true, step, diag, shaftArc) ?: return null
+            score += h
+        }
+        if (endHead) {
+            val h = arrowHeadScore(path.subList(b, n), shaft, atStart = false, step, diag, shaftArc) ?: return null
+            score += h
+        }
+        val hs = if (startHead) Head.OPEN else Head.NONE
+        val he = if (endHead) Head.OPEN else Head.NONE
+        if (straight) {
+            val ends = snapAxisAligned(listOf(startPt, endPt), closed = false)
+            return RecognizedShape(ShapeKind.ARROW, ends[0], ends[1], headStart = hs, headEnd = he) to score
+        }
+        val c = controls!!
+        val box = Rect.bounding(CubicFit.sample(c, 32))
+        return RecognizedShape(
+            ShapeKind.CURVE, box.topLeft, Pt(box.right, box.bottom),
+            controls = c, headStart = hs, headEnd = he,
+        ) to score
+    }
+
+    /**
+     * Score one arrowhead at [exterior]'s shaft-side end. [shaft] runs from the start tip to the
+     * end tip; the exterior points are all the stroke before/after that tip (the barbs, whether
+     * retraced or joined). Null when they don't form two backward, symmetric barbs.
+     */
+    private fun arrowHeadScore(
+        exterior: List<Pt>,
+        shaft: List<Pt>,
+        atStart: Boolean,
+        step: Int,
+        diag: Double,
+        shaftArc: Double,
+    ): Double? {
+        val tip = if (atStart) shaft.first() else shaft.last()
+        val inside = if (atStart) shaft.getOrNull(step) ?: shaft.last() else shaft.getOrNull(shaft.size - 1 - step) ?: shaft.first()
+        val out = tip - inside
+        if (out.length() < 1e-9) return null
+        val u = out.normalized()
+        val v = u.perp()
+        var maxPos = 0.0
+        var maxNeg = 0.0
+        var posAlong = 0.0
+        var negAlong = 0.0
+        var maxAlong = Double.NEGATIVE_INFINITY
+        var maxRadial = 0.0
+        var posCount = 0
+        var negCount = 0
+        val eps = 0.012 * diag
+        for (p in exterior) {
+            val q = p - tip
+            val radial = q.length()
+            if (radial < eps) continue
+            val along = Geometry.dot(q, u)
+            val lat = Geometry.dot(q, v)
+            if (along > maxAlong) maxAlong = along
+            if (radial > maxRadial) maxRadial = radial
+            if (lat > maxPos) { maxPos = lat; posAlong = along }
+            if (-lat > maxNeg) { maxNeg = -lat; negAlong = along }
+            if (lat > 0.0) posCount++ else if (lat < 0.0) negCount++
+        }
+        val minLat = 0.035 * diag
+        if (maxPos < minLat || maxNeg < minLat) return null
+        if (posCount < 2 || negCount < 2) return null
+        if (min(maxPos, maxNeg) < 0.27 * max(maxPos, maxNeg)) return null
+        // Barbs point back along the shaft, not sideways or ahead of the tip.
+        if (posAlong > -0.20 * maxPos || negAlong > -0.20 * maxNeg) return null
+        if (maxAlong > 0.10 * diag) return null
+        if (maxRadial > 0.72 * shaftArc) return null
+        if (pathLength(exterior) > 1.35 * shaftArc) return null
+        val asym = abs(maxPos - maxNeg) / max(maxPos, maxNeg)
+        return 0.02 + 0.05 * asym
+    }
+
+    // --- brackets/braces and Greek capital Pi/Sigma ---
+
+    private data class GlyphScan(
+        val kind: ShapeKind,
+        val horizontal: Boolean,
+        val flips: List<Flip>,
+        /** Tolerances as fractions of the box diagonal and of its cross-axis (thickness). */
+        val rmsDiagTol: Double,
+        val maxDiagTol: Double,
+        val rmsSideTol: Double,
+        val maxSideTol: Double,
+        val minAspect: Double,
+        val maxAspect: Double,
+        val bracketLike: Boolean,
+    )
+
+    private fun glyphFrom(points: List<Pt>, bbox: Rect, diag: Double): RecognizedShape? {
+        val path = resample(points, GLYPH_RESAMPLE_N)
+        if (path.size < 16) return null
+        val cx = bbox.centerX
+        val cy = bbox.centerY
+        val horizontal = bbox.w > bbox.h
+        val scans = listOf(
+            GlyphScan(
+                SolidMathKinds.CURLY_BRACE, horizontal, listOf(Flip.NONE, Flip.X),
+                0.10, 0.24, 0.16, 0.42, GLYPH_BRACKET_MIN_ASPECT, 12.0, bracketLike = true,
+            ),
+            GlyphScan(
+                SolidMathKinds.SQUARE_BRACKET, horizontal, listOf(Flip.NONE, Flip.X),
+                0.085, 0.205, 0.16, 0.40, GLYPH_BRACKET_MIN_ASPECT, 12.0, bracketLike = true,
+            ),
+            GlyphScan(
+                SolidMathKinds.CAPITAL_PI, false, listOf(Flip.NONE),
+                0.085, 0.205, 0.080, 0.20, GLYPH_LETTER_MIN_ASPECT, GLYPH_LETTER_MAX_ASPECT, bracketLike = false,
+            ),
+            GlyphScan(
+                SolidMathKinds.CAPITAL_SIGMA, false, listOf(Flip.NONE),
+                0.09, 0.22, 0.085, 0.21, GLYPH_LETTER_MIN_ASPECT, GLYPH_LETTER_MAX_ASPECT, bracketLike = false,
+            ),
+        )
+        var best: RecognizedShape? = null
+        var bestScore = Double.MAX_VALUE
+        for (scan in scans) {
+            val localPts = if (scan.horizontal) path.map { rotateAround(it, cx, cy, -PI / 2.0) } else path
+            val box = Rect.bounding(localPts)
+            if (box.w < 1e-6 || box.h < 1e-6) continue
+            val aspect = box.h / box.w
+            if (aspect < scan.minAspect || aspect > scan.maxAspect) continue
+            val localDiag = hypot(box.w, box.h)
+            val side = if (scan.bracketLike) box.w else min(box.w, box.h)
+            val rmsLimit = min(scan.rmsDiagTol * localDiag, scan.rmsSideTol * side)
+            val maxLimit = min(scan.maxDiagTol * localDiag, scan.maxSideTol * side)
+            val strokePoly = localPts
+            val strokeSamples = resample(localPts, GLYPH_TEMPLATE_N)
+            for (flip in scan.flips) {
+                val geom = scan.kind.build(box, ShapeParams())
+                val flipped = if (flip == Flip.NONE) geom else geom.flipped(flip, box)
+                val contour = flipped.paths.firstOrNull { it.role == PathRole.STROKE_ONLY || it.role == PathRole.OUTLINE }
+                    ?.contours?.firstOrNull() ?: continue
+                val rawTemplate = PathFlattener.flatten(contour, 0.25)
+                if (rawTemplate.size < 2) continue
+                val template = resample(rawTemplate, GLYPH_TEMPLATE_N)
+                val st = polylineStats(strokeSamples, template)
+                val ts = polylineStats(template, strokePoly)
+                val rms = max(st.first, ts.first)
+                val mx = max(st.second, ts.second)
+                if (rms > rmsLimit || mx > maxLimit) continue
+                val score = rms / localDiag + 0.35 * mx / localDiag
+                if (score < bestScore) {
+                    bestScore = score
+                    best = RecognizedShape(
+                        scan.kind,
+                        box.topLeft,
+                        Pt(box.right, box.bottom),
+                        rotation = if (scan.horizontal) PI / 2.0 else 0.0,
+                        flip = flip,
+                    )
+                }
+            }
+        }
+        return best
+    }
+
+    private fun rotateAround(p: Pt, cx: Double, cy: Double, angle: Double): Pt {
+        val cs = cos(angle)
+        val sn = sin(angle)
+        val dx = p.x - cx
+        val dy = p.y - cy
+        return Pt(cx + dx * cs - dy * sn, cy + dx * sn + dy * cs)
+    }
+
+    /** RMS and max point-to-polyline distance from [from] to [poly]. */
+    private fun polylineStats(from: List<Pt>, poly: List<Pt>): Pair<Double, Double> {
+        if (poly.size < 2) return Double.MAX_VALUE to Double.MAX_VALUE
+        var max = 0.0
+        var sum = 0.0
+        for (p in from) {
+            var d = Double.MAX_VALUE
+            for (i in 0 until poly.size - 1) {
+                val s = Geometry.distancePointToSegment(p, poly[i], poly[i + 1])
+                if (s < d) d = s
+            }
+            if (d > max) max = d
+            sum += d * d
+        }
+        return sqrt(sum / from.size) to max
     }
 
     private fun curveFrom(path: List<Pt>, diag: Double): RecognizedShape? {

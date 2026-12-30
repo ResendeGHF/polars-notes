@@ -294,6 +294,8 @@
     <string name="shape_math_angle">Angle</string>
     <string name="shape_math_right_angle">Right-angle mark</string>
     <string name="shape_math_curly_brace">Curly brace</string>
+    <string name="shape_math_capital_pi">Capital Pi (Π)</string>
+    <string name="shape_math_capital_sigma">Capital Sigma (Σ)</string>
     <string name="shape_math_square_bracket">Square bracket</string>
     <string name="shape_math_round_bracket">Round bracket</string>
     <string name="shape_page_circuits">Circuits</string>

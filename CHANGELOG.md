@@ -12,6 +12,13 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Snap-to-shape arrows, long brackets/braces and Greek Pi/Sigma
+
+- Extended hold-to-snap shape recognition for single-headed arrows (horizontal, vertical, diagonal and curved) and double-headed arrows (straight or curved) drawn in one stroke. Straight arrows snap to the crisp vector arrow kind with a chevron head; curved arrows snap to a smooth cubic Bézier with a matching chevron head (or heads on both ends), retaining the pen’s color, width, dash and neon style.
+- Long `{`, `}`, `[` and `]` brackets/braces now snap to the existing clean mathematical brace/bracket shapes, choosing the correct left/right facing and supporting both tall and wide (rotated) orientations for grouping notes and equations.
+- Added new **Capital Pi (Π)** and **Capital Sigma (Σ)** notation shapes to the Solids & math shape page and to snap-to-shape: hand-drawn Π (top bar with two legs) snaps to the product symbol and Σ (top/bottom bars with the middle chevron) snaps to the summation symbol as clean editable vector shapes.
+- Added JVM regression tests covering all arrow directions, curved and double-headed arrows, noisy hand strokes, vertical/horizontal brackets and braces, Pi/Sigma recognition and the updated shape-page layout.
+
 ### Mermaid diagrams
 
 - Added **Insert → Mermaid diagram** on regular notes and infinite canvases. The editor provides a live, offline preview of Mermaid source (flowcharts, sequence, class, state, ER, Gantt, pie and mindmap templates), theme choices (Default, Neutral, Dark, Forest, Base) and one-tap starter templates; inserting places the diagram as a normal resizable/rotatable picture centred on the current page/canvas.
