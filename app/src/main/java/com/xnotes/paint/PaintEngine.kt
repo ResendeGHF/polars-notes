@@ -1337,31 +1337,109 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             previewExecutor.execute {
                 if (closed) return@execute
                 val bmp = runCatching { decodePreviewFile(file, w, h, cap) }.getOrNull() ?: return@execute
+                // Snapshot the COW tiles under the engine lock, then paint them over the decoded
+                // preview out here. Patching a large preview under the lock stalled stylus input
+                // whenever a refinement landed mid-stroke. Removed-tile restoration is rare and
+                // still goes through the locked repair path below.
+                var valid = false
+                var fallback = false
+                var tiles: HashMap<Int, Bitmap>? = null
+                synchronized(this) {
+                    if (!closed && layer.sourceFile === file && layer.sourceGen == gen &&
+                        layers.any { it === layer }
+                    ) {
+                        valid = true
+                        if (layer.previewRemoved.isNotEmpty()) {
+                            fallback = true
+                        } else {
+                            tiles = snapshotTiles(layer)
+                        }
+                    }
+                }
+                if (!valid) {
+                    runCatching { bmp.recycle() }
+                    return@execute
+                }
+                val snapTiles = tiles
+                if (!fallback && snapTiles != null) {
+                    val pw = bmp.width
+                    val ph = bmp.height
+                    if (pw > 0 && ph > 0) {
+                        val c = Canvas(bmp)
+                        val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+                        val srcRect = Rect()
+                        val dstRect = RectF()
+                        for ((key, tile) in snapTiles) {
+                            if (tile.isRecycled) continue
+                            val tx = key % tilesX
+                            val ty = key / tilesX
+                            val left = tx * TILE
+                            val top = ty * TILE
+                            val rw = min(TILE, width - left)
+                            val rh = min(TILE, height - top)
+                            if (rw <= 0 || rh <= 0) continue
+                            val dl = left.toFloat() * pw / width
+                            val dt = top.toFloat() * ph / height
+                            val dr = (left + rw).toFloat() * pw / width
+                            val db = (top + rh).toFloat() * ph / height
+                            if (dr <= dl || db <= dt) continue
+                            val sw = min(rw, tile.width)
+                            val sh = min(rh, tile.height)
+                            if (sw <= 0 || sh <= 0) continue
+                            srcRect.set(0, 0, sw, sh)
+                            dstRect.set(dl, dt, dr, db)
+                            c.save()
+                            c.clipRect(dl, dt, dr, db)
+                            c.drawBitmap(tile, srcRect, dstRect, tilePaint)
+                            c.restore()
+                        }
+                    }
+                }
                 var notify = false
                 var callback: (() -> Unit)? = null
+                var installed = false
                 synchronized(this) {
-                    val valid = !closed && layer.sourceFile === file && layer.sourceGen == gen &&
+                    if (!closed && layer.sourceFile === file && layer.sourceGen == gen &&
                         layers.any { it === layer }
-                    if (!valid) {
-                        runCatching { bmp.recycle() }
-                        return@synchronized
+                    ) {
+                        val oldPreviews = layer.preview
+                        if (previewCanvasBitmap === oldPreviews) {
+                            previewCanvasBitmap = null
+                            previewCanvas = null
+                        }
+                        layer.preview = bmp
+                        if (fallback || layer.previewRemoved.isNotEmpty()) {
+                            layer.previewStale = true
+                            layer.clearPreviewPending()
+                            patchAllLoadedTiles(layer)
+                        } else if (snapTiles != null && sameTileRefs(layer.tiles, snapTiles) && !layer.previewPending) {
+                            layer.previewStale = false
+                        } else {
+                            // Edits landed while the preview was being patched; let the next
+                            // draw repair the full set once rather than trusting a stale bitmap.
+                            layer.previewStale = true
+                            layer.clearPreviewPending()
+                        }
+                        notify = true
+                        callback = onTilesReady
+                        installed = true
                     }
-                    val oldPreviews = layer.preview
-                    if (previewCanvasBitmap === oldPreviews) {
-                        previewCanvasBitmap = null
-                        previewCanvas = null
-                    }
-                    layer.preview = bmp
-                    layer.previewStale = true
-                    layer.clearPreviewPending()
-                    patchAllLoadedTiles(layer)
-                    notify = true
-                    callback = onTilesReady
+                }
+                if (!installed) {
+                    runCatching { bmp.recycle() }
+                    return@execute
                 }
                 if (notify) runCatching { callback?.invoke() }
             }
         } catch (_: RejectedExecutionException) {
         }
+    }
+
+    /** Whether two tile maps reference the exact same live bitmaps for the same keys. */
+    private fun sameTileRefs(a: HashMap<Int, Bitmap>, b: HashMap<Int, Bitmap>): Boolean {
+        if (a.size != b.size) return false
+        for ((key, tile) in a) if (b[key] !== tile) return false
+        return true
     }
 
     // --- sampled previews for lazy layers ---
