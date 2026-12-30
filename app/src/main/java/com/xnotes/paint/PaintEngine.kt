@@ -406,7 +406,31 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         var preview: Bitmap? = null
         var previewStale: Boolean = false
         val previewRemoved = HashSet<Int>()
+        /** True while [preview] was the bitmap actually drawn on the last frame. */
+        var previewOnScreen: Boolean = false
+        /** Dirty rect deferred while no frame is displaying [preview], patched in one burst later. */
+        var previewPending: Boolean = false
+        var previewPendingL: Int = 0
+        var previewPendingT: Int = 0
+        var previewPendingR: Int = 0
+        var previewPendingB: Int = 0
         var materialized: Boolean = false
+
+        fun addPreviewPending(l: Int, t: Int, r: Int, b: Int) {
+            if (!previewPending) {
+                previewPending = true
+                previewPendingL = l; previewPendingT = t
+                previewPendingR = r; previewPendingB = b
+            } else {
+                if (l < previewPendingL) previewPendingL = l
+                if (t < previewPendingT) previewPendingT = t
+                if (r > previewPendingR) previewPendingR = r
+                if (b > previewPendingB) previewPendingB = b
+            }
+        }
+        fun clearPreviewPending() {
+            previewPending = false
+        }
         var decoder: BitmapRegionDecoder? = null
         var decoderFile: File? = null
         val decoderLock = Any()
@@ -499,9 +523,18 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         pendingDirty = null
         val layer = if (strokeActive) layerById(strokeLayerId) ?: active() else active()
         val l = d.left.toInt(); val t = d.top.toInt(); val r = d.right.toInt(); val b = d.bottom.toInt()
-        if (layer != null && layer.preview != null) {
-            patchPreviewRect(layer, l, t, r, b)
-            if (layer.previewRemoved.isEmpty()) layer.previewStale = false
+        val pv = layer?.preview
+        if (layer != null && pv != null && !pv.isRecycled) {
+            if (layer.previewOnScreen) {
+                // The preview is what the screen is drawing right now, so it must follow the nib.
+                patchPreviewRect(layer, l, t, r, b)
+                if (layer.previewRemoved.isEmpty()) layer.previewStale = false
+            } else {
+                // Zoomed in, the canvas reads the live tiles directly. Mutating the large sampled
+                // preview on every stylus sample only churns HWUI's texture cache and doubles the
+                // per-sample bitmap work; remember the rect and repair it in one batch when needed.
+                layer.addPreviewPending(l, t, r, b)
+            }
         }
         onDirty?.invoke(l, t, r, b, false)
     }
@@ -567,7 +600,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         private val oldSourceHeight = layer.sourceHeight
         private val oldMaterialized = layer.materialized
         private val oldPreview = layer.preview
-        private val oldPreviewStale = layer.previewStale
+        private val oldPreviewStale = layer.previewStale || layer.previewPending
         private val oldPreviewRemoved = HashSet(layer.previewRemoved)
 
         override val bytes: Long
@@ -586,6 +619,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             layer.preview = null
             layer.previewStale = false
             layer.previewRemoved.clear()
+            layer.clearPreviewPending()
+            layer.previewOnScreen = false
         }
 
         override fun undo() {
@@ -603,6 +638,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             layer.previewStale = oldPreviewStale
             layer.previewRemoved.clear()
             layer.previewRemoved.addAll(oldPreviewRemoved)
+            layer.clearPreviewPending()
         }
 
         override fun redo() {
@@ -667,6 +703,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             layer.previewStale = previewStale
             layer.previewRemoved.clear()
             layer.previewRemoved.addAll(previewRemoved)
+            layer.clearPreviewPending()
         }
 
         override fun undo() {
@@ -1316,6 +1353,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                     }
                     layer.preview = bmp
                     layer.previewStale = true
+                    layer.clearPreviewPending()
                     patchAllLoadedTiles(layer)
                     notify = true
                     callback = onTilesReady
@@ -1416,7 +1454,15 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         layer.previewRemoved.clear()
     }
 
+    /** Flush a deferred live-stroke dirty rect into the sampled preview in one clipped pass. */
+    private fun patchPendingPreview(layer: PLayer) {
+        if (!layer.previewPending) return
+        layer.previewPending = false
+        patchPreviewRect(layer, layer.previewPendingL, layer.previewPendingT, layer.previewPendingR, layer.previewPendingB)
+    }
+
     private fun patchAllLoadedTiles(layer: PLayer) {
+        patchPendingPreview(layer)
         if (!layer.previewStale && layer.previewRemoved.isEmpty()) return
         patchRemovedPreviews(layer)
         val pv = layer.preview
@@ -1917,6 +1963,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                 tileDetailIds.add(layer.id)
             }
         }
+        for (layer in layers) layer.previewOnScreen = false
         val activeLayer = layerById(activeId)
         if (activeLayer != null) consider(activeLayer)
         for (i in layers.indices.reversed()) {
@@ -2033,8 +2080,11 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
         if (!useTiles) {
             val pv = layer.preview
             if (pv != null && !pv.isRecycled) {
-                if (layer.previewStale || layer.previewRemoved.isNotEmpty()) patchAllLoadedTiles(layer)
+                if (layer.previewStale || layer.previewPending || layer.previewRemoved.isNotEmpty()) {
+                    patchAllLoadedTiles(layer)
+                }
                 if (!pv.isRecycled) {
+                    layer.previewOnScreen = true
                     canvas.drawBitmap(pv, null, fullRect, paint)
                     return
                 }
@@ -2061,6 +2111,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             if (!hasTile) {
                 // Nothing in this clip has decoded yet: one blit of the sampled preview is cheaper
                 // than clipping it per tile and looks exactly the same.
+                patchPendingPreview(layer)
+                layer.previewOnScreen = true
                 canvas.drawBitmap(pv, null, fullRect, paint)
                 return
             }
@@ -2075,6 +2127,8 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
                     val rw = min(TILE, width - tx * TILE)
                     val rh = min(TILE, height - ty * TILE)
                     if (rw <= 0 || rh <= 0) continue
+                    patchPendingPreview(layer)
+                    layer.previewOnScreen = true
                     canvas.save()
                     canvas.clipRect(left, top, left + rw, top + rh)
                     canvas.drawBitmap(pv, null, fullRect, paint)
@@ -3372,7 +3426,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
             beforeSourceHeight = layer.sourceHeight,
             beforeMaterialized = layer.materialized,
             beforePreview = layer.preview,
-            beforePreviewStale = layer.previewStale,
+            beforePreviewStale = layer.previewStale || layer.previewPending,
             beforePreviewRemoved = HashSet(layer.previewRemoved),
             afterTiles = newTiles,
             afterBase = 0,
@@ -3456,7 +3510,7 @@ class PaintEngine private constructor(val width: Int, val height: Int) {
     fun snapshot(ensurePreviews: Boolean = false): PaintSnapshot {
         val out = ArrayList<PaintLayerSnapshot>(layers.size)
         for (l in layers) {
-            if (ensurePreviews && (l.previewStale || l.previewRemoved.isNotEmpty())) patchAllLoadedTiles(l)
+            if (ensurePreviews && (l.previewStale || l.previewPending || l.previewRemoved.isNotEmpty())) patchAllLoadedTiles(l)
             val fullTiles = l.tiles.size >= tilesX * tilesY && l.sourceFile != null
             out.add(
                 PaintLayerSnapshot(

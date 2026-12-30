@@ -49,17 +49,30 @@ data class LiftTransform(
         return Pt(pivot.x + a * rx + c * ry + dx, pivot.y + b * rx + d * ry + dy)
     }
 
-    /** The upright box around a transformed rectangle, for culling and for the blur's scissor. */
+    /**
+     * The upright box around a transformed rectangle, for culling and for the blur's scissor.
+     * Computed straight from the four edges: the map is linear, so the extents separate per axis
+     * and no corner point list is built on this per-frame path.
+     */
     fun bounds(r: Rect): Rect {
         if (isLinearIdentity) return r.translate(dx, dy)
-        return Rect.bounding(
-            listOf(
-                apply(Pt(r.left, r.top)),
-                apply(Pt(r.right, r.top)),
-                apply(Pt(r.right, r.bottom)),
-                apply(Pt(r.left, r.bottom)),
-            ),
-        )
+        val rx0 = r.left - pivot.x
+        val rx1 = r.right - pivot.x
+        val ry0 = r.top - pivot.y
+        val ry1 = r.bottom - pivot.y
+        val ax0 = a * rx0
+        val ax1 = a * rx1
+        val cx0 = c * ry0
+        val cx1 = c * ry1
+        val by0 = b * rx0
+        val by1 = b * rx1
+        val dy0 = d * ry0
+        val dy1 = d * ry1
+        val minX = pivot.x + dx + kotlin.math.min(ax0, ax1) + kotlin.math.min(cx0, cx1)
+        val maxX = pivot.x + dx + kotlin.math.max(ax0, ax1) + kotlin.math.max(cx0, cx1)
+        val minY = pivot.y + dy + kotlin.math.min(by0, by1) + kotlin.math.min(dy0, dy1)
+        val maxY = pivot.y + dy + kotlin.math.max(by0, by1) + kotlin.math.max(dy0, dy1)
+        return Rect(minX, minY, maxX - minX, maxY - minY)
     }
 
     /**

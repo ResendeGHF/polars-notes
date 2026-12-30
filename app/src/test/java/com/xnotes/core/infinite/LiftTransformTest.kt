@@ -118,4 +118,23 @@ class LiftTransformTest {
         assertEquals(x, inv[0] * mx + inv[2] * my, 1e-9)
         assertEquals(y, inv[1] * mx + inv[3] * my, 1e-9)
     }
+
+    @Test fun transformedBoundsMatchTheFourCornersForAnUnevenAffine() {
+        val map = com.xnotes.core.geometry.Affine(2.0, 0.5, -0.75, 1.5, 10.0, -4.0)
+        val at = LiftTransform.of(map, Pt(30.0, -20.0))
+        val r = com.xnotes.core.geometry.Rect(-5.0, 3.0, 40.0, 18.0)
+        val b = at.bounds(r)
+        val corners = listOf(
+            at.apply(Pt(r.left, r.top)), at.apply(Pt(r.right, r.top)),
+            at.apply(Pt(r.right, r.bottom)), at.apply(Pt(r.left, r.bottom)),
+        )
+        val minX = corners.minOf { it.x }
+        val minY = corners.minOf { it.y }
+        val maxX = corners.maxOf { it.x }
+        val maxY = corners.maxOf { it.y }
+        assertEquals(minX, b.left, 1e-9)
+        assertEquals(minY, b.top, 1e-9)
+        assertEquals(maxX, b.right, 1e-9)
+        assertEquals(maxY, b.bottom, 1e-9)
+    }
 }

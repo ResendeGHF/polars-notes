@@ -53,9 +53,54 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         val covers: Boolean = false,
     )
 
-    /** A highlight held back to composite last, and the cover parts that hide it. */
-    private class Deferred(val record: Record, val part: Part) {
+    /**
+     * A highlight held back to composite last, and the cover parts that hide it. Instances are
+     * pooled per frame: rebuilding one object (and its cover list during faded playback) for
+     * every highlighter on every pass was steady allocation churn while panning.
+     */
+    private class Deferred {
+        var record: Record? = null
+        var part: Part? = null
         var under: List<Part>? = null
+        val underAccum = ArrayList<Part>(4)
+        fun reset(record: Record, part: Part) {
+            this.record = record
+            this.part = part
+            under = null
+            underAccum.clear()
+        }
+        fun addUnder(p: Part) {
+            var list = under as? ArrayList<Part>
+            if (list == null || list === underAccum) {
+                underAccum.add(p)
+                under = underAccum
+            } else {
+                list.add(p)
+            }
+        }
+        fun clearRefs() {
+            record = null
+            part = null
+            under = null
+            underAccum.clear()
+        }
+    }
+
+    /** A reusable, size-tracked list of deferred highlighters for one draw pass. */
+    private class DeferredList {
+        val items = ArrayList<Deferred>()
+        var size = 0
+        fun clear() {
+            for (i in 0 until size) items[i].clearRefs()
+            size = 0
+        }
+        fun isEmpty(): Boolean = size == 0
+        fun add(record: Record, part: Part): Deferred {
+            val d = if (size < items.size) items[size] else Deferred().also { items.add(it) }
+            d.reset(record, part)
+            size++
+            return d
+        }
     }
 
     private class Record(
@@ -316,8 +361,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
 
     /** Reused per frame so drawing allocates nothing. */
     private val visible = ArrayList<Record>()
-    private val deferred = ArrayList<Deferred>()
-    private val stickyDeferred = ArrayList<Deferred>()
+    private val deferred = DeferredList()
+    private val stickyDeferred = DeferredList()
 
     /** Cover parts that hide each deferred highlighter, rebuilt once per content revision. */
     private val coverCache = IdentityHashMap<Record, List<Part>>()
@@ -609,22 +654,25 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                 if (!isStickyLike(record.item)) continue
                 for (part in record.parts) {
                     if (!part.covers) continue
-                    for (d in deferred) {
-                        if (d.record !== record && d.record.bounds.intersects(record.bounds)) {
-                            val list = d.under as? ArrayList<Part> ?: ArrayList<Part>().also { d.under = it }
-                            list.add(part)
-                        }
+                    for (i in 0 until deferred.size) {
+                        val d = deferred.items[i]
+                        val dr = d.record!!
+                        if (dr !== record && dr.bounds.intersects(record.bounds)) d.addUnder(part)
                     }
                 }
             }
         }
-        for (d in deferred) {
-            drawMasked(store, d.part.slice, d.record.bounds, d.part.coverColor, d.part.coverAlpha, frame, d.part.pass, d.under)
+        for (i in 0 until deferred.size) {
+            val d = deferred.items[i]
+            val part = d.part!!
+            drawMasked(store, part.slice, d.record!!.bounds, part.coverColor, part.coverAlpha, frame, part.pass, d.under)
             program.resume()
         }
         drawCommittedBatch(program, frame, camChunkX, camChunkY, fade, stickyOnly = true, stickyDeferred)
-        for (d in stickyDeferred) {
-            drawMasked(store, d.part.slice, d.record.bounds, d.part.coverColor, d.part.coverAlpha, frame, d.part.pass, d.under)
+        for (i in 0 until stickyDeferred.size) {
+            val d = stickyDeferred.items[i]
+            val part = d.part!!
+            drawMasked(store, part.slice, d.record!!.bounds, part.coverColor, part.coverAlpha, frame, part.pass, d.under)
             program.resume()
         }
         val commitDone = System.nanoTime()
@@ -684,7 +732,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         camChunkY: Double,
         fade: com.xnotes.core.audio.InkFade?,
         stickyOnly: Boolean,
-        deferred: MutableList<Deferred>,
+        deferred: DeferredList,
     ) {
         // Back to front, batching every run of opaque items that happens to be contiguous in the
         // buffer into one call. Freshly loaded content is laid down in z order, so a screenful of
@@ -738,12 +786,11 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
             for (part in record.parts) {
                 // Tape laid over a held-back highlight hides it, so the highlight will be drawn round it.
                 // Normal playback uses the precomputed relation; only faded playback needs per-frame scans.
-                if (fade != null && part.covers && deferred.isNotEmpty()) {
-                    for (d in deferred) {
-                        if (d.record !== record && d.record.bounds.intersects(record.bounds)) {
-                            val list = d.under as? ArrayList<Part> ?: ArrayList<Part>().also { d.under = it }
-                            list.add(part)
-                        }
+                if (fade != null && part.covers && !deferred.isEmpty()) {
+                    for (i in 0 until deferred.size) {
+                        val d = deferred.items[i]
+                        val dr = d.record!!
+                        if (dr !== record && dr.bounds.intersects(record.bounds)) d.addUnder(part)
                     }
                 }
                 @Suppress("UNUSED_EXPRESSION")
@@ -759,11 +806,8 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
                             drawMasked(record, part, frame, part.pass)
                             program.resume()
                         } else {
-                            deferred.add(
-                                Deferred(record, part).also {
-                                    if (fade == null) it.under = coverCache[record]
-                                },
-                            )
+                            val d = deferred.add(record, part)
+                            if (fade == null) d.under = coverCache[record]
                         }
                     }
                     InkPass.OPAQUE -> {
