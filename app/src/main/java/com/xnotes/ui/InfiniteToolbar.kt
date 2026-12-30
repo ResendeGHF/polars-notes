@@ -323,6 +323,10 @@ fun InfiniteToolbar(
     if (paintPickerOpen) {
         PaintFilePickerDialog(
             editor = owner,
+            onCreate = {
+                paintPickerOpen = false
+                owner.startNewPaintingForInsert()
+            },
             onPick = { uri, _ ->
                 paintPickerOpen = false
                 owner.insertPaintingFromFile(uri)

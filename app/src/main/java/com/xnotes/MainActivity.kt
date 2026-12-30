@@ -843,6 +843,16 @@ private fun EditorScreen(
         editor.secondary?.onPaintEdit = { item ->
             painting = com.xnotes.ui.PaintRequest(com.xnotes.ui.PaintTarget.Embedded(item), editor.secondary ?: editor)
         }
+        fun openNewPaintingForInsert(host: com.xnotes.ui.Editor) {
+            val item = host.createDraftPaintItem()
+            if (item == null) {
+                host.say(context.getString(R.string.paint_insert_failed))
+                return
+            }
+            painting = com.xnotes.ui.PaintRequest(com.xnotes.ui.PaintTarget.Draft(item), host)
+        }
+        editor.onNewPaintingForInsert = { openNewPaintingForInsert(editor) }
+        editor.secondary?.onNewPaintingForInsert = { openNewPaintingForInsert(editor.secondary ?: editor) }
 
         // Which pane a "Save as" writes: the focused one at the moment the picker opened.
         var savePane by remember { mutableStateOf(editor) }

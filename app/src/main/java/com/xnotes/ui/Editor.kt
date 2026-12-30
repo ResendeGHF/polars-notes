@@ -2907,6 +2907,9 @@ class Editor(
     /** Opens the pixel paint editor on an embedded painting selected in the note or canvas. */
     var onPaintEdit: ((item: com.xnotes.core.model.PaintItem) -> Unit)? = null
 
+    /** Opens the paint editor on a fresh draft that inserts itself into this note/canvas on exit. */
+    var onNewPaintingForInsert: (() -> Unit)? = null
+
     /** A sticky color pick in flight: the note, where its dot sits (viewport px), and which canvas. */
     class StickyColorTarget(
         val item: com.xnotes.core.model.StickyNoteItem,
@@ -10042,6 +10045,80 @@ class Editor(
             }
             say(appContext.getString(R.string.paint_inserted))
         }
+    }
+
+    /** Open the paint editor on a blank draft for the current note/canvas, inserted on exit. */
+    fun startNewPaintingForInsert() {
+        if (!canInsertPaintingIntoOpen()) {
+            say(appContext.getString(R.string.paint_no_target))
+            return
+        }
+        val open = onNewPaintingForInsert
+        if (open == null) {
+            say(appContext.getString(R.string.paint_insert_failed))
+            return
+        }
+        open()
+    }
+
+    /**
+     * Build a fresh in-memory blank painting for the insert-then-draw flow. Sized from the New
+     * Painting defaults (paper preset, orientation, DPI, colour profile); its two solid layer files
+     * live in the paint work dir and are owned by the draft until inserted or discarded. Main thread.
+     */
+    internal fun createDraftPaintItem(): com.xnotes.core.model.PaintItem? {
+        val paintPrefs = appContext.getSharedPreferences("paint_tools", Context.MODE_PRIVATE)
+        val screen = screenPaintSize(appContext)
+        val dpi = paintPrefs.getInt("new_dpi", com.xnotes.core.model.PaintPapers.DPI)
+            .coerceIn(com.xnotes.core.model.PaintPapers.MIN_DPI, com.xnotes.core.model.PaintPapers.MAX_DPI)
+        val profile = com.xnotes.core.model.PaintProfiles.normalizedId(paintPrefs.getString("new_profile", null))
+        val paper = com.xnotes.core.model.PaintPapers.fromPageSize(settings.prefs.defaultPageSize)
+        val orientation = settings.prefs.defaultPageOrientation
+        val (w, h) = if (paper == com.xnotes.core.model.PaintPapers.CUSTOM) {
+            val unit = com.xnotes.core.model.PaintPaperUnit.fromId(paintPrefs.getString("new_unit", null))
+            val cw = paintPrefs.getString("new_width", null)?.replace(',', '.')?.toDoubleOrNull()
+                ?: settings.prefs.customPageWidthMm
+            val ch = paintPrefs.getString("new_height", null)?.replace(',', '.')?.toDoubleOrNull()
+                ?: settings.prefs.customPageHeightMm
+            com.xnotes.core.model.PaintPapers.pixels(
+                paper, orientation, screen, cw, ch, dpi, unit,
+            )
+        } else {
+            com.xnotes.core.model.PaintPapers.pixels(paper, orientation, screen, dpi = dpi)
+        }
+        val width = w.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val height = h.coerceIn(1, com.xnotes.core.model.PaintItem.MAX_SIDE)
+        val backgroundFile = runCatching {
+            java.io.File.createTempFile("paintdraft", ".png", imageDir).apply {
+                writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.WHITE))
+            }
+        }.getOrNull() ?: return null
+        val clearFile = runCatching {
+            java.io.File.createTempFile("paintdraft", ".png", imageDir).apply {
+                writeBytes(com.xnotes.paint.PaintEngine.solidPng(android.graphics.Color.TRANSPARENT))
+            }
+        }.getOrNull() ?: run { runCatching { discardWorkFile(backgroundFile) }; return null }
+        val layers = mutableListOf(
+            com.xnotes.core.model.PaintLayer(
+                1, appContext.getString(R.string.paint_layer_background), true, 1.0, "normal",
+                com.xnotes.core.model.ImageData(backgroundFile, 1, 1),
+            ),
+            com.xnotes.core.model.PaintLayer(
+                2, appContext.getString(R.string.layer_n, 1), true, 1.0, "normal",
+                com.xnotes.core.model.ImageData(clearFile, 1, 1),
+            ),
+        )
+        return com.xnotes.core.model.PaintItem(
+            com.xnotes.core.geometry.Rect(0.0, 0.0, width.toDouble(), height.toDouble()),
+            width, height, layers,
+            dpi = dpi,
+            colorProfile = profile,
+        ).also { it.uid = java.util.UUID.randomUUID().toString() }
+    }
+
+    /** Release the layer temp files of a draft painting that was never inserted. */
+    internal fun discardDraftPainting(item: com.xnotes.core.model.PaintItem) {
+        for (layer in item.layers) runCatching { discardWorkFile(layer.image.file) }
     }
 
     /** Insert an already copied [item] into the open note or canvas. Main thread. */

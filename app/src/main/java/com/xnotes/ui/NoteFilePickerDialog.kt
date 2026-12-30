@@ -53,6 +53,7 @@ fun NoteFilePickerDialog(
     editor: Editor,
     excludeUri: String? = null,
     paintOnly: Boolean = false,
+    onCreate: (() -> Unit)? = null,
     onPick: (uri: String, name: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -66,6 +67,32 @@ fun NoteFilePickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(if (paintOnly) R.string.paint_pick_title else R.string.note_link_pick_title)) },
         text = {
+            Column {
+            if (onCreate != null) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .clickable { onCreate() }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(XnotesIcons.plus, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.paint_create_new),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            stringResource(R.string.paint_create_new_hint),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             if (root == null) {
                 Text(
                     stringResource(if (paintOnly) R.string.pick_notes_folder_first else R.string.graph_no_folder),
@@ -188,6 +215,7 @@ fun NoteFilePickerDialog(
                     }
                 }
             }
+            }
         },
         confirmButton = {},
         dismissButton = {
@@ -203,6 +231,7 @@ fun NoteFilePickerDialog(
 @Composable
 fun PaintFilePickerDialog(
     editor: Editor,
+    onCreate: (() -> Unit)? = null,
     onPick: (uri: String, name: String) -> Unit,
     onDismiss: () -> Unit,
-) = NoteFilePickerDialog(editor, paintOnly = true, onPick = onPick, onDismiss = onDismiss)
+) = NoteFilePickerDialog(editor, paintOnly = true, onCreate = onCreate, onPick = onPick, onDismiss = onDismiss)

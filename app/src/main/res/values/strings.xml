@@ -3621,6 +3621,8 @@
     <string name="paint_pressure_sensitivity">Pressure sensitivity</string>
     <string name="paint_insert">Insert into note or canvas</string>
     <string name="paint_insert_file">Insert pixel paint</string>
+    <string name="paint_create_new">New pixel painting</string>
+    <string name="paint_create_new_hint">Draw a new painting and place it here when you exit</string>
     <string name="paint_pick_title">Choose a painting</string>
     <string name="paint_pick_empty">No pixel paintings here.</string>
     <string name="paint_insert_current_note">Current note</string>

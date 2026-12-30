@@ -153,11 +153,17 @@ private enum class ReferencePickMode { FLOATING, BACKGROUND }
 internal sealed class PaintTarget {
     data class File(val file: ReaderFile) : PaintTarget()
     data class Embedded(val item: PaintItem) : PaintTarget()
+    /** Fresh blank painting not yet in a document; inserted into [PaintRequest.host] on exit. */
+    data class Draft(val item: PaintItem) : PaintTarget() {
+        /** True once the draft was inserted or explicitly handed off, so dispose must not delete it. */
+        var consumed: Boolean = false
+    }
 
     val key: String
         get() = when (this) {
             is File -> "file:" + file.uri
             is Embedded -> "item:" + System.identityHashCode(item)
+            is Draft -> "draft:" + System.identityHashCode(item)
         }
 }
 
@@ -311,6 +317,7 @@ internal fun PaintScreen(
     val paintingTitle = when (val t = target) {
         is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
         is PaintTarget.Embedded -> context.getString(R.string.paint_title)
+        is PaintTarget.Draft -> context.getString(R.string.paint_create_new)
     }
 
     var holder by remember { mutableStateOf<PaintFileHolder?>(null) }
@@ -711,6 +718,17 @@ internal fun PaintScreen(
                         } ?: return@runCatching null
                         PaintFileHolder(null, item, engine, target)
                     }
+                    is PaintTarget.Draft -> {
+                        val item = target.item
+                        mainHandler.post { loadingTotal = item.layers.size.coerceAtMost(PaintItem.MAX_LAYERS) }
+                        val engine = PaintEngine.open(item, editor.paintWorkDir) { done, total ->
+                            mainHandler.post {
+                                loadingDone = done
+                                loadingTotal = total
+                            }
+                        } ?: return@runCatching null
+                        PaintFileHolder(null, item, engine, target)
+                    }
                 }
             }.getOrNull()
         }
@@ -786,6 +804,11 @@ internal fun PaintScreen(
                         }
                     } finally {
                         h.engine.close()
+                        val draft = h.target as? PaintTarget.Draft
+                        if (draft != null && !draft.consumed) {
+                            draft.consumed = true
+                            withContext(Dispatchers.Main) { editor.discardDraftPainting(draft.item) }
+                        }
                     }
                 }
                 if (uri != null) editor.trackPendingPaintSave(uri, job)
@@ -796,6 +819,32 @@ internal fun PaintScreen(
     fun requestClose() {
         viewRef?.abortPending()
         val h = holder
+        val currentTarget = target
+        if (currentTarget is PaintTarget.Draft) {
+            if (h == null) {
+                currentTarget.consumed = true
+                editor.discardDraftPainting(currentTarget.item)
+                onClose()
+                return
+            }
+            scope.launch {
+                val saved = withContext(NonCancellable) { saveUntilClean(h) }
+                if (!saved) {
+                    editor.say(context.getString(R.string.paint_save_failed))
+                    onClose()
+                    return@launch
+                }
+                val inserted = withContext(Dispatchers.Main) { editor.insertPaintingIntoOpen(h.item) }
+                if (inserted) {
+                    currentTarget.consumed = true
+                    editor.say(context.getString(R.string.paint_inserted))
+                } else {
+                    editor.say(context.getString(R.string.paint_insert_failed))
+                }
+                onClose()
+            }
+            return
+        }
         if (h == null || h.doc == null) {
             // Embedded paintings have no standalone file/thumbnail; finish the flush before
             // returning so the host note never races the swapped layer list.
@@ -862,6 +911,16 @@ internal fun PaintScreen(
                         return@launch
                     }
                 }
+                if (target is PaintTarget.Draft && mode == InsertMode.CURRENT) {
+                    if (editor.canInsertPaintingIntoOpen() && editor.insertPaintingIntoOpen(h.item)) {
+                        target.consumed = true
+                        editor.say(context.getString(R.string.paint_inserted))
+                        onClose()
+                    } else {
+                        editor.say(context.getString(R.string.paint_no_target))
+                    }
+                    return@launch
+                }
                 val copy = withContext(Dispatchers.IO) { editor.copyPaintingForInsert(h.item) }
                 if (copy == null) {
                     editor.say(context.getString(R.string.paint_insert_failed))
@@ -880,6 +939,7 @@ internal fun PaintScreen(
                 val parent = when (val t = target) {
                     is PaintTarget.File -> editor.parentFolderIdFor(t.file.uri)
                     is PaintTarget.Embedded -> editor.openDocumentUri?.let { editor.parentFolderIdFor(it) }
+                    is PaintTarget.Draft -> editor.openDocumentUri?.let { editor.parentFolderIdFor(it) }
                 }
                 if (tree == null || parent == null) {
                     editor.say(context.getString(R.string.paint_insert_failed))
@@ -888,6 +948,7 @@ internal fun PaintScreen(
                 val rawName = when (val t = target) {
                     is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
                     is PaintTarget.Embedded -> context.getString(R.string.paint_title)
+                    is PaintTarget.Draft -> context.getString(R.string.paint_create_new)
                 }
                 val asCanvas = mode == InsertMode.NEW_CANVAS
                 val uri = withContext(Dispatchers.IO) {
@@ -896,6 +957,10 @@ internal fun PaintScreen(
                 if (uri == null) {
                     editor.say(context.getString(R.string.paint_insert_failed))
                 } else {
+                    if (target is PaintTarget.Draft) {
+                        target.consumed = true
+                        editor.discardDraftPainting(h.item)
+                    }
                     onOpenDocument(uri)
                 }
             } finally {
@@ -953,7 +1018,7 @@ internal fun PaintScreen(
                         fontSize = 16.sp,
                         textAlign = TextAlign.Center,
                     )
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                    TextButton(onClick = { requestClose() }) { Text(stringResource(R.string.close)) }
                 }
             } else {
                 val preview: ImageBitmap? = loadingPreview
@@ -1155,6 +1220,7 @@ internal fun PaintScreen(
                     when (val t = target) {
                         is PaintTarget.File -> com.xnotes.core.util.DocumentKind.stripSuffix(t.file.name)
                         is PaintTarget.Embedded -> stringResource(R.string.paint_title)
+                        is PaintTarget.Draft -> stringResource(R.string.paint_create_new)
                     },
                     Modifier.widthIn(max = 150.dp),
                 )

@@ -968,6 +968,10 @@ private fun NoteInsertMenu(
         if (paintPickerOpen) {
             PaintFilePickerDialog(
                 editor = editor,
+                onCreate = {
+                    paintPickerOpen = false
+                    editor.startNewPaintingForInsert()
+                },
                 onPick = { uri, _ ->
                     paintPickerOpen = false
                     editor.insertPaintingFromFile(uri)
