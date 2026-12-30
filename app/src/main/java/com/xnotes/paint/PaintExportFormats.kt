@@ -2,9 +2,11 @@ package com.xnotes.paint
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -237,6 +239,99 @@ object PaintExportCodec {
         putLe32(out, 4, bytes.size)
         bytes.copyInto(out, 8)
         return out
+    }
+
+    /**
+     * Stream a compressed WebP file [input] to [output], rewriting it as an extended VP8X
+     * container carrying [meta] as EXIF without holding the encoded image in memory. Returns
+     * false without writing anything when [input] is not a RIFF/WEBP file.
+     */
+    fun writeWebpWithMetadata(input: File, output: OutputStream, meta: PaintExportMetadata?): Boolean {
+        val length = input.length()
+        if (length < 12) return false
+        RandomAccessFile(input, "r").use { raf ->
+            val header = ByteArray(12)
+            raf.readFully(header)
+            if (String(header, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(header, 8, 4, Charsets.US_ASCII) != "WEBP"
+            ) return false
+            if (meta == null) {
+                output.write(header)
+                copyFileRange(raf, 12L, length - 12L, output, ByteArray(64 * 1024))
+                return true
+            }
+            class Span(val id: String, val offset: Long, val len: Int)
+            val spans = ArrayList<Span>()
+            var pos = 12L
+            var oldW = 0
+            var oldH = 0
+            var flags = 0
+            val chunk = ByteArray(8)
+            while (pos + 8 <= length) {
+                raf.seek(pos)
+                raf.readFully(chunk)
+                val id = String(chunk, 0, 4, Charsets.US_ASCII)
+                val len = getLe32(chunk, 4)
+                if (len < 0 || pos + 8L + len > length) return false
+                if (id == "VP8X") {
+                    if (len < 10) return false
+                    val d = ByteArray(10)
+                    raf.readFully(d)
+                    flags = d[0].toInt() and 0xFF
+                    oldW = ((d[4].toInt() and 0xFF) or ((d[5].toInt() and 0xFF) shl 8) or ((d[6].toInt() and 0xFF) shl 16)) + 1
+                    oldH = ((d[7].toInt() and 0xFF) or ((d[8].toInt() and 0xFF) shl 8) or ((d[9].toInt() and 0xFF) shl 16)) + 1
+                } else if (id != "EXIF") {
+                    spans += Span(id, pos + 8, len)
+                }
+                pos += 8 + len + (len and 1)
+            }
+            flags = flags or 0x08 // EXIF present
+            val w = (if (meta.width > 0) meta.width else oldW).coerceIn(1, 16_777_216)
+            val h = (if (meta.height > 0) meta.height else oldH).coerceIn(1, 16_777_216)
+            val vp8x = ByteArray(10)
+            vp8x[0] = flags.toByte()
+            putLe24(vp8x, 4, w - 1)
+            putLe24(vp8x, 7, h - 1)
+            val exif = exifTiff(meta)
+            var bodySize = 4L + 8 + 10
+            for (s in spans) bodySize += 8 + s.len + (s.len and 1)
+            bodySize += 8 + exif.size + (exif.size and 1)
+            if (bodySize > 0xFFFF_FFFFL) return false
+            val outHeader = ByteArray(12)
+            "RIFF".toByteArray(Charsets.US_ASCII).copyInto(outHeader, 0)
+            putLe32(outHeader, 4, bodySize.toInt())
+            "WEBP".toByteArray(Charsets.US_ASCII).copyInto(outHeader, 8)
+            output.write(outHeader)
+            "VP8X".toByteArray(Charsets.US_ASCII).copyInto(chunk, 0)
+            putLe32(chunk, 4, 10)
+            output.write(chunk)
+            output.write(vp8x)
+            val buf = ByteArray(64 * 1024)
+            for (s in spans) {
+                s.id.toByteArray(Charsets.US_ASCII).copyInto(chunk, 0)
+                putLe32(chunk, 4, s.len)
+                output.write(chunk)
+                copyFileRange(raf, s.offset, s.len.toLong(), output, buf)
+                if ((s.len and 1) == 1) output.write(0)
+            }
+            "EXIF".toByteArray(Charsets.US_ASCII).copyInto(chunk, 0)
+            putLe32(chunk, 4, exif.size)
+            output.write(chunk)
+            output.write(exif)
+            if ((exif.size and 1) == 1) output.write(0)
+            return true
+        }
+    }
+
+    private fun copyFileRange(raf: RandomAccessFile, offset: Long, count: Long, out: OutputStream, buf: ByteArray) {
+        raf.seek(offset)
+        var remaining = count
+        while (remaining > 0) {
+            val n = raf.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (n < 0) error("unexpected end of file")
+            out.write(buf, 0, n)
+            remaining -= n
+        }
     }
 
     private fun isWebP(b: ByteArray): Boolean =

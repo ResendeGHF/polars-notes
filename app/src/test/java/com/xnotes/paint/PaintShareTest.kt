@@ -212,6 +212,35 @@ class PaintShareTest {
         }.toByteArray()
         assertArrayEquals(notJpeg, notJpegOut)
 
+        val vp8l = byteArrayOf(0x2F, 0x00, 0x00, 0x00, 0x00)
+        val riff = ByteArrayOutputStream()
+        riff.write("RIFF".toByteArray()); riff.write(byteArrayOf(0, 0, 0, 0)); riff.write("WEBP".toByteArray())
+        riff.write("VP8L".toByteArray()); riff.write(byteArrayOf(vp8l.size.toByte(), 0, 0, 0)); riff.write(vp8l); riff.write(0)
+        val simple = riff.toByteArray()
+        val tmpWebp = java.io.File.createTempFile("paint", ".webp")
+        try {
+            tmpWebp.writeBytes(simple)
+            val webpStream = ByteArrayOutputStream().also { out ->
+                assertTrue(PaintExportCodec.writeWebpWithMetadata(tmpWebp, out, meta))
+            }.toByteArray()
+            assertArrayEquals(PaintExportCodec.embedWebpMetadata(simple, meta), webpStream)
+            val webpPlain = ByteArrayOutputStream().also { out ->
+                assertTrue(PaintExportCodec.writeWebpWithMetadata(tmpWebp, out, null))
+            }.toByteArray()
+            assertArrayEquals(simple, webpPlain)
+            val notWebp = java.io.File.createTempFile("paint", ".bin")
+            try {
+                notWebp.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+                val untouched = ByteArrayOutputStream()
+                assertFalse(PaintExportCodec.writeWebpWithMetadata(notWebp, untouched, meta))
+                assertEquals(0, untouched.size())
+            } finally {
+                notWebp.delete()
+            }
+        } finally {
+            tmpWebp.delete()
+        }
+
         val pixels = intArrayOf(0xFFFF0000.toInt(), 0xFF0000FF.toInt())
         val tiffStream = ByteArrayOutputStream().also { out ->
             PaintExportCodec.writeTiff(out, 2, 1, meta) { y, row ->

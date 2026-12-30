@@ -99,10 +99,8 @@ object PaintExporter {
                 PaintExportFormat.JPEG -> writeCompressed(bitmap, Bitmap.CompressFormat.JPEG, 95, PaintExportFormat.JPEG, meta, file)
                 PaintExportFormat.WEBP_LOSSLESS -> writeWebp(bitmap, lossless = true, meta, file)
                 PaintExportFormat.WEBP_LOSSY -> writeWebp(bitmap, lossless = false, meta, file)
-                PaintExportFormat.PDF -> {
-                    val bytes = exportPdf(bitmap, meta) ?: return false
-                    file.writeBytes(bytes)
-                    true
+                PaintExportFormat.PDF -> FileOutputStream(file).buffered().use { out ->
+                    exportPdf(bitmap, meta, out)
                 }
                 PaintExportFormat.TIFF -> {
                     FileOutputStream(file).buffered().use { out ->
@@ -174,10 +172,19 @@ object PaintExporter {
             val ok = FileOutputStream(file).buffered().use { bitmap.compress(cf, quality, it) }
             return ok
         }
-        val raw = compressWebp(bitmap, lossless) ?: return false
-        val out = PaintExportCodec.embedWebpMetadata(raw, meta.withSize(bitmap.width, bitmap.height))
-        file.writeBytes(out)
-        return true
+        val tmp = File.createTempFile("webp", ".img", file.parentFile)
+        try {
+            val ok = FileOutputStream(tmp).buffered().use { bitmap.compress(cf, quality, it) }
+            if (!ok) return false
+            FileOutputStream(file).buffered().use { out ->
+                if (!PaintExportCodec.writeWebpWithMetadata(tmp, out, meta.withSize(bitmap.width, bitmap.height))) {
+                    FileInputStream(tmp).use { input -> input.copyTo(out) }
+                }
+            }
+            return true
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun writeSvg(bitmap: Bitmap, meta: PaintExportMetadata?, file: File): Boolean {
@@ -250,42 +257,49 @@ object PaintExporter {
         IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
     }.getOrNull()
 
-    private fun exportPdf(bitmap: Bitmap, meta: PaintExportMetadata?): ByteArray? {
-        return runCatching {
-            val doc = PDDocument()
-            try {
-                val w = bitmap.width.toFloat()
-                val h = bitmap.height.toFloat()
-                val page = PDPage(PDRectangle(w, h))
-                doc.addPage(page)
-                val image = LosslessFactory.createFromImage(doc, bitmap)
-                PDPageContentStream(doc, page).use { cs ->
-                    cs.drawImage(image, 0f, 0f, w, h)
-                }
-                if (meta != null) {
-                    val info = doc.documentInformation
-                    if (meta.title.isNotBlank()) info.title = meta.title
-                    if (meta.author.isNotBlank()) info.author = meta.author
-                    if (meta.description.isNotBlank()) info.subject = meta.description
-                    if (meta.copyright.isNotBlank()) info.setCustomMetadataValue("Copyright", meta.copyright)
-                    if (meta.software.isNotBlank()) {
-                        info.creator = meta.software
-                        info.producer = meta.software
-                    }
-                    info.keywords = "xnotes, painting, drawing"
-                    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = meta.createdAtMs }
-                    info.creationDate = cal
-                    info.modificationDate = cal
-                    val xmp = pdfXmp(meta)
-                    doc.documentCatalog.metadata = PDMetadata(doc).apply { importXMPMetadata(xmp.toByteArray(Charsets.UTF_8)) }
-                }
-                val out = ByteArrayOutputStream()
-                doc.save(out)
-                out.toByteArray()
-            } finally {
-                runCatching { doc.close() }
+    private fun exportPdf(bitmap: Bitmap, meta: PaintExportMetadata?, out: java.io.OutputStream): Boolean =
+        runCatching { writePdfDocument(bitmap, meta, out) }.getOrDefault(false)
+
+    private fun exportPdf(bitmap: Bitmap, meta: PaintExportMetadata?): ByteArray? = runCatching {
+        val out = ByteArrayOutputStream()
+        writePdfDocument(bitmap, meta, out)
+        out.toByteArray()
+    }.getOrNull()
+
+    /** Build and write the one-page PDF straight to [out], avoiding a full-file byte copy. */
+    private fun writePdfDocument(bitmap: Bitmap, meta: PaintExportMetadata?, out: java.io.OutputStream): Boolean {
+        val doc = PDDocument()
+        return try {
+            val w = bitmap.width.toFloat()
+            val h = bitmap.height.toFloat()
+            val page = PDPage(PDRectangle(w, h))
+            doc.addPage(page)
+            val image = LosslessFactory.createFromImage(doc, bitmap)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.drawImage(image, 0f, 0f, w, h)
             }
-        }.getOrNull()
+            if (meta != null) {
+                val info = doc.documentInformation
+                if (meta.title.isNotBlank()) info.title = meta.title
+                if (meta.author.isNotBlank()) info.author = meta.author
+                if (meta.description.isNotBlank()) info.subject = meta.description
+                if (meta.copyright.isNotBlank()) info.setCustomMetadataValue("Copyright", meta.copyright)
+                if (meta.software.isNotBlank()) {
+                    info.creator = meta.software
+                    info.producer = meta.software
+                }
+                info.keywords = "xnotes, painting, drawing"
+                val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = meta.createdAtMs }
+                info.creationDate = cal
+                info.modificationDate = cal
+                val xmp = pdfXmp(meta)
+                doc.documentCatalog.metadata = PDMetadata(doc).apply { importXMPMetadata(xmp.toByteArray(Charsets.UTF_8)) }
+            }
+            doc.save(out)
+            true
+        } finally {
+            runCatching { doc.close() }
+        }
     }
 
     private fun pdfXmp(meta: PaintExportMetadata): String {
