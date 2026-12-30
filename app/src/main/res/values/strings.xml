@@ -489,6 +489,9 @@
     <string name="pref_toolbar_summary">Style, Position, Colours, Shapes</string>
     <string name="pref_split_categories">Split settings into categories</string>
     <string name="pref_ocr_handwriting_language">Handwriting recognition language (Convert to text)</string>
+    <string name="pref_handwriting_search">Searchable handwriting</string>
+    <string name="pref_handwriting_search_desc">OCR handwritten strokes while searching the open note. Offline with the downloaded handwriting model, only while the Search panel is active; no background indexing or idle cost.</string>
+    <string name="search_handwriting_unavailable">Handwriting model not downloaded. Download it in Preferences → OCR.</string>
     <string name="working">Working...</string>
     <string name="download">Download</string>
     <string name="failed_reason">Failed: %1$s</string>

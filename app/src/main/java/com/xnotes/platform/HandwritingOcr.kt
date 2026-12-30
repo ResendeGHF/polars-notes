@@ -66,6 +66,34 @@ object HandwritingOcr {
         preparedTags += tag
     }
 
+    /** True when [tag]'s model is already on the device (or prepared); never downloads. Blocks; off main. */
+    fun modelReadyForSearch(tag: String): Boolean {
+        val model = runCatching { modelFor(tag) }.getOrNull() ?: return false
+        if (prepared(tag)) return true
+        val downloaded = runCatching {
+            Tasks.await(RemoteModelManager.getInstance().isModelDownloaded(model))
+        }.getOrDefault(false)
+        if (downloaded) markPrepared(tag)
+        return downloaded
+    }
+
+    private val active = java.util.concurrent.atomic.AtomicInteger(0)
+    private var releasePending = false
+
+    @Synchronized
+    private fun closeRecognizersLocked() {
+        for (r in recognizers.values) runCatching { r.close() }
+        recognizers.clear()
+        releasePending = false
+    }
+
+    /** Free idle recognizer clients while keeping downloaded model status. Safe while a call is active. */
+    @Synchronized
+    fun releaseRecognizers() {
+        releasePending = true
+        if (active.get() == 0) closeRecognizersLocked()
+    }
+
     /** Download the [tag] model if it is not already present. Blocks; call off the main thread. */
     fun ensureModelDownloaded(tag: String) {
         val model = modelFor(tag)
@@ -88,14 +116,25 @@ object HandwritingOcr {
      */
     fun recognizeCandidates(strokes: List<Stroke>, tag: String): List<String> {
         val ink = buildInk(strokes) ?: return emptyList()
-        if (!prepared(tag)) {
-            ensureModelDownloaded(tag)
-            markPrepared(tag)
+        active.incrementAndGet()
+        try {
+            if (!prepared(tag)) {
+                ensureModelDownloaded(tag)
+                markPrepared(tag)
+            }
+            val recognizer = synchronized(this) {
+                releasePending = false
+                recognizerFor(tag)
+            }
+            val result = Tasks.await(recognizer.recognize(ink))
+            return result.candidates
+                .sortedByDescending { it.score?.toFloat() ?: 0f }
+                .mapNotNull { it.text?.takeIf(String::isNotBlank) }
+        } finally {
+            if (active.decrementAndGet() == 0) {
+                synchronized(this) { if (releasePending) closeRecognizersLocked() }
+            }
         }
-        val result = Tasks.await(recognizerFor(tag).recognize(ink))
-        return result.candidates
-            .sortedByDescending { it.score?.toFloat() ?: 0f }
-            .mapNotNull { it.text?.takeIf(String::isNotBlank) }
     }
 
     /** Build an [Ink] from stroke samples. Timestamps are omitted: stored ink has no reliable
@@ -104,12 +143,16 @@ object HandwritingOcr {
         val ink = Ink.builder()
         var any = false
         for (s in strokes) {
-            val n = s.sampleCount
-            if (n == 0) continue
+            if (!s.hasSamples) continue
             val stroke = Ink.Stroke.builder()
-            for (i in 0 until n) {
-                stroke.addPoint(Ink.Point.create(s.xAt(i).toFloat(), s.yAt(i).toFloat()))
+            var count = 0
+            s.forEachSample { x, y, _, _, _ ->
+                if (x.isFinite() && y.isFinite()) {
+                    stroke.addPoint(Ink.Point.create(x.toFloat(), y.toFloat()))
+                    count++
+                }
             }
+            if (count == 0) continue
             ink.addStroke(stroke.build())
             any = true
         }

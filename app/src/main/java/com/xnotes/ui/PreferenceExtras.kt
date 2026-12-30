@@ -678,6 +678,11 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
     return listOf(
         PrefGroup(
             listOf(
+                switchItem(
+                    stringResource(R.string.pref_handwriting_search),
+                    p.handwritingSearch,
+                    stringResource(R.string.pref_handwriting_search_desc),
+                ) { s.update(p.copy(handwritingSearch = it)) },
                 PrefItem(stringResource(R.string.pref_ocr_handwriting_language), anchor = TutorialAnchor.PREFS_OCR_LANGUAGE) {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PrefLabel(stringResource(R.string.pref_ocr_handwriting_language))

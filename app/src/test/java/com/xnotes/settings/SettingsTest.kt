@@ -40,6 +40,14 @@ class SettingsTest {
         assertEquals("", Preferences.fromJson(org.json.JSONObject().put("speech_language", "bad tag!")).speechLanguage)
     }
 
+    @Test fun handwritingSearchIsOptInAndRoundTrips() {
+        assertFalse(Preferences().handwritingSearch)
+        val on = Settings(prefs = Preferences(handwritingSearch = true))
+        assertTrue(Settings.fromJson(on.toJson()).prefs.handwritingSearch)
+        assertTrue(Preferences.fromJson(JSONObject().put("handwriting_search", true)).handwritingSearch)
+        assertFalse(Preferences.fromJson(JSONObject().put("handwriting_search", false)).handwritingSearch)
+    }
+
     @Test fun sidebarTemplatesSectionPreferenceRoundTrips() {
         assertTrue(Preferences().sidebarTemplates)
         val off = Settings(prefs = Preferences(sidebarTemplates = false))

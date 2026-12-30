@@ -475,6 +475,9 @@
     <string name="pref_toolbar_summary">Estilo, Posição, Cores, Formas</string>
     <string name="pref_split_categories">Dividir as configurações em categorias</string>
     <string name="pref_ocr_handwriting_language">Idioma do reconhecimento de escrita (Converter em texto)</string>
+    <string name="pref_handwriting_search">Pesquisar manuscrito</string>
+    <string name="pref_handwriting_search_desc">Reconhece traços manuscritos ao pesquisar na nota aberta. Funciona offline com o modelo de manuscrito baixado, somente enquanto o painel Buscar está ativo; sem indexação em segundo plano nem custo ocioso.</string>
+    <string name="search_handwriting_unavailable">Modelo de manuscrito não baixado. Baixe em Preferências → OCR.</string>
     <string name="working">Trabalhando...</string>
     <string name="download">Baixar</string>
     <string name="failed_reason">Falhou: %1$s</string>

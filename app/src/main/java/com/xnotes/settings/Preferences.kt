@@ -62,6 +62,11 @@ data class Preferences(
     val snapRotationStep: Int = 1,
     /** Language for handwriting-to-text (Convert to text): a BCP-47 tag ML Kit can recognize. */
     val ocrLanguage: String = "pt-BR",
+    /**
+     * OCR handwriting lazily into the Search panel while searching the open note. Off by default;
+     * when on (or off) it does zero work unless the Search panel is open with a query.
+     */
+    val handwritingSearch: Boolean = false,
     /** Live dictation uses Android's system speech service (no local model needed); off forces local Whisper. */
     val speechUseSystem: Boolean = true,
     /** Preferred speech language as a BCP-47 tag, or "" for auto-detection / system default. */
@@ -307,6 +312,7 @@ data class Preferences(
         .put("snap_rotation", snapRotation)
         .put("snap_rotation_step", snapRotationStep)
         .put("ocr_language", ocrLanguage)
+        .put("handwriting_search", handwritingSearch)
         .put("speech_use_system", speechUseSystem)
         .put("speech_language", speechLanguage)
         .put("prefs_categories", prefsCategories)
@@ -629,6 +635,7 @@ data class Preferences(
                 ocrLanguage = o.optString("ocr_language", "pt-BR").takeIf { tag ->
                     tag.length in 2..16 && tag.all { it.isLetter() || it == '-' }
                 } ?: "pt-BR",
+                handwritingSearch = o.optBoolean("handwriting_search", false),
                 speechUseSystem = o.optBoolean("speech_use_system", true),
                 speechLanguage = o.optString("speech_language", "").takeIf { tag ->
                     tag.isEmpty() || (tag.length in 2..16 && tag.all { it.isLetterOrDigit() || it == '-' || it == '_' })

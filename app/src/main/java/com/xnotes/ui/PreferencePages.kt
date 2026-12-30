@@ -227,6 +227,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
         PrefCategory.OCR -> s.update(
             p.copy(
                 ocrLanguage = d.ocrLanguage,
+                handwritingSearch = d.handwritingSearch,
                 llmModels = d.llmModels,
                 llmLightDefaultId = d.llmLightDefaultId,
                 llmReasoningDefaultId = d.llmReasoningDefaultId,

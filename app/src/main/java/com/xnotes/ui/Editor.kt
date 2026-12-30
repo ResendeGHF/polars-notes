@@ -443,6 +443,16 @@ private val searchWorker: java.util.concurrent.Executor by lazy {
     }
 }
 
+/** Dedicated single thread for lazy handwriting OCR search; idle unless the Search panel is querying. */
+private val handwritingSearchWorker: java.util.concurrent.Executor by lazy {
+    java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT - 1)
+            r.run()
+        }, "xnotes-handwriting-search").apply { isDaemon = true }
+    }
+}
+
 /** Roots with a silent PDF auto-import in flight, so two tabs never import the same tree twice. */
 private val pdfAutoImportRoots: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -2108,6 +2118,7 @@ class Editor(
         fromSession: Boolean = false,
         vaultId: String? = null,
     ) {
+        clearHandwritingSearchState()
         forgetUntitledChat()
         saveTabUiState() // the outgoing tab's chrome (paged or canvas), before the swap
         if (canvasOpen) {
@@ -7136,7 +7147,8 @@ class Editor(
 
     /** Apply edited preferences live and persist (used by the Preferences dialog). */
     fun applyPreferences(p: Preferences) {
-        val marginChanged = p.sideMargin != settings.prefs.sideMargin
+        val oldPrefs = settings.prefs
+        val marginChanged = p.sideMargin != oldPrefs.sideMargin
         settings = settings.copy(prefs = p)
         for (editor in listOfNotNull(this, sibling)) {
             editor.selectionBarLayout = p.selectionBarLayout
@@ -7148,6 +7160,7 @@ class Editor(
                 if (editor.state.fitHeightActive) editor.state.fitHeight() else editor.state.fitWidth()
             }
             editor.refreshView()
+            editor.onHandwritingSearchPrefsChanged(oldPrefs, p)
             editor.prefsVersion++
             editor.view.requestRender()
         }
@@ -8067,6 +8080,12 @@ class Editor(
 
     private var search: SearchSession? = null
 
+    /** Lazy per-page OCR blocks bounded LRU; only touched while a search with handwriting enabled runs. */
+    private val handwritingSearchCache = com.xnotes.core.search.HandwritingSearchCache(64)
+    private var handwritingSnapVersion = -1
+    private var handwritingSnapLang = ""
+    private var handwritingSnapPages: List<com.xnotes.core.search.HandwritingPage> = emptyList()
+
     /** The page a scan started from, which its first match is picked after. */
     private var searchFrom = 0
 
@@ -8103,12 +8122,56 @@ class Editor(
         }
 
         override fun pdfText(index: Int): SearchText? = src?.searchText(index)
+
+        override fun handwritingPages(): List<com.xnotes.core.search.HandwritingPage> {
+            if (!settings.prefs.handwritingSearch) return emptyList()
+            val lang = settings.prefs.ocrLanguage
+            val version = contentVersion
+            if (handwritingSnapVersion == version && handwritingSnapLang == lang) return handwritingSnapPages
+            val pages = state.document.pages
+            val out = ArrayList<com.xnotes.core.search.HandwritingPage>(pages.size)
+            for ((index, page) in pages.withIndex()) {
+                val strokes = ArrayList<com.xnotes.core.model.Stroke>()
+                var signature = 1125899906842597L
+                for (item in page.items) {
+                    if (item !is com.xnotes.core.model.Stroke) continue
+                    if (item.omittedBy != 0 || !item.hasSamples || item.tool == com.xnotes.core.tools.Tool.HIGHLIGHTER) continue
+                    strokes += item
+                    signature = signature * 31 + System.identityHashCode(item)
+                    signature = signature * 31 + item.sampleCount
+                    signature = signature * 31 + item.firstX.toRawBits()
+                    signature = signature * 31 + item.firstY.toRawBits()
+                    signature = signature * 31 + item.lastX.toRawBits()
+                    signature = signature * 31 + item.lastY.toRawBits()
+                }
+                if (strokes.isNotEmpty()) {
+                    out += com.xnotes.core.search.HandwritingPage(index, page.uid, signature, lang, strokes)
+                }
+            }
+            handwritingSnapVersion = version
+            handwritingSnapLang = lang
+            handwritingSnapPages = out
+            return out
+        }
+
+        override fun handwritingBlocks(
+            page: com.xnotes.core.search.HandwritingPage,
+            cancelled: () -> Boolean,
+        ): List<com.xnotes.core.search.HandwritingBlock>? {
+            handwritingSearchCache.get(page.pageId, page.signature, page.language)?.let { return it }
+            val blocks = com.xnotes.platform.HandwritingSearch.recognizePage(page.strokes, page.language, cancelled) ?: return null
+            if (!cancelled()) handwritingSearchCache.put(page.pageId, page.signature, page.language, blocks)
+            return blocks
+        }
     }
 
     /** The Search tab came into view: a session starts, looking for the query it last had. */
     fun openSearchSession() {
         if (search != null) return
-        search = SearchSession(searchCorpus(pdfSource), searchUi, searchWorker).also { it.onResults = ::onSearchResults }
+        search = SearchSession(
+            searchCorpus(pdfSource), searchUi, searchWorker,
+            SearchSession.MAX_HITS, handwritingSearchWorker,
+        ).also { it.onResults = ::onSearchResults }
         searchStampSeen = searchStamp()
         runSearch(now = true)
     }
@@ -8121,6 +8184,47 @@ class Editor(
         searchCurrent = null
         searchKeep = null
         searchTints.show(null, null)
+        com.xnotes.platform.HandwritingOcr.releaseRecognizers()
+    }
+
+    /** True while searchable handwriting is enabled (reads [prefsVersion] so Compose observes changes). */
+    val handwritingSearchEnabled: Boolean
+        get() {
+            prefsVersion
+            return preferences.handwritingSearch
+        }
+
+    /** Enable/disable searchable handwriting live from the Search panel or Preferences. */
+    fun setHandwritingSearchEnabled(on: Boolean) {
+        val old = preferences
+        if (old.handwritingSearch == on) return
+        val next = old.copy(handwritingSearch = on)
+        settings = settings.copy(prefs = next)
+        for (editor in listOfNotNull(this, sibling)) {
+            editor.onHandwritingSearchPrefsChanged(old, next)
+            editor.prefsVersion++
+        }
+        settingsRepo.save(settings)
+    }
+
+    /** Drop lazy snapshots and optionally cached OCR text (on note close/switch or disabling). */
+    private fun clearHandwritingSearchState(clearBlocks: Boolean = true) {
+        handwritingSnapVersion = -1
+        handwritingSnapPages = emptyList()
+        if (clearBlocks) handwritingSearchCache.clear()
+    }
+
+    /** Tear down/cancel lazy indexing when handwriting search is toggled or its language changes. */
+    private fun onHandwritingSearchPrefsChanged(old: Preferences, next: Preferences) {
+        if (old.handwritingSearch == next.handwritingSearch && old.ocrLanguage == next.ocrLanguage) return
+        clearHandwritingSearchState(clearBlocks = !next.handwritingSearch || old.ocrLanguage != next.ocrLanguage)
+        if (!next.handwritingSearch || old.ocrLanguage != next.ocrLanguage) {
+            com.xnotes.platform.HandwritingOcr.releaseRecognizers()
+        }
+        if (search != null) {
+            closeSearchSession()
+            openSearchSession()
+        }
     }
 
     fun searchFor(text: String) {
@@ -8191,10 +8295,18 @@ class Editor(
     /** Changes whenever what a search reads does: the flow, the page list, a text box. */
     private fun searchStamp(): Long {
         var stamp = flowStamp()
+        val handwriting = settings.prefs.handwritingSearch
         for (p in state.document.pages) {
             stamp = stamp * 31 + System.identityHashCode(p) + (p.pdfKey ?: -1)
             for (item in p.items) {
                 if (item is com.xnotes.core.model.TextItem) stamp = stamp * 31 + System.identityHashCode(item) + item.text.hashCode()
+                if (handwriting && item is com.xnotes.core.model.Stroke && item.omittedBy == 0 &&
+                    item.hasSamples && item.tool != com.xnotes.core.tools.Tool.HIGHLIGHTER
+                ) {
+                    stamp = stamp * 31 + System.identityHashCode(item) + item.sampleCount
+                    stamp = stamp * 31 + item.firstX.toRawBits() + item.firstY.toRawBits()
+                    stamp = stamp * 31 + item.lastX.toRawBits() + item.lastY.toRawBits()
+                }
             }
         }
         return stamp
@@ -8202,7 +8314,7 @@ class Editor(
 
     /** Looks again when an edit changed what the open search reads, staying on the match it was on. */
     private fun refreshSearch() {
-        if (search == null) return
+        if (search == null || searchQuery.isBlank()) return
         val stamp = searchStamp()
         if (stamp == searchStampSeen) return
         searchStampSeen = stamp
@@ -17850,6 +17962,7 @@ class Editor(
      * overwrite that tab's entry.
      */
     private fun replaceDocument(doc: Document, saveTabUi: Boolean = true) {
+        clearHandwritingSearchState()
         forgetUntitledChat()
         AudioRecording.stopFor(this) // closing the note places its recording
         AudioPlayback.closeFor(this)
@@ -22145,6 +22258,8 @@ class Editor(
         }
         cancelOpenInProgress()
         if (!noteOpen) { onLeft?.invoke(); return }
+        if (search != null) closeSearchSession()
+        clearHandwritingSearchState()
         cancelCurrentChat() // leaving the canvas/note stops its chat, while its tab keeps the conversation
         saveTabUiState() // the tab keeps its chrome for when it is reopened
         val sealed = openVaultId != null

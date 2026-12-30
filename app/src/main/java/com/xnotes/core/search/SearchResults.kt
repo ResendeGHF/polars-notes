@@ -1,5 +1,6 @@
 package com.xnotes.core.search
 
+import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.Labelled
 import com.xnotes.core.model.TextItem
 
@@ -16,6 +17,9 @@ sealed interface SearchTarget {
 
     /** A shape's typed label. */
     data class Label(val item: Labelled) : SearchTarget
+
+    /** An OCR'd handwriting line/block on the page, highlighted at [bounds]. */
+    data class Handwriting(val bounds: Rect) : SearchTarget
 }
 
 /** One match: chars [start, end) of [text], which lies in [target] on note page [page]. */
@@ -44,6 +48,8 @@ class SearchResults internal constructor(
     val done: Boolean,
     /** The scan stopped at the most matches it keeps; pages it did not reach may hold more. */
     val capped: Boolean,
+    /** Handwriting search is enabled but its on-device language model is not downloaded. */
+    val handwritingUnavailable: Boolean = false,
 ) {
     private val starts = IntArray(byPage.size + 1).also { s ->
         for (p in byPage.indices) s[p + 1] = s[p] + byPage[p].size

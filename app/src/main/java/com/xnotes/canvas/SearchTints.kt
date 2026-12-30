@@ -136,6 +136,10 @@ class SearchTints(
 
     private fun contentRect(hit: SearchHit, b: Boxes, k: Int): Rect? {
         val target = hit.target
+        if (target is SearchTarget.Handwriting) {
+            if (state.pageRects.getOrNull(hit.page) == null) return null
+            return state.fromPageSpaceRect(hit.page, b.rects[k])
+        }
         if (target is SearchTarget.Box) {
             if (state.pageRects.getOrNull(hit.page) == null) return null
             val rel = b.rects[k]
@@ -164,6 +168,7 @@ class SearchTints(
             is SearchTarget.Flow -> flowBoxes(hit, target.para)
             is SearchTarget.Box -> textBoxBoxes(hit, target.item)
             is SearchTarget.Label -> labelBoxes(hit, target.item) ?: return null
+            is SearchTarget.Handwriting -> Boxes(intArrayOf(hit.page), arrayOf(target.bounds))
         }
         boxes[hit] = b
         return b

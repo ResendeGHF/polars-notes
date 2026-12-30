@@ -84,11 +84,20 @@ internal fun SearchTab(editor: Editor) {
         onDispose { editor.closeSearchSession() }
     }
     val focusManager = LocalFocusManager.current
+    val palette = LocalPalette.current
     val results = editor.searchResults
     Column(Modifier.fillMaxSize()) {
         QueryField(editor)
         QueryBar(editor, results)
         Progress(results)
+        if (results?.handwritingUnavailable == true) {
+            Text(
+                stringResource(R.string.search_handwriting_unavailable),
+                color = palette.textDim.toComposeColor(),
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+            )
+        }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when {
                 editor.searchQuery.isBlank() || results == null -> Unit
@@ -175,6 +184,8 @@ private fun QueryBar(editor: Editor, results: SearchResults?) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Toggle("Aa", stringResource(R.string.match_case), editor.searchMatchCase) { editor.toggleSearchMatchCase() }
         Toggle("W", stringResource(R.string.whole_words), editor.searchWholeWords) { editor.toggleSearchWholeWords() }
+        val handwriting = editor.handwritingSearchEnabled
+        Toggle("✎", stringResource(R.string.pref_handwriting_search), handwriting) { editor.setHandwritingSearchEnabled(!handwriting) }
         Text(
             position(editor, results),
             color = palette.textDim.toComposeColor(),
