@@ -712,6 +712,8 @@ class Editor(
         } else {
             if (htmlRuntime.page !== page || htmlRuntime.html !== html) {
                 htmlRuntime.bind(page, html)
+                // Release/capture a previous page's live WebView when switching HTML pages.
+                htmlLiveOverlay.sync()
             }
             // Off-screen live pages pause automatically (capturing their last frame) so their
             // WebView never competes with panning/zooming the canvas away from them.
@@ -756,14 +758,12 @@ class Editor(
                 rt.formatDialogOpen = true
             }
             HtmlHeaderAction.PREV -> {
-                rt.running = false
-                rt.annotating = false
-                goToPage((pageIndex - 1).coerceAtLeast(0))
+                htmlLiveOverlay.goBack()
+                return
             }
             HtmlHeaderAction.NEXT -> {
-                rt.running = false
-                rt.annotating = false
-                goToPage((pageIndex + 1).coerceAtMost(state.document.pages.size - 1))
+                htmlLiveOverlay.goForward()
+                return
             }
         }
         onHtmlRuntimeChanged()
@@ -3921,7 +3921,6 @@ class Editor(
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
         view.drawPageChrome = { canvas, st ->
-            htmlLiveOverlay.sync()
             htmlChromeRenderer.draw(canvas, st, htmlRuntime)
         }
         view.pageChromeTouch = { ev -> htmlHeaderTouch.onTouch(ev) }

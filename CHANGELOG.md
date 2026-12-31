@@ -12,6 +12,13 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### HTML page scrolling, navigation history and steadier zoom
+
+- Removed the forced `height:100%`/`overflow:hidden` override injected into HTML pages; the injected CSS now only sets margins, width and a viewport minimum height. Content taller or wider than the page viewport remains reachable by scrolling instead of being clipped away permanently.
+- The HTML header back/forward chevrons now control the WebView's own navigation history (`canGoBack`/`canGoForward` → `goBack`/`goForward`). When there is no HTML history they do nothing at all and never navigate the document to another page. External link navigation is allowed only when the page has opted into network access.
+- Live WebView alignment now happens inside the overlay's own `dispatchDraw`, immediately before its child is drawn, so its transform matches the canvas page and header in the same frame during zoom/pan and cannot lag behind by a frame.
+- Switching between HTML pages or resizing an HTML page now releases/captures the previous live WebView cleanly.
+
 ### Choose the page format for interactive HTML pages
 
 - Interactive HTML pages can now be resized to any supported app page format and orientation: Slide 16:9, Slide 4:3, A4, A5, Letter, Legal, Samsung Notes, Custom, portrait or landscape, via a new page-format button in the HTML host header or the page-format row inside the HTML source editor.

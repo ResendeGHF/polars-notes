@@ -295,14 +295,15 @@ object HtmlPageAssets {
     /**
      * Force a local HTML document to the page's fixed CSS viewport (width × height in page units)
      * so it lays out like a browser window of exactly the page's size/proportion. Replaces any
-     * author viewport meta, resets default body margin and prevents page scrolling outside it.
+     * author viewport meta and resets default body margin, while leaving document overflow
+     * scrollable so content taller or wider than the page can be reached rather than clipped.
      */
     fun fitDocumentToViewport(html: String, viewportW: Int, viewportH: Int): String {
         val w = viewportW.coerceAtLeast(1)
         val h = viewportH.coerceAtLeast(1)
         val injected = "<meta name=\"viewport\" content=\"width=$w, height=$h, user-scalable=no\">" +
-            "<style id=\"xnotes-html-fit\">html,body{margin:0!important;padding:0!important;" +
-            "width:100%!important;height:100%!important;overflow:hidden!important;}</style>"
+            "<style id=\"xnotes-html-fit\">html,body{margin:0!important;padding:0!important;width:100%!important;}" +
+            "body{min-height:100vh!important;}</style>"
         var out = VIEWPORT_META.replace(html, "")
         val close = HEAD_CLOSE.find(out)
         out = if (close != null) {

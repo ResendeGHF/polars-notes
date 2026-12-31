@@ -240,8 +240,37 @@ internal class HtmlLiveOverlay(
             wv.settings.blockNetworkLoads = !html.allowNetwork
             wv.loadUrl(entryUrl(html))
         }
+        alignWebView()
+    }
+
+    /** Browser-style back/forward inside the page's own WebView history; no-op when unavailable. */
+    fun goBack(): Boolean {
+        val wv = webView ?: return false
+        if (!wv.canGoBack()) return false
+        wv.goBack()
+        return true
+    }
+
+    fun goForward(): Boolean {
+        val wv = webView ?: return false
+        if (!wv.canGoForward()) return false
+        wv.goForward()
+        return true
+    }
+
+    private fun alignWebView() {
         val wv = webView ?: return
-        val body = htmlPageViewportRect(st, idx, HtmlPageLayout.bodyRect(page)) ?: return
+        val idx = st.currentPageIndex()
+        val page = st.document.pages.getOrNull(idx)
+        if (page == null || page !== boundPage || page.htmlPage !== boundHtml || !rt.running) {
+            wv.visibility = View.INVISIBLE
+            return
+        }
+        val body = htmlPageViewportRect(st, idx, HtmlPageLayout.bodyRect(page))
+        if (body == null || body.w <= 1.0 || body.h <= 1.0) {
+            wv.visibility = View.INVISIBLE
+            return
+        }
         val showW = body.w.toFloat().coerceAtLeast(1f)
         val showH = body.h.toFloat().coerceAtLeast(1f)
         wv.visibility = View.VISIBLE
@@ -251,6 +280,13 @@ internal class HtmlLiveOverlay(
         wv.translationY = body.top.toFloat()
         wv.scaleX = showW / fixedW.toFloat()
         wv.scaleY = showH / fixedH.toFloat()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        // Align right before this overlay draws, in the same native traversal as the canvas page
+        // and header, so zoom/pan never exposes a stale transform for even a single frame.
+        alignWebView()
+        super.dispatchDraw(canvas)
     }
 
     private fun releaseWebView(snapshot: Boolean) {
@@ -489,8 +525,9 @@ private fun createSandboxedWebView(
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
-            // Keep navigation inside the local site; never follow external links inside the frame.
-            return url.host?.lowercase() != HTML_LOCAL_HOST
+            if (url.host?.lowercase() == HTML_LOCAL_HOST) return false
+            // External navigation is only allowed when the page explicitly opted into network.
+            return !(html.allowNetwork && (url.scheme == "https" || url.scheme == "http"))
         }
 
         override fun onPageFinished(view: WebView, url: String?) {

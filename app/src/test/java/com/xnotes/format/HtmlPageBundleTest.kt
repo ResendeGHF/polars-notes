@@ -188,6 +188,7 @@ class HtmlPageBundleTest {
         assertTrue(out.contains("content=\"width=1240, height=1600, user-scalable=no\""))
         assertTrue(out.contains("xnotes-html-fit"))
         assertFalse(out.contains("width=device-width"))
+        assertFalse(out.contains("overflow:hidden"))
         assertTrue(out.indexOf("xnotes-html-fit") < out.indexOf("</head>"))
         val noHead = HtmlPageAssets.fitDocumentToViewport("<body>hi</body>", 800, 600)
         assertTrue(noHead.contains("width=800, height=600"))
