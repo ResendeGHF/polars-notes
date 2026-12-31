@@ -3230,10 +3230,14 @@ class Editor(
 
     /** Open a canvas browser shortcut's sandboxed page in the floating browser. */
     override fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        // A single tap can be routed from more than one gesture path; never open a second window
+        // for the same icon that is already open in this pane.
+        if (browserRequest?.anchor === item) return
         browserRequest = BrowserRequest(
             title = item.title.ifBlank { "Browser" },
             url = item.url,
             html = item.html.takeIf { it.isNotEmpty() },
+            htmlColor = item.htmlColor,
             allowNetwork = item.allowNetwork,
             allowStorage = item.allowStorage,
             anchor = item,
@@ -6543,10 +6547,11 @@ class Editor(
         url: String = "",
         html: String = "",
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+        htmlColor: com.xnotes.core.model.Rgba? = null,
         allowNetwork: Boolean = false,
         allowStorage: Boolean = false,
     ): com.xnotes.core.model.BrowserAnchorItem? {
-        if (canvasOpen) return infinite.insertBrowserAnchor(atContent, title, url, html, color, allowNetwork, allowStorage)
+        if (canvasOpen) return infinite.insertBrowserAnchor(atContent, title, url, html, color, htmlColor, allowNetwork, allowStorage)
         if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
@@ -6566,6 +6571,7 @@ class Editor(
             url = url.trim().take(2048),
             html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
             color = color,
+            htmlColor = htmlColor,
             allowNetwork = allowNetwork,
             allowStorage = allowStorage,
         )
@@ -11717,10 +11723,14 @@ class Editor(
     }
 
     /** Insert an already-imported interactive HTML page at index [at], undoably. */
-    private fun insertHtmlPageObject(html: com.xnotes.core.model.HtmlPage, at: Int): Page? {
+    private fun insertHtmlPageObject(
+        html: com.xnotes.core.model.HtmlPage,
+        at: Int,
+        pageSize: com.xnotes.core.model.PageSizeChoice? = null,
+    ): Page? {
         val doc = state.document
         val ref = doc.pages.getOrNull((at - 1).coerceAtLeast(0)) ?: doc.pages.lastOrNull()
-        val (w, h) = doc.blankPageSize(ref)
+        val (w, h) = pageSize?.pixels(doc.dpi) ?: doc.blankPageSize(ref)
         val page = Page(w, h, htmlPage = html)
         val i = at.coerceIn(0, doc.pages.size)
         doc.pages.add(i, page)
@@ -11731,7 +11741,13 @@ class Editor(
     }
 
     /** Import a single HTML file or a ZIP site and add it as a dedicated interactive HTML page. */
-    suspend fun insertHtmlPage(uri: android.net.Uri, name: String, at: Int, allowNetwork: Boolean = false): Boolean {
+    suspend fun insertHtmlPage(
+        uri: android.net.Uri,
+        name: String,
+        at: Int,
+        allowNetwork: Boolean = false,
+        pageSize: com.xnotes.core.model.PageSizeChoice? = null,
+    ): Boolean {
         val doc = state.document
         val html = withContext(Dispatchers.IO) {
             runCatching {
@@ -11747,7 +11763,50 @@ class Editor(
         }
         html.snapshotFile = null
         html.allowNetwork = allowNetwork
-        return insertHtmlPageObject(html, at) != null
+        return insertHtmlPageObject(html, at, pageSize) != null
+    }
+
+    /**
+     * Insert an interactive HTML page from source edited in the Insert HTML modal, with an explicit
+     * page size/orientation and network permission. Unlike the LLM animation helper this keeps the
+     * caller's title and applies the chosen page proportions.
+     */
+    suspend fun insertHtmlPageFromSource(
+        source: String,
+        title: String,
+        afterPage: Int,
+        pageSize: com.xnotes.core.model.PageSizeChoice?,
+        allowNetwork: Boolean,
+    ): Page? {
+        if (canvasOpen) return null
+        val bytes = source.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > com.xnotes.core.model.HtmlPageAssets.MAX_HTML_BYTES) return null
+        val cleanTitle = HtmlAnimationTool.cleanTitle(title)
+        val doc = state.document
+        val html = withContext(Dispatchers.IO) {
+            runCatching {
+                com.xnotes.core.model.HtmlPageAssets.import(
+                    bytes.inputStream(),
+                    HtmlAnimationTool.fileName(cleanTitle),
+                    imageDir,
+                )
+            }.getOrNull()
+        } ?: return null
+        if (state.document !== doc) {
+            html.snapshotFile = null
+            html.directory?.let { discardWorkDir(it) }
+            return null
+        }
+        html.title = cleanTitle
+        html.allowNetwork = allowNetwork
+        val at = afterPage.coerceIn(0, doc.pages.size)
+        val page = insertHtmlPageObject(html, at, pageSize)
+        if (page == null) {
+            html.snapshotFile = null
+            html.directory?.let { discardWorkDir(it) }
+            return null
+        }
+        return page
     }
 
     /**

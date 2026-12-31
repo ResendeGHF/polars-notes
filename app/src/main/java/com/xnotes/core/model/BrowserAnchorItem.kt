@@ -20,6 +20,8 @@ class BrowserAnchorItem(
     /** Inline local HTML source for an imported shortcut (bounded at import time). */
     var html: String = "",
     var color: Rgba = DEFAULT_COLOR,
+    /** Optional CSS background colour applied when this shortcut's HTML is rendered. */
+    var htmlColor: Rgba? = null,
     /** Per-item network permission stored in the note; effective only when Browser prefs allow it too. */
     var allowNetwork: Boolean = false,
     /** Per-item history/cookie persistence permission; effective only when global private mode is off. */
@@ -49,11 +51,11 @@ class BrowserAnchorItem(
     override fun intersectsCircle(cx: Double, cy: Double, radius: Double): Boolean =
         bounds().distanceTo(Pt(cx, cy)) <= radius
 
-    override fun snapshotGeometry(): GeometrySnapshot = BrowserSnap(rect, title, url, html, color, allowNetwork, allowStorage, sessionJson)
+    override fun snapshotGeometry(): GeometrySnapshot = BrowserSnap(rect, title, url, html, color, htmlColor, allowNetwork, allowStorage, sessionJson)
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is BrowserSnap) return
         rect = snap.rect; title = snap.title; url = snap.url; html = snap.html; color = snap.color
-        allowNetwork = snap.allowNetwork; allowStorage = snap.allowStorage; sessionJson = snap.sessionJson
+        htmlColor = snap.htmlColor; allowNetwork = snap.allowNetwork; allowStorage = snap.allowStorage; sessionJson = snap.sessionJson
     }
 
     override fun applyTransform(t: Affine) {
@@ -125,6 +127,15 @@ class BrowserAnchorItem(
         const val MAX_HTML_CHARS = 512 * 1024
         const val MAX_SESSION_CHARS = 64 * 1024
         val DEFAULT_COLOR = Rgba(232, 106, 44, 255)
+        val PALETTE = listOf(
+            DEFAULT_COLOR,
+            Rgba(66, 133, 244, 255),
+            Rgba(52, 168, 83, 255),
+            Rgba(234, 67, 53, 255),
+            Rgba(154, 66, 245, 255),
+            Rgba(0, 150, 136, 255),
+            Rgba(251, 188, 4, 255),
+        )
     }
 }
 
@@ -134,6 +145,7 @@ private data class BrowserSnap(
     val url: String,
     val html: String,
     val color: Rgba,
+    val htmlColor: Rgba?,
     val allowNetwork: Boolean,
     val allowStorage: Boolean,
     val sessionJson: String,

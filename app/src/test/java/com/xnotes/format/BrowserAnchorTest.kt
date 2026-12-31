@@ -29,6 +29,7 @@ class BrowserAnchorTest {
         url = "https://example.com/sim",
         html = "<b>hello</b>",
         color = Rgba(10, 120, 220, 255),
+        htmlColor = Rgba(255, 248, 225, 255),
         allowNetwork = true,
         allowStorage = true,
         sessionJson = "{\"v\":1,\"url\":\"https://example.com/sim\"}",
@@ -42,6 +43,7 @@ class BrowserAnchorTest {
         assertEquals("https://example.com/sim", copy.url)
         assertEquals("<b>hello</b>", copy.html)
         assertEquals(item.color, copy.color)
+        assertEquals(item.htmlColor, copy.htmlColor)
         assertTrue(copy.allowNetwork)
         assertTrue(copy.allowStorage)
         assertEquals("", copy.sessionJson)
@@ -67,6 +69,7 @@ class BrowserAnchorTest {
         assertEquals("https://example.com/sim", item.url)
         assertEquals("<b>hello</b>", item.html)
         assertEquals(Rgba(10, 120, 220, 255), item.color)
+        assertEquals(Rgba(255, 248, 225, 255), item.htmlColor)
         assertTrue(item.allowNetwork)
         assertTrue(item.allowStorage)
         assertEquals("{\"v\":1,\"url\":\"https://example.com/sim\"}", item.sessionJson)

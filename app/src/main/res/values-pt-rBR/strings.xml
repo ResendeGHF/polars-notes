@@ -3584,4 +3584,26 @@
     <string name="html_insert_choose_file">Escolher arquivo</string>
     <string name="html_allow_network">Permitir acesso à internet</string>
     <string name="html_allow_network_hint">Desligado mantém a página estritamente offline. JS, CSS e recursos locais sempre funcionam. A internet também exige desligar Somente offline em Configurações → Navegador.</string>
+
+    <string name="html_insert">Inserir HTML</string>
+    <string name="html_insert_intro">Insira HTML como página ou como ícone de navegador no canvas. Edite o código abaixo ou carregue um arquivo.</string>
+    <string name="html_insert_mode_page">Página</string>
+    <string name="html_insert_mode_icon">Ícone</string>
+    <string name="html_insert_page_needs_paged_note">Páginas HTML estão disponíveis em notas paginadas; o canvas infinito só pode inserir um ícone.</string>
+    <string name="html_insert_name">Nome</string>
+    <string name="html_insert_icon_colour">Cor do ícone</string>
+    <string name="html_insert_html_colour">Cor de fundo do HTML</string>
+    <string name="html_insert_page_layout">Layout da página</string>
+    <string name="html_insert_page_proportions">Proporções da página</string>
+    <string name="html_insert_page_orientation">Orientação</string>
+    <string name="html_insert_code">Código HTML</string>
+    <string name="html_insert_load_file">Carregar arquivo</string>
+    <string name="html_insert_zip_loaded">Site ZIP carregado: %1$s</string>
+    <string name="html_insert_zip_icon_error">Sites ZIP só podem ser inseridos como página</string>
+    <string name="html_insert_read_failed">Não foi possível ler este arquivo (ou é grande demais)</string>
+    <string name="html_insert_default_page_title">HTML inserido</string>
+    <string name="html_insert_action">Inserir</string>
+    <string name="html_insert_code_placeholder">&lt;!-- Edite HTML aqui ou carregue um arquivo --&gt;</string>
+    <string name="browser_zoom_out">Diminuir zoom</string>
+    <string name="browser_zoom_in">Aumentar zoom</string>
 </resources>

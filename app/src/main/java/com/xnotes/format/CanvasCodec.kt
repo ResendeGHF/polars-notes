@@ -689,6 +689,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         if (item.title.isNotEmpty()) j.name("browser_title").value(item.title)
         if (item.url.isNotEmpty()) j.name("browser_url").value(item.url)
         if (item.html.isNotEmpty()) j.name("browser_html").value(item.html)
+        item.htmlColor?.let { j.name("browser_html_color"); writeRgba(j, it) }
         if (item.allowNetwork) j.name("browser_allow_network").value(true)
         if (item.allowStorage) j.name("browser_allow_storage").value(true)
         if (item.sessionJson.isNotEmpty()) j.name("browser_session").value(item.sessionJson.take(com.xnotes.core.model.BrowserAnchorItem.MAX_SESSION_CHARS))
@@ -1349,6 +1350,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var browserTitle: String? = null
         var browserUrl: String? = null
         var browserHtml: String? = null
+        var browserHtmlColor: Rgba? = null
         var browserAllowNetwork = false
         var browserAllowStorage = false
         var browserSession: String? = null
@@ -1482,6 +1484,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "browser_title" -> s.browserTitle = stringOr(p, "")
                 "browser_url" -> s.browserUrl = stringOr(p, "")
                 "browser_html" -> s.browserHtml = stringOr(p, "")
+                "browser_html_color" -> s.browserHtmlColor = rgbaOrNull(p)
                 "browser_allow_network" -> s.browserAllowNetwork = boolOr(p, false)
                 "browser_allow_storage" -> s.browserAllowStorage = boolOr(p, false)
                 "browser_session" -> s.browserSession = stringOr(p, "")
@@ -1665,6 +1668,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             url = (s.browserUrl ?: "").trim().take(2048),
             html = (s.browserHtml ?: "").take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
             color = s.linkColor ?: com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+            htmlColor = s.browserHtmlColor,
             allowNetwork = s.browserAllowNetwork,
             allowStorage = s.browserAllowStorage,
             sessionJson = (s.browserSession ?: "").take(com.xnotes.core.model.BrowserAnchorItem.MAX_SESSION_CHARS),

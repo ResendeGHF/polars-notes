@@ -4131,6 +4131,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         url: String = "",
         html: String = "",
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+        htmlColor: com.xnotes.core.model.Rgba? = null,
         allowNetwork: Boolean = false,
         allowStorage: Boolean = false,
     ): com.xnotes.core.model.BrowserAnchorItem? {
@@ -4143,6 +4144,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             url = url.trim().take(2048),
             html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
             color = color,
+            htmlColor = htmlColor,
             allowNetwork = allowNetwork,
             allowStorage = allowStorage,
         )

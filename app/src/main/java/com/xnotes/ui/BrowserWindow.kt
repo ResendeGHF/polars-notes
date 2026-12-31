@@ -72,6 +72,7 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.io.ByteArrayInputStream
+import kotlin.math.roundToInt
 
 /** One request to open the floating browser. Supplied by a BrowserAnchorItem or the Insert menu. */
 data class BrowserRequest(
@@ -79,6 +80,8 @@ data class BrowserRequest(
     val url: String = "",
     /** Inline local HTML; loaded offline into a sandboxed virtual origin. */
     val html: String? = null,
+    /** Optional background colour applied to inline HTML. */
+    val htmlColor: com.xnotes.core.model.Rgba? = null,
     /** Per-item network permission; effective only when Browser preferences allow internet too. */
     val allowNetwork: Boolean = true,
     /** Per-item history/cookie persistence permission; effective only when global private mode is off. */
@@ -152,6 +155,8 @@ private class BrowserRuntime(
     var offlineBlocked by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var cookies: Map<String, String> = restored.cookies
+    var zoomPercent by mutableIntStateOf(100)
+    var baseScale: Float = 0f
     var web: WebView? = null
     /** True once this session's snapshot was saved and its native stores cleared. */
     var tornDown: Boolean = false
@@ -182,6 +187,17 @@ private object BrowserSessionArbiter {
             evict = null
         }
     }
+}
+
+private fun applyHtmlBackground(html: String, color: com.xnotes.core.model.Rgba?): String {
+    if (color == null) return html
+    val css = "<style>html,body{background-color:${com.xnotes.core.model.Rgba.toHex(color)} !important;}</style>"
+    val head = Regex("(?i)<head[^>]*>").find(html)
+    if (head != null) {
+        val end = head.range.last + 1
+        return html.substring(0, end) + css + html.substring(end)
+    }
+    return css + html
 }
 
 private fun recordUrl(rt: BrowserRuntime, url: String) {
@@ -447,7 +463,7 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body>" +
                     inline + "</body></html>"
             }
-            wv.loadDataWithBaseURL("https://$BROWSER_LOCAL_HOST/", doc, "text/html", "utf-8", null)
+            wv.loadDataWithBaseURL("https://$BROWSER_LOCAL_HOST/", applyHtmlBackground(doc, request.htmlColor), "text/html", "utf-8", null)
             return
         }
         val target = rt.currentUrl.ifBlank { initialUrl.ifBlank { p.browserHomepage } }
@@ -553,7 +569,8 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                stringResource(if (!networkAllowed) R.string.browser_offline else R.string.browser_secure),
+                                stringResource(if (!networkAllowed) R.string.browser_offline else R.string.browser_secure) +
+                                    " · ${rt.zoomPercent}%",
                                 color = palette.textDim.toComposeColor(),
                                 fontSize = 9.5.sp,
                                 maxLines = 1,
@@ -620,6 +637,12 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                             if (request.html == null || BrowserPolicy.isWebUrl(rt.currentUrl)) {
                                 loadTarget(prefsState.value.browserHomepage)
                             }
+                        }
+                        BrowserHeaderIcon(XnotesIcons.zoomOut, stringResource(R.string.browser_zoom_out), palette.textDim) {
+                            rt.web?.zoomOut()
+                        }
+                        BrowserHeaderIcon(XnotesIcons.zoomIn, stringResource(R.string.browser_zoom_in), palette.textDim) {
+                            rt.web?.zoomIn()
                         }
                         Box(
                             Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(8.dp))
@@ -691,10 +714,21 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                                             }
                                             override fun onPageFinished(view: WebView?, url: String?) {
                                                 rt.loading = false
+                                                if (rt.baseScale <= 0f) {
+                                                    runCatching { view?.scale }.getOrNull()
+                                                        ?.takeIf { it > 0f }?.let { rt.baseScale = it }
+                                                }
                                                 if (!url.isNullOrBlank() && BrowserPolicy.isWebUrl(url)) {
                                                     rt.currentUrl = url
                                                     if (rt.address.isBlank() || rt.address == request.url) rt.address = url
                                                     recordUrl(rt, url)
+                                                }
+                                            }
+                                            override fun onScaleChanged(view: WebView?, oldScale: Float, newScale: Float) {
+                                                if (rt.baseScale <= 0f) rt.baseScale = oldScale.coerceAtLeast(0.01f)
+                                                if (newScale > 0f) {
+                                                    rt.zoomPercent = ((newScale / rt.baseScale) * 100f)
+                                                        .roundToInt().coerceIn(25, 500)
                                                 }
                                             }
                                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {

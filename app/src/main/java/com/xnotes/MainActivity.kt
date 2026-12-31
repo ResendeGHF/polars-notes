@@ -573,8 +573,6 @@ private fun EditorScreen(
         var pendingInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPageInsert by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingImagePage by remember { mutableStateOf<PendingPageInsert?>(null) }
-        var pendingHtmlPage by remember { mutableStateOf<PendingHtmlPage?>(null) }
-        var pendingHtmlShortcut by remember { mutableStateOf<PendingHtmlShortcut?>(null) }
         var htmlInsertRequest by remember { mutableStateOf<HtmlInsertRequest?>(null) }
         var pendingModelInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
@@ -1188,32 +1186,6 @@ private fun EditorScreen(
             val name = displayNameOf(resolver, uri) ?: "image"
             scope.launch {
                 if (!pending.editor.insertImagePage(uri, name, pending.at)) editor.message = context.getString(R.string.err_read_image)
-            }
-        }
-
-        // A single .html file or a .zip site added as a dedicated interactive HTML page.
-        val htmlPageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val pending = pendingHtmlPage
-            pendingHtmlPage = null
-            if (uri == null || pending == null) return@rememberLauncherForActivityResult
-            val name = displayNameOf(resolver, uri) ?: "page.html"
-            scope.launch {
-                if (!pending.editor.insertHtmlPage(uri, name, pending.at, pending.allowNetwork)) {
-                    pending.editor.message = context.getString(R.string.html_import_failed)
-                }
-            }
-        }
-
-        // A single .html file placed as a browser shortcut icon on the active page or canvas.
-        val htmlShortcutLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val pending = pendingHtmlShortcut
-            pendingHtmlShortcut = null
-            if (uri == null || pending == null) return@rememberLauncherForActivityResult
-            val name = displayNameOf(resolver, uri) ?: "page.html"
-            scope.launch {
-                if (!pending.editor.insertHtmlBrowserShortcut(uri, name, pending.at, pending.allowNetwork, pending.allowStorage)) {
-                    pending.editor.message = context.getString(R.string.html_shortcut_failed)
-                }
             }
         }
 
@@ -2394,11 +2366,8 @@ private fun EditorScreen(
                             pendingImagePage = PendingPageInsert(pane, pane.pageIndex + 1)
                             imagePageLauncher.launch(arrayOf("image/*"))
                         },
-                        onInsertHtmlPage = { pane ->
-                            htmlInsertRequest = HtmlInsertRequest(pane, shortcut = false, at = pane.pageIndex + 1, atContent = null)
-                        },
-                        onInsertHtmlShortcut = { pane, at ->
-                            htmlInsertRequest = HtmlInsertRequest(pane, shortcut = true, at = 0, atContent = at)
+                        onInsertHtml = { pane, at ->
+                            htmlInsertRequest = HtmlInsertRequest(pane, afterPage = pane.pageIndex + 1, atContent = at)
                         },
                         onOpenBrowser = { pane -> pane.openBrowser() },
                         onOpenMathStudio = { openMathStudio() },
@@ -2722,21 +2691,11 @@ private fun EditorScreen(
             }
         }
         htmlInsertRequest?.let { req ->
-            req.editor.prefsVersion
             com.xnotes.ui.HtmlInsertDialog(
-                shortcut = req.shortcut,
-                prefs = req.editor.preferences,
+                editor = req.editor,
+                afterPage = req.afterPage,
+                atContent = req.atContent,
                 onDismiss = { htmlInsertRequest = null },
-                onConfirm = { opts ->
-                    htmlInsertRequest = null
-                    if (req.shortcut) {
-                        pendingHtmlShortcut = PendingHtmlShortcut(req.editor, req.atContent, opts.allowNetwork, opts.allowStorage)
-                        htmlShortcutLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "*/*"))
-                    } else {
-                        pendingHtmlPage = PendingHtmlPage(req.editor, req.at, opts.allowNetwork)
-                        htmlPageLauncher.launch(arrayOf("*/*"))
-                    }
-                },
             )
         }
         leanExportRequest?.let { req ->
@@ -3025,23 +2984,11 @@ private class NoteLinkRequest(
 /** Pages about to go into [editor] before page [at], once a picker or the camera returns. */
 private class PendingPageInsert(val editor: Editor, val at: Int)
 
-/** HTML insert modal request: a page after [at] or a browser icon at [atContent]. */
+/** Insert HTML modal request: a new page after [afterPage], or a browser icon at [atContent]. */
 private class HtmlInsertRequest(
     val editor: Editor,
-    val shortcut: Boolean,
-    val at: Int,
+    val afterPage: Int,
     val atContent: com.xnotes.core.geometry.Pt?,
-)
-
-/** A picked HTML page waiting on import, with its per-item network permission. */
-private class PendingHtmlPage(val editor: Editor, val at: Int, val allowNetwork: Boolean)
-
-/** A picked HTML browser icon waiting on import, with its per-item network/storage permissions. */
-private class PendingHtmlShortcut(
-    val editor: Editor,
-    val at: com.xnotes.core.geometry.Pt?,
-    val allowNetwork: Boolean,
-    val allowStorage: Boolean,
 )
 
 /** A photo being taken into [file]: for [editor]'s page [page] when set, else placed at [at]. */
@@ -3159,10 +3106,8 @@ private class PaneActions(
     val onInsertPages: (Editor, com.xnotes.ui.PageInsert, Int) -> Unit,
     /** Pick an image and add it as a page after the current one. */
     val onImagePage: (Editor) -> Unit,
-    /** Pick an .html file or .zip site and add it as a dedicated interactive HTML page. */
-    val onInsertHtmlPage: (Editor) -> Unit = {},
-    /** Pick a single .html file and place it as a browser shortcut icon at [at] (or the centre). */
-    val onInsertHtmlShortcut: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
+    /** Open the Insert HTML modal as a dedicated page or a canvas browser icon. */
+    val onInsertHtml: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
     /** Open the floating built-in browser on the homepage. */
     val onOpenBrowser: (Editor) -> Unit = {},
     /** Pick a 3D model file and place it as an interactive preview frame. */
@@ -3446,7 +3391,7 @@ private fun WorkspaceToolbar(
                         onInsertImage = { actions.onInsertCanvasImage(editor, null) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3468,10 +3413,9 @@ private fun WorkspaceToolbar(
                         onImportTemplate = actions.onImportTemplate,
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
-                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3670,7 +3614,7 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3704,7 +3648,7 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3874,10 +3818,9 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
-                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3913,10 +3856,9 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
-                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onInsertHtml = { actions.onInsertHtml(editor, null) },
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
-                        onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
@@ -3946,6 +3888,7 @@ private fun EditorPane(
                             com.xnotes.ui.Model3DViewerDialog(editor)
                             com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
+                            com.xnotes.ui.BrowserWindow(editor)
                             floatingBar()
                             WorkspaceFloatingBars(
                                 workspace = activeWorkspace,

@@ -3918,4 +3918,26 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="html_insert_blocked_offline">Blocked by Preferences → Browser: Offline only is enabled.</string>
     <string name="html_insert_blocked_private">Blocked by Preferences → Browser: Private mode is enabled.</string>
     <string name="html_insert_choose_file">Choose file</string>
+
+    <string name="html_insert">Insert HTML</string>
+    <string name="html_insert_intro">Insert HTML as a page or as a canvas browser icon. Edit the source below or load a file.</string>
+    <string name="html_insert_mode_page">Page</string>
+    <string name="html_insert_mode_icon">Icon</string>
+    <string name="html_insert_page_needs_paged_note">HTML pages are available on paged notes; the infinite canvas can only insert an icon.</string>
+    <string name="html_insert_name">Name</string>
+    <string name="html_insert_icon_colour">Icon colour</string>
+    <string name="html_insert_html_colour">HTML background colour</string>
+    <string name="html_insert_page_layout">Page layout</string>
+    <string name="html_insert_page_proportions">Page proportions</string>
+    <string name="html_insert_page_orientation">Orientation</string>
+    <string name="html_insert_code">HTML code</string>
+    <string name="html_insert_load_file">Load file</string>
+    <string name="html_insert_zip_loaded">ZIP site loaded: %1$s</string>
+    <string name="html_insert_zip_icon_error">ZIP sites can only be inserted as a page</string>
+    <string name="html_insert_read_failed">Could not read that file (or it is too large)</string>
+    <string name="html_insert_default_page_title">Inserted HTML</string>
+    <string name="html_insert_action">Insert</string>
+    <string name="html_insert_code_placeholder">&lt;!-- Edit HTML here or load a file --&gt;</string>
+    <string name="browser_zoom_out">Zoom out</string>
+    <string name="browser_zoom_in">Zoom in</string>
 </resources>

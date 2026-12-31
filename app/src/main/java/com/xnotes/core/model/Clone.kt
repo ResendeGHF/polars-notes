@@ -53,7 +53,11 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
         LeanAnchorItem(Rect(rect.x, rect.y, rect.w, rect.h), projectId, title, status)
     is BrowserAnchorItem ->
         // Browser sessions are sandboxed per icon: a duplicate keeps the permissions, never the cookies/history.
-        BrowserAnchorItem(Rect(rect.x, rect.y, rect.w, rect.h), title, url, html, color, allowNetwork, allowStorage, "")
+        BrowserAnchorItem(
+            Rect(rect.x, rect.y, rect.w, rect.h), title = title, url = url, html = html,
+            color = color, htmlColor = htmlColor, allowNetwork = allowNetwork, allowStorage = allowStorage,
+            sessionJson = "",
+        )
     else -> this
     // Carried, not reset: autosave snapshots the document through this, so dropping the lock here
     // would quietly unlock everything on the next save.
