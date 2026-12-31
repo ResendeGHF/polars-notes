@@ -727,7 +727,21 @@ class Editor(
     }
 
     private fun handleHtmlHeaderAction(action: HtmlHeaderAction, pageIndex: Int) {
+        val page = state.document.pages.getOrNull(pageIndex) ?: return
+        val html = page.htmlPage ?: return
         val rt = htmlRuntime
+        if (action == HtmlHeaderAction.PREV || action == HtmlHeaderAction.NEXT) {
+            // Header history buttons belong to this HTML page only; they never change document pages.
+            if (rt.page === page && rt.html === html) {
+                if (action == HtmlHeaderAction.PREV) htmlLiveOverlay.goBack() else htmlLiveOverlay.goForward()
+            }
+            return
+        }
+        if (state.currentPageIndex() != pageIndex) goToPage(pageIndex)
+        if (rt.page !== page || rt.html !== html) {
+            rt.bind(page, html)
+            htmlLiveOverlay.sync()
+        }
         when (action) {
             HtmlHeaderAction.STOP -> {
                 rt.running = false
@@ -757,14 +771,7 @@ class Editor(
             HtmlHeaderAction.FORMAT -> {
                 rt.formatDialogOpen = true
             }
-            HtmlHeaderAction.PREV -> {
-                htmlLiveOverlay.goBack()
-                return
-            }
-            HtmlHeaderAction.NEXT -> {
-                htmlLiveOverlay.goForward()
-                return
-            }
+            else -> Unit
         }
         onHtmlRuntimeChanged()
     }
@@ -3921,6 +3928,7 @@ class Editor(
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
         view.drawPageChrome = { canvas, st ->
+            htmlLiveOverlay.syncGeometry()
             htmlChromeRenderer.draw(canvas, st, htmlRuntime)
         }
         view.pageChromeTouch = { ev -> htmlHeaderTouch.onTouch(ev) }

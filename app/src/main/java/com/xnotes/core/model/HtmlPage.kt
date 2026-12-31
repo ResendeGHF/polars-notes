@@ -75,16 +75,26 @@ object HtmlPageLayout {
 
     /**
      * Physical WebView raster resolution for a fixed CSS viewport returned by [viewportPx].
-     * The CSS viewport stays the same (so layout never changes), while rendering at up to 2×
-     * physical pixels keeps text and vector graphics crisp when the canvas zooms in. The long
-     * side is bounded so snapshots and WebView textures stay within a practical memory budget.
+     * The CSS viewport stays identical (so layout never changes); the physical backing is bounded
+     * by [maxAreaPixels] and [maxSide] so WebView tiles, snapshots and the view drawing cache
+     * always stay within a practical memory budget (avoiding Chromium tile-memory loss and partial
+     * captures), while smaller pages can render slightly above 1× for crisper zooming. Pages
+     * larger than the budget render slightly below 1× without reflowing.
      */
-    fun renderPx(cssW: Int, cssH: Int, maxSide: Int = 3584): Pair<Int, Int> {
+    fun renderPx(
+        cssW: Int,
+        cssH: Int,
+        maxSide: Int = 3584,
+        maxAreaPixels: Int = 3_000_000,
+    ): Pair<Int, Int> {
         val w = cssW.coerceAtLeast(1)
         val h = cssH.coerceAtLeast(1)
         val longest = maxOf(w, h)
-        val scale = minOf(2.0, maxSide.toDouble() / longest).coerceAtLeast(1.0)
-        return (w * scale).roundToInt().coerceAtLeast(w) to (h * scale).roundToInt().coerceAtLeast(h)
+        val area = w.toDouble() * h.toDouble()
+        val sideScale = maxSide.toDouble() / longest
+        val areaScale = kotlin.math.sqrt(maxAreaPixels.coerceAtLeast(1).toDouble() / area)
+        val scale = minOf(1.25, sideScale, areaScale).coerceAtLeast(0.05)
+        return (w * scale).roundToInt().coerceAtLeast(1) to (h * scale).roundToInt().coerceAtLeast(1)
     }
 
     /** Fit [srcW]×[srcH] inside [dst] preserving aspect ratio, centred. */

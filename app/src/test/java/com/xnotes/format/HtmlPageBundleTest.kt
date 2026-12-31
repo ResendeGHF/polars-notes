@@ -195,17 +195,18 @@ class HtmlPageBundleTest {
         assertTrue(noHead.contains("<body>hi</body>"))
     }
 
-    @Test fun renderResolutionIsRetinaButCappedAndKeepsCssAspect() {
+    @Test fun renderResolutionRespectsLayerAreaBudgetAndKeepsCssAspect() {
         val page = Page(1240.1574803149608, 1753.9370078740158)
         val (cw, ch) = HtmlPageLayout.viewportPx(page)
         val (rw, rh) = HtmlPageLayout.renderPx(cw, ch)
-        assertTrue(rw >= cw && rh >= ch)
-        assertTrue(maxOf(rw, rh) <= 3584)
+        assertTrue(rw >= 1 && rh >= 1)
+        assertTrue(rw.toLong() * rh.toLong() <= 3_000_000L)
         assertEquals(cw.toDouble() / ch, rw.toDouble() / rh, 0.006)
         val huge = Page(4000.0, 8000.0)
         val (hcw, hch) = HtmlPageLayout.viewportPx(huge)
         val (hrw, hrh) = HtmlPageLayout.renderPx(hcw, hch)
-        assertTrue(hrw >= hcw && hrh >= hch)
+        assertTrue(hrw >= 1 && hrh >= 1)
+        assertTrue(hrw.toLong() * hrh.toLong() <= 3_000_000L)
         assertTrue(maxOf(hrw, hrh) <= 3584)
         assertEquals(hcw.toDouble() / hch, hrw.toDouble() / hrh, 0.006)
     }

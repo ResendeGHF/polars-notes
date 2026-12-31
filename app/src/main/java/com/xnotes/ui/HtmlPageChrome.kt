@@ -131,11 +131,26 @@ internal class HtmlPageChromeRenderer {
     private var cachedTitleKey: String? = null
 
     fun draw(canvas: Canvas, st: CanvasState, rt: HtmlPageRuntime) {
-        val idx = st.currentPageIndex()
-        val page = st.document.pages.getOrNull(idx) ?: return
-        val html = page.htmlPage ?: return
-        rt.bind(page, html)
-        val geo = htmlHeaderGeometry(st, idx, page, rt.running) ?: return
+        val visible = st.visiblePages(st.visibleContentRect())
+        for (idx in visible) {
+            val page = st.document.pages.getOrNull(idx) ?: continue
+            val html = page.htmlPage ?: continue
+            val runtimePage = rt.page === page && rt.html === html
+            val running = runtimePage && rt.running
+            val annotating = runtimePage && rt.annotating
+            val geo = htmlHeaderGeometry(st, idx, page, running) ?: continue
+            drawHeader(canvas, st, html, geo, running, annotating)
+        }
+    }
+
+    private fun drawHeader(
+        canvas: Canvas,
+        st: CanvasState,
+        html: HtmlPage,
+        geo: HtmlHeaderGeometry,
+        running: Boolean,
+        annotating: Boolean,
+    ) {
         val bar = geo.bar
         val palette = st.palette
         canvas.save()
@@ -176,7 +191,7 @@ internal class HtmlPageChromeRenderer {
 
         for (b in geo.buttons) {
             val r = b.rect
-            if (b.action == HtmlHeaderAction.ANNOTATE && rt.annotating) {
+            if (b.action == HtmlHeaderAction.ANNOTATE && annotating) {
                 iconBg.color = palette.selectionBackground.toArgb()
                 val radius = (r.w * 0.24).toFloat()
                 tmpRect.set(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat())
@@ -186,7 +201,7 @@ internal class HtmlPageChromeRenderer {
                 HtmlHeaderAction.PLAY -> palette.accent
                 HtmlHeaderAction.STOP -> palette.text
                 HtmlHeaderAction.ANNOTATE ->
-                    if (rt.annotating) palette.selectionForeground else palette.textDim
+                    if (annotating) palette.selectionForeground else palette.textDim
                 else -> palette.textDim
             }
             val vector = iconFor(b.action)
@@ -243,38 +258,48 @@ internal class HtmlHeaderTouchHandler(
     private val st: CanvasState,
     private val rt: HtmlPageRuntime,
 ) {
+    private var activePageIndex = -1
     private var downInsideBar = false
     private var pressed: HtmlHeaderButton? = null
 
+    private fun geometryFor(idx: Int): HtmlHeaderGeometry? {
+        val page = st.document.pages.getOrNull(idx) ?: return null
+        val html = page.htmlPage ?: return null
+        val running = rt.running && rt.page === page && rt.html === html
+        return htmlHeaderGeometry(st, idx, page, running)
+    }
+
     fun onTouch(ev: MotionEvent): Boolean {
-        val idx = st.currentPageIndex()
-        val page = st.document.pages.getOrNull(idx) ?: return false
-        val html = page.htmlPage ?: return false
-        rt.bind(page, html)
-        val geo = htmlHeaderGeometry(st, idx, page, rt.running) ?: return false
         val p = Pt(ev.x.toDouble(), ev.y.toDouble())
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (!inside(geo.bar, p)) {
-                    downInsideBar = false
-                    pressed = null
-                    return false
+                activePageIndex = -1
+                downInsideBar = false
+                pressed = null
+                for (idx in st.visiblePages(st.visibleContentRect())) {
+                    val geo = geometryFor(idx) ?: continue
+                    if (!inside(geo.bar, p)) continue
+                    activePageIndex = idx
+                    downInsideBar = true
+                    pressed = geo.buttons.firstOrNull { inside(it.rect, p) }
+                    return true
                 }
-                downInsideBar = true
-                pressed = geo.buttons.firstOrNull { inside(it.rect, p) }
-                return true
+                return false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!downInsideBar) return false
+                val geo = geometryFor(activePageIndex)
                 val held = pressed
-                if (held != null && !inside(held.rect, p)) pressed = null
+                if (geo == null || (held != null && !inside(held.rect, p))) pressed = null
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 if (!downInsideBar) return false
                 val hit = pressed?.takeIf { inside(it.rect, p) }
+                val idx = activePageIndex
                 downInsideBar = false
                 pressed = null
+                activePageIndex = -1
                 if (hit != null) onAction?.invoke(hit.action, idx)
                 return true
             }
@@ -282,6 +307,7 @@ internal class HtmlHeaderTouchHandler(
                 val was = downInsideBar
                 downInsideBar = false
                 pressed = null
+                activePageIndex = -1
                 return was
             }
             else -> {
@@ -290,6 +316,7 @@ internal class HtmlHeaderTouchHandler(
                     // A second finger on the header becomes a page pinch; stop consuming it.
                     downInsideBar = false
                     pressed = null
+                    activePageIndex = -1
                     return false
                 }
                 return true

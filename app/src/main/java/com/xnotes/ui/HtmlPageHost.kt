@@ -171,8 +171,9 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
  * Live WebView overlay hosted in the same native [Editor.surfaces] container as the canvas, so it
  * is transformed and drawn in the same frame as the page. The overlay is always full-screen and
  * never resized by Compose; only the inner fixed-resolution WebView's translation/scale is updated
- * directly from [CanvasState] during each canvas frame. This keeps pan/zoom completely free of
- * overlay relayout, lag and flicker while the CSS viewport stays fixed and crisp.
+ * directly from [CanvasState] on each canvas draw and again right before the overlay draws. This
+ * keeps pan/zoom completely free of overlay relayout, lag and flicker while the CSS viewport stays
+ * fixed and crisp.
  *
  * Touch routing: single-finger gestures inside the HTML body go to the WebView (scrolling and
  * interaction); two-finger gestures cancel the WebView and are replayed to the canvas controller
@@ -213,7 +214,10 @@ internal class HtmlLiveOverlay(
         if (webView == null || boundPage !== page || boundHtml !== html || boundReload != reload) {
             releaseWebView(snapshot = true)
             val (cssW, cssH) = HtmlPageLayout.viewportPx(page)
-            val (rw, rh) = HtmlPageLayout.renderPx(cssW, cssH)
+            val dm = resources.displayMetrics
+            val layerBudget = (dm.widthPixels.toDouble() * dm.heightPixels.toDouble() * 0.85)
+                .toLong().coerceIn(512L * 512L, Int.MAX_VALUE.toLong()).toInt()
+            val (rw, rh) = HtmlPageLayout.renderPx(cssW, cssH, maxAreaPixels = layerBudget)
             fixedW = rw
             fixedH = rh
             boundPage = page
@@ -256,6 +260,10 @@ internal class HtmlLiveOverlay(
         if (!wv.canGoForward()) return false
         wv.goForward()
         return true
+    }
+
+    fun syncGeometry() {
+        alignWebView()
     }
 
     private fun alignWebView() {

@@ -12,6 +12,13 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Stable HTML frames, headers on every visible page and bounded WebView memory
+
+- WebView physical resolution is now budgeted by a screen-relative pixel area (plus the long-side cap) instead of using a fixed 2× backing. This avoids Chromium tile-memory eviction and partial/missing renders on large pages while keeping pages crisp near normal zoom, and the WebView layer always fits the view drawing cache.
+- The live WebView transform is refreshed from the canvas draw callback as well as immediately before the overlay draws, so panning/zooming can never leave the last HTML frame anchored to the viewport over moving canvas content.
+- The HTML host header (play/reset/stop/reload/annotate/source/format/back/forward) is now drawn for every visible HTML page, not only the current page, so its buttons no longer disappear when scrolling between pages. Header actions target the tapped page (switching to it for run/edit/format actions) while the back/forward buttons only control that page's WebView history and do nothing when no HTML history exists.
+- Restored reliable paused-frame capture at the bounded resolution and kept the immediate in-memory snapshot override so a paused page shows its last visible state through panning and zooming.
+
 ### HTML page scrolling, navigation history and steadier zoom
 
 - Removed the forced `height:100%`/`overflow:hidden` override injected into HTML pages; the injected CSS now only sets margins, width and a viewport minimum height. Content taller or wider than the page viewport remains reachable by scrolling instead of being clipped away permanently.
