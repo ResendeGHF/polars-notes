@@ -3685,7 +3685,7 @@
     <string name="mermaid_insert_hint">Create a flowchart, sequence, class, state, ER, Gantt, pie or mindmap diagram</string>
     <string name="mermaid_editor_new">New Mermaid diagram</string>
     <string name="mermaid_editor_edit">Edit Mermaid diagram</string>
-    <string name="mermaid_edit">Edit diagram</string>
+    <string name="mermaid_edit">Edit Mermaid code</string>
     <string name="mermaid_updated">Diagram updated</string>
     <string name="mermaid_no_target">Open a note or canvas first</string>
     <string name="mermaid_source">Mermaid source</string>
@@ -3723,6 +3723,7 @@
     <string name="model_import_too_large">That 3D model is too large (limit 64 MB / 400k triangles)</string>
     <string name="model_import_invalid">Could not read that 3D model</string>
     <string name="model_viewer_title">3D model</string>
+    <string name="model_viewer_open">Open 3D viewer</string>
     <string name="model_viewer_reset">Reset view</string>
     <string name="model_viewer_update_preview">Update preview</string>
     <string name="model_viewer_hint">One-finger drag to orbit · two-finger pinch to zoom · two-finger drag to pan</string>

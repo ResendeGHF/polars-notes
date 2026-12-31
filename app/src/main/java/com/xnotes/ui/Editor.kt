@@ -1585,6 +1585,13 @@ class Editor(
         openMermaidEditor(item)
     }
 
+    override val selectionModel3D: ImageItem?
+        get() = selectedImageItem()?.takeIf { it.model != null }
+
+    override fun openSelectedModel3D() {
+        selectionModel3D?.let { openModelViewer(it) }
+    }
+
     override fun selectedTextBox(): TextItem? =
         if (hasSelection) controller.selectedItems().singleOrNull() as? TextItem else null
 
@@ -4010,8 +4017,6 @@ class Editor(
         controller.onUserDraggedView = { onCanvasDrag?.invoke() }
         controller.onAudioTap = { pageIndex, local -> tapAudio(pageIndex, local) }
         controller.onMathAnimTap = { pageIndex, local -> tapMathAnim(pageIndex, local) }
-        controller.onModel3DTap = { pageIndex, local -> tapModel3D(pageIndex, local) }
-        controller.onMermaidTap = { pageIndex, local -> tapMermaid(pageIndex, local) }
         controller.onStickyEditText = { item, _ ->
             requestStickyEdit(item)
             true
@@ -4337,35 +4342,6 @@ class Editor(
             ?.let { MathAnimSpec.parse(it) } ?: return false
         onMathAnimSpec?.invoke(spec)
         return onMathAnimSpec != null
-    }
-
-    /** Opens the floating 3D viewer when the corner badge of an interactive model picture is tapped. */
-    private fun tapModel3D(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
-        val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull {
-            state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem &&
-                it.model != null && it.contains(local)
-        } as? com.xnotes.core.model.ImageItem ?: return false
-        val pxPerUnit = state.devicePxPerDp * state.zoom
-        val lx = local.x - item.rect.left; val ly = local.y - item.rect.top
-        if (!com.xnotes.core.model.Model3DMarker.hitsBadge(item.rect.w, item.rect.h, pxPerUnit, lx, ly)) return false
-        openModelViewer(item)
-        return true
-    }
-
-    /** Reopens the Mermaid editor when the badge of an editable diagram picture is tapped. */
-    private fun tapMermaid(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
-        val page = state.document.pages.getOrNull(pageIndex) ?: return false
-        val item = page.items.lastOrNull {
-            state.document.layers.open(it) && it.omittedBy == 0 && it is com.xnotes.core.model.ImageItem &&
-                com.xnotes.platform.PngBadges.kind(it.image.file.path) == com.xnotes.platform.PngBadges.MERMAID &&
-                it.contains(local)
-        } as? com.xnotes.core.model.ImageItem ?: return false
-        val pxPerUnit = state.devicePxPerDp * state.zoom
-        val lx = local.x - item.rect.left; val ly = local.y - item.rect.top
-        if (!com.xnotes.core.model.MermaidPng.hitsBadge(item.rect.w, item.rect.h, pxPerUnit, lx, ly)) return false
-        openMermaidEditor(item)
-        return true
     }
 
     private fun tapAudio(pageIndex: Int, local: com.xnotes.core.geometry.Pt): Boolean {
@@ -5325,7 +5301,8 @@ class Editor(
 
     /**
      * Import a .stl/.obj/.ply file as an interactive 3D frame: a static preview picture on the
-     * current page with its corner badge, keeping the raw model in the note bundle for the GL viewer.
+     * current page that behaves as a regular image, keeping the raw model in the note bundle for
+     * the GL viewer (opened from the selection bar).
      */
     suspend fun insertModel3D(uri: android.net.Uri, name: String, atContent: com.xnotes.core.geometry.Pt?): Boolean {
         if (canvasOpen) return false

@@ -23,6 +23,7 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     EDIT_TEXT("edit_text", true),
     PAINT_EDIT("paint_edit", true),
     MERMAID_EDIT("mermaid_edit", true),
+    MODEL_3D_OPEN("model_3d_open", true),
     CONVERT_TEXT("convert_text", false),
     CONVERT_MATH("convert_math", false),
     LINK("link", false),

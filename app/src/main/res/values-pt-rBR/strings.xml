@@ -3477,12 +3477,13 @@
     <string name="mermaid_insert_hint">Crie fluxogramas, sequência, classes, estados, ER, Gantt, pizza ou mapa mental</string>
     <string name="mermaid_editor_new">Novo diagrama Mermaid</string>
     <string name="mermaid_editor_edit">Editar diagrama Mermaid</string>
-    <string name="mermaid_edit">Editar diagrama</string>
+    <string name="mermaid_edit">Editar código Mermaid</string>
     <string name="mermaid_updated">Diagrama atualizado</string>
     <string name="mermaid_no_target">Abra uma nota ou tela primeiro</string>
     <string name="mermaid_source">Código Mermaid</string>
     <string name="mermaid_preview">Prévia</string>
     <string name="mermaid_theme">Tema</string>
+    <string name="model_viewer_open">Abrir visualizador 3D</string>
     <string name="mermaid_theme_default">Padrão</string>
     <string name="mermaid_theme_neutral">Neutro</string>
     <string name="mermaid_theme_dark">Escuro</string>

@@ -1851,6 +1851,9 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onMermaidEdit?.invoke(item)
     }
 
+    override val selectionModel3D: ImageItem? get() = null
+    override fun openSelectedModel3D() {}
+
     private var boxStyleWas: Pair<TextItem, BoxStyle>? = null
 
     /** Frame the selected box; a [preview] skips history, and the next call records all since as one step. */
