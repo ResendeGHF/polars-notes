@@ -95,6 +95,7 @@ internal enum class PrefCategory(@StringRes val title: Int, @StringRes val subti
     NEW_NOTES(R.string.prefcat_new_notes, R.string.prefcat_new_notes_sub),
     TEXT(R.string.prefcat_text, R.string.prefcat_text_sub),
     HOME(R.string.prefcat_home, R.string.prefcat_home_sub),
+    BROWSER(R.string.prefcat_browser, R.string.prefcat_browser_sub),
     SYNC(R.string.prefcat_sync, R.string.prefcat_sync_sub),
     OCR(R.string.pref_ocr, R.string.pref_ocr_summary),
     VLM_POLICIES(R.string.vlm_policies, R.string.vlm_policies_summary),
@@ -112,6 +113,7 @@ internal val PrefCategory.icon: ImageVector
         PrefCategory.NEW_NOTES -> XnotesIcons.filePlus
         PrefCategory.TEXT -> XnotesIcons.textCode
         PrefCategory.HOME -> XnotesIcons.folder
+        PrefCategory.BROWSER -> XnotesIcons.globe
         PrefCategory.SYNC -> XnotesIcons.sync
         PrefCategory.OCR -> XnotesIcons.textCode
         PrefCategory.VLM_POLICIES -> XnotesIcons.magicWand

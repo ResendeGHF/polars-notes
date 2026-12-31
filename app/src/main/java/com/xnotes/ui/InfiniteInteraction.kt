@@ -180,6 +180,7 @@ class InfiniteInteraction(
     /** Edit this sticky note's text (a dialog); true when handled. */
     private val onStickyEditText: (StickyNoteItem) -> Boolean = { false },
     private val onMathInstanceTap: (com.xnotes.core.model.MathStudioInstanceItem) -> Boolean = { false },
+    private val onBrowserAnchorTap: (com.xnotes.core.model.BrowserAnchorItem) -> Boolean = { false },
     /** The view was panned or pinched by hand, as distinct from moved by the app. */
     private val onUserMovedView: () -> Unit = {},
 ) {
@@ -904,16 +905,18 @@ class InfiniteInteraction(
         val panTap = mode == CanvasPointerMode.PAN && !panFromPenButton && panWasTap(uv.x, uv.y)
         val content = viewport.viewportToContent(Pt(uv.x, uv.y))
         val mathInstanceTapped = panTap && mathInstanceTapAt(content)
+        val browserAnchorTapped = !mathInstanceTapped && panTap && browserAnchorTapAt(content)
+        val iconTapped = mathInstanceTapped || browserAnchorTapped
         // A tape lies over whatever else the tap could reach, so it takes the tap first.
-        val tapeTapped = !mathInstanceTapped && panTap && peelTapeAt(content)
-        val linkTapped = !mathInstanceTapped && !tapeTapped && panTap && onItemLinkTap(content)
-        val animTapped = !tapeTapped && !mathInstanceTapped && !linkTapped && panTap && onMathAnimTap(content)
-        val audioTapped = !tapeTapped && !animTapped && !mathInstanceTapped && !linkTapped && panTap && onAudioTap(content)
-        if (textBoxTapArmed && panTap && !tapeTapped && !audioTapped && !mathInstanceTapped) onCreateText(content)
+        val tapeTapped = !iconTapped && panTap && peelTapeAt(content)
+        val linkTapped = !iconTapped && !tapeTapped && panTap && onItemLinkTap(content)
+        val animTapped = !tapeTapped && !iconTapped && !linkTapped && panTap && onMathAnimTap(content)
+        val audioTapped = !tapeTapped && !animTapped && !iconTapped && !linkTapped && panTap && onAudioTap(content)
+        if (textBoxTapArmed && panTap && !tapeTapped && !audioTapped && !iconTapped) onCreateText(content)
         textBoxTapArmed = false
         // A finger tap off the selection puts it away; a tap is the only way to say so with a
         // finger, since a drag there is a pan.
-        if (!mathInstanceTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
+        if (!iconTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
             panWasTap(uv.x, uv.y)
         ) {
             val picked = tool == Tool.SELECT && tapSelect(content)
@@ -1017,6 +1020,7 @@ class InfiniteInteraction(
         if (!(wandEnabled && drawTool.isStroke) && layerBlocked()) return
         val at = viewport.viewportToContent(Pt(vx, vy))
         if (mathInstanceTapAt(at)) return
+        if (browserAnchorTapAt(at)) return
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it).
         if (stickyToggleAt(at)) return
         // Ink starting inside an expanded sticky belongs to the note: clamp it to the paper
@@ -2200,6 +2204,17 @@ class InfiniteInteraction(
     private fun mathInstanceTapAt(at: Pt): Boolean {
         val item = mathInstanceAt(at) ?: return false
         return onMathInstanceTap(item)
+    }
+
+    private fun browserAnchorAt(at: Pt): com.xnotes.core.model.BrowserAnchorItem? {
+        val pad = TAP_SLOP_PX / viewport.zoom
+        return itemsIn(Rect(at.x - pad, at.y - pad, pad * 2, pad * 2))
+            .lastOrNull { it is com.xnotes.core.model.BrowserAnchorItem && !it.locked && it.contains(at) } as? com.xnotes.core.model.BrowserAnchorItem
+    }
+
+    private fun browserAnchorTapAt(at: Pt): Boolean {
+        val item = browserAnchorAt(at) ?: return false
+        return onBrowserAnchorTap(item)
     }
 
     /** Select the topmost shape whose outline or fill is under [at], if any. */

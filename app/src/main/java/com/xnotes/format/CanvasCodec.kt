@@ -283,6 +283,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             is NoteLinkItem -> writeNoteLink(j, item, ids[item])
             is StickyNoteItem -> writeSticky(j, item, ids[item])
             is com.xnotes.core.model.MathStudioInstanceItem -> writeMathInstance(j, item, ids[item])
+            is com.xnotes.core.model.BrowserAnchorItem -> writeBrowserAnchor(j, item, ids[item])
             is TextItem -> writeText(j, item, ids[item])
             else -> {} // unrecognized kinds are not written
         }
@@ -671,6 +672,24 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         writeRgba(j, item.color)
         if (item.name.isNotEmpty() && item.name != com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_NAME) j.name("math_name").value(item.name)
         if (item.studioJson.isNotEmpty()) j.name("math_json").value(item.studioJson)
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
+        j.endObject()
+    }
+
+    private fun writeBrowserAnchor(j: JsonWrite, item: com.xnotes.core.model.BrowserAnchorItem, id: Int?) {
+        j.beginObject()
+        j.name("kind").value(com.xnotes.core.model.BrowserAnchorItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("color")
+        writeRgba(j, item.color)
+        if (item.title.isNotEmpty()) j.name("browser_title").value(item.title)
+        if (item.url.isNotEmpty()) j.name("browser_url").value(item.url)
+        if (item.html.isNotEmpty()) j.name("browser_html").value(item.html)
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
@@ -1324,6 +1343,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
         var mathInstanceJson: String? = null
+        var browserTitle: String? = null
+        var browserUrl: String? = null
+        var browserHtml: String? = null
         var cuts: List<CutEdge> = emptyList()
         var part: Rect? = null
         var paintW = 0
@@ -1451,6 +1473,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "ink" -> s.stickyInk = parseStickyInk(p)
                 "math_json" -> s.mathInstanceJson = stringOr(p, "")
                 "math_name" -> s.mathInstanceName = stringOr(p, "")
+                "browser_title" -> s.browserTitle = stringOr(p, "")
+                "browser_url" -> s.browserUrl = stringOr(p, "")
+                "browser_html" -> s.browserHtml = stringOr(p, "")
                 "cuts" -> s.cuts = parseCuts(p)
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "paint_w" -> s.paintW = intOr(p, 0)
@@ -1512,6 +1537,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             NoteLinkItem.KIND -> buildNoteLink(s)?.let { items.add(it) }
             StickyNoteItem.KIND -> buildSticky(s)?.let { items.add(it) }
             com.xnotes.core.model.MathStudioInstanceItem.KIND -> buildMathInstance(s)?.let { items.add(it) }
+            com.xnotes.core.model.BrowserAnchorItem.KIND -> buildBrowserAnchor(s)?.let { items.add(it) }
             TextItem.KIND -> buildText(s)?.also { it.uid = s.uid ?: "" }?.takeIf { it.text.isNotBlank() }?.let { items.add(it) }
             else -> {} // unrecognized kinds are skipped (forgiving)
         }
@@ -1619,6 +1645,18 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             ink = (s.stickyInk ?: mutableListOf()).mapTo(mutableListOf()) { Stroke(it) },
             measurer = textMeasurer,
         )
+    }
+
+    private fun buildBrowserAnchor(s: ItemScratch): com.xnotes.core.model.BrowserAnchorItem? {
+        val rect = s.rect ?: return null
+        if (!(rect.w.isFinite() && rect.h.isFinite() && rect.w > 0.0 && rect.h > 0.0)) return null
+        return com.xnotes.core.model.BrowserAnchorItem(
+            rect = rect,
+            title = s.browserTitle?.trim()?.take(48)?.ifBlank { null } ?: com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE,
+            url = (s.browserUrl ?: "").trim().take(2048),
+            html = (s.browserHtml ?: "").take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
+            color = s.linkColor ?: com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+        ).also { it.uid = s.uid ?: "" }
     }
 
     private fun buildMathInstance(s: ItemScratch): com.xnotes.core.model.MathStudioInstanceItem? {

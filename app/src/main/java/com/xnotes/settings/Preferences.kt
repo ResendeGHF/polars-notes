@@ -272,6 +272,20 @@ data class Preferences(
     val autoScrollSpeed: Int = AUTOSCROLL_DEFAULT,
     /** Check GitHub Releases for a newer Polars build when the app opens. */
     val automaticUpdates: Boolean = true,
+    /** Floating browser: the page loaded when it opens with no target, or the Home button is pressed. */
+    val browserHomepage: String = BROWSER_DEFAULT_HOMEPAGE,
+    /** Search engine id for a non-URL query: ddg | google | bing | brave. */
+    val browserSearchEngine: String = "ddg",
+    /** Block plain http:// navigation and subresources; HTTPS only by default. */
+    val browserHttpsOnly: Boolean = true,
+    /** Allow page JavaScript in the isolated floating browser. */
+    val browserJavaScript: Boolean = true,
+    /** Allow third-party cookies outside private mode (first-party cookies still need private mode off). */
+    val browserThirdPartyCookies: Boolean = false,
+    /** Keep no cookies, cache or history between browser windows. */
+    val browserPrivateMode: Boolean = false,
+    /** Ask the system WebView to run its Safe Browsing checks. */
+    val browserSafeBrowsing: Boolean = true,
 ) {
     /**
      * A new note's page size in document pixels. A named size is laid out under
@@ -446,6 +460,13 @@ data class Preferences(
         .put("share_enabled", shareEnabled)
         .put("autoscroll_speed", autoScrollSpeed)
         .put("automatic_updates", automaticUpdates)
+        .put("browser_homepage", browserHomepage)
+        .put("browser_search_engine", browserSearchEngine)
+        .put("browser_https_only", browserHttpsOnly)
+        .put("browser_javascript", browserJavaScript)
+        .put("browser_third_party_cookies", browserThirdPartyCookies)
+        .put("browser_private_mode", browserPrivateMode)
+        .put("browser_safe_browsing", browserSafeBrowsing)
         .apply { if (hiddenShapes.isNotEmpty()) put("hidden_shapes", org.json.JSONArray(hiddenShapes.sorted())) }
         .apply {
             if (selectionBarLayout != SelectionBarLayout.DEFAULT) {
@@ -535,6 +556,10 @@ data class Preferences(
         const val TASK_PANE_HEIGHT_DEFAULT = 0.62f
         const val TASK_PANE_X_DEFAULT = 1.0f
         const val TASK_PANE_Y_DEFAULT = 0.0f
+
+        /** Floating browser defaults. */
+        const val BROWSER_DEFAULT_HOMEPAGE = "https://duckduckgo.com/"
+        val BROWSER_SEARCH_ENGINES = listOf("ddg", "google", "bing", "brave")
 
         /** [autoScrollSpeed] bounds and default, in tenths of a mm per second. */
         const val AUTOSCROLL_MIN = 1
@@ -792,6 +817,16 @@ data class Preferences(
                 selectionBarLayout = selectionBarLayout(o.optJSONArray("selection_bar_layout")),
                 autoScrollSpeed = o.optInt("autoscroll_speed", AUTOSCROLL_DEFAULT).coerceIn(AUTOSCROLL_MIN, AUTOSCROLL_MAX),
                 automaticUpdates = o.optBoolean("automatic_updates", true),
+                browserHomepage = o.optString("browser_homepage", BROWSER_DEFAULT_HOMEPAGE).trim().take(2048).let { u ->
+                    val low = u.lowercase()
+                    if (low.startsWith("https://") || low.startsWith("http://") || low == "about:blank") u else BROWSER_DEFAULT_HOMEPAGE
+                },
+                browserSearchEngine = o.optString("browser_search_engine", "ddg").takeIf { it in BROWSER_SEARCH_ENGINES } ?: "ddg",
+                browserHttpsOnly = o.optBoolean("browser_https_only", true),
+                browserJavaScript = o.optBoolean("browser_javascript", true),
+                browserThirdPartyCookies = o.optBoolean("browser_third_party_cookies", false),
+                browserPrivateMode = o.optBoolean("browser_private_mode", false),
+                browserSafeBrowsing = o.optBoolean("browser_safe_browsing", true),
             )
         }
     }

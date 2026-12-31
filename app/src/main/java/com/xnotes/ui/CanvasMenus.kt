@@ -355,6 +355,10 @@ interface SelectionMenuHost : SwatchHost {
     val singleSelectedMathInstance: com.xnotes.core.model.MathStudioInstanceItem? get() = null
     fun editSelectedMathInstance() {}
     fun openSelectedMathInstance() {}
+
+    /** The single selected HTML/browser shortcut icon, or null. */
+    val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem? get() = null
+    fun openSelectedBrowserAnchor() {}
 }
 
 /**
@@ -426,6 +430,7 @@ fun SelectionMenu(
         SelectionAction.TABLE_READ_CELLS -> host.canConvertTableHandwriting
         SelectionAction.STICKY_EDIT, SelectionAction.STICKY_TOGGLE -> host.singleSelectedSticky != null
         SelectionAction.MATH_INSTANCE_OPEN, SelectionAction.MATH_INSTANCE_EDIT -> host.singleSelectedMathInstance != null
+        SelectionAction.BROWSER_OPEN -> host.singleSelectedBrowserAnchor != null
         else -> true
     }
 
@@ -484,6 +489,7 @@ fun SelectionMenu(
             SelectionAction.STICKY_TOGGLE -> host.toggleSelectedStickyCollapsed()
             SelectionAction.MATH_INSTANCE_OPEN -> host.openSelectedMathInstance()
             SelectionAction.MATH_INSTANCE_EDIT -> host.editSelectedMathInstance()
+            SelectionAction.BROWSER_OPEN -> host.openSelectedBrowserAnchor()
         }
     }
 
@@ -667,6 +673,7 @@ val SelectionAction.icon: ImageVector
         SelectionAction.STICKY_TOGGLE -> XnotesIcons.chevronDown
         SelectionAction.MATH_INSTANCE_OPEN -> XnotesIcons.graph
         SelectionAction.MATH_INSTANCE_EDIT -> XnotesIcons.edit
+        SelectionAction.BROWSER_OPEN -> XnotesIcons.globe
     }
 
 /** The Arrange menu's rows, top of the stack first. */
@@ -1341,6 +1348,12 @@ interface LongPressMenuHost {
 
     /** Release [item], so it can be selected again. */
     fun unlockItem(item: com.xnotes.core.model.CanvasItem)
+
+    /** The browser shortcut icon under [content], if any, so a held press can offer Open in browser. */
+    fun browserAnchorAt(content: com.xnotes.core.geometry.Pt): com.xnotes.core.model.BrowserAnchorItem? = null
+
+    /** Open [item]'s HTML or URL in the floating browser. */
+    fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {}
 }
 
 /**
@@ -1374,6 +1387,11 @@ fun LongPressMenu(
                     host.unlockItem(locked); host.dismissContextMenu()
                 })
                 return@DropdownMenu
+            }
+            host.browserAnchorAt(target.content)?.let { browser ->
+                DropdownMenuItem(text = { Text(stringResource(R.string.browser_open)) }, onClick = {
+                    host.openBrowserAnchor(browser); host.dismissContextMenu()
+                })
             }
             if (host.hasClipboardItems) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.paste_here)) }, onClick = {

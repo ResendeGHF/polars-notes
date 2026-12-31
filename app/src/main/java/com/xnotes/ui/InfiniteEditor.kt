@@ -259,6 +259,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onStickyColorDot = { item, anchor -> onStickyColorDot?.invoke(item, anchor) },
         onStickyEditText = { onStickyEditText?.invoke(it) == true },
         onMathInstanceTap = { tapMathInstance(it) },
+        onBrowserAnchorTap = { tapBrowserAnchor(it) },
         onUserMovedView = { AudioPlayback.userMoved(this) },
     )
 
@@ -1879,6 +1880,25 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override fun toggleSelectedStickyCollapsed() {
         val item = singleSelectedSticky ?: return
         toggleStickyCollapsed(item)
+    }
+
+    override val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem?
+        get() = selection.items.singleOrNull() as? com.xnotes.core.model.BrowserAnchorItem
+
+    override fun openSelectedBrowserAnchor() {
+        val item = singleSelectedBrowserAnchor ?: return
+        openBrowserAnchor(item)
+    }
+
+    override fun browserAnchorAt(content: Pt): com.xnotes.core.model.BrowserAnchorItem? {
+        val pad = 12.0 / viewport.zoom.coerceAtLeast(0.05)
+        return document.itemsIn(Rect(content.x - pad, content.y - pad, pad * 2, pad * 2))
+            .filter { document.layers.editable(it) && it.omittedBy == 0 }
+            .lastOrNull { it is com.xnotes.core.model.BrowserAnchorItem && !it.locked && it.contains(content) } as? com.xnotes.core.model.BrowserAnchorItem
+    }
+
+    override fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        onBrowserAnchorOpen?.invoke(item)
     }
 
     /** A lone selected item can carry a clickable link, as on a paged note. */
@@ -4101,6 +4121,36 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         publishOverlay()
         return item
     }
+
+    fun insertBrowserAnchor(
+        atContent: Pt? = null,
+        title: String = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE,
+        url: String = "",
+        html: String = "",
+        color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+    ): com.xnotes.core.model.BrowserAnchorItem? {
+        val centre = atContent ?: viewport.centerContent
+        val size = com.xnotes.core.model.BrowserAnchorItem.ICON_SIZE / viewport.zoom.coerceAtLeast(0.5)
+        val rect = com.xnotes.core.geometry.Rect(centre.x - size / 2.0, centre.y - size / 2.0, size, size)
+        val item = com.xnotes.core.model.BrowserAnchorItem(
+            rect,
+            title = title.trim().take(48).ifBlank { com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE },
+            url = url.trim().take(2048),
+            html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
+            color = color,
+        )
+        if (!commitItem(item)) return null
+        selection.select(listOf(item))
+        publishOverlay()
+        return item
+    }
+
+    fun tapBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem): Boolean {
+        onBrowserAnchorOpen?.invoke(item)
+        return onBrowserAnchorOpen != null
+    }
+
+    var onBrowserAnchorOpen: ((com.xnotes.core.model.BrowserAnchorItem) -> Unit)? = null
 
     fun renameMathInstance(item: com.xnotes.core.model.MathStudioInstanceItem, name: String, color: com.xnotes.core.model.Rgba) {
         if (item.name == name && item.color == color) return

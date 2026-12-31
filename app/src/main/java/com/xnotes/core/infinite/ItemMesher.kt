@@ -5,6 +5,7 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.model.AudioItem
 import com.xnotes.core.model.AudioLook
+import com.xnotes.core.model.BrowserAnchorItem
 import com.xnotes.core.model.CanvasItem
 import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.Rgba
@@ -136,6 +137,7 @@ object ItemMesher {
             is TapeItem -> meshTape(item, tolerance)
             is StickyNoteItem -> meshSticky(item, tolerance)
             is MathStudioInstanceItem -> meshMathInstance(item, tolerance)
+            is BrowserAnchorItem -> meshBrowserAnchor(item, tolerance)
             else -> null // images carry a texture rather than a colour, and take their own path
         }
 
@@ -380,6 +382,92 @@ object ItemMesher {
             }
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
+    }
+
+    private fun meshBrowserAnchor(item: BrowserAnchorItem, tolerance: Double): MeshedItem? {
+        val parts = ArrayList<MeshPart>()
+        fun add(builder: MeshBuilder, color: Rgba, covers: Boolean = false) {
+            if (builder.isEmpty) return
+            parts.add(
+                MeshPart(
+                    builder.build(),
+                    color,
+                    if (color.a >= 255) InkPass.OPAQUE else InkPass.TRANSLUCENT,
+                    covers = covers,
+                ),
+            )
+        }
+        val b = item.iconRect()
+        val paper = item.color.withAlpha(255)
+        val edge = shadeColor(item.color, 0.18)
+        val fg = if (item.color.luminance() > 0.5) Rgba(28, 32, 40, 255) else Rgba(248, 250, 252, 255)
+        val body = MathStudioInstanceItem.roundedOutline(b, BrowserAnchorItem.RADIUS, 8)
+        MeshBuilder().also { shadow ->
+            shadow.polygon(MathStudioInstanceItem.roundedOutline(Rect(b.x, b.y + 1.2, b.w, b.h), BrowserAnchorItem.RADIUS, 8))
+            add(shadow, Rgba(0, 0, 0, 28))
+        }
+        MeshBuilder().also { fill ->
+            fill.polygon(body)
+            add(fill, paper, covers = true)
+        }
+        MeshBuilder().also { stroke ->
+            stroke.polylineRibbon(body, 0.6, true, tolerance)
+            add(stroke, edge)
+        }
+        val c = b.center
+        val rad = b.w * 0.29
+        val globePen = fg.withAlpha(235)
+        fun ring(cx: Double, cy: Double, rx: Double, ry: Double, n: Int = 24): List<Pt> =
+            (0 until n).map {
+                val a = it * Math.PI * 2.0 / n
+                Pt(cx + rx * kotlin.math.cos(a), cy + ry * kotlin.math.sin(a))
+            }
+        MeshBuilder().also { g ->
+            g.polylineRibbon(ring(c.x, c.y, rad, rad), 0.675, true, tolerance)
+            g.polylineRibbon(listOf(Pt(c.x - rad, c.y), Pt(c.x + rad, c.y)), 0.675, false, tolerance)
+            g.polylineRibbon(ring(c.x, c.y, rad * 0.46, rad), 0.675, true, tolerance)
+            g.polylineRibbon(listOf(Pt(c.x, c.y - rad), Pt(c.x, c.y + rad)), 0.675, false, tolerance)
+            add(g, globePen)
+        }
+        val lb = item.labelRect()
+        MeshBuilder().also { fill ->
+            fill.polygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6))
+            add(fill, paper, covers = true)
+        }
+        MeshBuilder().also { stroke ->
+            stroke.polylineRibbon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), 0.45, true, tolerance)
+            add(stroke, edge.withAlpha(160))
+        }
+        val font = FontSpec(8.5, FontFace.SANS, bold = true)
+        val maxW = (lb.w - 12.0).coerceAtLeast(1.0)
+        var text = item.title.trim().ifBlank { BrowserAnchorItem.DEFAULT_TITLE }
+        fun textWidth(s: String): Double = labelMeasurer.advances(s, font).sum()
+        if (textWidth(text) > maxW) {
+            var lo = 0; var hi = text.length
+            while (lo < hi) {
+                val mid = (lo + hi + 1) / 2
+                if (textWidth(text.substring(0, mid).trimEnd() + "…") <= maxW) lo = mid else hi = mid - 1
+            }
+            text = if (lo <= 0) "…" else text.substring(0, lo).trimEnd() + "…"
+        }
+        val lineHeight = labelMeasurer.lineHeight(font).coerceAtLeast(1.0)
+        val textTop = MathStudioInstanceItem.labelTextTop(lb, lineHeight)
+        for (line in labelMeasurer.outlineLines(text, font, lb.w, com.xnotes.core.pal.TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER))) {
+            ShapeTessellator.textPart(line.contours, fg.withAlpha(230)) {
+                Pt(lb.x + line.origin.x + it.x, textTop + line.origin.y + it.y)
+            }?.let { parts.add(it) }
+        }
+        return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
+    }
+
+    private fun shadeColor(c: Rgba, toBlack: Double): Rgba {
+        val f = toBlack.coerceIn(0.0, 1.0)
+        return Rgba(
+            (c.r * (1.0 - f)).toInt().coerceIn(0, 255),
+            (c.g * (1.0 - f)).toInt().coerceIn(0, 255),
+            (c.b * (1.0 - f)).toInt().coerceIn(0, 255),
+            255,
+        )
     }
 
     private fun roundedRect(r: Rect, radius: Double): List<Pt> {

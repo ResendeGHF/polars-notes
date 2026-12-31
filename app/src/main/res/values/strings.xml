@@ -3866,4 +3866,41 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="lean_project_switch">Switch project</string>
     <string name="lean_active_project">Active: %1$s</string>
     <string name="lean_server_url">wss://… or ws://127.0.0.1:…/websocket/mathlib</string>
+
+    <!-- Built-in floating browser -->
+    <string name="prefcat_browser">Browser</string>
+    <string name="prefcat_browser_sub">Homepage, search, security, privacy</string>
+    <string name="pref_browser_start">Start</string>
+    <string name="pref_browser_homepage">Homepage</string>
+    <string name="pref_browser_homepage_desc">Page loaded when the floating browser opens or Home is tapped.</string>
+    <string name="pref_browser_search_engine">Search engine</string>
+    <string name="browser_engine_ddg">DuckDuckGo</string>
+    <string name="browser_engine_google">Google</string>
+    <string name="browser_engine_bing">Bing</string>
+    <string name="browser_engine_brave">Brave Search</string>
+    <string name="pref_browser_security">Security and privacy</string>
+    <string name="pref_browser_security_info">Uses the Android system WebView (Chromium), updated by the OS. No JavaScript bridge, no file or content access, mixed content blocked, and nothing starts until a browser window is opened.</string>
+    <string name="pref_browser_https_only">HTTPS only</string>
+    <string name="pref_browser_https_only_desc">Block plain http:// pages and subresources.</string>
+    <string name="pref_browser_javascript">JavaScript</string>
+    <string name="pref_browser_javascript_desc">Allow page scripts in the isolated browser window.</string>
+    <string name="pref_browser_third_party_cookies">Third-party cookies</string>
+    <string name="pref_browser_third_party_cookies_desc">Off by default; ignored in private mode.</string>
+    <string name="pref_browser_private_mode">Private mode</string>
+    <string name="pref_browser_private_mode_desc">Keep no cookies or cache between browser windows.</string>
+    <string name="pref_browser_safe_browsing">Safe Browsing</string>
+    <string name="pref_browser_safe_browsing_desc">Ask the system WebView to warn about dangerous sites.</string>
+    <string name="browser_open">Open in browser</string>
+    <string name="browser_back">Back</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_reload">Reload</string>
+    <string name="browser_home">Home</string>
+    <string name="browser_go">Go</string>
+    <string name="browser_resize">Resize window</string>
+    <string name="browser_offline">Offline HTML</string>
+    <string name="browser_secure">Secure WebView</string>
+    <string name="browser_blocked">Blocked: only HTTPS pages are allowed with the current security settings.</string>
+    <string name="browser_load_failed">Could not load the page.</string>
+    <string name="html_insert_shortcut">HTML browser icon</string>
+    <string name="html_shortcut_failed">Could not read this HTML file. Use a single .html file up to 512 KB.</string>
 </resources>

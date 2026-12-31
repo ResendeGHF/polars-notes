@@ -111,6 +111,8 @@ fun Toolbar(
     onScanPages: () -> Unit = {},
     onImagePage: () -> Unit = {},
     onInsertHtmlPage: () -> Unit = {},
+    onInsertHtmlShortcut: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
     onInsertModel3D: () -> Unit = {},
     onOpenMathStudio: () -> Unit = {},
     onOpenLeanStudio: () -> Unit = {},
@@ -194,6 +196,8 @@ fun Toolbar(
         onScanPages = onScanPages,
         onImagePage = onImagePage,
         onInsertHtmlPage = onInsertHtmlPage,
+        onInsertHtmlShortcut = onInsertHtmlShortcut,
+        onOpenBrowser = onOpenBrowser,
         onInsertModel3D = onInsertModel3D,
         onAddStickers = onAddStickers,
         onToggleFullscreen = onToggleFullscreen,
@@ -277,6 +281,8 @@ private fun ToolbarItemView(
     onScanPages: () -> Unit,
     onImagePage: () -> Unit,
     onInsertHtmlPage: () -> Unit,
+    onInsertHtmlShortcut: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
     onInsertModel3D: () -> Unit,
     onAddStickers: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -356,7 +362,7 @@ private fun ToolbarItemView(
         ToolbarItem.RULER ->
             ToolbarIcon(XnotesIcons.ruler, stringResource(R.string.tool_ruler), active = editor.rulerVisible) { editor.toggleRuler() }
 
-        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onInsertHtmlPage, onInsertModel3D, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink)
+        ToolbarItem.IMAGE -> NoteInsertMenu(editor, onInsertImage, onTakePhoto, onScanPages, onImagePage, onInsertHtmlPage, onInsertModel3D, onAddStickers, onInsertAudio, onRecordAudio, onInsertNoteLink, onInsertHtmlShortcut, onOpenBrowser)
 
         ToolbarItem.UNDO -> ToolbarIcon(XnotesIcons.undo, stringResource(R.string.undo), enabled = editor.canUndo, shortcut = Keys.UNDO) { editor.undo() }
         ToolbarItem.REDO -> ToolbarIcon(XnotesIcons.redo, stringResource(R.string.redo), enabled = editor.canRedo, shortcut = Keys.REDO) { editor.redo() }
@@ -941,6 +947,8 @@ private fun NoteInsertMenu(
     onInsertAudio: () -> Unit,
     onRecordAudio: () -> Unit,
     onInsertNoteLink: () -> Unit = {},
+    onInsertHtmlShortcut: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
 ) {
     var handwriteOpen by remember { mutableStateOf(false) }
     var paintPickerOpen by remember { mutableStateOf(false) }
@@ -953,6 +961,8 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.paste, stringResource(R.string.paste_image)) { editor.pasteImage() },
             InsertRow(XnotesIcons.page, stringResource(R.string.image_as_page)) { onImagePage() },
             InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert_page)) { onInsertHtmlPage() },
+            InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert_shortcut)) { onInsertHtmlShortcut() },
+            InsertRow(XnotesIcons.globe, stringResource(R.string.browser_open)) { onOpenBrowser() },
             InsertRow(XnotesIcons.cube, stringResource(R.string.model_insert)) { onInsertModel3D() },
             InsertRow(XnotesIcons.diagram, stringResource(R.string.mermaid_insert)) { editor.startMermaidInsert() },
             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },

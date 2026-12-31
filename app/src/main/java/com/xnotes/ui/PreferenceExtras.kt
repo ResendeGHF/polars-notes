@@ -811,6 +811,72 @@ internal fun ocrGroups(s: PrefsState): List<PrefGroup> {
 }
 
 @Composable
+internal fun browserGroups(s: PrefsState): List<PrefGroup> {
+    val p = s.prefs
+    val engines = listOf(
+        "ddg" to stringResource(R.string.browser_engine_ddg),
+        "google" to stringResource(R.string.browser_engine_google),
+        "bing" to stringResource(R.string.browser_engine_bing),
+        "brave" to stringResource(R.string.browser_engine_brave),
+    )
+    return listOf(
+        PrefGroup(
+            listOf(
+                PrefItem(stringResource(R.string.pref_browser_homepage), stringResource(R.string.pref_browser_homepage_desc)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PrefLabel(stringResource(R.string.pref_browser_homepage), stringResource(R.string.pref_browser_homepage_desc))
+                        PrefTextInput(
+                            p.browserHomepage,
+                            { s.update(p.copy(browserHomepage = it.take(2048))) },
+                            Modifier.fillMaxWidth(),
+                            placeholder = Preferences.BROWSER_DEFAULT_HOMEPAGE,
+                        )
+                    }
+                },
+                choiceItem(stringResource(R.string.pref_browser_search_engine), engines, p.browserSearchEngine) {
+                    s.update(p.copy(browserSearchEngine = it))
+                },
+            ),
+            caption = stringResource(R.string.pref_browser_start),
+        ),
+        PrefGroup(
+            listOf(
+                switchItem(
+                    stringResource(R.string.pref_browser_https_only),
+                    p.browserHttpsOnly,
+                    stringResource(R.string.pref_browser_https_only_desc),
+                ) { s.update(p.copy(browserHttpsOnly = it)) },
+                switchItem(
+                    stringResource(R.string.pref_browser_javascript),
+                    p.browserJavaScript,
+                    stringResource(R.string.pref_browser_javascript_desc),
+                ) { s.update(p.copy(browserJavaScript = it)) },
+                switchItem(
+                    stringResource(R.string.pref_browser_third_party_cookies),
+                    p.browserThirdPartyCookies,
+                    stringResource(R.string.pref_browser_third_party_cookies_desc),
+                ) { s.update(p.copy(browserThirdPartyCookies = it)) },
+                switchItem(
+                    stringResource(R.string.pref_browser_private_mode),
+                    p.browserPrivateMode,
+                    stringResource(R.string.pref_browser_private_mode_desc),
+                ) { s.update(p.copy(browserPrivateMode = it)) },
+                switchItem(
+                    stringResource(R.string.pref_browser_safe_browsing),
+                    p.browserSafeBrowsing,
+                    stringResource(R.string.pref_browser_safe_browsing_desc),
+                ) { s.update(p.copy(browserSafeBrowsing = it)) },
+            ),
+            caption = stringResource(R.string.pref_browser_security),
+            info = stringResource(R.string.pref_browser_security_info),
+        ),
+    )
+}
+
+@Composable
 internal fun securityGroups(s: PrefsState): List<PrefGroup> {
     val e = s.editor
     return listOf(

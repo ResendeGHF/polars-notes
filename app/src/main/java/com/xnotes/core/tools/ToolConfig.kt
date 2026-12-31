@@ -45,7 +45,7 @@ enum class SelectKind(val id: String) {
             is TapeItem -> TAPE
             is com.xnotes.core.model.AudioItem -> AUDIO
             is com.xnotes.core.model.StickyNoteItem -> STICKY
-            is com.xnotes.core.model.MathStudioInstanceItem, is com.xnotes.core.model.LeanAnchorItem -> MATH
+            is com.xnotes.core.model.MathStudioInstanceItem, is com.xnotes.core.model.LeanAnchorItem, is com.xnotes.core.model.BrowserAnchorItem -> MATH
             else -> SHAPES
         }
     }

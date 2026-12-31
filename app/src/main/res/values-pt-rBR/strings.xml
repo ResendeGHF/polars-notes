@@ -3530,4 +3530,41 @@
     <string name="caption_follow_tools">Ferramentas que seguem a espessura</string>
     <string name="html_page_format">Formato da página HTML</string>
     <string name="html_change_format">Alterar</string>
+
+    <!-- Navegador flutuante integrado -->
+    <string name="prefcat_browser">Navegador</string>
+    <string name="prefcat_browser_sub">Página inicial, busca, segurança, privacidade</string>
+    <string name="pref_browser_start">Início</string>
+    <string name="pref_browser_homepage">Página inicial</string>
+    <string name="pref_browser_homepage_desc">Página carregada quando o navegador flutuante abre ou o botão Início é tocado.</string>
+    <string name="pref_browser_search_engine">Mecanismo de busca</string>
+    <string name="browser_engine_ddg">DuckDuckGo</string>
+    <string name="browser_engine_google">Google</string>
+    <string name="browser_engine_bing">Bing</string>
+    <string name="browser_engine_brave">Brave Search</string>
+    <string name="pref_browser_security">Segurança e privacidade</string>
+    <string name="pref_browser_security_info">Usa o WebView do sistema Android (Chromium), atualizado pelo sistema. Sem ponte JavaScript, sem acesso a arquivos ou conteúdo, conteúdo misto bloqueado, e nada inicia até uma janela do navegador ser aberta.</string>
+    <string name="pref_browser_https_only">Somente HTTPS</string>
+    <string name="pref_browser_https_only_desc">Bloqueia páginas e subrecursos http:// simples.</string>
+    <string name="pref_browser_javascript">JavaScript</string>
+    <string name="pref_browser_javascript_desc">Permite scripts da página na janela isolada do navegador.</string>
+    <string name="pref_browser_third_party_cookies">Cookies de terceiros</string>
+    <string name="pref_browser_third_party_cookies_desc">Desligado por padrão; ignorado no modo privado.</string>
+    <string name="pref_browser_private_mode">Modo privado</string>
+    <string name="pref_browser_private_mode_desc">Não mantém cookies nem cache entre janelas do navegador.</string>
+    <string name="pref_browser_safe_browsing">Navegação segura</string>
+    <string name="pref_browser_safe_browsing_desc">Pede ao WebView do sistema para avisar sobre sites perigosos.</string>
+    <string name="browser_open">Abrir no navegador</string>
+    <string name="browser_back">Voltar</string>
+    <string name="browser_forward">Avançar</string>
+    <string name="browser_reload">Recarregar</string>
+    <string name="browser_home">Início</string>
+    <string name="browser_go">Ir</string>
+    <string name="browser_resize">Redimensionar janela</string>
+    <string name="browser_offline">HTML offline</string>
+    <string name="browser_secure">WebView seguro</string>
+    <string name="browser_blocked">Bloqueado: somente páginas HTTPS são permitidas com as configurações de segurança atuais.</string>
+    <string name="browser_load_failed">Não foi possível carregar a página.</string>
+    <string name="html_insert_shortcut">Ícone de navegador HTML</string>
+    <string name="html_shortcut_failed">Não foi possível ler este arquivo HTML. Use um único arquivo .html de até 512 KB.</string>
 </resources>

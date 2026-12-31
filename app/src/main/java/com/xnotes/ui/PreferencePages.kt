@@ -81,6 +81,7 @@ internal fun prefGroups(s: PrefsState, c: PrefCategory): List<PrefGroup> = when 
     PrefCategory.NEW_NOTES -> newNotesGroups(s)
     PrefCategory.TEXT -> textGroups(s)
     PrefCategory.HOME -> homeGroups(s)
+    PrefCategory.BROWSER -> browserGroups(s)
     PrefCategory.SYNC -> syncGroups(s)
     PrefCategory.OCR -> ocrGroups(s)
     PrefCategory.VLM_POLICIES -> vlmPolicyGroups(s)
@@ -219,6 +220,17 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
                 importPdfAs = d.importPdfAs,
                 autoImportSdocx = d.autoImportSdocx,
                 pdfHeadingBookmarks = d.pdfHeadingBookmarks,
+            ),
+        )
+        PrefCategory.BROWSER -> s.update(
+            p.copy(
+                browserHomepage = d.browserHomepage,
+                browserSearchEngine = d.browserSearchEngine,
+                browserHttpsOnly = d.browserHttpsOnly,
+                browserJavaScript = d.browserJavaScript,
+                browserThirdPartyCookies = d.browserThirdPartyCookies,
+                browserPrivateMode = d.browserPrivateMode,
+                browserSafeBrowsing = d.browserSafeBrowsing,
             ),
         )
         PrefCategory.SYNC -> s.updateHome(

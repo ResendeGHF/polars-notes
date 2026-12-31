@@ -574,6 +574,7 @@ private fun EditorScreen(
         var pendingPageInsert by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingImagePage by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingHtmlPage by remember { mutableStateOf<PendingPageInsert?>(null) }
+        var pendingHtmlShortcut by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingModelInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
         var pendingImportInto by remember { mutableStateOf<String?>(null) }
@@ -1198,6 +1199,19 @@ private fun EditorScreen(
             scope.launch {
                 if (!pending.editor.insertHtmlPage(uri, name, pending.at)) {
                     pending.editor.message = context.getString(R.string.html_import_failed)
+                }
+            }
+        }
+
+        // A single .html file placed as a browser shortcut icon on the active page or canvas.
+        val htmlShortcutLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val pending = pendingHtmlShortcut
+            pendingHtmlShortcut = null
+            if (uri == null || pending == null) return@rememberLauncherForActivityResult
+            val name = displayNameOf(resolver, uri) ?: "page.html"
+            scope.launch {
+                if (!pending.editor.insertHtmlBrowserShortcut(uri, name, pending.at)) {
+                    pending.editor.message = context.getString(R.string.html_shortcut_failed)
                 }
             }
         }
@@ -2383,6 +2397,11 @@ private fun EditorScreen(
                             pendingHtmlPage = PendingPageInsert(pane, pane.pageIndex + 1)
                             htmlPageLauncher.launch(arrayOf("*/*"))
                         },
+                        onInsertHtmlShortcut = { pane, at ->
+                            pendingHtmlShortcut = PendingInsert(pane, at)
+                            htmlShortcutLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "*/*"))
+                        },
+                        onOpenBrowser = { pane -> pane.openBrowser() },
                         onOpenMathStudio = { openMathStudio() },
                         onOpenLeanStudio = { pane -> pane.openLeanStudio() },
                         onInsertNoteLink = { pane, at ->
@@ -3106,6 +3125,10 @@ private class PaneActions(
     val onImagePage: (Editor) -> Unit,
     /** Pick an .html file or .zip site and add it as a dedicated interactive HTML page. */
     val onInsertHtmlPage: (Editor) -> Unit = {},
+    /** Pick a single .html file and place it as a browser shortcut icon at [at] (or the centre). */
+    val onInsertHtmlShortcut: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
+    /** Open the floating built-in browser on the homepage. */
+    val onOpenBrowser: (Editor) -> Unit = {},
     /** Pick a 3D model file and place it as an interactive preview frame. */
     val onInsertModel3D: (Editor, com.xnotes.core.geometry.Pt?) -> Unit = { _, _ -> },
     /** Open the maths workspace over the current note or canvas. */
@@ -3387,6 +3410,8 @@ private fun WorkspaceToolbar(
                         onInsertImage = { actions.onInsertCanvasImage(editor, null) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
@@ -3407,6 +3432,8 @@ private fun WorkspaceToolbar(
                         onImportTemplate = actions.onImportTemplate,
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
@@ -3586,6 +3613,7 @@ private fun EditorPane(
                     com.xnotes.ui.CanvasDebugOverlay(canvas)
                     com.xnotes.ui.StickyColorPopup(editor)
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
+                    com.xnotes.ui.BrowserWindow(editor)
                     CanvasToastPill(canvas)
                 }
             } else {
@@ -3605,6 +3633,8 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
@@ -3637,6 +3667,8 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
                         onToggleChat = { editor.toggleChat() },
@@ -3698,6 +3730,7 @@ private fun EditorPane(
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
+                        com.xnotes.ui.BrowserWindow(editor)
                         CanvasToastPill(canvas)
                     }
                 }
@@ -3722,6 +3755,8 @@ private fun EditorPane(
                         com.xnotes.ui.Model3DViewerDialog(editor)
                         com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
+                        com.xnotes.ui.BrowserWindow(editor)
+                            com.xnotes.ui.BrowserWindow(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,
@@ -3802,6 +3837,8 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },
@@ -3839,6 +3876,8 @@ private fun EditorPane(
                         onRecordAudio = { actions.onRecordAudio(editor) },
                         onTakePhoto = { actions.onTakePhoto(editor, null) },
                         onScanPages = { actions.onScanPages(editor, null) },
+                        onInsertHtmlShortcut = { actions.onInsertHtmlShortcut(editor, null) },
+                        onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onImagePage = { actions.onImagePage(editor) },
                         onInsertHtmlPage = { actions.onInsertHtmlPage(editor) },
                         onInsertModel3D = { actions.onInsertModel3D(editor, null) },

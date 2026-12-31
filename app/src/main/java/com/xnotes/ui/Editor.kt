@@ -1765,6 +1765,28 @@ class Editor(
         openMathInstance(item)
     }
 
+    override val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem?
+        get() = if (canvasOpen) {
+            infiniteOrNull?.selection?.items?.singleOrNull() as? com.xnotes.core.model.BrowserAnchorItem
+        } else {
+            controller.selectedItems().singleOrNull() as? com.xnotes.core.model.BrowserAnchorItem
+        }
+
+    override fun openSelectedBrowserAnchor() {
+        val item = singleSelectedBrowserAnchor ?: return
+        openBrowserAnchor(item)
+    }
+
+    override fun browserAnchorAt(content: com.xnotes.core.geometry.Pt): com.xnotes.core.model.BrowserAnchorItem? {
+        if (canvasOpen) return infiniteOrNull?.browserAnchorAt(content)
+        val pi = state.pageIndexAtContent(content) ?: return null
+        val local = state.toPageSpace(pi, content)
+        return state.document.pages.getOrNull(pi)?.items?.lastOrNull {
+            state.document.layers.editable(it) && it.omittedBy == 0 &&
+                it is com.xnotes.core.model.BrowserAnchorItem && !it.locked && it.contains(local)
+        } as? com.xnotes.core.model.BrowserAnchorItem
+    }
+
     override fun setSelectedTableCells(cells: List<List<String>>) = controller.setSelectedTableCells(cells)
 
     override fun sendSelectedTableToData() {
@@ -2141,6 +2163,7 @@ class Editor(
                 requestStickyColor(item, anchor, onCanvas = true)
             }
             it.onMathInstanceOpen = { item -> openMathInstance(item) }
+            it.onBrowserAnchorOpen = { item -> openBrowserAnchor(item) }
             it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
             it.onMermaidEdit = { item -> openMermaidEditor(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
@@ -3133,6 +3156,25 @@ class Editor(
     /** Opens the paint editor on a fresh draft that inserts itself into this note/canvas on exit. */
     var onNewPaintingForInsert: (() -> Unit)? = null
 
+    /** The open floating browser request, or null when no browser window exists (zero idle cost). */
+    var browserRequest by mutableStateOf<BrowserRequest?>(null)
+        private set
+
+    /** Open the floating browser on [url] or inline [html]; a blank [url] loads the homepage. */
+    fun openBrowser(url: String = "", html: String? = null, title: String = "Browser") {
+        browserRequest = BrowserRequest(title, url, html)
+    }
+
+    /** Open a canvas browser shortcut's page in the floating browser, copying its source now. */
+    override fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        openBrowser(url = item.url, html = item.html.takeIf { it.isNotEmpty() }, title = item.title.ifBlank { "Browser" })
+    }
+
+    /** Close and tear down the floating browser window. */
+    fun closeBrowser() {
+        browserRequest = null
+    }
+
     /** A sticky color pick in flight: the note, where its dot sits (viewport px), and which canvas. */
     class StickyColorTarget(
         val item: com.xnotes.core.model.StickyNoteItem,
@@ -3983,6 +4025,10 @@ class Editor(
         }
         controller.onLeanAnchorTap = { item, _ ->
             openLeanStudio(item.projectId)
+            true
+        }
+        controller.onBrowserAnchorTap = { item, _ ->
+            openBrowserAnchor(item)
             true
         }
         controller.onUserMovedView = { AudioPlayback.userMoved(this) }
@@ -6432,6 +6478,73 @@ class Editor(
         controller.selectPlaced(index, listOf(item))
         view.requestRender()
         return item
+    }
+
+    /** Place a compact HTML/browser shortcut icon on the active page or infinite canvas. */
+    fun insertBrowserAnchor(
+        atContent: com.xnotes.core.geometry.Pt? = null,
+        title: String = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE,
+        url: String = "",
+        html: String = "",
+        color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+    ): com.xnotes.core.model.BrowserAnchorItem? {
+        if (canvasOpen) return infinite.insertBrowserAnchor(atContent, title, url, html, color)
+        if (layerBlocked()) return null
+        val doc = state.document
+        if (doc.pages.isEmpty()) return null
+        val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
+        val index = (state.pageIndexAtContent(centre) ?: state.currentPageIndex()).coerceIn(0, doc.pages.lastIndex)
+        val page = doc.pages[index]
+        val cover = state.footprint(page)
+        val local = state.toPageSpace(index, centre)
+        val size = com.xnotes.core.model.BrowserAnchorItem.ICON_SIZE
+        val x = (local.x - size / 2.0).coerceIn(cover.left, (cover.right - size).coerceAtLeast(cover.left))
+        val y = (local.y - size / 2.0).coerceIn(cover.top, (cover.bottom - size).coerceAtLeast(cover.top))
+        val rect = com.xnotes.core.geometry.Rect(x, y, size, size)
+        val cleanTitle = title.trim().take(48).ifBlank { com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE }
+        val item = com.xnotes.core.model.BrowserAnchorItem(
+            rect,
+            title = cleanTitle,
+            url = url.trim().take(2048),
+            html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
+            color = color,
+        )
+        addNewPageItem(page, item)
+        state.appendToCache(page, item)
+        history.push(AddItem(page, item, state.document.layers))
+        doc.dirty = true
+        refreshContent()
+        controller.selectPlaced(index, listOf(item))
+        view.requestRender()
+        return item
+    }
+
+    /** Read a single HTML file (bounded, never a ZIP) and place it as a browser shortcut icon. */
+    suspend fun insertHtmlBrowserShortcut(uri: android.net.Uri, name: String, atContent: com.xnotes.core.geometry.Pt? = null): Boolean {
+        if (name.endsWith(".zip", ignoreCase = true)) return false
+        val html = withContext(Dispatchers.IO) {
+            runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS) return@use null
+                        out.write(buf, 0, n)
+                    }
+                    val bytes = out.toByteArray()
+                    if (bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) return@use null
+                    String(bytes, Charsets.UTF_8)
+                }
+            }.getOrNull()
+        } ?: return false
+        if (html.isBlank()) return false
+        val title = name.substringBeforeLast('.').replace('_', ' ').trim().take(40)
+            .ifBlank { com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE }
+        return insertBrowserAnchor(atContent = atContent, title = title, html = html) != null
     }
 
     /** Follow a tapped note link: jump within this note, or open the target in another tab. */

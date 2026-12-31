@@ -840,6 +840,8 @@ class InteractionController(
     var onMathInstanceTap: ((item: com.xnotes.core.model.MathStudioInstanceItem, pageIndex: Int) -> Boolean)? = null
     /** Tapping a Lean 4 proof status card opens its floating studio project. */
     var onLeanAnchorTap: ((item: com.xnotes.core.model.LeanAnchorItem, pageIndex: Int) -> Boolean)? = null
+    /** Tapping an HTML/browser shortcut icon opens its page in the floating browser. */
+    var onBrowserAnchorTap: ((item: com.xnotes.core.model.BrowserAnchorItem, pageIndex: Int) -> Boolean)? = null
 
     /**
      * A pen stroke finished inside a table cell. The host debounces the cell's ink and turns it
@@ -2206,6 +2208,7 @@ class InteractionController(
             // Math Studio instance icon opens its private workspace.
             if (mathInstanceTapAt(pageIndex, local)) return true
             if (leanAnchorTapAt(pageIndex, local)) return true
+            if (browserAnchorTapAt(pageIndex, local)) return true
             // A collapsed sticky's icon (or an expanded one's ×) toggles before anything else.
             if (stickyToggleAt(pageIndex, local)) return true
             // The expanded paper's color dot cycles the paper before links do.
@@ -2233,6 +2236,7 @@ class InteractionController(
         // A pen press on a Math instance icon opens its studio instead of starting a stroke.
         if (mathInstanceTapAt(pageIndex, state.toPageSpace(pageIndex, content))) return
         if (leanAnchorTapAt(pageIndex, state.toPageSpace(pageIndex, content))) return
+        if (browserAnchorTapAt(pageIndex, state.toPageSpace(pageIndex, content))) return
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it)
         // instead of starting a stroke.
         if (stickyToggleAt(pageIndex, state.toPageSpace(pageIndex, content))) return
@@ -3794,6 +3798,7 @@ class InteractionController(
             val local = state.toPageSpace(pageIndex, content)
             if (mathInstanceTapAt(pageIndex, local)) return
             if (leanAnchorTapAt(pageIndex, local)) return
+            if (browserAnchorTapAt(pageIndex, local)) return
             // A sticky's × collapses it; a collapsed icon expands on tap.
             if (stickyToggleAt(pageIndex, local)) return
             // The expanded paper's color dot cycles the paper.
@@ -5153,6 +5158,17 @@ class InteractionController(
     private fun leanAnchorTapAt(pi: Int, local: Pt): Boolean {
         val item = leanAnchorAt(pi, local) ?: return false
         val cb = onLeanAnchorTap ?: return false
+        return cb(item, pi)
+    }
+
+    private fun browserAnchorAt(pi: Int, local: Pt): com.xnotes.core.model.BrowserAnchorItem? =
+        state.document.pages.getOrNull(pi)?.items?.lastOrNull {
+            state.document.layers.editable(it) && it.omittedBy == 0 && it is com.xnotes.core.model.BrowserAnchorItem && !it.locked && it.contains(local)
+        } as? com.xnotes.core.model.BrowserAnchorItem
+
+    private fun browserAnchorTapAt(pi: Int, local: Pt): Boolean {
+        val item = browserAnchorAt(pi, local) ?: return false
+        val cb = onBrowserAnchorTap ?: return false
         return cb(item, pi)
     }
 

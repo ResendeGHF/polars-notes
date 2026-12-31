@@ -742,7 +742,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         var runStart = -1
         var runCount = 0
         for (record in visible) {
-            val isStickyLike = record.item is StickyNoteItem || record.item is com.xnotes.core.model.MathStudioInstanceItem
+            val isStickyLike = record.item is StickyNoteItem || record.item is com.xnotes.core.model.MathStudioInstanceItem || record.item is com.xnotes.core.model.BrowserAnchorItem
             if (isStickyLike != stickyOnly) continue
             val faded = fade != null && fade.fades(record.item)
             if (record.textBitmap != null) {
@@ -843,7 +843,7 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     }
 
     private fun isStickyLike(item: CanvasItem): Boolean =
-        item is StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem
+        item is StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem || item is com.xnotes.core.model.BrowserAnchorItem
 
     /**
      * Build the highlighter↔cover relation once per content revision (active when playback fading

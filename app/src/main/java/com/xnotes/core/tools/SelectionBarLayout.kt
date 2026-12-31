@@ -42,7 +42,8 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     STICKY_EDIT("sticky_edit", false),
     STICKY_TOGGLE("sticky_toggle", false),
     MATH_INSTANCE_OPEN("math_instance_open", false),
-    MATH_INSTANCE_EDIT("math_instance_edit", false);
+    MATH_INSTANCE_EDIT("math_instance_edit", false),
+    BROWSER_OPEN("browser_open", true);
 
     companion object {
         // "box_style" was merged into Change style; a saved bar keeps the button where it was.

@@ -539,6 +539,7 @@ class DocumentCodec(
                 is StickyNoteItem -> writeSticky(j, item, ids[item])
                 is com.xnotes.core.model.MathStudioInstanceItem -> writeMathInstance(j, item, ids[item])
                 is com.xnotes.core.model.LeanAnchorItem -> writeLeanAnchor(j, item, ids[item])
+                is com.xnotes.core.model.BrowserAnchorItem -> writeBrowserAnchor(j, item, ids[item])
                 else -> {} // unrecognized kind: not written
             }
         }
@@ -1042,6 +1043,26 @@ class DocumentCodec(
         writeRgba(j, item.color)
         if (item.name.isNotEmpty() && item.name != com.xnotes.core.model.MathStudioInstanceItem.DEFAULT_NAME) j.name("math_name").value(item.name)
         if (item.studioJson.isNotEmpty()) j.name("math_json").value(item.studioJson)
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
+        item.sync?.let { writeSync(j, it) }
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
+        j.endObject()
+    }
+
+    private fun writeBrowserAnchor(j: JsonWrite, item: com.xnotes.core.model.BrowserAnchorItem, id: Int?) {
+        j.beginObject()
+        j.name("kind").value(com.xnotes.core.model.BrowserAnchorItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("color")
+        writeRgba(j, item.color)
+        if (item.title.isNotEmpty()) j.name("browser_title").value(item.title)
+        if (item.url.isNotEmpty()) j.name("browser_url").value(item.url)
+        if (item.html.isNotEmpty()) j.name("browser_html").value(item.html)
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
@@ -2101,6 +2122,9 @@ class DocumentCodec(
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
         var mathInstanceJson: String? = null
+        var browserTitle: String? = null
+        var browserUrl: String? = null
+        var browserHtml: String? = null
         var omittedBy = 0
         var cuts: List<CutEdge> = emptyList()
         var part: Rect? = null
@@ -2245,6 +2269,9 @@ class DocumentCodec(
                 "ink" -> s.stickyInk = parseStickyInk(p)
                 "math_json" -> s.mathInstanceJson = stringOr(p, "")
                 "math_name" -> s.mathInstanceName = stringOr(p, "")
+                "browser_title" -> s.browserTitle = stringOr(p, "")
+                "browser_url" -> s.browserUrl = stringOr(p, "")
+                "browser_html" -> s.browserHtml = stringOr(p, "")
                 "cuts" -> s.cuts = parseCuts(p)
                 "part" -> s.part = rectOrNull(p)?.let { partWithin(it) }
                 "omitted_by" -> s.omittedBy = intOr(p, 0)
@@ -2327,6 +2354,7 @@ class DocumentCodec(
             StickyNoteItem.KIND -> buildSticky(s)?.let { items.add(it) }
             com.xnotes.core.model.MathStudioInstanceItem.KIND -> buildMathInstance(s)?.let { items.add(it) }
             com.xnotes.core.model.LeanAnchorItem.KIND -> buildLeanAnchor(s)?.let { items.add(it) }
+            com.xnotes.core.model.BrowserAnchorItem.KIND -> buildBrowserAnchor(s)?.let { items.add(it) }
             else -> {} // unrecognized kind: skipped (forgiving)
         }
         if (items.size > before) glue.named(items[before], s.id)
@@ -2661,6 +2689,26 @@ class DocumentCodec(
         return com.xnotes.core.model.LeanAnchorItem(
             rect, pid, s.leanTitle?.takeIf { it.isNotBlank() } ?: "Untitled.lean",
             s.leanStatus?.takeIf { it.isNotBlank() } ?: "unchecked",
+        ).also {
+            it.locked = s.locked
+            it.link = s.link
+            it.sync = s.rec?.let { r -> SyncMark(r, s.recMs) }
+            it.group = s.group
+            it.uid = s.uid ?: ""
+            it.omittedBy = s.omittedBy
+            it.layer = s.layer
+        }
+    }
+
+    private fun buildBrowserAnchor(s: ItemScratch): com.xnotes.core.model.BrowserAnchorItem? {
+        val rect = s.rect ?: return null
+        if (!(rect.w.isFinite() && rect.h.isFinite() && rect.w > 0.0 && rect.h > 0.0)) return null
+        return com.xnotes.core.model.BrowserAnchorItem(
+            rect = rect,
+            title = s.browserTitle?.trim()?.take(48)?.ifBlank { null } ?: com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE,
+            url = (s.browserUrl ?: "").trim().take(2048),
+            html = (s.browserHtml ?: "").take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
+            color = s.linkColor ?: com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
         ).also {
             it.locked = s.locked
             it.link = s.link
