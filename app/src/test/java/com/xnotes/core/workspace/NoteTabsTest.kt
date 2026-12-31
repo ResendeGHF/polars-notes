@@ -29,6 +29,16 @@ class NoteTabsTest {
         assertEquals(listOf("a", "c"), closed.tabs.map { it.uri })
     }
 
+    @Test fun leaveSplitKeepsBothTabsAndLeavesSecondaryAsBackgroundTab() {
+        val workspace = NoteTabs().open("a", "A").open("b", "B", secondary = true)
+        val left = workspace.leaveSplit()
+        assertEquals(listOf("a", "b"), left.tabs.map { it.uri })
+        assertEquals("a", left.primaryUri)
+        assertNull(left.secondaryUri)
+        assertEquals("b", left.open("b", "B").primaryUri)
+        assertEquals(listOf("a", "b"), left.open("b", "B").tabs.map { it.uri })
+    }
+
     @Test fun reorderDoesNotChangeSelectedDocuments() {
         val workspace = NoteTabs().open("a", "A").open("b", "B").move(0, 1)
         assertEquals(listOf("b", "a"), workspace.tabs.map { it.uri })

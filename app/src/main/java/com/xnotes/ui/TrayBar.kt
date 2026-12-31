@@ -105,10 +105,16 @@ internal fun toolbarAway(editor: Editor): Boolean {
 
 /** Tools pinned to the left end of the tab bar, before the tabs, in their configured order. */
 @Composable
-internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit) {
+internal fun TrayLeadingCells(
+    editor: Editor,
+    onHome: () -> Unit,
+    onLeaveSideBySide: (() -> Unit)? = null,
+) {
     val tray = editor.tray
     val active = editor.active
-    val items = tray.items.filter { it.side == TraySide.LEFT }
+    val items = tray.items.filter {
+        it.side == TraySide.LEFT && (it != TrayItem.SPLIT_VIEW || editor.inSplit)
+    }
     fun selected(item: TrayItem) = item == TrayItem.SIDEBAR && active.sidebarVisible
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         items.forEach { item ->
@@ -124,6 +130,7 @@ internal fun TrayLeadingCells(editor: Editor, onHome: () -> Unit) {
                         lit = sel,
                         onClick = { active.toggleSidebar() },
                     ) { CellIcon(XnotesIcons.sidebar, lit = sel) }
+                    TrayItem.SPLIT_VIEW -> SplitViewCell(editor, onLeaveSideBySide)
                     else -> Unit
                 }
             }
@@ -138,6 +145,7 @@ internal fun TrayCells(
     fullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onImportTemplate: () -> Unit = {},
+    onLeaveSideBySide: (() -> Unit)? = null,
 ) {
     val tray = editor.tray
     // Each second while something on show counts or blinks, else on the minute for the clock.
@@ -152,12 +160,15 @@ internal fun TrayCells(
     var open by remember { mutableStateOf<TrayItem?>(null) }
     var adding by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    val items = tray.items.filter { it.side == TraySide.RIGHT }
+    val items = tray.items.filter {
+        it.side == TraySide.RIGHT && (it != TrayItem.SPLIT_VIEW || editor.inSplit)
+    }
     fun selected(item: TrayItem): Boolean = when (item) {
         TrayItem.TIMER, TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.CLOCK -> open == item
         TrayItem.CAST -> tray.cast.url != null || open == item
         TrayItem.HIDE_TOOLBAR -> tray.toolbarHidden
         TrayItem.PREFERENCES -> tray.preferencesOpen
+        TrayItem.SPLIT_VIEW -> open == item
         TrayItem.SETTINGS -> settingsOpen
         TrayItem.COMPUTE -> open == item
         TrayItem.TODOS -> tray.taskContextOpen
@@ -194,6 +205,7 @@ internal fun TrayCells(
                         lit = tray.preferencesOpen,
                         onClick = { tray.preferencesOpen = true },
                     ) { CellIcon(XnotesIcons.tune, lit = tray.preferencesOpen) }
+                    TrayItem.SPLIT_VIEW -> SplitViewCell(editor, onLeaveSideBySide)
                     TrayItem.SETTINGS -> TraySettingsCell(
                         editor, fullscreen, onToggleFullscreen, onImportTemplate,
                         open = settingsOpen, onOpenChange = { settingsOpen = it },
@@ -220,6 +232,37 @@ internal fun TrayCells(
     if (!wide && open == TrayItem.COMPUTE) {
         ComputeManagerBottomSheet(onDismiss = { open = null })
     }
+}
+
+/**
+ * Split view settings in the tab bar, shown only while two panes are open. Its popover also offers
+ * leaving side-by-side while keeping both documents open as ordinary tabs.
+ */
+@Composable
+private fun SplitViewCell(editor: Editor, onLeaveSideBySide: (() -> Unit)?) {
+    var open by remember { mutableStateOf(false) }
+    editor.prefsVersion
+    val preferences = remember(editor.prefsVersion) { editor.preferences }
+    val mixed = editor.inSplit && editor.canvasOpen != editor.secondary?.canvasOpen
+    val label = stringResource(R.string.split_settings)
+    Cell(
+        label,
+        lit = open,
+        held = open,
+        onClick = { open = !open },
+        popup = {
+            Popover(open, { open = false }, width = 320.dp) {
+                Text(label, color = LocalPalette.current.text.toComposeColor(), style = MaterialTheme.typography.titleSmall)
+                SplitToolbarSettings(preferences, mixed) { editor.applyHomePreferences(it) }
+                if (onLeaveSideBySide != null) {
+                    TallButton(stringResource(R.string.split_leave), Modifier.fillMaxWidth()) {
+                        open = false
+                        onLeaveSideBySide()
+                    }
+                }
+            }
+        },
+    ) { CellIcon(XnotesIcons.sliders, lit = open) }
 }
 
 /** The note or canvas settings gear, opened from the same cell-style button in the tab bar. */
@@ -524,6 +567,7 @@ internal fun trayLabel(item: TrayItem): String = stringResource(
         TrayItem.CLOCK -> R.string.tray_clock
         TrayItem.HIDE_TOOLBAR -> R.string.tray_hide_toolbar
         TrayItem.PREFERENCES -> R.string.preferences
+        TrayItem.SPLIT_VIEW -> R.string.tray_split_view
         TrayItem.SETTINGS -> R.string.settings
         TrayItem.CAST -> R.string.tray_cast
         TrayItem.COMPUTE -> R.string.compute_title
@@ -540,6 +584,7 @@ internal fun trayIcon(item: TrayItem): ImageVector = when (item) {
     TrayItem.CLOCK -> XnotesIcons.clock
     TrayItem.HIDE_TOOLBAR -> XnotesIcons.toolbarHide
     TrayItem.PREFERENCES -> XnotesIcons.tune
+    TrayItem.SPLIT_VIEW -> XnotesIcons.sliders
     TrayItem.SETTINGS -> XnotesIcons.settings
     TrayItem.CAST -> XnotesIcons.cast
     TrayItem.COMPUTE -> XnotesIcons.compute

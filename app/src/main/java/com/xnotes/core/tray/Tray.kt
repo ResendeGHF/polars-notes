@@ -12,6 +12,7 @@ enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
     STOPWATCH("stopwatch"),
     HIDE_TOOLBAR("hide_toolbar"),
     PREFERENCES("preferences"),
+    SPLIT_VIEW("split_view"),
     SETTINGS("settings"),
     TODOS("todos"),
     CAST("cast"),
@@ -21,8 +22,8 @@ enum class TrayItem(val id: String, val side: TraySide = TraySide.RIGHT) {
     val leading: Boolean get() = side == TraySide.LEFT
 
     companion object {
-        /** Tools on a fresh install: Home and Side panel before the tabs, Settings, Cast, Time + Battery and Compute after. */
-        val DEFAULT_VISIBLE: List<TrayItem> = listOf(HOME, SIDEBAR, SETTINGS, CAST, CLOCK, COMPUTE)
+        /** Tools on a fresh install: Home and Side panel before the tabs, Split view before Settings, then Cast, Time + Battery and Compute after. */
+        val DEFAULT_VISIBLE: List<TrayItem> = listOf(HOME, SIDEBAR, SPLIT_VIEW, SETTINGS, CAST, CLOCK, COMPUTE)
 
         fun of(id: String?): TrayItem? = entries.firstOrNull { it.id == id }
 

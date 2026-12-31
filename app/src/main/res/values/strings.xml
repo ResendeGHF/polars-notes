@@ -2327,6 +2327,8 @@
     <string name="split_interface_canvas">Polars Canvas interface</string>
     <string name="split_tool_unavailable">%1$s — unavailable in this document</string>
     <string name="split_close_document">Close %1$s</string>
+    <string name="tray_split_view">Split view button</string>
+    <string name="split_leave">Leave side-by-side</string>
     <string name="split_settings">Split view</string>
     <string name="split_shared">Shared tools</string>
     <string name="split_per_pane">Tools per pane</string>
@@ -2992,7 +2994,7 @@
     <string name="selection_bar_main">Bar</string>
     <string name="selection_bar_more">3-dot menu</string>
     <string name="pref_tab_bar_tools">Tab bar tools</string>
-    <string name="pref_tab_bar_tools_help">Tap a tool to show or hide it on the tab bar. Long-press and drag to reorder it on its side.</string>
+    <string name="pref_tab_bar_tools_help">Tap a tool to show or hide it on the tab bar. Long-press and drag to reorder it on its side. The Split view button appears only while a split view is open.</string>
     <string name="pref_tab_bar_left">Left of tabs</string>
     <string name="pref_tab_bar_right">Right of tabs</string>
     <string name="shape_label_add">Add label</string>

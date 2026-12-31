@@ -32,6 +32,9 @@ data class NoteTabs(
         }
     }
 
+    /** Leave split view while keeping both tabs open; the secondary tab stays in the bar as an ordinary background tab. */
+    fun leaveSplit(): NoteTabs = copy(secondaryUri = null)
+
     /** Return a tab to the background without closing it. */
     fun hide(uri: String): NoteTabs = copy(
         primaryUri = primaryUri?.takeUnless { it == uri },

@@ -30,7 +30,7 @@ class TrayOrderTest {
                 listOf(
                     TrayItem.HOME, TrayItem.SIDEBAR,
                     TrayItem.CLOCK, TrayItem.TIMER, TrayItem.PREFERENCES,
-                    TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SETTINGS, TrayItem.TODOS, TrayItem.CAST,
+                    TrayItem.POMODORO, TrayItem.STOPWATCH, TrayItem.HIDE_TOOLBAR, TrayItem.SPLIT_VIEW, TrayItem.SETTINGS, TrayItem.TODOS, TrayItem.CAST,
                     TrayItem.COMPUTE,
                 ),
                 restored.ordered,
@@ -60,8 +60,8 @@ class TrayOrderTest {
             val cast = Cast(null) { error("cast not used in this test") }
             val restored = Tray(JsonStore(file), cast)
             assertEquals(listOf(TrayItem.HOME, TrayItem.SIDEBAR), restored.ordered.take(2))
-            assertEquals(listOf(TrayItem.SETTINGS, TrayItem.CAST, TrayItem.COMPUTE), restored.ordered.takeLast(3))
-            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.CAST, TrayItem.COMPUTE), restored.items)
+            assertEquals(listOf(TrayItem.SPLIT_VIEW, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.COMPUTE), restored.ordered.takeLast(4))
+            assertEquals(listOf(TrayItem.PREFERENCES, TrayItem.SPLIT_VIEW, TrayItem.CAST, TrayItem.COMPUTE), restored.items)
         } finally {
             dir.deleteRecursively()
         }
@@ -78,7 +78,7 @@ class TrayOrderTest {
             val cast = Cast(null) { error("cast not used in this test") }
             val tray = Tray(JsonStore(java.io.File(dir, "tray.json")), cast)
             assertEquals(
-                listOf(TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK, TrayItem.COMPUTE),
+                listOf(TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SPLIT_VIEW, TrayItem.SETTINGS, TrayItem.CAST, TrayItem.CLOCK, TrayItem.COMPUTE),
                 tray.items,
             )
             assertTrue(tray.showBattery)
@@ -89,6 +89,22 @@ class TrayOrderTest {
             tray.resetDefaults()
             assertEquals(TrayItem.DEFAULT_VISIBLE, tray.items)
             assertTrue(tray.showBattery)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun splitViewButtonDefaultsDirectlyLeftOfSettings() {
+        val dir = Files.createTempDirectory("tray-split-default").toFile()
+        try {
+            val cast = Cast(null) { error("cast not used in this test") }
+            val tray = Tray(JsonStore(java.io.File(dir, "tray.json")), cast)
+            val order = tray.ordered.filter { it.side == TraySide.RIGHT }
+            assertEquals(TrayItem.SETTINGS, order[order.indexOf(TrayItem.SPLIT_VIEW) + 1])
+            assertTrue(tray.has(TrayItem.SPLIT_VIEW))
+            tray.toggle(TrayItem.SPLIT_VIEW)
+            tray.persist()
+            assertFalse(Tray(JsonStore(java.io.File(dir, "tray.json")), cast).has(TrayItem.SPLIT_VIEW))
         } finally {
             dir.deleteRecursively()
         }

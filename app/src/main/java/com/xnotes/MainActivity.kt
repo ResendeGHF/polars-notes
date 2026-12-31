@@ -1653,6 +1653,16 @@ private fun EditorScreen(
             }
         }
 
+        /** Leave split view while keeping both notes open as ordinary tabs in the tab bar. */
+        fun leaveSideBySide() {
+            val second = editor.secondary ?: return
+            guarded(second) {
+                editor.focusPane(com.xnotes.ui.Pane.PRIMARY)
+                second.goHome()
+                noteTabs = noteTabs.leaveSplit()
+            }
+        }
+
         fun stemOf(uriStr: String): String =
             com.xnotes.core.util.Paths.stem(displayNameOf(resolver, Uri.parse(uriStr)) ?: "Note")
 
@@ -2105,7 +2115,11 @@ private fun EditorScreen(
                         Modifier.fillMaxWidth().height(com.xnotes.ui.TOP_BAR_HEIGHT).background(editor.palette.panel.toComposeColor()),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        com.xnotes.ui.TrayLeadingCells(editor, onHome = ::openBackstageHome)
+                        com.xnotes.ui.TrayLeadingCells(
+                            editor,
+                            onHome = ::openBackstageHome,
+                            onLeaveSideBySide = ::leaveSideBySide,
+                        )
                         Box(Modifier.weight(1f)) {
                             com.xnotes.ui.NoteTabBar(
                                 tabs = noteTabs,
@@ -2121,6 +2135,7 @@ private fun EditorScreen(
                             fullscreen = editor.fullscreen,
                             onToggleFullscreen = onToggleFullscreen,
                             onImportTemplate = { importTemplateLauncher.launch(arrayOf("*/*")) },
+                            onLeaveSideBySide = ::leaveSideBySide,
                         )
                     }
                 }
@@ -3230,9 +3245,6 @@ private fun SplitHost(editor: Editor, actions: PaneActions) {
     // the vacated strip must show the editor backdrop, never the Backstage screen underneath.
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(backdrop).then(SwallowTouches).imePadding()) {
-        if (split) {
-            com.xnotes.ui.SplitWorkspaceHeader(editor, second, mixed, onClose = actions.onClosePane)
-        }
         OptionalToolbarAround(sharedChrome, sharedBar,
             suppressBar = sharedPrimary?.geometry?.floating == true,
             barLayout = sharedPrimary?.layout, barGeometry = sharedPrimary?.geometry,

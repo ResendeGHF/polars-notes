@@ -2136,6 +2136,8 @@
     <string name="split_interface_canvas">Interface Polars Canvas</string>
     <string name="split_tool_unavailable">%1$s — indisponível neste documento</string>
     <string name="split_close_document">Fechar %1$s</string>
+    <string name="tray_split_view">Botão de exibição dividida</string>
+    <string name="split_leave">Sair do lado a lado</string>
     <string name="split_settings">Exibição dividida</string>
     <string name="split_shared">Ferramentas compartilhadas</string>
     <string name="split_per_pane">Ferramentas por painel</string>
@@ -2889,7 +2891,7 @@
     <string name="selection_bar_main">Barra</string>
     <string name="selection_bar_more">Menu de 3 pontos</string>
     <string name="pref_tab_bar_tools">Ferramentas da barra de abas</string>
-    <string name="pref_tab_bar_tools_help">Toque em uma ferramenta para mostrá-la ou ocultá-la na barra de abas. Mantenha pressionado e arraste para reordenar no mesmo lado.</string>
+    <string name="pref_tab_bar_tools_help">Toque em uma ferramenta para mostrá-la ou ocultá-la na barra de abas. Mantenha pressionado e arraste para reordenar no mesmo lado. O botão de exibição dividida aparece apenas enquanto uma exibição dividida estiver aberta.</string>
     <string name="pref_tab_bar_left">À esquerda das abas</string>
     <string name="pref_tab_bar_right">À direita das abas</string>
     <string name="shape_label_add">Adicionar rótulo</string>

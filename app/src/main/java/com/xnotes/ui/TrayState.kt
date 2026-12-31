@@ -74,7 +74,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             TrayItem.HIDE_TOOLBAR -> toolbarHidden = false
             TrayItem.PREFERENCES -> preferencesOpen = false
             TrayItem.TODOS -> taskContextOpen = false
-            TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SETTINGS, TrayItem.CLOCK, TrayItem.COMPUTE -> Unit
+            TrayItem.HOME, TrayItem.SIDEBAR, TrayItem.SPLIT_VIEW, TrayItem.SETTINGS, TrayItem.CLOCK, TrayItem.COMPUTE -> Unit
         }
     }
 
@@ -154,6 +154,7 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
                     .put("toolbarHidden", toolbarHidden)
                     .put("battery", showBattery)
                     .put("hasCompute", true)
+                    .put("hasSplitView", true)
                     .put("timer", span(timer.span).put("set", timer.setMs))
                     .put(
                         "pomodoro",
@@ -195,6 +196,16 @@ class Tray internal constructor(private val store: JsonStore, val cast: Cast) {
             items = items + TrayItem.COMPUTE
             ordered = ordered.filter { it != TrayItem.COMPUTE } + TrayItem.COMPUTE
             items = ordered.filter { it in items }
+        }
+        // Existing installs gain the Split view button by default directly left of Settings.
+        if (!o.optBoolean("hasSplitView", false)) {
+            val next = ordered.toMutableList().apply { remove(TrayItem.SPLIT_VIEW) }
+            val at = next.indexOf(TrayItem.SETTINGS).takeIf { it >= 0 } ?: next.size
+            next.add(at, TrayItem.SPLIT_VIEW)
+            ordered = next
+            if (TrayItem.SPLIT_VIEW !in items) {
+                items = ordered.filter { it in items || it == TrayItem.SPLIT_VIEW }
+            }
         }
         toolbarHidden = o.optBoolean("toolbarHidden", false) && has(TrayItem.HIDE_TOOLBAR)
         cast.wholePage = o.optBoolean("castWholePage", true)
