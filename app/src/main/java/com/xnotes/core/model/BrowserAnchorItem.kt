@@ -20,6 +20,12 @@ class BrowserAnchorItem(
     /** Inline local HTML source for an imported shortcut (bounded at import time). */
     var html: String = "",
     var color: Rgba = DEFAULT_COLOR,
+    /** Per-item network permission stored in the note; effective only when Browser prefs allow it too. */
+    var allowNetwork: Boolean = false,
+    /** Per-item history/cookie persistence permission; effective only when global private mode is off. */
+    var allowStorage: Boolean = false,
+    /** Bounded JSON snapshot of this item's browser session, empty unless [allowStorage] is on. */
+    var sessionJson: String = "",
 ) : CanvasItem {
     override val kind = KIND
     override var layer = 0
@@ -43,10 +49,11 @@ class BrowserAnchorItem(
     override fun intersectsCircle(cx: Double, cy: Double, radius: Double): Boolean =
         bounds().distanceTo(Pt(cx, cy)) <= radius
 
-    override fun snapshotGeometry(): GeometrySnapshot = BrowserSnap(rect, title, url, html, color)
+    override fun snapshotGeometry(): GeometrySnapshot = BrowserSnap(rect, title, url, html, color, allowNetwork, allowStorage, sessionJson)
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is BrowserSnap) return
         rect = snap.rect; title = snap.title; url = snap.url; html = snap.html; color = snap.color
+        allowNetwork = snap.allowNetwork; allowStorage = snap.allowStorage; sessionJson = snap.sessionJson
     }
 
     override fun applyTransform(t: Affine) {
@@ -116,8 +123,18 @@ class BrowserAnchorItem(
         const val LABEL_WIDTH = 128.0
         const val LABEL_HEIGHT = 20.0
         const val MAX_HTML_CHARS = 512 * 1024
+        const val MAX_SESSION_CHARS = 64 * 1024
         val DEFAULT_COLOR = Rgba(232, 106, 44, 255)
     }
 }
 
-private data class BrowserSnap(val rect: Rect, val title: String, val url: String, val html: String, val color: Rgba) : GeometrySnapshot
+private data class BrowserSnap(
+    val rect: Rect,
+    val title: String,
+    val url: String,
+    val html: String,
+    val color: Rgba,
+    val allowNetwork: Boolean,
+    val allowStorage: Boolean,
+    val sessionJson: String,
+) : GeometrySnapshot

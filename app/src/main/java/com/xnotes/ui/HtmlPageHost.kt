@@ -110,6 +110,16 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
     val html = page.htmlPage ?: return
     val rt = editor.htmlRuntime
     rt.bind(page, html)
+    editor.prefsVersion
+    val prefs = editor.preferences
+    val effectiveNetwork = BrowserPolicy.pageNetworkAllowed(prefs, html.allowNetwork)
+    val networkChanged = rt.networkAllowed != effectiveNetwork
+    rt.networkAllowed = effectiveNetwork
+    if (networkChanged && rt.running) {
+        // Reload once so the new global network gate takes effect immediately.
+        rt.reloadGen++
+        editor.onHtmlRuntimeChanged()
+    }
     val lifecycle = LocalLifecycleOwner.current
 
     // Backgrounding the app must not keep a simulation running or drain the battery.
@@ -223,9 +233,11 @@ internal class HtmlLiveOverlay(
             boundPage = page
             boundHtml = html
             boundReload = reload
+            val allowNetwork = rt.networkAllowed
             val wv = createSandboxedWebView(
                 ctx = context,
                 html = html,
+                allowNetwork = allowNetwork,
                 cssViewportW = cssW,
                 cssViewportH = cssH,
                 onGone = {
@@ -241,7 +253,7 @@ internal class HtmlLiveOverlay(
             )
             webView = wv
             addView(wv, LayoutParams(rw, rh))
-            wv.settings.blockNetworkLoads = !html.allowNetwork
+            wv.settings.blockNetworkLoads = !allowNetwork
             wv.loadUrl(entryUrl(html))
         }
         alignWebView()
@@ -423,6 +435,7 @@ private fun entryUrl(html: HtmlPage): String {
 private fun createSandboxedWebView(
     ctx: Context,
     html: HtmlPage,
+    allowNetwork: Boolean,
     cssViewportW: Int,
     cssViewportH: Int,
     onGone: () -> Unit,
@@ -488,7 +501,7 @@ private fun createSandboxedWebView(
             val host = url.host?.lowercase()
             if (host != HTML_LOCAL_HOST) {
                 // Never let a page navigate/fetch local app files; external resources only when opted in.
-                if (html.allowNetwork && (url.scheme == "https" || url.scheme == "http")) return null
+                if (allowNetwork && (url.scheme == "https" || url.scheme == "http")) return null
                 return blockedResponse()
             }
             if (url.scheme == "data" || url.scheme == "blob") return null
@@ -512,7 +525,7 @@ private fun createSandboxedWebView(
             val headers = HashMap<String, String>(4)
             headers["Cache-Control"] = "no-store"
             headers["X-Content-Type-Options"] = "nosniff"
-            if (mime == "text/html" && !html.allowNetwork) {
+            if (mime == "text/html" && !allowNetwork) {
                 // Offline pages keep local scripts/data working but cannot reach remote origins,
                 // including WebSocket/EventSource paths that bypass request interception.
                 headers["Content-Security-Policy"] =
@@ -535,7 +548,7 @@ private fun createSandboxedWebView(
             val url = request.url
             if (url.host?.lowercase() == HTML_LOCAL_HOST) return false
             // External navigation is only allowed when the page explicitly opted into network.
-            return !(html.allowNetwork && (url.scheme == "https" || url.scheme == "http"))
+            return !(allowNetwork && (url.scheme == "https" || url.scheme == "http"))
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -585,8 +598,10 @@ private fun HtmlSourceEditorDialog(
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
+    editor.prefsVersion
+    val offlineOnly = editor.preferences.browserOfflineOnly
     var title by remember(html) { mutableStateOf(html.title) }
-    var allowNetwork by remember(html) { mutableStateOf(html.allowNetwork) }
+    var allowNetwork by remember(html, offlineOnly) { mutableStateOf(html.allowNetwork && !offlineOnly) }
     var source by remember(html) { mutableStateOf<String?>(null) }
     var saving by remember(html) { mutableStateOf(false) }
     LaunchedEffect(html) {
@@ -636,10 +651,14 @@ private fun HtmlSourceEditorDialog(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Switch(checked = allowNetwork, onCheckedChange = { allowNetwork = it })
+                Switch(checked = allowNetwork && !offlineOnly, enabled = !offlineOnly, onCheckedChange = { allowNetwork = it })
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.html_allow_network), color = palette.text.toComposeColor(), fontSize = 14.sp)
-                    Text(stringResource(R.string.html_allow_network_hint), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
+                    Text(
+                        stringResource(if (offlineOnly) R.string.html_insert_blocked_offline else R.string.html_allow_network_hint),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.5.sp,
+                    )
                 }
             }
             val current = source
@@ -672,7 +691,7 @@ private fun HtmlSourceEditorDialog(
                         val text = source ?: return@TextButton
                         saving = true
                         scope.launch {
-                            val ok = editor.saveHtmlSource(page, title, text, allowNetwork)
+                            val ok = editor.saveHtmlSource(page, title, text, allowNetwork && !offlineOnly)
                             saving = false
                             if (ok) onClose()
                         }

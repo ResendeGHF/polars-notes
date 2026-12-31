@@ -28,6 +28,8 @@ internal class HtmlPageRuntime {
     var reloadGen: Int = 0
     var sourceEditorOpen: Boolean = false
     var formatDialogOpen: Boolean = false
+    /** Effective network gate: global Browser prefs Offline only AND the page's own allow flag. */
+    var networkAllowed: Boolean = false
 
     fun bind(page: Page, html: HtmlPage) {
         if (this.page === page && this.html === html) return

@@ -3544,15 +3544,13 @@
     <string name="browser_engine_bing">Bing</string>
     <string name="browser_engine_brave">Brave Search</string>
     <string name="pref_browser_security">Segurança e privacidade</string>
-    <string name="pref_browser_security_info">Usa o WebView do sistema Android (Chromium), atualizado pelo sistema. Sem ponte JavaScript, sem acesso a arquivos ou conteúdo, conteúdo misto bloqueado, e nada inicia até uma janela do navegador ser aberta.</string>
     <string name="pref_browser_https_only">Somente HTTPS</string>
     <string name="pref_browser_https_only_desc">Bloqueia páginas e subrecursos http:// simples.</string>
     <string name="pref_browser_javascript">JavaScript</string>
     <string name="pref_browser_javascript_desc">Permite scripts da página na janela isolada do navegador.</string>
     <string name="pref_browser_third_party_cookies">Cookies de terceiros</string>
-    <string name="pref_browser_third_party_cookies_desc">Desligado por padrão; ignorado no modo privado.</string>
+    <string name="pref_browser_third_party_cookies_desc">Desligado por padrão; ignorado a menos que um ícone HTML também permita armazenamento e o modo privado esteja desligado.</string>
     <string name="pref_browser_private_mode">Modo privado</string>
-    <string name="pref_browser_private_mode_desc">Não mantém cookies nem cache entre janelas do navegador.</string>
     <string name="pref_browser_safe_browsing">Navegação segura</string>
     <string name="pref_browser_safe_browsing_desc">Pede ao WebView do sistema para avisar sobre sites perigosos.</string>
     <string name="browser_open">Abrir no navegador</string>
@@ -3568,4 +3566,22 @@
     <string name="browser_load_failed">Não foi possível carregar a página.</string>
     <string name="html_insert_shortcut">Ícone de navegador HTML</string>
     <string name="html_shortcut_failed">Não foi possível ler este arquivo HTML. Use um único arquivo .html de até 512 KB.</string>
+
+    <string name="pref_browser_offline_only">Somente offline</string>
+    <string name="pref_browser_offline_only_desc">Bloqueia todo acesso à internet para todas as sessões do navegador e páginas HTML. Quando desligado, a internet ainda exige que o ícone HTML individual permita.</string>
+    <string name="pref_browser_security_info">Política global e somente leitura do navegador, herdada por toda nota e sessão. Nenhum dado do navegador é armazenado por padrão; histórico e cookies ficam apenas dentro de um ícone HTML quando permitido explicitamente. Sem ponte JavaScript, sem acesso a arquivos ou conteúdo, conteúdo misto bloqueado.</string>
+    <string name="pref_browser_private_mode_desc">Força não manter histórico nem cookies, mesmo quando um ícone HTML permite armazenamento.</string>
+    <string name="browser_internet_disabled">Internet desativada: desligue Somente offline em Configurações → Navegador e permita internet neste ícone HTML.</string>
+    <string name="html_insert_title">Inserir HTML</string>
+    <string name="html_insert_page_title">Inserir página HTML interativa</string>
+    <string name="html_insert_shortcut_title">Inserir ícone de navegador HTML</string>
+    <string name="html_insert_allow_network">Permitir acesso à internet</string>
+    <string name="html_insert_allow_network_hint">Exige este botão e Somente offline desligado em Configurações → Navegador. Desligado mantém o conteúdo estritamente no aparelho.</string>
+    <string name="html_insert_allow_storage">Guardar histórico e cookies nesta nota</string>
+    <string name="html_insert_allow_storage_hint">Desligado por padrão. Guarda apenas o histórico e cookies desta sessão dentro da nota para continuar depois. Todas as sessões ficam isoladas.</string>
+    <string name="html_insert_blocked_offline">Bloqueado por Configurações → Navegador: Somente offline está ativado.</string>
+    <string name="html_insert_blocked_private">Bloqueado por Configurações → Navegador: Modo privado está ativado.</string>
+    <string name="html_insert_choose_file">Escolher arquivo</string>
+    <string name="html_allow_network">Permitir acesso à internet</string>
+    <string name="html_allow_network_hint">Desligado mantém a página estritamente offline. JS, CSS e recursos locais sempre funcionam. A internet também exige desligar Somente offline em Configurações → Navegador.</string>
 </resources>

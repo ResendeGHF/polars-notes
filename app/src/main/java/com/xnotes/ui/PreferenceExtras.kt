@@ -845,6 +845,11 @@ internal fun browserGroups(s: PrefsState): List<PrefGroup> {
         PrefGroup(
             listOf(
                 switchItem(
+                    stringResource(R.string.pref_browser_offline_only),
+                    p.browserOfflineOnly,
+                    stringResource(R.string.pref_browser_offline_only_desc),
+                ) { s.update(p.copy(browserOfflineOnly = it)) },
+                switchItem(
                     stringResource(R.string.pref_browser_https_only),
                     p.browserHttpsOnly,
                     stringResource(R.string.pref_browser_https_only_desc),

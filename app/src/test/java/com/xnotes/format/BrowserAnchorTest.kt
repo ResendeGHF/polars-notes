@@ -29,6 +29,9 @@ class BrowserAnchorTest {
         url = "https://example.com/sim",
         html = "<b>hello</b>",
         color = Rgba(10, 120, 220, 255),
+        allowNetwork = true,
+        allowStorage = true,
+        sessionJson = "{\"v\":1,\"url\":\"https://example.com/sim\"}",
     )
 
     @Test fun anchorDeepCopyKeepsEveryFieldAndIsIndependent() {
@@ -39,6 +42,9 @@ class BrowserAnchorTest {
         assertEquals("https://example.com/sim", copy.url)
         assertEquals("<b>hello</b>", copy.html)
         assertEquals(item.color, copy.color)
+        assertTrue(copy.allowNetwork)
+        assertTrue(copy.allowStorage)
+        assertEquals("", copy.sessionJson)
         copy.translate(5.0, 6.0)
         assertEquals(12.0, item.rect.x, 1e-9)
         assertEquals(17.0, copy.rect.x, 1e-9)
@@ -61,6 +67,9 @@ class BrowserAnchorTest {
         assertEquals("https://example.com/sim", item.url)
         assertEquals("<b>hello</b>", item.html)
         assertEquals(Rgba(10, 120, 220, 255), item.color)
+        assertTrue(item.allowNetwork)
+        assertTrue(item.allowStorage)
+        assertEquals("{\"v\":1,\"url\":\"https://example.com/sim\"}", item.sessionJson)
         assertEquals(12.0, item.rect.x, 1e-9)
     }
 
@@ -75,5 +84,8 @@ class BrowserAnchorTest {
         assertEquals("Simulation", item.title)
         assertEquals("https://example.com/sim", item.url)
         assertEquals("<b>hello</b>", item.html)
+        assertTrue(item.allowNetwork)
+        assertTrue(item.allowStorage)
+        assertTrue(item.sessionJson.contains("example.com"))
     }
 }

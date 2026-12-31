@@ -10,6 +10,7 @@ import org.junit.Test
 class BrowserWindowLogicTest {
     @Test fun secureDefaultsAreHttpsOnlyPrivateByDefaultCookiesAndJsBridgeFree() {
         val p = Preferences()
+        assertTrue(p.browserOfflineOnly)
         assertTrue(p.browserHttpsOnly)
         assertTrue(p.browserSafeBrowsing)
         assertTrue(p.browserJavaScript)
@@ -23,6 +24,7 @@ class BrowserWindowLogicTest {
         val custom = Preferences(
             browserHomepage = "https://example.org/start",
             browserSearchEngine = "brave",
+            browserOfflineOnly = false,
             browserHttpsOnly = false,
             browserJavaScript = false,
             browserThirdPartyCookies = true,
@@ -32,6 +34,7 @@ class BrowserWindowLogicTest {
         val back = Preferences.fromJson(custom.toJson())
         assertEquals("https://example.org/start", back.browserHomepage)
         assertEquals("brave", back.browserSearchEngine)
+        assertFalse(back.browserOfflineOnly)
         assertFalse(back.browserHttpsOnly)
         assertFalse(back.browserJavaScript)
         assertTrue(back.browserThirdPartyCookies)
@@ -45,6 +48,7 @@ class BrowserWindowLogicTest {
         )
         assertEquals(Preferences.BROWSER_DEFAULT_HOMEPAGE, unsafe.browserHomepage)
         assertEquals("ddg", unsafe.browserSearchEngine)
+        assertTrue(unsafe.browserOfflineOnly)
     }
 
     @Test fun inputBareHostsQueriesAndHomepageResolvePredictably() {

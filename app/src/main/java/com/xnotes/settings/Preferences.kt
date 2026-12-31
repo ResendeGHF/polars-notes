@@ -276,6 +276,8 @@ data class Preferences(
     val browserHomepage: String = BROWSER_DEFAULT_HOMEPAGE,
     /** Search engine id for a non-URL query: ddg | google | bing | brave. */
     val browserSearchEngine: String = "ddg",
+    /** Enforce offline-only browsing for every browser session; no network leaves the device. */
+    val browserOfflineOnly: Boolean = true,
     /** Block plain http:// navigation and subresources; HTTPS only by default. */
     val browserHttpsOnly: Boolean = true,
     /** Allow page JavaScript in the isolated floating browser. */
@@ -462,6 +464,7 @@ data class Preferences(
         .put("automatic_updates", automaticUpdates)
         .put("browser_homepage", browserHomepage)
         .put("browser_search_engine", browserSearchEngine)
+        .put("browser_offline_only", browserOfflineOnly)
         .put("browser_https_only", browserHttpsOnly)
         .put("browser_javascript", browserJavaScript)
         .put("browser_third_party_cookies", browserThirdPartyCookies)
@@ -822,6 +825,7 @@ data class Preferences(
                     if (low.startsWith("https://") || low.startsWith("http://") || low == "about:blank") u else BROWSER_DEFAULT_HOMEPAGE
                 },
                 browserSearchEngine = o.optString("browser_search_engine", "ddg").takeIf { it in BROWSER_SEARCH_ENGINES } ?: "ddg",
+                browserOfflineOnly = o.optBoolean("browser_offline_only", true),
                 browserHttpsOnly = o.optBoolean("browser_https_only", true),
                 browserJavaScript = o.optBoolean("browser_javascript", true),
                 browserThirdPartyCookies = o.optBoolean("browser_third_party_cookies", false),

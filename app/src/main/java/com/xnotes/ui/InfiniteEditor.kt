@@ -4131,6 +4131,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         url: String = "",
         html: String = "",
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+        allowNetwork: Boolean = false,
+        allowStorage: Boolean = false,
     ): com.xnotes.core.model.BrowserAnchorItem? {
         val centre = atContent ?: viewport.centerContent
         val size = com.xnotes.core.model.BrowserAnchorItem.ICON_SIZE / viewport.zoom.coerceAtLeast(0.5)
@@ -4141,11 +4143,20 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             url = url.trim().take(2048),
             html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
             color = color,
+            allowNetwork = allowNetwork,
+            allowStorage = allowStorage,
         )
+        item.uid = java.util.UUID.randomUUID().toString()
         if (!commitItem(item)) return null
         selection.select(listOf(item))
         publishOverlay()
         return item
+    }
+
+    fun storeBrowserSession(item: com.xnotes.core.model.BrowserAnchorItem) {
+        if (!document.containsRef(item)) return
+        markDirty()
+        view.publish()
     }
 
     fun tapBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem): Boolean {

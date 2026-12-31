@@ -573,8 +573,9 @@ private fun EditorScreen(
         var pendingInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPageInsert by remember { mutableStateOf<PendingPageInsert?>(null) }
         var pendingImagePage by remember { mutableStateOf<PendingPageInsert?>(null) }
-        var pendingHtmlPage by remember { mutableStateOf<PendingPageInsert?>(null) }
-        var pendingHtmlShortcut by remember { mutableStateOf<PendingInsert?>(null) }
+        var pendingHtmlPage by remember { mutableStateOf<PendingHtmlPage?>(null) }
+        var pendingHtmlShortcut by remember { mutableStateOf<PendingHtmlShortcut?>(null) }
+        var htmlInsertRequest by remember { mutableStateOf<HtmlInsertRequest?>(null) }
         var pendingModelInsert by remember { mutableStateOf<PendingInsert?>(null) }
         var pendingPhoto by remember { mutableStateOf<PendingPhoto?>(null) }
         var pendingImportInto by remember { mutableStateOf<String?>(null) }
@@ -1197,7 +1198,7 @@ private fun EditorScreen(
             if (uri == null || pending == null) return@rememberLauncherForActivityResult
             val name = displayNameOf(resolver, uri) ?: "page.html"
             scope.launch {
-                if (!pending.editor.insertHtmlPage(uri, name, pending.at)) {
+                if (!pending.editor.insertHtmlPage(uri, name, pending.at, pending.allowNetwork)) {
                     pending.editor.message = context.getString(R.string.html_import_failed)
                 }
             }
@@ -1210,7 +1211,7 @@ private fun EditorScreen(
             if (uri == null || pending == null) return@rememberLauncherForActivityResult
             val name = displayNameOf(resolver, uri) ?: "page.html"
             scope.launch {
-                if (!pending.editor.insertHtmlBrowserShortcut(uri, name, pending.at)) {
+                if (!pending.editor.insertHtmlBrowserShortcut(uri, name, pending.at, pending.allowNetwork, pending.allowStorage)) {
                     pending.editor.message = context.getString(R.string.html_shortcut_failed)
                 }
             }
@@ -2394,12 +2395,10 @@ private fun EditorScreen(
                             imagePageLauncher.launch(arrayOf("image/*"))
                         },
                         onInsertHtmlPage = { pane ->
-                            pendingHtmlPage = PendingPageInsert(pane, pane.pageIndex + 1)
-                            htmlPageLauncher.launch(arrayOf("*/*"))
+                            htmlInsertRequest = HtmlInsertRequest(pane, shortcut = false, at = pane.pageIndex + 1, atContent = null)
                         },
                         onInsertHtmlShortcut = { pane, at ->
-                            pendingHtmlShortcut = PendingInsert(pane, at)
-                            htmlShortcutLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "*/*"))
+                            htmlInsertRequest = HtmlInsertRequest(pane, shortcut = true, at = 0, atContent = at)
                         },
                         onOpenBrowser = { pane -> pane.openBrowser() },
                         onOpenMathStudio = { openMathStudio() },
@@ -2722,6 +2721,24 @@ private fun EditorScreen(
                 ) { req.proceed(com.xnotes.core.model.HtmlExportMode.PLACEHOLDER) }
             }
         }
+        htmlInsertRequest?.let { req ->
+            req.editor.prefsVersion
+            com.xnotes.ui.HtmlInsertDialog(
+                shortcut = req.shortcut,
+                prefs = req.editor.preferences,
+                onDismiss = { htmlInsertRequest = null },
+                onConfirm = { opts ->
+                    htmlInsertRequest = null
+                    if (req.shortcut) {
+                        pendingHtmlShortcut = PendingHtmlShortcut(req.editor, req.atContent, opts.allowNetwork, opts.allowStorage)
+                        htmlShortcutLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "*/*"))
+                    } else {
+                        pendingHtmlPage = PendingHtmlPage(req.editor, req.at, opts.allowNetwork)
+                        htmlPageLauncher.launch(arrayOf("*/*"))
+                    }
+                },
+            )
+        }
         leanExportRequest?.let { req ->
             com.xnotes.ui.SheetDialog(
                 title = stringResource(R.string.lean_export_pdf_title),
@@ -3007,6 +3024,25 @@ private class NoteLinkRequest(
 
 /** Pages about to go into [editor] before page [at], once a picker or the camera returns. */
 private class PendingPageInsert(val editor: Editor, val at: Int)
+
+/** HTML insert modal request: a page after [at] or a browser icon at [atContent]. */
+private class HtmlInsertRequest(
+    val editor: Editor,
+    val shortcut: Boolean,
+    val at: Int,
+    val atContent: com.xnotes.core.geometry.Pt?,
+)
+
+/** A picked HTML page waiting on import, with its per-item network permission. */
+private class PendingHtmlPage(val editor: Editor, val at: Int, val allowNetwork: Boolean)
+
+/** A picked HTML browser icon waiting on import, with its per-item network/storage permissions. */
+private class PendingHtmlShortcut(
+    val editor: Editor,
+    val at: com.xnotes.core.geometry.Pt?,
+    val allowNetwork: Boolean,
+    val allowStorage: Boolean,
+)
 
 /** A photo being taken into [file]: for [editor]'s page [page] when set, else placed at [at]. */
 private class PendingPhoto(val editor: Editor, val file: java.io.File, val at: com.xnotes.core.geometry.Pt?, val page: Int?)

@@ -4,14 +4,19 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xnotes.R
+import com.xnotes.core.model.BrowserAnchorItem
 import com.xnotes.settings.Preferences
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
@@ -72,6 +79,12 @@ data class BrowserRequest(
     val url: String = "",
     /** Inline local HTML; loaded offline into a sandboxed virtual origin. */
     val html: String? = null,
+    /** Per-item network permission; effective only when Browser preferences allow internet too. */
+    val allowNetwork: Boolean = true,
+    /** Per-item history/cookie persistence permission; effective only when global private mode is off. */
+    val allowStorage: Boolean = false,
+    /** The note-local browser icon that owns this sandboxed session, or null for an ephemeral tab. */
+    val anchor: BrowserAnchorItem? = null,
     /** Distinguishes repeated requests for the same URL so an open window still reloads it. */
     val requestId: Long = System.nanoTime(),
 )
@@ -114,27 +127,135 @@ internal fun isAllowedBrowserUrl(url: String, prefs: Preferences): Boolean {
     }
 }
 
-private fun isAllowedSubresource(url: String, prefs: Preferences, offlineHtml: Boolean): Boolean {
+private fun isAllowedSubresource(url: String, prefs: Preferences, networkAllowed: Boolean): Boolean {
     val raw = url.trim()
     val scheme = raw.substringBefore(':', "").lowercase()
     if (scheme == "data" || scheme == "blob") return true
-    if (offlineHtml) return false
+    if (!networkAllowed) return false
     return isAllowedBrowserUrl(raw, prefs)
 }
 
+/** Per-session runtime: preserved across minimize/background because it holds only in-memory state. */
+private class BrowserRuntime(
+    val request: BrowserRequest,
+    val initialUrl: String,
+    restored: BrowserSessionData,
+) {
+    var address by mutableStateOf(restored.currentUrl.ifBlank { initialUrl })
+    var pageTitle by mutableStateOf(restored.title.ifBlank { request.title })
+    var currentUrl by mutableStateOf(restored.currentUrl.ifBlank { initialUrl })
+    var loading by mutableStateOf(restored.currentUrl.isBlank() && request.html == null)
+    var progress by mutableIntStateOf(0)
+    var history by mutableStateOf(restored.history)
+    var historyIndex by mutableIntStateOf(if (restored.history.isEmpty()) -1 else restored.historyIndex.coerceIn(0, restored.history.lastIndex))
+    var blocked by mutableStateOf(false)
+    var offlineBlocked by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var cookies: Map<String, String> = restored.cookies
+    var web: WebView? = null
+    /** True once this session's snapshot was saved and its native stores cleared. */
+    var tornDown: Boolean = false
+}
+
 /**
- * Minimal floating browser over the canvas. It owns a single hardened system WebView (no JS bridge,
- * no file/content access, safe browsing, isolated cookies, mixed content blocked) created only while
- * this composable is open, collapsed, or backgrounded, and destroyed the moment it leaves.
+ * Only one browser sandbox may be live process-wide at a time; opening another session evicts and
+ * clears the previous one synchronously so cookie jars/data never overlap across panes or notes.
+ */
+private object BrowserSessionArbiter {
+    private var active: Any? = null
+    private var evict: (() -> Unit)? = null
+
+    fun claim(key: Any, onEvict: () -> Unit) {
+        if (active != null && active !== key) {
+            val old = evict
+            active = null
+            evict = null
+            runCatching { old?.invoke() }
+        }
+        active = key
+        evict = onEvict
+    }
+
+    fun release(key: Any) {
+        if (active === key) {
+            active = null
+            evict = null
+        }
+    }
+}
+
+private fun recordUrl(rt: BrowserRuntime, url: String) {
+    val clean = url.trim()
+    if (!BrowserPolicy.isWebUrl(clean)) return
+    val (history, index) = BrowserPolicy.recordVisit(rt.history, rt.historyIndex, clean)
+    if (history !== rt.history || index != rt.historyIndex) {
+        rt.history = history
+        rt.historyIndex = index
+    }
+}
+
+private fun collectCookies(web: WebView?, history: List<String>, currentUrl: String): Map<String, String> {
+    if (web == null) return emptyMap()
+    val cm = CookieManager.getInstance()
+    val urls = LinkedHashSet<String>()
+    if (BrowserPolicy.isWebUrl(currentUrl)) urls.add(currentUrl)
+    for (u in history.asReversed()) if (BrowserPolicy.isWebUrl(u)) urls.add(u)
+    val out = LinkedHashMap<String, String>()
+    var total = 0
+    for (u in urls) {
+        if (out.size >= BrowserPolicy.MAX_HISTORY) break
+        val cookie = runCatching { cm.getCookie(u) }.getOrNull()?.trim().orEmpty()
+        if (cookie.isEmpty()) continue
+        if (total + cookie.length > BrowserPolicy.MAX_COOKIE_CHARS) continue
+        out[u] = cookie
+        total += cookie.length
+    }
+    return out
+}
+
+private fun restoreCookies(cm: CookieManager, cookies: Map<String, String>) {
+    for ((url, cookieString) in cookies) {
+        val secure = url.trim().lowercase().startsWith("https://")
+        for (token in cookieString.split(';')) {
+            val pair = token.trim()
+            if (!pair.contains('=')) continue
+            val header = pair + "; path=/" + (if (secure) "; Secure" else "") + "; HttpOnly"
+            runCatching { cm.setCookie(url, header) }
+        }
+    }
+}
+
+/** Wipe every native browser data store so nothing is collected or retained between sessions. */
+private fun clearBrowserWebData(context: Context) {
+    runCatching {
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(false)
+        cm.removeAllCookies(null)
+        cm.flush()
+    }
+    runCatching { WebStorage.getInstance().deleteAllData() }
+    runCatching {
+        val db = WebViewDatabase.getInstance(context)
+        db.clearFormData()
+        db.clearHttpAuthUsernamePassword()
+        db.clearUsernamePassword()
+    }
+}
+
+/**
+ * Floating browser over the canvas, built on the OS-updated sandboxed system WebView/Chromium.
  *
- * It is deliberately built on Android's sandboxed, OS-updated WebView/Chromium: embedding
- * Firefox/IronFox GeckoView would add a huge native engine that cannot be fetched or built in this
- * offline app and would dwarf the core APK.
+ * Security model: browser preferences are a global read-only policy inherited by every session.
+ * Internet requires both the global Offline-only switch off and the item's own allowNetwork flag;
+ * history/cookies persist only when the item allows storage (and global private mode is off) and
+ * live solely inside the note's browser icon. By default everything is ephemeral: no DOM storage,
+ * no disk cache, cookies rejected, and every native store is cleared when the WebView is destroyed.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
     val request = editor.browserRequest ?: return
+    editor.prefsVersion
     val prefs = editor.preferences
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -146,117 +267,213 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
     var heightFraction by remember(editor) { mutableFloatStateOf(0.78f) }
     var minimized by remember(editor) { mutableStateOf(false) }
     var lifecycleActive by remember(editor) { mutableStateOf(true) }
-    val initialUrl = request.url.ifBlank { if (request.html == null) prefs.browserHomepage else "" }
-    var address by remember(request) { mutableStateOf(initialUrl) }
-    var pageTitle by remember(request) { mutableStateOf(request.title) }
-    var currentUrl by remember(request) { mutableStateOf(initialUrl) }
-    var loading by remember(request) { mutableStateOf(request.html == null) }
-    var progress by remember(request) { mutableIntStateOf(0) }
-    var canBack by remember(request) { mutableStateOf(false) }
-    var canForward by remember(request) { mutableStateOf(false) }
-    var blocked by remember(request) { mutableStateOf(false) }
-    var failed by remember(request) { mutableStateOf(false) }
-    val webRef = remember { arrayOfNulls<WebView>(1) }
-    val lastNav = remember { arrayOfNulls<String>(1) }
-    val offlineHtml = request.html != null
-    val prefsNow by rememberUpdatedState(prefs)
-    val offlineNow by rememberUpdatedState(offlineHtml)
+    val prefsState = rememberUpdatedState(prefs)
 
-    fun destroyWeb() {
-        webRef[0]?.let { wv ->
+    val networkAllowed = BrowserPolicy.networkAllowed(prefs, request.allowNetwork)
+    val storageAllowed = BrowserPolicy.storageAllowed(prefs, request.allowStorage)
+    val initialUrl = request.url.ifBlank { if (request.html == null) prefs.browserHomepage else "" }
+    val restored = remember(request.requestId) {
+        val anchor = request.anchor
+        if (storageAllowed && anchor != null) {
+            BrowserPolicy.decodeSession(anchor.sessionJson) ?: BrowserSessionData()
+        } else BrowserSessionData()
+    }
+    val rt = remember(request.requestId) { BrowserRuntime(request, initialUrl, restored) }
+    val activeRtRef = remember { arrayOfNulls<BrowserRuntime>(1) }
+    var generation by remember(request.requestId) { mutableIntStateOf(0) }
+
+    fun teardownRuntime(target: BrowserRuntime) {
+        if (target.tornDown && target.web == null) return
+        val p = prefsState.value
+        val anchor = target.request.anchor
+        val storage = BrowserPolicy.storageAllowed(p, target.request.allowStorage)
+        if (anchor != null) {
+            if (storage) {
+                val cookies = if (target.web != null) collectCookies(target.web, target.history, target.currentUrl) else target.cookies
+                target.cookies = cookies
+                val data = BrowserSessionData(
+                    currentUrl = target.currentUrl,
+                    title = target.pageTitle,
+                    history = target.history,
+                    historyIndex = target.historyIndex,
+                    cookies = cookies,
+                    anchorAllowNetwork = anchor.allowNetwork,
+                    anchorAllowStorage = anchor.allowStorage,
+                )
+                editor.updateBrowserSession(anchor, BrowserPolicy.encodeSession(data))
+            } else {
+                target.cookies = emptyMap()
+                if (anchor.sessionJson.isNotEmpty()) editor.updateBrowserSession(anchor, "")
+            }
+        } else {
+            target.cookies = emptyMap()
+        }
+        target.web?.let { wv ->
             runCatching { wv.stopLoading() }
-            runCatching { wv.loadUrl("about:blank") }
-            runCatching { (wv.parent as? android.view.ViewGroup)?.removeView(wv) }
+            runCatching { wv.clearCache(true) }
+            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
             runCatching { wv.destroy() }
         }
-        webRef[0] = null
-        if (prefs.browserPrivateMode) {
-            runCatching { CookieManager.getInstance().removeAllCookies(null) }
-            runCatching { CookieManager.getInstance().flush() }
-        }
-    }
-    fun syncNav() {
-        val wv = webRef[0] ?: return
-        canBack = wv.canGoBack()
-        canForward = wv.canGoForward()
-        val live = wv.url?.takeIf { it != "about:blank" && !it.startsWith("data:") }
-        if (live != null) currentUrl = live
-    }
-    fun loadTarget(wv: WebView, target: String) {
-        if (!isAllowedBrowserUrl(target, prefs)) {
-            blocked = true
-            return
-        }
-        blocked = false
-        failed = false
-        lastNav[0] = target
-        wv.loadUrl(target)
-    }
-    fun loadAddress() {
-        val target = browserInputToUrl(address, prefs)
-        if (!isAllowedBrowserUrl(target, prefs)) {
-            blocked = true
-            return
-        }
-        loadTarget(webRef[0] ?: return, target)
-    }
-    fun loadRequest(wv: WebView) {
-        if (request.html != null) {
-            loading = true
-            blocked = false
-            failed = false
-            val doc = if (request.html.contains("<html", ignoreCase = true)) {
-                request.html
-            } else {
-                "<!doctype html><html><head><meta charset=\"utf-8\">" +
-                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body>" +
-                    request.html + "</body></html>"
-            }
-            wv.loadDataWithBaseURL("https://$BROWSER_LOCAL_HOST/", doc, "text/html", "utf-8", null)
-        } else {
-            val target = currentUrl.ifBlank { request.url.ifBlank { prefs.browserHomepage } }
-            loading = true
-            blocked = false
-            failed = false
-            loadTarget(wv, target)
-        }
+        target.web = null
+        target.tornDown = true
+        clearBrowserWebData(context)
     }
 
-    // Destroy the WebView while collapsed or backgrounded so no engine memory or timers remain.
-    DisposableEffect(lifecycle, minimized, lifecycleActive) {
+    DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    if (webRef[0] != null) destroyWeb()
-                    lifecycleActive = false
-                }
-                Lifecycle.Event.ON_START -> {
-                    if (!lifecycleActive) lifecycleActive = true
-                }
+                Lifecycle.Event.ON_STOP -> lifecycleActive = false
+                Lifecycle.Event.ON_START -> lifecycleActive = true
                 else -> Unit
             }
         }
         lifecycle.lifecycle.addObserver(observer)
-        if (minimized || !lifecycleActive) destroyWeb()
-        onDispose {
-            lifecycle.lifecycle.removeObserver(observer)
-            if (minimized || !lifecycleActive) destroyWeb()
-        }
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
 
-    // A new request reuses the open window: navigate the existing WebView once, or let it be
-    // loaded fresh when the window is restored from collapsed/background.
-    LaunchedEffect(request) {
-        if (minimized || !lifecycleActive) return@LaunchedEffect
-        webRef[0]?.let { loadRequest(it) }
+    LaunchedEffect(rt, minimized, lifecycleActive) {
+        val prev = activeRtRef[0]
+        if (prev != null && prev !== rt) {
+            teardownRuntime(prev)
+            // Reopening the same icon while its window is open keeps that icon's latest sandbox state.
+            if (prev.request.anchor != null && prev.request.anchor === rt.request.anchor) {
+                rt.address = prev.address
+                rt.pageTitle = prev.pageTitle
+                rt.currentUrl = prev.currentUrl
+                rt.history = prev.history
+                rt.historyIndex = prev.historyIndex
+                rt.cookies = prev.cookies
+            }
+        }
+        activeRtRef[0] = rt
+        if (minimized || !lifecycleActive) {
+            teardownRuntime(rt)
+            BrowserSessionArbiter.release(rt)
+            generation = 0
+        } else {
+            if (prev != null && prev !== rt) BrowserSessionArbiter.release(prev)
+            BrowserSessionArbiter.claim(rt) {
+                teardownRuntime(rt)
+                editor.closeBrowser()
+            }
+            if (rt.web == null) {
+                // A restored WebView must start from a clean native cookie store; teardown marked
+                // the previous one torn down, so allow creating a fresh sandbox.
+                rt.tornDown = false
+                generation++
+            }
+        }
+    }
+    LaunchedEffect(request.requestId) {
+        val anchor = request.anchor ?: return@LaunchedEffect
+        if (!BrowserPolicy.storageAllowed(prefsState.value, request.allowStorage) && anchor.sessionJson.isNotEmpty()) {
+            editor.updateBrowserSession(anchor, "")
+        }
+    }
+    LaunchedEffect(networkAllowed, storageAllowed) {
+        // Live policy updates: existing session keeps its page but future navigation/cookies obey new prefs.
+        rt.web?.let { wv ->
+            runCatching { wv.settings.blockNetworkLoads = !networkAllowed }
+            runCatching { CookieManager.getInstance().setAcceptCookie(storageAllowed) }
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, prefsState.value.browserThirdPartyCookies && storageAllowed) }
+            runCatching { wv.settings.javaScriptEnabled = prefsState.value.browserJavaScript }
+            runCatching { wv.settings.safeBrowsingEnabled = prefsState.value.browserSafeBrowsing }
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            destroyWeb()
+            val active = activeRtRef[0]
+            if (active != null) {
+                teardownRuntime(active)
+                BrowserSessionArbiter.release(active)
+                activeRtRef[0] = null
+            }
             editor.closeBrowser()
         }
     }
+
+    fun urlAllowed(target: String): Boolean {
+        val p = prefsState.value
+        if (!BrowserPolicy.networkAllowed(p, request.allowNetwork) && !target.equals("about:blank", true)) return false
+        return isAllowedBrowserUrl(target, p)
+    }
+
+    fun loadTarget(target: String) {
+        val clean = target.trim()
+        if (!BrowserPolicy.networkAllowed(prefsState.value, request.allowNetwork) && !clean.equals("about:blank", true)) {
+            rt.offlineBlocked = true
+            rt.blocked = false
+            rt.loading = false
+            return
+        }
+        if (!isAllowedBrowserUrl(clean, prefsState.value)) {
+            rt.offlineBlocked = false
+            rt.blocked = true
+            rt.loading = false
+            return
+        }
+        rt.offlineBlocked = false
+        rt.blocked = false
+        rt.failed = false
+        rt.loading = true
+        if (BrowserPolicy.isWebUrl(clean)) {
+            rt.currentUrl = clean
+            rt.address = clean
+            recordUrl(rt, clean)
+        }
+        rt.web?.loadUrl(clean)
+    }
+
+    fun loadAddress() {
+        val target = browserInputToUrl(rt.address, prefsState.value)
+        loadTarget(target)
+    }
+
+    fun loadRequest(wv: WebView) {
+        val p = prefsState.value
+        val inline = request.html
+        val restoredWeb = BrowserPolicy.isWebUrl(rt.currentUrl) &&
+            BrowserPolicy.networkAllowed(p, request.allowNetwork)
+        if (inline != null && !restoredWeb) {
+            rt.loading = true
+            rt.blocked = false
+            rt.offlineBlocked = false
+            rt.failed = false
+            val doc = if (inline.contains("<html", ignoreCase = true)) {
+                inline
+            } else {
+                "<!doctype html><html><head><meta charset=\"utf-8\">" +
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body>" +
+                    inline + "</body></html>"
+            }
+            wv.loadDataWithBaseURL("https://$BROWSER_LOCAL_HOST/", doc, "text/html", "utf-8", null)
+            return
+        }
+        val target = rt.currentUrl.ifBlank { initialUrl.ifBlank { p.browserHomepage } }
+        if (!BrowserPolicy.networkAllowed(p, request.allowNetwork) && !target.equals("about:blank", true)) {
+            rt.offlineBlocked = true
+            rt.loading = false
+            return
+        }
+        if (!isAllowedBrowserUrl(target, p)) {
+            rt.blocked = true
+            rt.loading = false
+            return
+        }
+        rt.loading = true
+        rt.blocked = false
+        rt.offlineBlocked = false
+        rt.failed = false
+        if (BrowserPolicy.isWebUrl(target)) {
+            rt.currentUrl = target
+            recordUrl(rt, target)
+        }
+        wv.loadUrl(target)
+    }
+
+    val canBack = rt.historyIndex > 0
+    val canForward = rt.historyIndex >= 0 && rt.historyIndex < rt.history.lastIndex
 
     BoxWithConstraints(modifier.fillMaxSize().padding(LocalToolbarCover.current).padding(4.dp)) {
         val margin = 4.dp
@@ -328,7 +545,7 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text(
-                                pageTitle.ifBlank { request.title },
+                                rt.pageTitle.ifBlank { request.title },
                                 color = palette.text.toComposeColor(),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -336,7 +553,7 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                stringResource(if (request.html != null) R.string.browser_offline else R.string.browser_secure),
+                                stringResource(if (!networkAllowed) R.string.browser_offline else R.string.browser_secure),
                                 color = palette.textDim.toComposeColor(),
                                 fontSize = 9.5.sp,
                                 maxLines = 1,
@@ -361,9 +578,18 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                             stringResource(R.string.browser_back),
                             if (canBack) palette.text else palette.disabled,
                         ) {
-                            if (webRef[0]?.canGoBack() == true) {
-                                webRef[0]?.goBack()
-                                syncNav()
+                            val idx = rt.historyIndex
+                            if (idx > 0) {
+                                val next = idx - 1
+                                val target = rt.history[next]
+                                rt.historyIndex = next
+                                rt.address = target
+                                rt.currentUrl = target
+                                rt.blocked = false
+                                rt.offlineBlocked = false
+                                rt.failed = false
+                                rt.loading = true
+                                rt.web?.loadUrl(target)
                             }
                         }
                         BrowserHeaderIcon(
@@ -371,20 +597,29 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                             stringResource(R.string.browser_forward),
                             if (canForward) palette.text else palette.disabled,
                         ) {
-                            if (webRef[0]?.canGoForward() == true) {
-                                webRef[0]?.goForward()
-                                syncNav()
+                            val idx = rt.historyIndex
+                            if (idx >= 0 && idx < rt.history.lastIndex) {
+                                val next = idx + 1
+                                val target = rt.history[next]
+                                rt.historyIndex = next
+                                rt.address = target
+                                rt.currentUrl = target
+                                rt.blocked = false
+                                rt.offlineBlocked = false
+                                rt.failed = false
+                                rt.loading = true
+                                rt.web?.loadUrl(target)
                             }
                         }
                         BrowserHeaderIcon(XnotesIcons.restore, stringResource(R.string.browser_reload), palette.textDim) {
-                            val wv = webRef[0] ?: return@BrowserHeaderIcon
-                            if (request.html != null) loadRequest(wv) else {
-                                wv.reload()
-                            }
+                            val wv = rt.web ?: return@BrowserHeaderIcon
+                            if (request.html != null && !BrowserPolicy.isWebUrl(rt.currentUrl)) loadRequest(wv) else wv.reload()
                         }
                         BrowserHeaderIcon(XnotesIcons.home, stringResource(R.string.browser_home), palette.textDim) {
-                            address = prefs.browserHomepage
-                            if (request.html == null) loadTarget(webRef[0] ?: return@BrowserHeaderIcon, prefs.browserHomepage)
+                            rt.address = prefsState.value.browserHomepage
+                            if (request.html == null || BrowserPolicy.isWebUrl(rt.currentUrl)) {
+                                loadTarget(prefsState.value.browserHomepage)
+                            }
                         }
                         Box(
                             Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(8.dp))
@@ -394,8 +629,8 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             BasicTextField(
-                                value = address,
-                                onValueChange = { address = it.take(2048) },
+                                value = rt.address,
+                                onValueChange = { rt.address = it.take(2048) },
                                 singleLine = true,
                                 textStyle = TextStyle(color = palette.text.toComposeColor(), fontSize = 12.5.sp),
                                 cursorBrush = SolidColor(palette.accent.toComposeColor()),
@@ -404,102 +639,139 @@ internal fun BrowserWindow(editor: Editor, modifier: Modifier = Modifier) {
                         }
                         BrowserHeaderIcon(XnotesIcons.next, stringResource(R.string.browser_go), palette.accent) { loadAddress() }
                     }
-                    if (loading) {
+                    if (rt.loading) {
                         LinearProgressIndicator(
-                            progress = { progress.coerceIn(0, 100) / 100f },
+                            progress = { rt.progress.coerceIn(0, 100) / 100f },
                             modifier = Modifier.fillMaxWidth().height(2.dp),
                             color = palette.accent.toComposeColor(),
                         )
                     }
-                    if (blocked || failed) {
+                    if (rt.offlineBlocked || rt.blocked || rt.failed) {
                         Text(
-                            stringResource(if (blocked) R.string.browser_blocked else R.string.browser_load_failed),
+                            stringResource(
+                                when {
+                                    rt.offlineBlocked -> R.string.browser_internet_disabled
+                                    rt.blocked -> R.string.browser_blocked
+                                    else -> R.string.browser_load_failed
+                                },
+                            ),
                             color = palette.danger.toComposeColor(),
                             fontSize = 12.sp,
                             modifier = Modifier.fillMaxWidth().background(palette.menuBg.toComposeColor()).padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
-                        if (lifecycleActive) {
-                            AndroidView(
-                                modifier = Modifier.fillMaxSize(),
-                                factory = { ctx ->
-                                    hardenedBrowserWebView(ctx, prefs, offlineHtml = offlineHtml).apply {
-                                        webChromeClient = object : WebChromeClient() {
-                                            override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
+                        if (lifecycleActive && generation > 0) {
+                            key(generation, rt.request.requestId) {
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx ->
+                                        val p = prefsState.value
+                                        val allowNet = BrowserPolicy.networkAllowed(p, request.allowNetwork)
+                                        val allowStore = BrowserPolicy.storageAllowed(p, request.allowStorage)
+                                        val wv = hardenedBrowserWebView(ctx, p, allowNet, allowStore)
+                                        rt.web = wv
+                                        wv.webChromeClient = object : WebChromeClient() {
+                                            override fun onProgressChanged(view: WebView?, newProgress: Int) { rt.progress = newProgress }
                                             override fun onReceivedTitle(view: WebView?, title: String?) {
-                                                if (!title.isNullOrBlank()) pageTitle = title
+                                                if (!title.isNullOrBlank()) rt.pageTitle = title
                                             }
                                         }
-                                        webViewClient = object : WebViewClient() {
+                                        wv.webViewClient = object : WebViewClient() {
                                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                                loading = true
-                                                blocked = false
-                                                failed = false
-                                                if (!url.isNullOrBlank() && url != "about:blank" && !url.startsWith("data:")) {
-                                                    currentUrl = url
-                                                    address = url
+                                                rt.loading = true
+                                                rt.blocked = false
+                                                rt.offlineBlocked = false
+                                                rt.failed = false
+                                                if (!url.isNullOrBlank() && BrowserPolicy.isWebUrl(url)) {
+                                                    rt.currentUrl = url
+                                                    rt.address = url
+                                                    recordUrl(rt, url)
                                                 }
-                                                syncNav()
                                             }
                                             override fun onPageFinished(view: WebView?, url: String?) {
-                                                loading = false
-                                                if (!url.isNullOrBlank() && url != "about:blank" && !url.startsWith("data:")) {
-                                                    currentUrl = url
-                                                    if (address.isBlank() || address == request.url) address = url
+                                                rt.loading = false
+                                                if (!url.isNullOrBlank() && BrowserPolicy.isWebUrl(url)) {
+                                                    rt.currentUrl = url
+                                                    if (rt.address.isBlank() || rt.address == request.url) rt.address = url
+                                                    recordUrl(rt, url)
                                                 }
-                                                syncNav()
                                             }
                                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request?.isForMainFrame == true) {
-                                                    failed = true
-                                                    loading = false
+                                                    rt.failed = true
+                                                    rt.loading = false
                                                 }
                                             }
                                             @Deprecated("Deprecated in Java")
                                             override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
                                                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                                                    failed = true
-                                                    loading = false
+                                                    rt.failed = true
+                                                    rt.loading = false
                                                 }
                                             }
                                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                                 val u = request?.url?.toString() ?: return true
-                                                if (!isAllowedBrowserUrl(u, prefsNow)) {
-                                                    blocked = true
-                                                    return true
-                                                }
-                                                blocked = false
-                                                return false
+                                                return !handleNavigation(u)
                                             }
                                             @Deprecated("Deprecated in Java")
                                             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                                                 val u = url ?: return true
-                                                if (!isAllowedBrowserUrl(u, prefsNow)) {
-                                                    blocked = true
-                                                    return true
-                                                }
-                                                blocked = false
-                                                return false
+                                                return !handleNavigation(u)
                                             }
-                                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                                val url = request?.url?.toString() ?: return blockedBrowserResponse()
-                                                return if (isAllowedSubresource(url, prefsNow, offlineHtml = offlineNow)) null else blockedBrowserResponse()
+                                            private fun handleNavigation(u: String): Boolean {
+                                                val pNow = prefsState.value
+                                                if (!BrowserPolicy.networkAllowed(pNow, request.allowNetwork) && !u.equals("about:blank", true)) {
+                                                    rt.offlineBlocked = true
+                                                    rt.blocked = false
+                                                    return false
+                                                }
+                                                if (!isAllowedBrowserUrl(u, pNow)) {
+                                                    rt.offlineBlocked = false
+                                                    rt.blocked = true
+                                                    return false
+                                                }
+                                                rt.blocked = false
+                                                rt.offlineBlocked = false
+                                                return true
+                                            }
+                                            override fun shouldInterceptRequest(view: WebView?, req: WebResourceRequest?): WebResourceResponse? {
+                                                val url = req?.url?.toString() ?: return blockedBrowserResponse()
+                                                val pNow = prefsState.value
+                                                val allowNetNow = BrowserPolicy.networkAllowed(pNow, request.allowNetwork)
+                                                return if (isAllowedSubresource(url, pNow, allowNetNow)) null else blockedBrowserResponse()
                                             }
                                         }
-                                        webRef[0] = this
-                                        loadRequest(this)
-                                    }
-                                },
-                                update = { wv ->
-                                    wv.settings.javaScriptEnabled = prefs.browserJavaScript
-                                    wv.settings.safeBrowsingEnabled = prefs.browserSafeBrowsing
-                                    wv.settings.cacheMode = if (prefs.browserPrivateMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-                                    wv.settings.blockNetworkLoads = offlineHtml
-                                    CookieManager.getInstance().setAcceptCookie(!prefs.browserPrivateMode)
-                                    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, prefs.browserThirdPartyCookies && !prefs.browserPrivateMode)
-                                },
-                            )
+                                        val cm = CookieManager.getInstance()
+                                        cm.setAcceptCookie(allowStore)
+                                        runCatching { cm.setAcceptThirdPartyCookies(wv, p.browserThirdPartyCookies && allowStore) }
+                                        val restore = if (allowStore) rt.cookies else emptyMap()
+                                        val handler = Handler(Looper.getMainLooper())
+                                        cm.removeAllCookies {
+                                            handler.post {
+                                                if (rt.web === wv) {
+                                                    if (allowStore) {
+                                                        restoreCookies(cm, restore)
+                                                        runCatching { cm.flush() }
+                                                    }
+                                                    loadRequest(wv)
+                                                }
+                                            }
+                                        }
+                                        wv
+                                    },
+                                    update = { wv ->
+                                        val p = prefsState.value
+                                        val allowNet = BrowserPolicy.networkAllowed(p, request.allowNetwork)
+                                        val allowStore = BrowserPolicy.storageAllowed(p, request.allowStorage)
+                                        runCatching { wv.settings.javaScriptEnabled = p.browserJavaScript }
+                                        runCatching { wv.settings.safeBrowsingEnabled = p.browserSafeBrowsing }
+                                        runCatching { wv.settings.blockNetworkLoads = !allowNet }
+                                        runCatching { CookieManager.getInstance().setAcceptCookie(allowStore) }
+                                        runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, p.browserThirdPartyCookies && allowStore) }
+                                    },
+                                )
+                            }
                         }
                         Box(
                             Modifier.align(Alignment.BottomEnd).size(34.dp).then(resizeMod),
@@ -528,11 +800,12 @@ private fun BrowserHeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVec
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun hardenedBrowserWebView(ctx: Context, prefs: Preferences, offlineHtml: Boolean): WebView = WebView(ctx).apply {
+private fun hardenedBrowserWebView(ctx: Context, prefs: Preferences, networkAllowed: Boolean, storageAllowed: Boolean): WebView = WebView(ctx).apply {
     setBackgroundColor(android.graphics.Color.WHITE)
     settings.apply {
         javaScriptEnabled = prefs.browserJavaScript
-        domStorageEnabled = !prefs.browserPrivateMode
+        // No DOM storage/IndexedDB: only explicit bounded cookie/history snapshots may persist.
+        domStorageEnabled = false
         databaseEnabled = false
         allowFileAccess = false
         allowContentAccess = false
@@ -552,12 +825,11 @@ private fun hardenedBrowserWebView(ctx: Context, prefs: Preferences, offlineHtml
         loadWithOverviewMode = true
         useWideViewPort = true
         textZoom = 100
-        cacheMode = if (prefs.browserPrivateMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-        // Inline HTML is completely offline: no network stack at all, only inline/data assets.
-        if (offlineHtml) blockNetworkLoads = true
+        cacheMode = WebSettings.LOAD_NO_CACHE
+        blockNetworkLoads = !networkAllowed
     }
-    CookieManager.getInstance().setAcceptCookie(!prefs.browserPrivateMode)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(this, prefs.browserThirdPartyCookies && !prefs.browserPrivateMode)
+    CookieManager.getInstance().setAcceptCookie(storageAllowed)
+    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, prefs.browserThirdPartyCookies && storageAllowed) }
     setOnLongClickListener { true }
     isHorizontalScrollBarEnabled = false
     overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS

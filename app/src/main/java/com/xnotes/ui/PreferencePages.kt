@@ -226,6 +226,7 @@ private fun resetPage(s: PrefsState, c: PrefCategory) {
             p.copy(
                 browserHomepage = d.browserHomepage,
                 browserSearchEngine = d.browserSearchEngine,
+                browserOfflineOnly = d.browserOfflineOnly,
                 browserHttpsOnly = d.browserHttpsOnly,
                 browserJavaScript = d.browserJavaScript,
                 browserThirdPartyCookies = d.browserThirdPartyCookies,

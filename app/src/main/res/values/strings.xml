@@ -3667,7 +3667,7 @@
     <string name="html_previous_page">Previous page</string>
     <string name="html_next_page">Next page</string>
     <string name="html_allow_network">Allow internet access</string>
-    <string name="html_allow_network_hint">Off keeps the page strictly offline. Local JS, CSS and assets always work.</string>
+    <string name="html_allow_network_hint">Off keeps the page strictly offline. Local JS, CSS and assets always work. Internet also requires Preferences → Browser → Offline only to be off.</string>
     <string name="html_import_failed">Could not import the HTML page</string>
     <string name="html_animation_inserted">Inserted HTML animation: %1$s</string>
     <string name="html_export_title">Interactive HTML pages</string>
@@ -3880,15 +3880,13 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="browser_engine_bing">Bing</string>
     <string name="browser_engine_brave">Brave Search</string>
     <string name="pref_browser_security">Security and privacy</string>
-    <string name="pref_browser_security_info">Uses the Android system WebView (Chromium), updated by the OS. No JavaScript bridge, no file or content access, mixed content blocked, and nothing starts until a browser window is opened.</string>
     <string name="pref_browser_https_only">HTTPS only</string>
     <string name="pref_browser_https_only_desc">Block plain http:// pages and subresources.</string>
     <string name="pref_browser_javascript">JavaScript</string>
     <string name="pref_browser_javascript_desc">Allow page scripts in the isolated browser window.</string>
     <string name="pref_browser_third_party_cookies">Third-party cookies</string>
-    <string name="pref_browser_third_party_cookies_desc">Off by default; ignored in private mode.</string>
+    <string name="pref_browser_third_party_cookies_desc">Off by default; ignored unless an HTML icon also allows storage and private mode is off.</string>
     <string name="pref_browser_private_mode">Private mode</string>
-    <string name="pref_browser_private_mode_desc">Keep no cookies or cache between browser windows.</string>
     <string name="pref_browser_safe_browsing">Safe Browsing</string>
     <string name="pref_browser_safe_browsing_desc">Ask the system WebView to warn about dangerous sites.</string>
     <string name="browser_open">Open in browser</string>
@@ -3904,4 +3902,20 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="browser_load_failed">Could not load the page.</string>
     <string name="html_insert_shortcut">HTML browser icon</string>
     <string name="html_shortcut_failed">Could not read this HTML file. Use a single .html file up to 512 KB.</string>
+
+    <string name="pref_browser_offline_only">Offline only</string>
+    <string name="pref_browser_offline_only_desc">Block all internet access for every browser session and HTML page. When off, internet still requires the individual HTML icon to allow it.</string>
+    <string name="pref_browser_security_info">Global, read-only browser policy inherited by every note and session. No browser data is stored by default; history and cookies are kept only inside an HTML icon when explicitly allowed. No JavaScript bridge, no file or content access, mixed content blocked.</string>
+    <string name="pref_browser_private_mode_desc">Force no history or cookies to be kept, even when an HTML icon allows storage.</string>
+    <string name="browser_internet_disabled">Internet is disabled: turn off Offline only in Preferences → Browser and allow internet in this HTML icon.</string>
+    <string name="html_insert_title">Insert HTML</string>
+    <string name="html_insert_page_title">Insert interactive HTML page</string>
+    <string name="html_insert_shortcut_title">Insert HTML browser icon</string>
+    <string name="html_insert_allow_network">Allow internet access</string>
+    <string name="html_insert_allow_network_hint">Requires both this toggle and Preferences → Browser → Offline only turned off. Off keeps the content strictly on-device.</string>
+    <string name="html_insert_allow_storage">Keep history and cookies in this note</string>
+    <string name="html_insert_allow_storage_hint">Off by default. Stores only this icon’s session history and cookies inside the note so you can resume it later. All sessions stay sandboxed.</string>
+    <string name="html_insert_blocked_offline">Blocked by Preferences → Browser: Offline only is enabled.</string>
+    <string name="html_insert_blocked_private">Blocked by Preferences → Browser: Private mode is enabled.</string>
+    <string name="html_insert_choose_file">Choose file</string>
 </resources>

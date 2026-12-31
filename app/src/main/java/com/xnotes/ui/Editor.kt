@@ -3216,12 +3216,44 @@ class Editor(
 
     /** Open the floating browser on [url] or inline [html]; a blank [url] loads the homepage. */
     fun openBrowser(url: String = "", html: String? = null, title: String = "Browser") {
-        browserRequest = BrowserRequest(title, url, html)
+        // Direct browser opens have no per-note item: they follow the global offline-only gate and
+        // never persist history/cookies.
+        browserRequest = BrowserRequest(
+            title = title,
+            url = url,
+            html = html,
+            allowNetwork = true,
+            allowStorage = false,
+            anchor = null,
+        )
     }
 
-    /** Open a canvas browser shortcut's page in the floating browser, copying its source now. */
+    /** Open a canvas browser shortcut's sandboxed page in the floating browser. */
     override fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
-        openBrowser(url = item.url, html = item.html.takeIf { it.isNotEmpty() }, title = item.title.ifBlank { "Browser" })
+        browserRequest = BrowserRequest(
+            title = item.title.ifBlank { "Browser" },
+            url = item.url,
+            html = item.html.takeIf { it.isNotEmpty() },
+            allowNetwork = item.allowNetwork,
+            allowStorage = item.allowStorage,
+            anchor = item,
+        )
+    }
+
+    /** Update a browser anchor's note-local session snapshot (only kept when the item allows storage). */
+    fun updateBrowserSession(item: com.xnotes.core.model.BrowserAnchorItem, json: String) {
+        val clean = json.take(com.xnotes.core.model.BrowserAnchorItem.MAX_SESSION_CHARS)
+        val canvas = infiniteOrNull?.takeIf { it.document.holds(item) }
+        val page = state.document.pages.firstOrNull { p -> p.items.any { it === item } }
+        if (canvas == null && page == null) return
+        if (item.sessionJson == clean) return
+        item.sessionJson = clean
+        if (canvas != null) {
+            infiniteOrNull?.storeBrowserSession(item)
+        } else {
+            state.document.dirty = true
+            refreshContent()
+        }
     }
 
     /** Close and tear down the floating browser window. */
@@ -6511,8 +6543,10 @@ class Editor(
         url: String = "",
         html: String = "",
         color: com.xnotes.core.model.Rgba = com.xnotes.core.model.BrowserAnchorItem.DEFAULT_COLOR,
+        allowNetwork: Boolean = false,
+        allowStorage: Boolean = false,
     ): com.xnotes.core.model.BrowserAnchorItem? {
-        if (canvasOpen) return infinite.insertBrowserAnchor(atContent, title, url, html, color)
+        if (canvasOpen) return infinite.insertBrowserAnchor(atContent, title, url, html, color, allowNetwork, allowStorage)
         if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
@@ -6532,7 +6566,10 @@ class Editor(
             url = url.trim().take(2048),
             html = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS),
             color = color,
+            allowNetwork = allowNetwork,
+            allowStorage = allowStorage,
         )
+        item.uid = java.util.UUID.randomUUID().toString()
         addNewPageItem(page, item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item, state.document.layers))
@@ -6544,7 +6581,13 @@ class Editor(
     }
 
     /** Read a single HTML file (bounded, never a ZIP) and place it as a browser shortcut icon. */
-    suspend fun insertHtmlBrowserShortcut(uri: android.net.Uri, name: String, atContent: com.xnotes.core.geometry.Pt? = null): Boolean {
+    suspend fun insertHtmlBrowserShortcut(
+        uri: android.net.Uri,
+        name: String,
+        atContent: com.xnotes.core.geometry.Pt? = null,
+        allowNetwork: Boolean = false,
+        allowStorage: Boolean = false,
+    ): Boolean {
         if (name.endsWith(".zip", ignoreCase = true)) return false
         val html = withContext(Dispatchers.IO) {
             runCatching {
@@ -6568,7 +6611,13 @@ class Editor(
         if (html.isBlank()) return false
         val title = name.substringBeforeLast('.').replace('_', ' ').trim().take(40)
             .ifBlank { com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE }
-        return insertBrowserAnchor(atContent = atContent, title = title, html = html) != null
+        return insertBrowserAnchor(
+            atContent = atContent,
+            title = title,
+            html = html,
+            allowNetwork = allowNetwork,
+            allowStorage = allowStorage,
+        ) != null
     }
 
     /** Follow a tapped note link: jump within this note, or open the target in another tab. */
@@ -11682,7 +11731,7 @@ class Editor(
     }
 
     /** Import a single HTML file or a ZIP site and add it as a dedicated interactive HTML page. */
-    suspend fun insertHtmlPage(uri: android.net.Uri, name: String, at: Int): Boolean {
+    suspend fun insertHtmlPage(uri: android.net.Uri, name: String, at: Int, allowNetwork: Boolean = false): Boolean {
         val doc = state.document
         val html = withContext(Dispatchers.IO) {
             runCatching {
@@ -11697,6 +11746,7 @@ class Editor(
             return false
         }
         html.snapshotFile = null
+        html.allowNetwork = allowNetwork
         return insertHtmlPageObject(html, at) != null
     }
 
