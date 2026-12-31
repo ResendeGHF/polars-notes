@@ -757,6 +757,11 @@ class Editor(
     /** The front buffer wet ink goes into, above [view] and transparent whenever no pen is down. */
     val pad = com.xnotes.gl.GlWetPad(context, onTop = true)
 
+    /** Just-captured paused HTML frame, drawn immediately while its PNG encodes off-thread. */
+    private val htmlSnapshotOverrides = java.util.concurrent.ConcurrentHashMap<com.xnotes.core.model.HtmlPage, android.graphics.Bitmap>()
+    /** Latest capture sequence per HTML page, so an older async encode can never replace a newer frame. */
+    private val htmlSnapshotSeq = HashMap<com.xnotes.core.model.HtmlPage, Int>()
+
     /** Live, frame-locked interactive HTML WebView overlay (managed without Compose layout). */
     internal val htmlLiveOverlay = HtmlLiveOverlay(
         ctx = context,
@@ -4816,6 +4821,7 @@ class Editor(
                 ),
                 state.document.dpi,
                 mode = htmlMode,
+                snapshotOverride = page.htmlPage?.let { htmlSnapshotOverrides[it] },
             )
             return
         }
@@ -9140,6 +9146,7 @@ class Editor(
                     text = pal.text, dim = pal.textDim, accent = pal.accent, border = pal.border,
                 ),
                 doc.dpi,
+                snapshotOverride = page.htmlPage?.let { htmlSnapshotOverrides[it] },
             )
         } else {
         paintPaperStrips(r, page.paperStrips(doc, paper))
@@ -11641,6 +11648,14 @@ class Editor(
      * the page background, side-panel thumbnails and image/PDF exports.
      */
     fun captureHtmlSnapshot(page: Page, html: com.xnotes.core.model.HtmlPage, bitmap: android.graphics.Bitmap) {
+        val seq = (htmlSnapshotSeq[html] ?: 0) + 1
+        htmlSnapshotSeq[html] = seq
+        htmlSnapshotOverrides[html] = bitmap
+        // Immediately draw the exact paused frame: invalidate first so any old background build is
+        // discarded, then rebuild synchronously from the in-memory capture before the next frame.
+        state.invalidateBackground(page)
+        runCatching { state.backgroundFor(page) }
+        view.requestRender()
         autosaveScope.launch {
             val file = withContext(Dispatchers.IO) {
                 runCatching {
@@ -11649,20 +11664,21 @@ class Editor(
                         if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)) error("encode")
                     }
                     f
-                }.getOrNull().also { runCatching { bitmap.recycle() } }
+                }.getOrNull()
             } ?: return@launch
-            val current = state.document.pages.any { it === page && it.htmlPage === html }
+            val current = state.document.pages.any { it === page && it.htmlPage === html } && htmlSnapshotSeq[html] == seq
             if (!current) {
                 discardWorkFile(file)
+                if (htmlSnapshotOverrides[html] === bitmap) htmlSnapshotOverrides.remove(html)
+                if (htmlSnapshotSeq[html] == seq) htmlSnapshotSeq.remove(html)
                 return@launch
             }
             val old = html.snapshotFile
             html.snapshotFile = file
             html.snapshotRevision++
             if (old != null && old != file) discardWorkFile(old)
-            state.invalidateBackground(page)
-            // Rebuild the page background now so stopping the live page never flashes an empty page.
-            runCatching { state.backgroundFor(page) }
+            // The file now holds this exact frame; future background builds can decode it.
+            if (htmlSnapshotOverrides[html] === bitmap) htmlSnapshotOverrides.remove(html)
             state.document.dirty = true
             refreshContent()
             view.requestRender()

@@ -1,5 +1,6 @@
 package com.xnotes.platform
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
@@ -63,6 +64,7 @@ object HtmlPagePainter {
         dpi: Int = 150,
         mode: HtmlExportMode = HtmlExportMode.IMAGE,
         status: String? = null,
+        snapshotOverride: Bitmap? = null,
     ) {
         val html = page.htmlPage ?: return
         if (page.width <= 0.0 || page.height <= 0.0) return
@@ -90,16 +92,24 @@ object HtmlPagePainter {
             r.drawTextRun(text, sx, titleBaseline, statusFont, colors.dim)
         }
         r.fillRect(body, colors.body)
-        val snapshot = if (mode == HtmlExportMode.IMAGE) html.snapshotFile?.takeIf { it.isFile } else null
         var painted = false
-        if (snapshot != null) {
-            val bmp = runCatching { BitmapFactory.decodeFile(snapshot.path) }.getOrNull()
-            if (bmp != null) {
-                val fit = HtmlPageLayout.fit(bmp.width, bmp.height, body)
-                val surface = AndroidRasterSurface(bmp)
-                runCatching { r.drawRaster(surface, fit) }
-                runCatching { bmp.recycle() }
-                painted = true
+        val override = if (mode == HtmlExportMode.IMAGE) snapshotOverride?.takeIf { !it.isRecycled } else null
+        if (override != null && override.width > 0 && override.height > 0) {
+            val fit = HtmlPageLayout.fit(override.width, override.height, body)
+            val surface = AndroidRasterSurface(override)
+            runCatching { r.drawRaster(surface, fit) }
+            painted = true
+        } else {
+            val snapshot = if (mode == HtmlExportMode.IMAGE) html.snapshotFile?.takeIf { it.isFile } else null
+            if (snapshot != null) {
+                val bmp = runCatching { BitmapFactory.decodeFile(snapshot.path) }.getOrNull()
+                if (bmp != null) {
+                    val fit = HtmlPageLayout.fit(bmp.width, bmp.height, body)
+                    val surface = AndroidRasterSurface(bmp)
+                    runCatching { r.drawRaster(surface, fit) }
+                    runCatching { bmp.recycle() }
+                    painted = true
+                }
             }
         }
         if (!painted) paintPlaceholder(page, r, body, colors, unit, html.sourceUrl)

@@ -12,6 +12,11 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Paused HTML page keeps the exact last visible frame
+
+- When an interactive HTML page pauses/stops, the WebView is captured synchronously before teardown and that exact frame is installed immediately as an in-memory page-background override, so the just-paused page shows the last visible frame with no flash of the previous stale snapshot while the PNG encodes.
+- The high-resolution snapshot PNG is then encoded off the main thread and swapped into the page atomically; captures carry a per-page sequence so an older async encode can never overwrite a newer frame, and exports/thumbnails/PDFs pick up the saved frame. The in-memory frame is retained until the PNG is ready and then released to normal file-backed snapshot rendering.
+
 ### Frame-locked interactive HTML overlay
 
 - Moved the live interactive HTML WebView out of Compose layout and into the same native canvas container as `CanvasView`, above the GL pad. The overlay is permanently full-screen and never remeasured or moved by Compose; each canvas frame updates only the inner fixed-resolution WebView's translation/scale directly from `CanvasState`.
