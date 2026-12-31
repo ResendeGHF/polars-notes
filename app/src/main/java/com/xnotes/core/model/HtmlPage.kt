@@ -73,6 +73,20 @@ object HtmlPageLayout {
         return (w * scale).roundToInt().coerceAtLeast(1) to (h * scale).roundToInt().coerceAtLeast(1)
     }
 
+    /**
+     * Physical WebView raster resolution for a fixed CSS viewport returned by [viewportPx].
+     * The CSS viewport stays the same (so layout never changes), while rendering at up to 2×
+     * physical pixels keeps text and vector graphics crisp when the canvas zooms in. The long
+     * side is bounded so snapshots and WebView textures stay within a practical memory budget.
+     */
+    fun renderPx(cssW: Int, cssH: Int, maxSide: Int = 3584): Pair<Int, Int> {
+        val w = cssW.coerceAtLeast(1)
+        val h = cssH.coerceAtLeast(1)
+        val longest = maxOf(w, h)
+        val scale = minOf(2.0, maxSide.toDouble() / longest).coerceAtLeast(1.0)
+        return (w * scale).roundToInt().coerceAtLeast(w) to (h * scale).roundToInt().coerceAtLeast(h)
+    }
+
     /** Fit [srcW]×[srcH] inside [dst] preserving aspect ratio, centred. */
     fun fit(srcW: Int, srcH: Int, dst: Rect): Rect {
         if (srcW <= 0 || srcH <= 0 || dst.w <= 0.0 || dst.h <= 0.0) return dst

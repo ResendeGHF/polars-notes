@@ -83,6 +83,8 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
      */
     var asyncImages: Boolean = false
     var onImageReady: (() -> Unit)? = null
+    /** Stable callback so repeated frames waiting on one decode coalesce instead of piling up. */
+    private val imageReadyCallback: () -> Unit = { onImageReady?.invoke() }
     override fun setAsyncImageDecoding(enabled: Boolean, onReady: (() -> Unit)?) {
         asyncImages = enabled
         onImageReady = onReady
@@ -510,14 +512,22 @@ class AndroidRenderer(private var canvas: Canvas) : Renderer {
         val ph = p?.h ?: 1.0
         val reqW = ((if (turned) devH else devW) / pw).toInt().coerceIn(1, DECODE_CAP_PX)
         val reqH = ((if (turned) devW else devH) / ph).toInt().coerceIn(1, DECODE_CAP_PX)
-        // Cached, since a lifted picture lands here every frame of a drag. Async renderers (page
-        // caches/live frame) never decode on the render thread: they request a parallel prefetch
-        // and skip this draw; the cache is refreshed when the decode completes.
+        // Cached, since a lifted picture lands here every frame of a drag. Async live renderers
+        // never blank an image while a new sample step decodes: they draw any already-cached
+        // higher/lower-resolution variant scaled, request the exact decode in the background and
+        // repaint when it lands. If even a fallback is absent the exact bitmap is decoded now so
+        // an asset can never disappear for a frame at any zoom level.
         val bmp = if (asyncImages) {
-            ImageDecoder.cachedSampledFileOrNull(image.file.path, reqW, reqH) ?: run {
-                ImageDecoder.prefetchSampledFile(image.file.path, reqW, reqH) { onImageReady?.invoke() }
-                return
-            }
+            val path = image.file.path
+            ImageDecoder.cachedSampledFileOrNull(path, reqW, reqH) ?: run {
+                val fallback = ImageDecoder.cachedSampledFileFallback(path, reqW, reqH)
+                if (fallback != null) {
+                    ImageDecoder.prefetchSampledFile(path, reqW, reqH, imageReadyCallback)
+                    fallback
+                } else {
+                    ImageDecoder.cachedSampledFile(path, reqW, reqH)
+                }
+            } ?: return
         } else {
             ImageDecoder.cachedSampledFile(image.file.path, reqW, reqH) ?: return
         }

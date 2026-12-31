@@ -96,6 +96,12 @@ class CanvasView @JvmOverloads constructor(
     /** Hook for overlay drawing (selection/live-stroke/eraser), set by the interaction layer. */
     var drawOverlay: ((renderer: AndroidRenderer, canvas: Canvas) -> Unit)? = null
 
+    /** Hook for page chrome that must stay frame-locked to the canvas (interactive HTML header). */
+    var drawPageChrome: ((canvas: Canvas, state: CanvasState) -> Unit)? = null
+
+    /** Touch hook for page chrome drawn in [drawPageChrome]; true consumes the event. */
+    var pageChromeTouch: ((MotionEvent) -> Boolean)? = null
+
     /** Pointer handler installed by the interaction layer. */
     var input: ((MotionEvent) -> Boolean)? = null
 
@@ -300,6 +306,7 @@ class CanvasView @JvmOverloads constructor(
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (pageChromeTouch?.invoke(event) == true) return true
         // Warm the frame pipeline on contact for finger/pan/zoom, but skip full Skia repaints
         // on stylus contact when the GL front-buffer pad is active so they don't compete with it.
         val stylusFront = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS && frontBufferingActive()
@@ -841,6 +848,7 @@ class CanvasView @JvmOverloads constructor(
         }
 
         drawOverlay?.invoke(r, canvas)
+        drawPageChrome?.invoke(canvas, st)
 
         // Elastic "pull past the end to add a page" affordance, on top of everything (viewport space).
         if (st.overscrollY > 1.0) {

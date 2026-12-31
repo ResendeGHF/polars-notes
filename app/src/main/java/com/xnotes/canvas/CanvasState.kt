@@ -612,9 +612,6 @@ class CanvasState(
     /** Pages with a build in flight, so we never queue the same page twice. */
     private val pendingInk = HashSet<Page>()
     private val pendingBg = HashSet<Page>()
-    /** Pages whose ink cache was built while images were still decoding; refreshed once ready. */
-    private val imageRefreshNeeded = HashSet<Page>()
-
     /** Where [repairRegion] repainted a page while its build was in flight, to paint again on what the build brings. */
     private val repairedMeanwhile = HashMap<Page, Rect>()
 
@@ -1613,12 +1610,6 @@ class CanvasState(
                 // leave [pendingInk] set: that would turn every later frame away
                 // and blank the page for good, with new ink vanishing on commit.
                 onCacheReady?.invoke()
-                // A deferred image/layer finished while this build was in flight: rebuild once
-                // now that more assets are cached (coalescing all completions for this page).
-                if (imageRefreshNeeded.remove(page) && page in caches) {
-                    staleInk.add(page)
-                    scheduleInk(page, clampedRes(page))
-                }
             }
         }
     }
@@ -1697,19 +1688,6 @@ class CanvasState(
     private fun buildCache(page: Page, res: Double): CacheEntry =
         renderInk(page, res, cacheItems(page), includeFlow = !flowLifted)
 
-    private fun onPageImageReady(page: Page) {
-        // A fast decode can finish while the page's first build is still publishing: remember
-        // it has to run again rather than dropping the notification because the cache is not
-        // in place yet.
-        if (page in pendingInk) {
-            imageRefreshNeeded.add(page)
-            return
-        }
-        if (page !in caches) return
-        staleInk.add(page)
-        scheduleInk(page, clampedRes(page))
-    }
-
     private fun renderInk(page: Page, res: Double, items: InkItems, includeFlow: Boolean): CacheEntry {
         val cover = footprint(page)
         val w = ceil(cover.w * res).toInt().coerceAtLeast(1)
@@ -1717,9 +1695,9 @@ class CanvasState(
         val surface = surfaceFactory.create(w, h, 1.0)
         surface.fill(TRANSPARENT)
         val base = surface.renderer()
-        // Publish ink/text immediately; missing photos/paint layers decode in parallel and ask
-        // this page to refresh once (or as they arrive) instead of blocking the whole page cache.
-        base.setAsyncImageDecoding(true) { postToMain { onPageImageReady(page) } }
+        // Decode photos/paint layers synchronously on this cache worker before the surface is
+        // published. Publishing a surface with missing images and patching it on a later rebuild
+        // made assets blink away for a frame whenever a zoom changed their sample step.
         val r = contentRenderer(base, page)
         r.scale(res, res)
         r.translate(-cover.left, -cover.top) // the surface covers the margins, so page space starts inset
@@ -2191,7 +2169,6 @@ class CanvasState(
         // (blits guard with isRecycled), so this cannot strand a frame.
         caches.remove(page)?.surface?.recycle()
         staleInk.remove(page)
-        imageRefreshNeeded.remove(page)
         if (roomView?.page === page && roomView?.live == false) roomView = null
         cacheGen++
         sharpGen++
@@ -2233,7 +2210,6 @@ class CanvasState(
         for (e in caches.values) e.surface.recycle()
         caches.clear()
         staleInk.clear()
-        imageRefreshNeeded.clear()
         for (e in hlCaches.values) e.surface.recycle()
         hlCaches.clear()
         unbaked.clear()
@@ -2260,7 +2236,6 @@ class CanvasState(
         for (e in caches.values) e.surface.recycle()
         caches.clear()
         staleInk.clear()
-        imageRefreshNeeded.clear()
         for (e in bgCaches.values) e.surface.recycle()
         bgCaches.clear()
         unbaked.clear()
@@ -2838,17 +2813,9 @@ class CanvasState(
         withFlow: Boolean = !flowLifted,
     ) {
         val rb = base.renderer()
-        val onImageReady: () -> Unit = {
-            postToMain {
-                if (pendingSharp) sharpParked = true
-                if (isPastResolutionCap()) requestSharpViewport()
-            }
-        }
-        rb.setAsyncImageDecoding(true, onImageReady)
         rb.translate(o.x, o.y)
         rb.scale(z, z)
         val ri = ink.renderer()
-        ri.setAsyncImageDecoding(true, onImageReady)
         ri.translate(o.x, o.y)
         ri.scale(z, z)
         for (d in draws) {

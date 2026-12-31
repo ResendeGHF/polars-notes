@@ -118,6 +118,30 @@ object ImageDecoder {
         return bitmapCache.get("$path@$ss")
     }
 
+    /**
+     * Any already-decoded raster variant of [path] when the exact sample step for the requested
+     * box is not ready yet. Returning a coarser/finer cached bitmap lets a live zoom step keep
+     * drawing the picture (scaled) instead of blanking it while the exact decode finishes.
+     */
+    fun cachedSampledFileFallback(path: String, maxWidth: Int, maxHeight: Int): Bitmap? {
+        if (isVector(path)) return cachedSampledFileOrNull(path, maxWidth, maxHeight)
+        val size = rasterSize(path) ?: return null
+        val maxDim = max(size.width, size.height).coerceAtLeast(1)
+        val ss = sampleSize(size.width, size.height, maxWidth.coerceAtLeast(1), maxHeight.coerceAtLeast(1))
+        var down = ss * 2
+        while (down <= maxDim) {
+            bitmapCache.get("$path@$down")?.let { return it }
+            if (down > Int.MAX_VALUE / 2) break
+            down *= 2
+        }
+        var up = ss / 2
+        while (up >= 1) {
+            bitmapCache.get("$path@$up")?.let { return it }
+            up /= 2
+        }
+        return null
+    }
+
     // --- asynchronous page-image prefetch ---
     // Decode a page's images/layers in parallel (bounded) instead of queueing every asset on one
     // worker. The callbacks are coalesced per request key and shared by every waiter, so two pages
@@ -141,7 +165,7 @@ object ImageDecoder {
         val start = synchronized(prefetchLock) {
             val existing = prefetchWaiters[key]
             if (existing != null) {
-                existing.add(onReady)
+                if (existing.none { it === onReady }) existing.add(onReady)
                 false
             } else {
                 prefetchWaiters[key] = mutableListOf(onReady)

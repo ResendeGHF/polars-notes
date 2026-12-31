@@ -680,6 +680,79 @@ class Editor(
     val history = History()
     val view = CanvasView(context).also { it.state = state }
 
+    /** Lazy state for the current interactive HTML page (running WebView, reload, source dialog). */
+    internal val htmlRuntime = HtmlPageRuntime()
+    private val htmlChromeRenderer = HtmlPageChromeRenderer()
+    private val htmlHeaderTouch = HtmlHeaderTouchHandler(state, htmlRuntime).also { h ->
+        h.onAction = { action, pageIndex -> handleHtmlHeaderAction(action, pageIndex) }
+    }
+
+    /** Repaint and recompose overlays after an HTML header action. */
+    fun onHtmlRuntimeChanged() {
+        viewTick++
+        view.requestRender()
+    }
+
+    /** Stop/reset the live HTML runtime as soon as the active page moves away from its HTML page. */
+    private fun syncHtmlRuntime() {
+        val idx = state.currentPageIndex()
+        val page = state.document.pages.getOrNull(idx)
+        val html = page?.htmlPage
+        if (page == null || html == null) {
+            if (htmlRuntime.page != null) {
+                htmlRuntime.running = false
+                htmlRuntime.annotating = false
+                htmlRuntime.sourceEditorOpen = false
+                htmlRuntime.page = null
+                htmlRuntime.html = null
+            }
+        } else if (htmlRuntime.page !== page || htmlRuntime.html !== html) {
+            htmlRuntime.bind(page, html)
+        }
+    }
+
+    private fun handleHtmlHeaderAction(action: HtmlHeaderAction, pageIndex: Int) {
+        val rt = htmlRuntime
+        when (action) {
+            HtmlHeaderAction.STOP -> {
+                rt.running = false
+                rt.annotating = false
+            }
+            HtmlHeaderAction.RELOAD -> {
+                rt.reloadGen++
+            }
+            HtmlHeaderAction.PLAY, HtmlHeaderAction.RESET -> {
+                rt.annotating = false
+                rt.running = true
+                rt.reloadGen++
+            }
+            HtmlHeaderAction.ANNOTATE -> {
+                if (!rt.annotating) {
+                    rt.running = false
+                    rt.annotating = true
+                } else {
+                    rt.annotating = false
+                }
+            }
+            HtmlHeaderAction.EDIT_SOURCE -> {
+                rt.running = false
+                rt.annotating = false
+                rt.sourceEditorOpen = true
+            }
+            HtmlHeaderAction.PREV -> {
+                rt.running = false
+                rt.annotating = false
+                goToPage((pageIndex - 1).coerceAtLeast(0))
+            }
+            HtmlHeaderAction.NEXT -> {
+                rt.running = false
+                rt.annotating = false
+                goToPage((pageIndex + 1).coerceAtMost(state.document.pages.size - 1))
+            }
+        }
+        onHtmlRuntimeChanged()
+    }
+
     /** The front buffer wet ink goes into, above [view] and transparent whenever no pen is down. */
     val pad = com.xnotes.gl.GlWetPad(context, onTop = true)
 
@@ -3815,6 +3888,10 @@ class Editor(
         view.hover = { controller.onHover(it) }
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
+        view.drawPageChrome = { canvas, st ->
+            htmlChromeRenderer.draw(canvas, st, htmlRuntime)
+        }
+        view.pageChromeTouch = { ev -> htmlHeaderTouch.onTouch(ev) }
         controller.frontInk = com.xnotes.canvas.FrontInk(state, view, pad)
         view.frontBufferingActive = { controller.frontInk?.isPadAvailable() == true }
         pad.onSurfaceLost = { controller.frontInk?.surfaceLost() }
@@ -7640,6 +7717,7 @@ class Editor(
     }
 
     private fun refreshView() {
+        syncHtmlRuntime()
         viewTick++
         if (editingTable != null || tableMenu != null) tableChromeTick++
         followNotePeek()

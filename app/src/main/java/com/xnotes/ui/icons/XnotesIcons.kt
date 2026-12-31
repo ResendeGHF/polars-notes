@@ -1,11 +1,14 @@
 package com.xnotes.ui.icons
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.unit.dp
 
 /**
@@ -19,6 +22,21 @@ import androidx.compose.ui.unit.dp
  * previous subpath's current point, not the origin, and the stroke lands off-canvas.
  */
 object XnotesIcons {
+
+    private val androidPaths = HashMap<ImageVector, android.graphics.Path>()
+
+    /**
+     * Android canvas path for an icon's 24-unit viewBox, cached because the canvas-drawn HTML header
+     * reuses the same Compose vector definitions on every frame. Callers scale it into their box.
+     */
+    fun androidPath(icon: ImageVector): android.graphics.Path = androidPaths.getOrPut(icon) {
+        val parser = PathParser()
+        for (node in icon.root) {
+            if (node is VectorPath) parser.addPathNodes(node.pathData)
+        }
+        val compose = parser.toPath(Path())
+        compose.asAndroidPath()
+    }
 
     private fun icon(vararg pathData: String): ImageVector = build(24f, pathData)
 
