@@ -3940,4 +3940,10 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="html_insert_code_placeholder">&lt;!-- Edit HTML here or load a file --&gt;</string>
     <string name="browser_zoom_out">Zoom out</string>
     <string name="browser_zoom_in">Zoom in</string>
+
+    <string name="html_edit">Edit HTML</string>
+    <string name="html_edit_title">Edit HTML</string>
+    <string name="html_edit_intro">Edit this HTML item’s source, appearance and access settings.</string>
+    <string name="html_page_title">Page title</string>
+    <string name="html_edit_zip_unsupported">ZIP sites cannot be replaced here; edit the HTML code or reinsert the page.</string>
 </resources>

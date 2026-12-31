@@ -3595,6 +3595,7 @@ private fun EditorPane(
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
                     com.xnotes.ui.MermaidEditorDialog(editor)
                     com.xnotes.ui.BrowserWindow(editor)
+                    com.xnotes.ui.HtmlEditHost(editor)
                     CanvasToastPill(canvas)
                 }
             } else {
@@ -3713,6 +3714,7 @@ private fun EditorPane(
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
                         com.xnotes.ui.MermaidEditorDialog(editor)
                         com.xnotes.ui.BrowserWindow(editor)
+                        com.xnotes.ui.HtmlEditHost(editor)
                         CanvasToastPill(canvas)
                     }
                 }
@@ -3738,6 +3740,7 @@ private fun EditorPane(
                         com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
                         com.xnotes.ui.BrowserWindow(editor)
+                        com.xnotes.ui.HtmlEditHost(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,
@@ -3889,6 +3892,7 @@ private fun EditorPane(
                             com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
                             com.xnotes.ui.BrowserWindow(editor)
+                            com.xnotes.ui.HtmlEditHost(editor)
                             floatingBar()
                             WorkspaceFloatingBars(
                                 workspace = activeWorkspace,

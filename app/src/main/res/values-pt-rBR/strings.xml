@@ -3606,4 +3606,10 @@
     <string name="html_insert_code_placeholder">&lt;!-- Edite HTML aqui ou carregue um arquivo --&gt;</string>
     <string name="browser_zoom_out">Diminuir zoom</string>
     <string name="browser_zoom_in">Aumentar zoom</string>
+
+    <string name="html_edit">Editar HTML</string>
+    <string name="html_edit_title">Editar HTML</string>
+    <string name="html_edit_intro">Edite o código, a aparência e as configurações de acesso deste item HTML.</string>
+    <string name="html_page_title">Título da página</string>
+    <string name="html_edit_zip_unsupported">Sites ZIP não podem ser substituídos aqui; edite o código HTML ou insira a página novamente.</string>
 </resources>

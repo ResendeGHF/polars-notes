@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import com.xnotes.R
 import com.xnotes.core.geometry.Pt
 import com.xnotes.core.model.BrowserAnchorItem
 import com.xnotes.core.model.Orientation
+import com.xnotes.core.model.Page
 import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageSizeChoice
 import com.xnotes.core.model.Rgba
@@ -83,6 +85,8 @@ internal fun HtmlInsertDialog(
     afterPage: Int,
     atContent: Pt?,
     onDismiss: () -> Unit,
+    editingPage: Page? = null,
+    editingIcon: BrowserAnchorItem? = null,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -91,26 +95,58 @@ internal fun HtmlInsertDialog(
     val prefs = editor.preferences
     val globalOffline = prefs.browserOfflineOnly
     val globalPrivate = prefs.browserPrivateMode
-    val pageAllowed = !editor.canvasOpen
+    val pageAllowed = !editor.canvasOpen || editingPage != null
+    val editing = editingPage != null || editingIcon != null
+    val initialChoice = remember(editingPage, prefs.defaultPageSize, prefs.defaultPageOrientation) {
+        if (editingPage != null) {
+            PageSizeChoice.of(editingPage.width, editingPage.height, editor.state.document.dpi)
+        } else {
+            PageSizeChoice(prefs.defaultPageSize, prefs.defaultPageOrientation, prefs.customPageWidthMm, prefs.customPageHeightMm)
+        }
+    }
 
-    var mode by remember { mutableIntStateOf(if (pageAllowed) 0 else 1) } // 0 page, 1 icon
-    var name by remember { mutableStateOf(BrowserAnchorItem.DEFAULT_TITLE) }
-    var iconColorIndex by remember { mutableIntStateOf(0) }
-    var htmlColorIndex by remember { mutableIntStateOf(0) }
-    var source by remember { mutableStateOf("") }
-    var loadedTitle by remember { mutableStateOf("") }
+    var mode by remember(editingPage, editingIcon) {
+        mutableIntStateOf(if (editingPage != null) 0 else if (editingIcon != null || !pageAllowed) 1 else 0)
+    } // 0 page, 1 icon
+    var name by remember(editingPage, editingIcon) {
+        mutableStateOf(
+            when {
+                editingIcon != null -> editingIcon.title
+                editingPage != null -> editingPage.htmlPage?.title.orEmpty()
+                else -> BrowserAnchorItem.DEFAULT_TITLE
+            },
+        )
+    }
+    var iconColorIndex by remember(editingIcon) {
+        mutableIntStateOf(editingIcon?.color?.let { BrowserAnchorItem.PALETTE.indexOf(it) }?.takeIf { it >= 0 } ?: 0)
+    }
+    var htmlColorIndex by remember(editingIcon) {
+        mutableIntStateOf(editingIcon?.htmlColor?.let { HTML_BACKGROUNDS.indexOf(it) }?.takeIf { it >= 0 } ?: 0)
+    }
+    var source by remember(editingPage, editingIcon) { mutableStateOf(editingIcon?.html.orEmpty()) }
+    var loadingSource by remember(editingPage, editingIcon) { mutableStateOf(editingPage != null) }
+    LaunchedEffect(editingPage, editingIcon) {
+        if (editingPage != null) {
+            source = withContext(Dispatchers.IO) { editor.readHtmlSource(editingPage) }.orEmpty()
+        } else if (editingIcon != null) {
+            source = editingIcon.html
+        }
+        loadingSource = false
+    }
+    var loadedTitle by remember { mutableStateOf(editingPage?.htmlPage?.title.orEmpty()) }
     var zipUri by remember { mutableStateOf<Uri?>(null) }
     var zipName by remember { mutableStateOf("") }
-    var pageSize by remember {
-        mutableStateOf(prefs.defaultPageSize.takeIf { it != PageSize.CUSTOM } ?: PageSize.A4)
+    var pageSize by remember(editingPage) { mutableStateOf(initialChoice.size) }
+    var orientation by remember(editingPage) { mutableStateOf(initialChoice.orientation) }
+    var layoutChanged by remember(editingPage) { mutableStateOf(false) }
+    var allowNetwork by remember(editingPage, editingIcon) {
+        mutableStateOf(editingIcon?.allowNetwork ?: editingPage?.htmlPage?.allowNetwork ?: false)
     }
-    var orientation by remember { mutableStateOf(prefs.defaultPageOrientation) }
-    var allowNetwork by remember { mutableStateOf(false) }
-    var allowStorage by remember { mutableStateOf(false) }
+    var allowStorage by remember(editingIcon) { mutableStateOf(editingIcon?.allowStorage ?: false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val canSubmit = !busy && if (mode == 0) (zipUri != null || source.isNotBlank()) else source.isNotBlank()
+    val canSubmit = !busy && !loadingSource && if (mode == 0) (zipUri != null || source.isNotBlank()) else source.isNotBlank()
 
     fun loadPicked(uri: Uri) {
         scope.launch {
@@ -119,13 +155,15 @@ internal fun HtmlInsertDialog(
             try {
                 val display = displayNameOf(context.contentResolver, uri) ?: "page.html"
                 if (display.endsWith(".zip", ignoreCase = true)) {
-                    if (mode == 0) {
+                    if (mode == 0 && editingPage == null) {
                         zipUri = uri
                         zipName = display
                         source = ""
                         loadedTitle = display.substringBeforeLast('.').replace('_', ' ').trim().take(80)
                     } else {
-                        error = context.getString(R.string.html_insert_zip_icon_error)
+                        error = context.getString(
+                            if (editingPage != null) R.string.html_edit_zip_unsupported else R.string.html_insert_zip_icon_error,
+                        )
                     }
                     return@launch
                 }
@@ -142,7 +180,7 @@ internal fun HtmlInsertDialog(
                 zipName = ""
                 val stem = display.substringBeforeLast('.').replace('_', ' ').trim().take(48)
                 loadedTitle = stem.take(80)
-                if (mode == 1 && (name.isBlank() || name == BrowserAnchorItem.DEFAULT_TITLE)) {
+                if (mode == 1 && editingIcon == null && (name.isBlank() || name == BrowserAnchorItem.DEFAULT_TITLE)) {
                     name = stem.ifBlank { BrowserAnchorItem.DEFAULT_TITLE }
                 }
             } finally {
@@ -157,92 +195,134 @@ internal fun HtmlInsertDialog(
 
     fun submit() {
         if (!canSubmit) return
-        val useZip = mode == 0 && zipUri != null
+        val useZip = mode == 0 && zipUri != null && editingPage == null
         val text = source
-        val chosenSize = PageSizeChoice(pageSize, orientation, prefs.customPageWidthMm, prefs.customPageHeightMm)
-        val network = allowNetwork && !globalOffline
-        val storage = allowStorage && !globalPrivate
+        val customW = if (editingPage != null && initialChoice.size == PageSize.CUSTOM) initialChoice.customWidthMm else prefs.customPageWidthMm
+        val customH = if (editingPage != null && initialChoice.size == PageSize.CUSTOM) initialChoice.customHeightMm else prefs.customPageHeightMm
+        val chosenSize = PageSizeChoice(pageSize, orientation, customW, customH)
         busy = true
         error = null
         scope.launch {
             try {
-                val ok = if (mode == 0) {
-                    if (useZip) {
-                        editor.insertHtmlPage(zipUri!!, zipName, afterPage, network, chosenSize)
+                val ok: Boolean
+                if (editingIcon != null) {
+                    val cleanName = name.trim().take(48).ifBlank { BrowserAnchorItem.DEFAULT_TITLE }
+                    val colors = BrowserAnchorItem.PALETTE
+                    ok = editor.updateBrowserAnchor(
+                        item = editingIcon,
+                        title = cleanName,
+                        html = text,
+                        color = colors[iconColorIndex.coerceIn(colors.indices)],
+                        htmlColor = HTML_BACKGROUNDS[htmlColorIndex.coerceIn(HTML_BACKGROUNDS.indices)],
+                        allowNetwork = allowNetwork,
+                        allowStorage = allowStorage,
+                    )
+                } else if (editingPage != null) {
+                    val title = name.trim().ifBlank {
+                        loadedTitle.ifBlank {
+                            extractHtmlTitle(text).ifBlank { context.getString(R.string.html_insert_default_page_title) }
+                        }
+                    }
+                    ok = editor.updateHtmlPage(
+                        page = editingPage,
+                        title = title,
+                        source = text,
+                        allowNetwork = allowNetwork,
+                        pageSize = if (layoutChanged) chosenSize else null,
+                    )
+                } else if (mode == 0) {
+                    ok = if (useZip) {
+                        editor.insertHtmlPage(zipUri!!, zipName, afterPage, allowNetwork, chosenSize)
                     } else {
                         val title = loadedTitle.ifBlank {
                             extractHtmlTitle(text).ifBlank { context.getString(R.string.html_insert_default_page_title) }
                         }
-                        editor.insertHtmlPageFromSource(text, title, afterPage, chosenSize, network) != null
+                        editor.insertHtmlPageFromSource(text, title, afterPage, chosenSize, allowNetwork) != null
                     }
                 } else {
                     val cleanName = name.trim().take(48).ifBlank { BrowserAnchorItem.DEFAULT_TITLE }
                     val colors = BrowserAnchorItem.PALETTE
-                    editor.insertBrowserAnchor(
+                    ok = editor.insertBrowserAnchor(
                         atContent = atContent,
                         title = cleanName,
                         html = text,
                         color = colors[iconColorIndex.coerceIn(colors.indices)],
                         htmlColor = HTML_BACKGROUNDS[htmlColorIndex.coerceIn(HTML_BACKGROUNDS.indices)],
-                        allowNetwork = network,
-                        allowStorage = storage,
+                        allowNetwork = allowNetwork,
+                        allowStorage = allowStorage,
                     ) != null
                 }
                 if (ok) {
                     busy = false
                     onDismiss()
                 } else {
-                    error = context.getString(if (mode == 0) R.string.html_import_failed else R.string.html_shortcut_failed)
+                    error = context.getString(
+                        when {
+                            editingIcon != null || (mode == 1 && editingPage == null) -> R.string.html_shortcut_failed
+                            else -> R.string.html_import_failed
+                        },
+                    )
                     busy = false
                 }
             } catch (_: Throwable) {
-                error = context.getString(if (mode == 0) R.string.html_import_failed else R.string.html_shortcut_failed)
+                error = context.getString(
+                    when {
+                        editingIcon != null || (mode == 1 && editingPage == null) -> R.string.html_shortcut_failed
+                        else -> R.string.html_import_failed
+                    },
+                )
                 busy = false
             }
         }
     }
 
     SheetDialog(
-        title = stringResource(R.string.html_insert_title),
-        text = stringResource(R.string.html_insert_intro),
+        title = stringResource(if (editing) R.string.html_edit_title else R.string.html_insert_title),
+        text = stringResource(if (editing) R.string.html_edit_intro else R.string.html_insert_intro),
         onDismiss = { if (!busy) onDismiss() },
         width = 380.dp,
         gap = 10.dp,
         foot = {
             DialogButtons {
                 DialogButton(stringResource(R.string.cancel), enabled = !busy, onClick = onDismiss)
-                DialogButton(stringResource(R.string.html_insert_action), kind = ButtonKind.CONFIRM, enabled = canSubmit) { submit() }
+                DialogButton(
+                    stringResource(if (editing) R.string.save else R.string.html_insert_action),
+                    kind = ButtonKind.CONFIRM,
+                    enabled = canSubmit,
+                ) { submit() }
             }
         },
     ) {
         Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PanelChip(
-                    stringResource(R.string.html_insert_mode_page),
-                    selected = mode == 0,
-                    icon = XnotesIcons.page,
-                    enabled = pageAllowed && !busy,
-                ) {
-                    mode = 0
+            if (!editing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PanelChip(
+                        stringResource(R.string.html_insert_mode_page),
+                        selected = mode == 0,
+                        icon = XnotesIcons.page,
+                        enabled = pageAllowed && !busy,
+                    ) {
+                        mode = 0
+                    }
+                    PanelChip(
+                        stringResource(R.string.html_insert_mode_icon),
+                        selected = mode == 1,
+                        icon = XnotesIcons.globe,
+                        enabled = !busy,
+                    ) {
+                        mode = 1
+                        zipUri = null
+                        zipName = ""
+                    }
                 }
-                PanelChip(
-                    stringResource(R.string.html_insert_mode_icon),
-                    selected = mode == 1,
-                    icon = XnotesIcons.globe,
-                    enabled = !busy,
-                ) {
-                    mode = 1
-                    zipUri = null
-                    zipName = ""
+                if (!pageAllowed) {
+                    Text(
+                        stringResource(R.string.html_insert_page_needs_paged_note),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp),
+                    )
                 }
-            }
-            if (!pageAllowed) {
-                Text(
-                    stringResource(R.string.html_insert_page_needs_paged_note),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.5.sp,
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
             }
 
             if (mode == 1) {
@@ -268,6 +348,15 @@ internal fun HtmlInsertDialog(
                     onSelect = { htmlColorIndex = it },
                 )
             } else {
+                if (editingPage != null) {
+                    DialogField(
+                        name,
+                        { name = it.take(80) },
+                        label = stringResource(R.string.html_page_title),
+                        enabled = !busy,
+                        onEscape = { if (!busy) onDismiss() },
+                    )
+                }
                 PanelCard(padding = PaddingValues(14.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -283,9 +372,13 @@ internal fun HtmlInsertDialog(
                                 fontSize = 13.sp,
                                 modifier = Modifier.weight(1f),
                             )
-                            val sizeOptions = PageSize.entries.filter { it != PageSize.CUSTOM }.map { it.name to pageSizeLabel(it) }
+                            val sizeOptions = PageSize.entries
+                                .filter { editingPage != null || it != PageSize.CUSTOM }
+                                .map { it.name to pageSizeLabel(it) }
                             OptionDropdown(sizeOptions, pageSize.name) { id ->
-                                pageSize = PageSize.fromName(id).takeIf { it != PageSize.CUSTOM } ?: PageSize.A4
+                                pageSize = PageSize.fromName(id).takeIf { editingPage != null || it != PageSize.CUSTOM }
+                                    ?: PageSize.A4
+                                layoutChanged = true
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,12 +392,12 @@ internal fun HtmlInsertDialog(
                                 stringResource(R.string.orientation_portrait),
                                 selected = orientation == Orientation.PORTRAIT,
                                 enabled = !busy,
-                            ) { orientation = Orientation.PORTRAIT }
+                            ) { orientation = Orientation.PORTRAIT; layoutChanged = true }
                             PanelChip(
                                 stringResource(R.string.orientation_landscape),
                                 selected = orientation == Orientation.LANDSCAPE,
                                 enabled = !busy,
-                            ) { orientation = Orientation.LANDSCAPE }
+                            ) { orientation = Orientation.LANDSCAPE; layoutChanged = true }
                         }
                     }
                 }
@@ -315,7 +408,7 @@ internal fun HtmlInsertDialog(
                     HtmlSwitchRow(
                         title = stringResource(R.string.html_insert_allow_network),
                         desc = stringResource(if (globalOffline) R.string.html_insert_blocked_offline else R.string.html_insert_allow_network_hint),
-                        checked = allowNetwork && !globalOffline,
+                        checked = allowNetwork,
                         enabled = !globalOffline && !busy,
                         onChange = { allowNetwork = it },
                     )
@@ -323,7 +416,7 @@ internal fun HtmlInsertDialog(
                         HtmlSwitchRow(
                             title = stringResource(R.string.html_insert_allow_storage),
                             desc = stringResource(if (globalPrivate) R.string.html_insert_blocked_private else R.string.html_insert_allow_storage_hint),
-                            checked = allowStorage && !globalPrivate,
+                            checked = allowStorage,
                             enabled = !globalPrivate && !busy,
                             onChange = { allowStorage = it },
                         )
@@ -342,10 +435,14 @@ internal fun HtmlInsertDialog(
                 PanelChip(
                     stringResource(R.string.html_insert_load_file),
                     icon = XnotesIcons.folder,
-                    enabled = !busy,
+                    enabled = !busy && !loadingSource,
                 ) { fileLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "application/zip", "*/*")) }
             }
-            if (zipUri != null) {
+            if (loadingSource) {
+                PanelCard(padding = PaddingValues(14.dp)) {
+                    Text(stringResource(R.string.loading), color = palette.textDim.toComposeColor(), fontSize = 13.sp)
+                }
+            } else if (zipUri != null) {
                 PanelCard(padding = PaddingValues(14.dp)) {
                     Text(
                         stringResource(R.string.html_insert_zip_loaded, zipName),
@@ -519,4 +616,19 @@ private fun extractHtmlTitle(html: String): String {
         .replace(Regex("\\s+"), " ")
         .trim()
         .take(80)
+}
+
+
+/** Hosts the unified HTML modal in edit mode for an existing HTML page or browser icon. */
+@Composable
+internal fun HtmlEditHost(editor: Editor) {
+    val request = editor.htmlEditRequest ?: return
+    HtmlInsertDialog(
+        editor = editor,
+        afterPage = 0,
+        atContent = null,
+        onDismiss = { editor.closeHtmlEditor() },
+        editingPage = request.page,
+        editingIcon = request.icon,
+    )
 }

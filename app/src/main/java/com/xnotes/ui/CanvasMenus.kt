@@ -365,6 +365,7 @@ interface SelectionMenuHost : SwatchHost {
     /** The single selected HTML/browser shortcut icon, or null. */
     val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem? get() = null
     fun openSelectedBrowserAnchor() {}
+    fun editSelectedBrowserAnchor() {}
 }
 
 /**
@@ -437,7 +438,7 @@ fun SelectionMenu(
         SelectionAction.TABLE_READ_CELLS -> host.canConvertTableHandwriting
         SelectionAction.STICKY_EDIT, SelectionAction.STICKY_TOGGLE -> host.singleSelectedSticky != null
         SelectionAction.MATH_INSTANCE_OPEN, SelectionAction.MATH_INSTANCE_EDIT -> host.singleSelectedMathInstance != null
-        SelectionAction.BROWSER_OPEN -> host.singleSelectedBrowserAnchor != null
+        SelectionAction.BROWSER_OPEN, SelectionAction.BROWSER_EDIT -> host.singleSelectedBrowserAnchor != null
         else -> true
     }
 
@@ -498,6 +499,7 @@ fun SelectionMenu(
             SelectionAction.MATH_INSTANCE_OPEN -> host.openSelectedMathInstance()
             SelectionAction.MATH_INSTANCE_EDIT -> host.editSelectedMathInstance()
             SelectionAction.BROWSER_OPEN -> host.openSelectedBrowserAnchor()
+            SelectionAction.BROWSER_EDIT -> host.editSelectedBrowserAnchor()
         }
     }
 
@@ -683,6 +685,7 @@ val SelectionAction.icon: ImageVector
         SelectionAction.MATH_INSTANCE_OPEN -> XnotesIcons.graph
         SelectionAction.MATH_INSTANCE_EDIT -> XnotesIcons.edit
         SelectionAction.BROWSER_OPEN -> XnotesIcons.globe
+        SelectionAction.BROWSER_EDIT -> XnotesIcons.edit
     }
 
 /** The Arrange menu's rows, top of the stack first. */
@@ -1363,6 +1366,9 @@ interface LongPressMenuHost {
 
     /** Open [item]'s HTML or URL in the floating browser. */
     fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {}
+
+    /** Open the HTML editor for [item] after creation. */
+    fun editBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {}
 }
 
 /**
@@ -1400,6 +1406,9 @@ fun LongPressMenu(
             host.browserAnchorAt(target.content)?.let { browser ->
                 DropdownMenuItem(text = { Text(stringResource(R.string.browser_open)) }, onClick = {
                     host.openBrowserAnchor(browser); host.dismissContextMenu()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.html_edit)) }, onClick = {
+                    host.editBrowserAnchor(browser); host.dismissContextMenu()
                 })
             }
             if (host.hasClipboardItems) {

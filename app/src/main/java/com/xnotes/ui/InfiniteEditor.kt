@@ -1893,6 +1893,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         openBrowserAnchor(item)
     }
 
+    override fun editSelectedBrowserAnchor() {
+        val item = singleSelectedBrowserAnchor ?: return
+        onBrowserAnchorEdit?.invoke(item)
+    }
+
     override fun browserAnchorAt(content: Pt): com.xnotes.core.model.BrowserAnchorItem? {
         val pad = 12.0 / viewport.zoom.coerceAtLeast(0.05)
         return document.itemsIn(Rect(content.x - pad, content.y - pad, pad * 2, pad * 2))
@@ -1902,6 +1907,26 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
 
     override fun openBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
         onBrowserAnchorOpen?.invoke(item)
+    }
+
+    override fun editBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        onBrowserAnchorEdit?.invoke(item)
+    }
+
+    /** Record an edited browser icon as one undoable canvas edit. Main thread. */
+    fun updateBrowserAnchorHistory(
+        item: com.xnotes.core.model.BrowserAnchorItem,
+        before: com.xnotes.core.model.GeometrySnapshot,
+        after: com.xnotes.core.model.GeometrySnapshot,
+    ): Boolean {
+        if (!document.holds(item) || layerBlocked()) return false
+        val cmd = com.xnotes.core.history.TransformItems(listOf(item), listOf(before), listOf(after))
+        document.itemsChanged(listOf(item))
+        history.push(com.xnotes.core.infinite.OnCanvas(document, cmd, listOf(item)))
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
     }
 
     /** A lone selected item can carry a clickable link, as on a paged note. */
@@ -4167,6 +4192,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     }
 
     var onBrowserAnchorOpen: ((com.xnotes.core.model.BrowserAnchorItem) -> Unit)? = null
+    var onBrowserAnchorEdit: ((com.xnotes.core.model.BrowserAnchorItem) -> Unit)? = null
 
     fun renameMathInstance(item: com.xnotes.core.model.MathStudioInstanceItem, name: String, color: com.xnotes.core.model.Rgba) {
         if (item.name == name && item.color == color) return

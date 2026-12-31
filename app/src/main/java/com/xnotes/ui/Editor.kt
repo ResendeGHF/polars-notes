@@ -766,7 +766,9 @@ class Editor(
             HtmlHeaderAction.EDIT_SOURCE -> {
                 rt.running = false
                 rt.annotating = false
-                rt.sourceEditorOpen = true
+                rt.sourceEditorOpen = false
+                openHtmlPageEditor(page)
+                return
             }
             HtmlHeaderAction.FORMAT -> {
                 rt.formatDialogOpen = true
@@ -1784,6 +1786,11 @@ class Editor(
         openBrowserAnchor(item)
     }
 
+    override fun editSelectedBrowserAnchor() {
+        val item = singleSelectedBrowserAnchor ?: return
+        openHtmlIconEditor(item)
+    }
+
     override fun browserAnchorAt(content: com.xnotes.core.geometry.Pt): com.xnotes.core.model.BrowserAnchorItem? {
         if (canvasOpen) return infiniteOrNull?.browserAnchorAt(content)
         val pi = state.pageIndexAtContent(content) ?: return null
@@ -2171,6 +2178,7 @@ class Editor(
             }
             it.onMathInstanceOpen = { item -> openMathInstance(item) }
             it.onBrowserAnchorOpen = { item -> openBrowserAnchor(item) }
+            it.onBrowserAnchorEdit = { item -> openHtmlIconEditor(item) }
             it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
             it.onMermaidEdit = { item -> openMermaidEditor(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
@@ -3213,6 +3221,107 @@ class Editor(
     /** The open floating browser request, or null when no browser window exists (zero idle cost). */
     var browserRequest by mutableStateOf<BrowserRequest?>(null)
         private set
+
+    /** The HTML page or browser icon currently being edited in the unified HTML modal, or null. */
+    class HtmlEditRequest(
+        val page: com.xnotes.core.model.Page? = null,
+        val icon: com.xnotes.core.model.BrowserAnchorItem? = null,
+    )
+
+    var htmlEditRequest by mutableStateOf<HtmlEditRequest?>(null)
+        private set
+
+    /** Open the unified HTML editor on an existing browser shortcut icon. */
+    fun openHtmlIconEditor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        if (!holdsBrowserAnchor(item)) return
+        // Avoid leaving an open window showing stale source while its icon is edited.
+        if (browserRequest?.anchor === item) closeBrowser()
+        htmlEditRequest = HtmlEditRequest(icon = item)
+    }
+
+    override fun editBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem) {
+        openHtmlIconEditor(item)
+    }
+
+    /** Open the unified HTML editor on an existing interactive HTML page. */
+    fun openHtmlPageEditor(page: com.xnotes.core.model.Page) {
+        if (page.htmlPage == null || state.document.pages.none { it === page }) return
+        val rt = htmlRuntime
+        if (rt.page === page) {
+            rt.running = false
+            rt.annotating = false
+            rt.sourceEditorOpen = false
+        }
+        htmlLiveOverlay.sync()
+        onHtmlRuntimeChanged()
+        htmlEditRequest = HtmlEditRequest(page = page)
+    }
+
+    fun closeHtmlEditor() {
+        htmlEditRequest = null
+    }
+
+    fun holdsBrowserAnchor(item: com.xnotes.core.model.BrowserAnchorItem): Boolean =
+        if (canvasOpen) infiniteOrNull?.document?.items?.any { it === item } == true
+        else state.document.pages.any { p -> p.items.any { it === item } }
+
+    /**
+     * Apply edited HTML icon fields as one undo step on whichever canvas owns [item], keeping the
+     * icon's sandboxed session untouched. Main thread.
+     */
+    fun updateBrowserAnchor(
+        item: com.xnotes.core.model.BrowserAnchorItem,
+        title: String,
+        html: String,
+        color: com.xnotes.core.model.Rgba,
+        htmlColor: com.xnotes.core.model.Rgba?,
+        allowNetwork: Boolean,
+        allowStorage: Boolean,
+    ): Boolean {
+        val canvas = infiniteOrNull?.takeIf { it.document.holds(item) }
+        val page = state.document.pages.firstOrNull { p -> p.items.any { it === item } }
+        if (canvas == null && page == null) return false
+        if (canvas == null && controller.readOnly) return false
+        val cleanTitle = title.trim().take(48).ifBlank { com.xnotes.core.model.BrowserAnchorItem.DEFAULT_TITLE }
+        val cleanHtml = html.take(com.xnotes.core.model.BrowserAnchorItem.MAX_HTML_CHARS)
+        val before = item.snapshotGeometry()
+        item.title = cleanTitle
+        item.html = cleanHtml
+        item.color = color
+        item.htmlColor = htmlColor
+        item.allowNetwork = allowNetwork
+        item.allowStorage = allowStorage
+        val after = item.snapshotGeometry()
+        if (canvas != null) {
+            return infiniteOrNull?.updateBrowserAnchorHistory(item, before, after) == true
+        }
+        val p = page ?: return false
+        history.push(com.xnotes.core.history.TransformItems(listOf(item), listOf(before), listOf(after)))
+        state.document.dirty = true
+        state.invalidatePage(p)
+        refreshContent()
+        view.requestRender()
+        return true
+    }
+
+    /**
+     * Save an edited interactive HTML page (source, title, network policy) and optionally resize
+     * it to a new page size/orientation. Main thread suspend for file IO.
+     */
+    suspend fun updateHtmlPage(
+        page: com.xnotes.core.model.Page,
+        title: String,
+        source: String,
+        allowNetwork: Boolean,
+        pageSize: com.xnotes.core.model.PageSizeChoice?,
+    ): Boolean {
+        if (!saveHtmlSource(page, title, source, allowNetwork)) return false
+        if (pageSize != null) {
+            val idx = pageIndexOf(page)
+            if (idx >= 0) resizePages(listOf(idx), pageSize)
+        }
+        return true
+    }
 
     /** Open the floating browser on [url] or inline [html]; a blank [url] loads the homepage. */
     fun openBrowser(url: String = "", html: String? = null, title: String = "Browser") {
@@ -11903,6 +12012,12 @@ class Editor(
         if (state.document.pages.none { it === page }) return false
         h.title = title.trim().ifEmpty { "Interactive page" }
         h.allowNetwork = allowNetwork
+        // The old static capture belongs to the previous source; drop it so the edited page is
+        // shown cleanly on the next Run.
+        h.snapshotFile?.let { discardWorkFile(it) }
+        h.snapshotFile = null
+        h.snapshotRevision++
+        htmlSnapshotOverrides.remove(h)
         state.invalidateBackground(page)
         state.document.dirty = true
         refreshContent()

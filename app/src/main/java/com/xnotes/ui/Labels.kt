@@ -124,6 +124,7 @@ val com.xnotes.core.tools.SelectionAction.labelRes: Int
         com.xnotes.core.tools.SelectionAction.MATH_INSTANCE_OPEN -> R.string.math_instance_open
         com.xnotes.core.tools.SelectionAction.MATH_INSTANCE_EDIT -> R.string.math_instance_edit
         com.xnotes.core.tools.SelectionAction.BROWSER_OPEN -> R.string.browser_open
+        com.xnotes.core.tools.SelectionAction.BROWSER_EDIT -> R.string.html_edit
     }
 
 @get:StringRes
