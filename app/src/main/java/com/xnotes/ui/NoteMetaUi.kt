@@ -20,7 +20,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -44,7 +43,6 @@ import com.xnotes.tasks.TaskStore
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
-import java.util.UUID
 import com.xnotes.ui.theme.toComposeColor
 
 /** The abstract and keywords blocks shared by Preview and the Info card. */
@@ -172,10 +170,8 @@ internal fun FileTodosSection(noteId: String?, noteTitle: String? = null, modifi
         all.filter { (it.noteId == noteId || (legacyUri != null && it.noteId == legacyUri)) && (it.scope == TaskScope.FILE || it.scope == TaskScope.GLOBAL) }
             .sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueAt ?: Long.MAX_VALUE }.thenBy { it.priority.rank })
     }
-    var draft by remember(noteId) { mutableStateOf("") }
     var editingTask by remember { mutableStateOf<TaskRecord?>(null) }
     var deleteConfirm by remember { mutableStateOf<TaskRecord?>(null) }
-    val shownTitle = noteTitle?.takeIf { it.isNotBlank() } ?: "Note"
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HorizontalDivider(color = palette.border.toComposeColor())
@@ -186,32 +182,6 @@ internal fun FileTodosSection(noteId: String?, noteTitle: String? = null, modifi
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.3.sp,
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.task_quick_add_hint), fontSize = 11.5.sp) },
-            )
-            DictationMicButton(onText = { t -> draft = (draft + " " + t).trim() })
-            PrefTextButton(stringResource(R.string.task_add)) {
-                val clean = draft.trim()
-                if (clean.isEmpty()) return@PrefTextButton
-                val now = System.currentTimeMillis()
-                val task = TaskRecord(
-                    id = "task_" + UUID.randomUUID().toString(),
-                    title = clean.take(TaskRecord.MAX_TITLE),
-                    scope = TaskScope.FILE,
-                    noteId = noteId,
-                    noteTitle = shownTitle,
-                    createdAt = now,
-                    updatedAt = now,
-                ).normalized()
-                draft = ""
-                scope.launch { TaskStore.upsert(task, mirrorNote = true, touch = true) }
-            }
-        }
         if (tasks.isEmpty()) {
             Text(stringResource(R.string.task_empty), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
         } else {
