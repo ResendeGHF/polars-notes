@@ -689,6 +689,7 @@ class Editor(
 
     /** Repaint and recompose overlays after an HTML header action. */
     fun onHtmlRuntimeChanged() {
+        htmlLiveOverlay.sync()
         viewTick++
         view.requestRender()
     }
@@ -756,13 +757,24 @@ class Editor(
     /** The front buffer wet ink goes into, above [view] and transparent whenever no pen is down. */
     val pad = com.xnotes.gl.GlWetPad(context, onTop = true)
 
+    /** Live, frame-locked interactive HTML WebView overlay (managed without Compose layout). */
+    internal val htmlLiveOverlay = HtmlLiveOverlay(
+        ctx = context,
+        st = state,
+        rt = htmlRuntime,
+        canvasView = view,
+        onSnapshot = { page, html, bmp -> captureHtmlSnapshot(page, html, bmp) },
+        onWebViewGone = { onHtmlRuntimeChanged() },
+    )
+
     /**
-     * The two surfaces, in order. The pad is a sibling above the canvas rather than part of it: the
-     * canvas paints into the window and the front buffer has to be a surface of its own.
+     * The layers, in order: canvas, GL wet-ink pad, live HTML WebView. They share one native
+     * container so pan/zoom transforms reach the HTML overlay in the same frame as the canvas.
      */
     val surfaces = android.widget.FrameLayout(context).apply {
         addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
         addView(pad, android.widget.FrameLayout.LayoutParams(-1, -1))
+        addView(htmlLiveOverlay, android.widget.FrameLayout.LayoutParams(-1, -1))
     }
     private val textMeasurer = AndroidTextMeasurer()
     private val imageCodec = AndroidImageCodec()
@@ -3889,6 +3901,7 @@ class Editor(
         view.genericMotion = { controller.onGenericMotion(it) }
         view.drawOverlay = { renderer, _ -> controller.drawOverlay(renderer) }
         view.drawPageChrome = { canvas, st ->
+            htmlLiveOverlay.sync()
             htmlChromeRenderer.draw(canvas, st, htmlRuntime)
         }
         view.pageChromeTouch = { ev -> htmlHeaderTouch.onTouch(ev) }

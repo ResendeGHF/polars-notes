@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.xnotes.canvas.CanvasState
 import com.xnotes.R
 import com.xnotes.core.model.HtmlPage
 import com.xnotes.core.model.HtmlPageAssets
@@ -101,14 +102,8 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
     val pageIndex = st.currentPageIndex()
     val page = st.document.pages.getOrNull(pageIndex) ?: return
     val html = page.htmlPage ?: return
-    if (st.pageRects.getOrNull(pageIndex) == null) return
-    val bodyViewport = htmlPageViewportRect(st, pageIndex, HtmlPageLayout.bodyRect(page)) ?: return
-    if (bodyViewport.w <= 1.0 || bodyViewport.h <= 1.0) return
-
     val rt = editor.htmlRuntime
     rt.bind(page, html)
-    val running = rt.running
-    val reloadGen = rt.reloadGen
     val lifecycle = LocalLifecycleOwner.current
 
     // Backgrounding the app must not keep a simulation running or drain the battery.
@@ -121,133 +116,148 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
             }
         }
         lifecycle.lifecycle.addObserver(observer)
-        onDispose { lifecycle.lifecycle.removeObserver(observer) }
-    }
-
-    // CSS layout viewport is fixed to the page's own logical size; the physical WebView raster is
-    // rendered at up to 2x that size so zoomed text/graphics stay crisp without ever reflowing.
-    val (cssW, cssH) = remember(page.width, page.height) { HtmlPageLayout.viewportPx(page) }
-    val (viewWpx, viewHpx) = remember(page.width, page.height) { HtmlPageLayout.renderPx(cssW, cssH) }
-
-    Box(modifier.fillMaxSize().clipToBounds()) {
-        if (running) {
-            androidx.compose.runtime.key(page, html, reloadGen, viewWpx, viewHpx) {
-                // A custom single-child Layout measures the AndroidView at the exact page-body size
-                // ignoring viewport constraints: a zoomed page is larger than the screen, and
-                // letting Compose clamp it would squash/lag the WebView while the canvas keeps the
-                // true scale. The outer Box clips the overflow to the visible viewport.
-                Layout(
-                    modifier = Modifier.fillMaxSize(),
-                    content = {
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                val wv = createSandboxedWebView(
-                                    ctx = ctx,
-                                    html = html,
-                                    cssViewportW = cssW,
-                                    cssViewportH = cssH,
-                                    onGone = {
-                                        if (rt.running) {
-                                            rt.running = false
-                                            rt.annotating = false
-                                            editor.onHtmlRuntimeChanged()
-                                        }
-                                    },
-                                )
-                                HtmlPageFrame(ctx, wv, viewWpx, viewHpx, editor.view)
-                            },
-                            update = { frame ->
-                                val wv = frame.webView
-                                val key = "${html.entry}|${html.allowNetwork}|${html.directory?.absolutePath}|$reloadGen"
-                                if (wv.tag != key) {
-                                    wv.tag = key
-                                    wv.settings.blockNetworkLoads = !html.allowNetwork
-                                    wv.loadUrl(entryUrl(html))
-                                }
-                            },
-                            onRelease = { frame ->
-                                val wv = frame.webView
-                                captureWebViewSnapshot(editor, page, html, wv)
-                                runCatching { wv.stopLoading() }
-                                runCatching { wv.loadUrl("about:blank") }
-                                runCatching { wv.destroy() }
-                            },
-                        )
-                    },
-                ) { measurables, constraints ->
-                    val w = bodyViewport.w.roundToInt().coerceAtLeast(1)
-                    val h = bodyViewport.h.roundToInt().coerceAtLeast(1)
-                    val placeable = measurables.first().measure(Constraints.fixed(w, h))
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(bodyViewport.x.roundToInt(), bodyViewport.y.roundToInt())
-                    }
-                }
+        onDispose {
+            lifecycle.lifecycle.removeObserver(observer)
+            if (rt.page === page && rt.html === html && rt.running) {
+                rt.running = false
+                rt.annotating = false
+                editor.onHtmlRuntimeChanged()
             }
         }
-
-        if (rt.sourceEditorOpen) {
-            HtmlSourceEditorDialog(editor, page, html, onClose = {
-                rt.sourceEditorOpen = false
-                editor.onHtmlRuntimeChanged()
-            })
-        }
     }
-}
 
-private fun entryUrl(html: HtmlPage): String {
-    val encoded = html.entry.split('/').joinToString("/") { Uri.encode(it) }
-    return "https://$HTML_LOCAL_HOST/$encoded"
+    if (rt.sourceEditorOpen) {
+        HtmlSourceEditorDialog(editor, page, html, onClose = {
+            rt.sourceEditorOpen = false
+            editor.onHtmlRuntimeChanged()
+        })
+    }
 }
 
 /**
- * Container whose only child is the WebView laid out once at its fixed physical render viewport.
- * When the canvas zooms/pans the container resizes/moves, and the WebView is scaled as a single
- * view, so the page's CSS layout never changes. Touch routing keeps single-finger interaction and
- * scrolling inside the page, while any two-finger gesture is handed to the canvas as a normal page
- * pinch/zoom/pan (the WebView gets a cancel and stops seeing that gesture).
+ * Live WebView overlay hosted in the same native [Editor.surfaces] container as the canvas, so it
+ * is transformed and drawn in the same frame as the page. The overlay is always full-screen and
+ * never resized by Compose; only the inner fixed-resolution WebView's translation/scale is updated
+ * directly from [CanvasState] during each canvas frame. This keeps pan/zoom completely free of
+ * overlay relayout, lag and flicker while the CSS viewport stays fixed and crisp.
+ *
+ * Touch routing: single-finger gestures inside the HTML body go to the WebView (scrolling and
+ * interaction); two-finger gestures cancel the WebView and are replayed to the canvas controller
+ * as a normal page pinch/zoom; touches outside the body (like the host header) are ignored by the
+ * overlay so the canvas below receives them normally.
  */
-private class HtmlPageFrame(
+internal class HtmlLiveOverlay(
     ctx: Context,
-    val webView: WebView,
-    private val fixedW: Int,
-    private val fixedH: Int,
+    private val st: CanvasState,
+    private val rt: HtmlPageRuntime,
     private val canvasView: View,
+    private val onSnapshot: (Page, HtmlPage, Bitmap) -> Unit,
+    private val onWebViewGone: () -> Unit,
 ) : FrameLayout(ctx) {
+    private var webView: LocalHtmlWebView? = null
+    private var boundPage: Page? = null
+    private var boundHtml: HtmlPage? = null
+    private var boundReload: Int = -1
+    private var fixedW: Int = 0
+    private var fixedH: Int = 0
     private var forwardingToCanvas = false
 
     init {
+        setBackgroundColor(Color.TRANSPARENT)
         clipChildren = true
-        addView(webView, LayoutParams(fixedW, fixedH))
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(
-            MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1),
-            MeasureSpec.getSize(heightMeasureSpec).coerceAtLeast(1),
-        )
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val cw = (right - left).coerceAtLeast(1)
-        val ch = (bottom - top).coerceAtLeast(1)
-        val child = webView
-        // Lay the WebView out exactly once at its fixed logical viewport. Re-measuring or
-        // re-laying it out on every zoom frame can make WebView re-layout its document; only the
-        // view transform below changes while the canvas zooms or pans.
-        if (child.width != fixedW || child.height != fixedH) {
-            child.measure(
-                MeasureSpec.makeMeasureSpec(fixedW, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(fixedH, MeasureSpec.EXACTLY),
-            )
-            child.layout(0, 0, fixedW, fixedH)
+    /** Create/destroy the WebView for the current runtime state and place it on the page body. */
+    fun sync() {
+        val idx = st.currentPageIndex()
+        val page = st.document.pages.getOrNull(idx)
+        val html = page?.htmlPage
+        if (page == null || html == null || !rt.running || rt.page !== page || rt.html !== html) {
+            releaseWebView(snapshot = true)
+            return
         }
-        child.pivotX = 0f
-        child.pivotY = 0f
-        child.translationX = 0f
-        child.translationY = 0f
-        child.scaleX = cw.toFloat() / fixedW.toFloat()
-        child.scaleY = ch.toFloat() / fixedH.toFloat()
+        val reload = rt.reloadGen
+        if (webView == null || boundPage !== page || boundHtml !== html || boundReload != reload) {
+            releaseWebView(snapshot = true)
+            val (cssW, cssH) = HtmlPageLayout.viewportPx(page)
+            val (rw, rh) = HtmlPageLayout.renderPx(cssW, cssH)
+            fixedW = rw
+            fixedH = rh
+            boundPage = page
+            boundHtml = html
+            boundReload = reload
+            val wv = createSandboxedWebView(
+                ctx = context,
+                html = html,
+                cssViewportW = cssW,
+                cssViewportH = cssH,
+                onGone = {
+                    if (rt.page === page && rt.html === html && rt.running) {
+                        rt.running = false
+                        rt.annotating = false
+                    }
+                    post {
+                        if (boundPage === page && boundHtml === html) releaseWebView(snapshot = false)
+                        onWebViewGone()
+                    }
+                },
+            )
+            webView = wv
+            addView(wv, LayoutParams(rw, rh))
+            wv.settings.blockNetworkLoads = !html.allowNetwork
+            wv.loadUrl(entryUrl(html))
+        }
+        val wv = webView ?: return
+        val body = htmlPageViewportRect(st, idx, HtmlPageLayout.bodyRect(page)) ?: return
+        val showW = body.w.toFloat().coerceAtLeast(1f)
+        val showH = body.h.toFloat().coerceAtLeast(1f)
+        wv.visibility = View.VISIBLE
+        wv.pivotX = 0f
+        wv.pivotY = 0f
+        wv.translationX = body.left.toFloat()
+        wv.translationY = body.top.toFloat()
+        wv.scaleX = showW / fixedW.toFloat()
+        wv.scaleY = showH / fixedH.toFloat()
+    }
+
+    private fun releaseWebView(snapshot: Boolean) {
+        val wv = webView ?: return
+        webView = null
+        val page = boundPage
+        val html = boundHtml
+        if (snapshot && page != null && html != null) captureSnapshot(wv, page, html)
+        boundPage = null
+        boundHtml = null
+        boundReload = -1
+        forwardingToCanvas = false
+        runCatching { wv.stopLoading() }
+        runCatching { wv.loadUrl("about:blank") }
+        removeView(wv)
+        runCatching { wv.destroy() }
+    }
+
+    private fun captureSnapshot(wv: WebView, page: Page, html: HtmlPage) {
+        val local = wv as? LocalHtmlWebView ?: return
+        if (!local.loaded) return
+        val w = wv.width
+        val h = wv.height
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return
+        val bmp = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return
+        runCatching { wv.draw(Canvas(bmp)) }.onFailure {
+            bmp.recycle()
+            return
+        }
+        onSnapshot(page, html, bmp)
+    }
+
+    private fun insideBody(ev: MotionEvent): Boolean {
+        val idx = st.currentPageIndex()
+        val page = st.document.pages.getOrNull(idx) ?: return false
+        if (page.htmlPage == null) return false
+        val body = htmlPageViewportRect(st, idx, HtmlPageLayout.bodyRect(page)) ?: return false
+        val x = ev.x.toDouble()
+        val y = ev.y.toDouble()
+        return x >= body.left && x <= body.right && y >= body.top && y <= body.bottom
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -258,10 +268,12 @@ private class HtmlPageFrame(
             }
             return true
         }
+        val wv = webView
+        if (wv == null) return false
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (!insideBody(ev)) return false
+        }
         if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN && ev.pointerCount >= 2) {
-            // A second finger begins a page pinch: cancel the WebView gesture, then replay a
-            // synthetic single-pointer DOWN followed by this POINTER_DOWN to the canvas view so
-            // its normal interaction controller starts the exact same pinch as on a regular page.
             cancelWebViewGesture(ev)
             forwardingToCanvas = true
             val down = singlePointerDown(ev) ?: return true
@@ -325,6 +337,11 @@ private class HtmlPageFrame(
     }
 }
 
+private fun entryUrl(html: HtmlPage): String {
+    val encoded = html.entry.split('/').joinToString("/") { Uri.encode(it) }
+    return "https://$HTML_LOCAL_HOST/$encoded"
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun createSandboxedWebView(
     ctx: Context,
@@ -332,7 +349,7 @@ private fun createSandboxedWebView(
     cssViewportW: Int,
     cssViewportH: Int,
     onGone: () -> Unit,
-): WebView = LocalHtmlWebView(ctx).apply {
+): LocalHtmlWebView = LocalHtmlWebView(ctx).apply {
     setBackgroundColor(Color.WHITE)
     settings.apply {
         javaScriptEnabled = true

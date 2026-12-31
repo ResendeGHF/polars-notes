@@ -12,6 +12,11 @@ Version code: `109`
 - Added LLM chat/VLM tools under the `Lean 4` pane (`math_lean_list_projects`, `math_lean_open_project`, `math_lean_create_project`, `math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_set_server`, `math_lean_check`, `math_lean_insert_markdown`, `math_lean_insert_snapshot`, `math_lean_update_canvas`, `math_lean_close_studio`) routed through a note-level Editor bridge so the chatbot can create, inspect, edit, configure, check and place Lean projects even when the floating studio is closed; all remain governed by the per-tool Allow/Ask/Deny VLM policy system.
 - Added standalone minimal `lake` project ZIP export (`Main.lean`/files, `lakefile.lean`, `lean-toolchain`) from the studio, and an export modal choice to include or omit a full Lean code appendix for PDF, Markdown and LaTeX exports. Bundle round-trip handles both stream and seekable-channel readers; added JVM tests for shortcuts, syntax tokens, Markdown/LaTeX conversion, ZIP export, LSP endpoint security, anchor items and note-bundle persistence.
 
+### Frame-locked interactive HTML overlay
+
+- Moved the live interactive HTML WebView out of Compose layout and into the same native canvas container as `CanvasView`, above the GL pad. The overlay is permanently full-screen and never remeasured or moved by Compose; each canvas frame updates only the inner fixed-resolution WebView's translation/scale directly from `CanvasState`.
+- Because the canvas page, header and live WebView are now transformed and drawn in the same native traversal, slight pans and zooms no longer expose lagging/misaligned pieces of the static snapshot underneath or make parts of the running HTML page blink, disappear or reappear. Single-finger page interaction and two-finger canvas pinch routing, high-resolution fixed-CSS rendering, and stop snapshots are preserved.
+
 ### Side-by-side Mermaid editor
 
 - Reworked the Mermaid diagram editor into a comfortable side-by-side workspace: the monospace source editor and live offline preview now sit in equal full-height panes instead of stacking vertically, with the editor filling all available vertical space.
