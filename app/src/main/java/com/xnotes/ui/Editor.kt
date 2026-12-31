@@ -704,6 +704,7 @@ class Editor(
                 htmlRuntime.running = false
                 htmlRuntime.annotating = false
                 htmlRuntime.sourceEditorOpen = false
+                htmlRuntime.formatDialogOpen = false
                 htmlRuntime.page = null
                 htmlRuntime.html = null
                 htmlLiveOverlay.sync()
@@ -750,6 +751,9 @@ class Editor(
                 rt.running = false
                 rt.annotating = false
                 rt.sourceEditorOpen = true
+            }
+            HtmlHeaderAction.FORMAT -> {
+                rt.formatDialogOpen = true
             }
             HtmlHeaderAction.PREV -> {
                 rt.running = false
@@ -19589,6 +19593,13 @@ class Editor(
         val (w, h) = choice.pixels(state.document.dpi)
         val pages = plain.filter { it.width != w || it.height != h || it.rooms.isNotEmpty() }
         if (pages.isEmpty()) return
+        // A live HTML page's CSS viewport and WebView resolution follow the page shape: capture
+        // its last frame and stop it before changing geometry; the user can press play again.
+        if (htmlRuntime.running && pages.any { it === htmlRuntime.page }) {
+            htmlRuntime.running = false
+            htmlRuntime.annotating = false
+            htmlLiveOverlay.sync()
+        }
         val before = pages.map { PageShape.of(it) }
         for (page in pages) {
             while (page.rooms.any { it.isOmission }) {

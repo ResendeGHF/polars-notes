@@ -3662,6 +3662,8 @@
     <string name="html_reset">Reset simulation</string>
     <string name="html_annotate">Annotate over snapshot</string>
     <string name="html_edit_source">Edit HTML source</string>
+    <string name="html_page_format">HTML page format</string>
+    <string name="html_change_format">Change</string>
     <string name="html_previous_page">Previous page</string>
     <string name="html_next_page">Next page</string>
     <string name="html_allow_network">Allow internet access</string>

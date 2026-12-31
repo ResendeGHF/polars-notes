@@ -49,7 +49,7 @@ class HtmlPageChromeTest {
         assertEquals(
             listOf(
                 HtmlHeaderAction.PLAY, HtmlHeaderAction.RESET, HtmlHeaderAction.ANNOTATE,
-                HtmlHeaderAction.EDIT_SOURCE, HtmlHeaderAction.PREV, HtmlHeaderAction.NEXT,
+                HtmlHeaderAction.EDIT_SOURCE, HtmlHeaderAction.FORMAT, HtmlHeaderAction.PREV, HtmlHeaderAction.NEXT,
             ),
             g1.buttons.map { it.action },
         )
@@ -57,7 +57,7 @@ class HtmlPageChromeTest {
         assertEquals(
             listOf(
                 HtmlHeaderAction.STOP, HtmlHeaderAction.RELOAD, HtmlHeaderAction.ANNOTATE,
-                HtmlHeaderAction.EDIT_SOURCE, HtmlHeaderAction.PREV, HtmlHeaderAction.NEXT,
+                HtmlHeaderAction.EDIT_SOURCE, HtmlHeaderAction.FORMAT, HtmlHeaderAction.PREV, HtmlHeaderAction.NEXT,
             ),
             running.buttons.map { it.action },
         )
@@ -98,8 +98,9 @@ class HtmlPageChromeTest {
         rt.annotating = true
         rt.reloadGen = 4
         rt.sourceEditorOpen = true
+        rt.formatDialogOpen = true
         rt.bind(p1, h1)
-        assertTrue(rt.running && rt.annotating && rt.reloadGen == 4 && rt.sourceEditorOpen)
+        assertTrue(rt.running && rt.annotating && rt.reloadGen == 4 && rt.sourceEditorOpen && rt.formatDialogOpen)
         val h2 = HtmlPage("Two", null)
         val p2 = Page(1000.0, 1400.0, htmlPage = h2)
         rt.bind(p2, h2)
@@ -107,5 +108,6 @@ class HtmlPageChromeTest {
         assertFalse(rt.annotating)
         assertEquals(0, rt.reloadGen)
         assertFalse(rt.sourceEditorOpen)
+        assertFalse(rt.formatDialogOpen)
     }
 }

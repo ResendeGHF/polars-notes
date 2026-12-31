@@ -28,11 +28,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -69,7 +71,11 @@ import com.xnotes.R
 import com.xnotes.core.model.HtmlPage
 import com.xnotes.core.model.HtmlPageAssets
 import com.xnotes.core.model.HtmlPageLayout
+import com.xnotes.core.model.Orientation
 import com.xnotes.core.model.Page
+import com.xnotes.core.model.PageSize
+import com.xnotes.core.model.PageSizeChoice
+import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.io.ByteArrayInputStream
@@ -127,10 +133,37 @@ internal fun HtmlPageHost(editor: Editor, modifier: Modifier = Modifier) {
     }
 
     if (rt.sourceEditorOpen) {
-        HtmlSourceEditorDialog(editor, page, html, onClose = {
-            rt.sourceEditorOpen = false
-            editor.onHtmlRuntimeChanged()
-        })
+        HtmlSourceEditorDialog(
+            editor, page, html,
+            onClose = {
+                rt.sourceEditorOpen = false
+                editor.onHtmlRuntimeChanged()
+            },
+            onChooseFormat = {
+                rt.formatDialogOpen = true
+                editor.onHtmlRuntimeChanged()
+            },
+        )
+    }
+    if (rt.formatDialogOpen) {
+        val dpi = st.document.dpi
+        val initial = remember(page, page.width, page.height, dpi) {
+            PageSizeChoice.of(page.width, page.height, dpi)
+        }
+        PageSizeDialog(
+            initial = initial,
+            onApply = { choice ->
+                rt.formatDialogOpen = false
+                val idx = editor.pageIndexOf(page)
+                if (idx >= 0) editor.resizePages(listOf(idx), choice)
+                editor.onHtmlRuntimeChanged()
+            },
+            onDismiss = {
+                rt.formatDialogOpen = false
+                editor.onHtmlRuntimeChanged()
+            },
+            titleRes = R.string.html_page_format,
+        )
     }
 }
 
@@ -498,7 +531,13 @@ private fun captureWebViewSnapshot(editor: Editor, page: Page, html: HtmlPage, w
 }
 
 @Composable
-private fun HtmlSourceEditorDialog(editor: Editor, page: Page, html: HtmlPage, onClose: () -> Unit) {
+private fun HtmlSourceEditorDialog(
+    editor: Editor,
+    page: Page,
+    html: HtmlPage,
+    onClose: () -> Unit,
+    onChooseFormat: () -> Unit,
+) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     var title by remember(html) { mutableStateOf(html.title) }
@@ -533,6 +572,24 @@ private fun HtmlSourceEditorDialog(editor: Editor, page: Page, html: HtmlPage, o
                 modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(8.dp))
                     .background(palette.surface.toComposeColor()).padding(horizontal = 12.dp, vertical = 10.dp),
             )
+            val dpi = editor.state.document.dpi
+            val choice = PageSizeChoice.of(page.width, page.height, dpi)
+            val orientation = if (choice.size == PageSize.CUSTOM) "" else
+                " · " + stringResource(if (choice.orientation == Orientation.PORTRAIT) R.string.orientation_portrait else R.string.orientation_landscape)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(XnotesIcons.pageSize, null, tint = palette.textDim.toComposeColor(), modifier = Modifier.size(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.html_page_format), color = palette.text.toComposeColor(), fontSize = 13.5.sp)
+                    Text(pageSizeLabel(choice.size) + orientation, color = palette.textDim.toComposeColor(), fontSize = 11.5.sp)
+                }
+                TextButton(onClick = onChooseFormat, enabled = !saving) {
+                    Text(stringResource(R.string.html_change_format))
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Switch(checked = allowNetwork, onCheckedChange = { allowNetwork = it })
                 Column(Modifier.weight(1f)) {

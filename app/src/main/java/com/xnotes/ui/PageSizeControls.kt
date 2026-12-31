@@ -73,10 +73,15 @@ internal fun formatMm(v: Double): String =
 
 /** Page size…: a named size turned either way, or Custom's sides, for the pages it was opened on. */
 @Composable
-internal fun PageSizeDialog(initial: PageSizeChoice, onApply: (PageSizeChoice) -> Unit, onDismiss: () -> Unit) {
+internal fun PageSizeDialog(
+    initial: PageSizeChoice,
+    onApply: (PageSizeChoice) -> Unit,
+    titleRes: Int = R.string.page_size,
+    onDismiss: () -> Unit,
+) {
     var choice by remember { mutableStateOf(initial) }
     SheetDialog(
-        title = stringResource(R.string.page_size),
+        title = stringResource(titleRes),
         onDismiss = onDismiss,
         foot = { ConfirmButtons(stringResource(R.string.apply), onDismiss) { onApply(choice) } },
     ) {

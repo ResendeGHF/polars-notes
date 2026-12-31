@@ -3528,4 +3528,6 @@
     <string name="toolbar_width">Espessura</string>
     <string name="tip_width_follow">Faça todas as ferramentas usarem a espessura selecionada</string>
     <string name="caption_follow_tools">Ferramentas que seguem a espessura</string>
+    <string name="html_page_format">Formato da página HTML</string>
+    <string name="html_change_format">Alterar</string>
 </resources>

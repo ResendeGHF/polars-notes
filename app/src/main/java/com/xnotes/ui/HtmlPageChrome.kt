@@ -27,6 +27,7 @@ internal class HtmlPageRuntime {
     var annotating: Boolean = false
     var reloadGen: Int = 0
     var sourceEditorOpen: Boolean = false
+    var formatDialogOpen: Boolean = false
 
     fun bind(page: Page, html: HtmlPage) {
         if (this.page === page && this.html === html) return
@@ -36,10 +37,11 @@ internal class HtmlPageRuntime {
         annotating = false
         reloadGen = 0
         sourceEditorOpen = false
+        formatDialogOpen = false
     }
 }
 
-internal enum class HtmlHeaderAction { STOP, RELOAD, PLAY, RESET, ANNOTATE, EDIT_SOURCE, PREV, NEXT }
+internal enum class HtmlHeaderAction { STOP, RELOAD, PLAY, RESET, ANNOTATE, EDIT_SOURCE, FORMAT, PREV, NEXT }
 
 internal class HtmlHeaderButton(val action: HtmlHeaderAction, val rect: Rect)
 
@@ -89,6 +91,7 @@ internal fun htmlHeaderGeometry(
     }
     actions.add(HtmlHeaderAction.ANNOTATE)
     actions.add(HtmlHeaderAction.EDIT_SOURCE)
+    actions.add(HtmlHeaderAction.FORMAT)
     actions.add(HtmlHeaderAction.PREV)
     actions.add(HtmlHeaderAction.NEXT)
     val total = actions.size * btn + (actions.size - 1) * gap
@@ -229,6 +232,7 @@ internal class HtmlPageChromeRenderer {
         HtmlHeaderAction.PLAY -> XnotesIcons.play
         HtmlHeaderAction.ANNOTATE -> XnotesIcons.edit
         HtmlHeaderAction.EDIT_SOURCE -> XnotesIcons.textCode
+        HtmlHeaderAction.FORMAT -> XnotesIcons.pageSize
         HtmlHeaderAction.PREV -> XnotesIcons.prev
         HtmlHeaderAction.NEXT -> XnotesIcons.next
     }
