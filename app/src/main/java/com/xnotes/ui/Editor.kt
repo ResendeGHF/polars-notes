@@ -706,9 +706,20 @@ class Editor(
                 htmlRuntime.sourceEditorOpen = false
                 htmlRuntime.page = null
                 htmlRuntime.html = null
+                htmlLiveOverlay.sync()
             }
-        } else if (htmlRuntime.page !== page || htmlRuntime.html !== html) {
-            htmlRuntime.bind(page, html)
+        } else {
+            if (htmlRuntime.page !== page || htmlRuntime.html !== html) {
+                htmlRuntime.bind(page, html)
+            }
+            // Off-screen live pages pause automatically (capturing their last frame) so their
+            // WebView never competes with panning/zooming the canvas away from them.
+            if (htmlRuntime.running && !htmlPageBodyVisible(state, idx, page)) {
+                htmlRuntime.running = false
+                htmlRuntime.annotating = false
+                htmlLiveOverlay.sync()
+                view.requestRender()
+            }
         }
     }
 

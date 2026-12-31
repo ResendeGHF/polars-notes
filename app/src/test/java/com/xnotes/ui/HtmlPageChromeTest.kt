@@ -65,6 +65,30 @@ class HtmlPageChromeTest {
         assertFalse(g1.titleRect.w < 0.0)
     }
 
+    @Test fun bodyVisibilityPausesOnlyWhenCompletelyOutsideViewport() {
+        val html = HtmlPage(title = "Demo", directory = null)
+        val p0 = Page(1240.0, 1754.0, htmlPage = html)
+        val p1 = Page(1240.0, 1754.0)
+        val doc = Document.blank(2).apply {
+            pages[0] = p0
+            pages[1] = p1
+        }
+        val st = CanvasState(doc, FakeSurfaceFactory(), Palette.DEFAULT).apply {
+            viewportW = 1600
+            viewportH = 1200
+            relayout()
+            zoom = 1.0
+        }
+        assertTrue(htmlPageBodyVisible(st, 0, p0))
+        // Pan so only the far edge of page 0 remains visible: still live.
+        st.scrollY = st.pageRects[0].bottom * st.zoom - st.viewportH + st.pageRects[1].top * st.zoom - 2.0
+        st.clampScroll()
+        // Scrolling to page 1 makes page 0's body completely outside the viewport.
+        st.scrollY = st.pageRects[1].top * st.zoom
+        st.clampScroll()
+        assertFalse(htmlPageBodyVisible(st, 0, p0))
+    }
+
     @Test fun runtimeResetsWhenPageOrHtmlChanges() {
         val rt = HtmlPageRuntime()
         val h1 = HtmlPage("One", null)

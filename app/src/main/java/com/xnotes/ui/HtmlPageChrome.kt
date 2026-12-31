@@ -58,6 +58,14 @@ internal fun htmlPageViewportRect(st: CanvasState, pageIndex: Int, pageSpace: Re
     return Rect(minOf(tl.x, br.x), minOf(tl.y, br.y), abs(br.x - tl.x), abs(br.y - tl.y))
 }
 
+/** Whether any part of the page's HTML body is inside the visible canvas viewport. */
+internal fun htmlPageBodyVisible(st: CanvasState, pageIndex: Int, page: Page): Boolean {
+    if (st.viewportW <= 0 || st.viewportH <= 0) return false
+    val body = htmlPageViewportRect(st, pageIndex, HtmlPageLayout.bodyRect(page)) ?: return false
+    return body.right > 0.0 && body.left < st.viewportW.toDouble() &&
+        body.bottom > 0.0 && body.top < st.viewportH.toDouble()
+}
+
 /** Fixed page-space layout of the host header, mapped to viewport pixels for the current zoom. */
 internal fun htmlHeaderGeometry(
     st: CanvasState,
