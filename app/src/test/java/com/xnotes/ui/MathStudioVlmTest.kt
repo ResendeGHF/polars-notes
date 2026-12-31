@@ -41,7 +41,7 @@ class MathStudioVlmTest {
         val panes = MathStudioCatalog.panes()
         assertTrue(panes.containsAll(listOf(
             "Calculator", "Solver", "Graph 2D", "Graph 3D", "Fields", "Calculus",
-            "Symbolic", "Units", "Data lab", "Matrix", "Python", "Catalog",
+            "Symbolic", "Units", "Data lab", "Matrix", "Python", "Catalog", "HTML", "Mermaid",
         )))
         val names = MathStudioCatalog.all.map { it.name }
         assertEquals(names.size, names.toSet().size)
@@ -416,6 +416,106 @@ class MathStudioVlmTest {
         assertEquals("<div>x</div>", HtmlAnimationTool.normalizeSource("  <div>x</div>  "))
         assertNull(HtmlAnimationTool.validate("<div>x</div>"))
         assertTrue(HtmlAnimationTool.validate("plain text") != null)
+    }
+
+    @Test fun mermaidDiagramToolValidatesNormalizesAndCallsCallback() = runBlocking {
+        val names = MathStudioCatalog.specsForPane("Mermaid").map { it.name }
+        assertTrue(names.contains("math_mermaid_create_diagram"))
+        assertTrue(MathStudioToolRouting.isPure("math_mermaid_create_diagram"))
+        assertFalse(MathStudioToolRouting.autoCreatesInstance("math_mermaid_create_diagram"))
+
+        var capturedSource = ""
+        var capturedTheme = ""
+        var capturedReplace = false
+        var calls = 0
+        var replaced = false
+        val callbacks = MathStudioCallbacks(
+            createMermaidDiagram = { source, theme, replace ->
+                calls++
+                capturedSource = source
+                capturedTheme = theme
+                capturedReplace = replace
+                MermaidDiagramInsertResult(
+                    ok = true,
+                    width = 640,
+                    height = 480,
+                    theme = theme,
+                    replaced = replaced,
+                )
+            },
+        )
+        val ctx = context(MathStudioStates(), callbacks)
+        val fenced = "```mermaid\nflowchart TD\n  A[Start] --> B{Ready?}\n```"
+        val created = MathStudioApi.execute(
+            "math_mermaid_create_diagram",
+            JSONObject().put("source", fenced).put("theme", "forest"),
+            ctx,
+        )
+        assertTrue(created.payload.optBoolean("ok"))
+        assertTrue(created.payload.optBoolean("inserted"))
+        assertFalse(created.payload.optBoolean("updated"))
+        assertTrue(created.payload.optBoolean("editable"))
+        assertEquals("mermaid_diagram", created.payload.optString("kind"))
+        assertEquals(640, created.payload.optInt("width"))
+        assertEquals(480, created.payload.optInt("height"))
+        assertEquals("forest", created.payload.optString("theme"))
+        assertEquals("flowchart TD\n  A[Start] --> B{Ready?}", capturedSource)
+        assertEquals("forest", capturedTheme)
+        assertFalse(capturedReplace)
+        assertEquals(1, calls)
+
+        replaced = true
+        val updated = MathStudioApi.execute(
+            "math_mermaid_create_diagram",
+            JSONObject().put("source", "sequenceDiagram\n  Alice->>Bob: Hi").put("theme", "bogus").put("replace_selected", true),
+            ctx,
+        )
+        assertTrue(updated.payload.optBoolean("ok"))
+        assertTrue(updated.payload.optBoolean("updated"))
+        assertFalse(updated.payload.optBoolean("inserted"))
+        assertEquals("default", updated.payload.optString("theme"))
+        assertEquals("default", capturedTheme)
+        assertTrue(capturedReplace)
+        assertEquals(2, calls)
+
+        val missing = MathStudioApi.execute("math_mermaid_create_diagram", JSONObject(), ctx)
+        assertFalse(missing.payload.optBoolean("ok"))
+        val blank = MathStudioApi.execute("math_mermaid_create_diagram", JSONObject().put("source", "   "), ctx)
+        assertFalse(blank.payload.optBoolean("ok"))
+        val tooLong = MathStudioApi.execute(
+            "math_mermaid_create_diagram",
+            JSONObject().put("source", "flowchart LR\n" + "A --> B\n".repeat(MermaidTool.MAX_SOURCE_CHARS)),
+            ctx,
+        )
+        assertFalse(tooLong.payload.optBoolean("ok"))
+        assertEquals(2, calls)
+
+        val failedCtx = context(
+            MathStudioStates(),
+            MathStudioCallbacks(
+                createMermaidDiagram = { _, _, _ ->
+                    MermaidDiagramInsertResult(false, error = "Parse error on line 2")
+                },
+            ),
+        )
+        val failed = MathStudioApi.execute(
+            "math_mermaid_create_diagram",
+            JSONObject().put("source", "invalid diagram"),
+            failedCtx,
+        )
+        assertFalse(failed.payload.optBoolean("ok"))
+        assertTrue(failed.payload.optString("error").contains("Parse error"))
+    }
+
+    @Test fun mermaidToolHelperStripsFencesAndNormalizesThemes() {
+        assertEquals("flowchart TD\n A --> B", MermaidTool.normalizeSource("```mermaid\nflowchart TD\n A --> B\n```"))
+        assertEquals("graph LR\n A --> B", MermaidTool.normalizeSource("  graph LR\n A --> B  "))
+        assertEquals("default", MermaidTool.normalizeTheme(null))
+        assertEquals("dark", MermaidTool.normalizeTheme(" DARK "))
+        assertEquals("default", MermaidTool.normalizeTheme("unknown"))
+        assertNull(MermaidTool.validate("flowchart TD\n A --> B"))
+        assertTrue(MermaidTool.validate(" ") != null)
+        assertTrue(MermaidTool.validate("x".repeat(MermaidTool.MAX_SOURCE_CHARS + 1)) != null)
     }
 
     @Test fun leanPaneToolsAreCataloguedAndOperateThroughBridge() = runBlocking {

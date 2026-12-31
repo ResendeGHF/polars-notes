@@ -2506,6 +2506,53 @@ class Editor(
         mermaidRequest = null
     }
 
+    /** The single selected editable Mermaid diagram image, or null. */
+    private fun selectedMermaidImageItem(): ImageItem? {
+        val item = if (canvasOpen) {
+            infiniteOrNull?.selection?.items?.singleOrNull() as? ImageItem
+        } else {
+            controller.singleSelectedImage()
+        }
+        return item?.takeIf { com.xnotes.core.model.MermaidPng.readSpec(it.image.file) != null }
+    }
+
+    /**
+     * Headless Mermaid editor path for the LLM chatbot: render [source] offline with the bundled
+     * engine, mark the PNG with its source/theme, and insert (or replace the selected diagram)
+     * as a regular editable diagram image. Runs on the main thread from the tool dispatcher.
+     */
+    internal suspend fun createMermaidFromSource(source: String, theme: String, replaceSelected: Boolean): MermaidDiagramInsertResult {
+        if (!noteOpen) return MermaidDiagramInsertResult(false, error = "Open a note or canvas first")
+        if (!canvasOpen && controller.readOnly) return MermaidDiagramInsertResult(false, error = "This note is read-only")
+        val target = if (replaceSelected) selectedMermaidImageItem() else null
+        if (replaceSelected && target == null) {
+            return MermaidDiagramInsertResult(
+                false,
+                error = "Select an existing Mermaid diagram to replace, or set replace_selected=false to insert a new one",
+            )
+        }
+        val cleanTheme = MermaidTool.normalizeTheme(theme)
+        val rendered = renderMermaidOffline(viewContext, source, cleanTheme)
+        val png = rendered.png
+            ?: return MermaidDiagramInsertResult(false, error = rendered.error ?: "Could not render the Mermaid diagram")
+        val embedded = com.xnotes.core.model.MermaidPng.embed(png, source, cleanTheme)
+        val file = withContext(Dispatchers.IO) { com.xnotes.core.model.MermaidPng.writeImage(paintWorkDir, embedded) }
+            ?: return MermaidDiagramInsertResult(false, error = "Could not save the Mermaid diagram image")
+        val image = ImageData(file, rendered.width, rendered.height)
+        val ok = if (target != null) replaceMermaidDiagram(target, image) else insertMermaidDiagram(image)
+        if (!ok) {
+            discardWorkFile(file)
+            return MermaidDiagramInsertResult(false, error = "Could not place the Mermaid diagram here")
+        }
+        return MermaidDiagramInsertResult(
+            ok = true,
+            width = rendered.width,
+            height = rendered.height,
+            theme = cleanTheme,
+            replaced = target != null,
+        )
+    }
+
     /** Insert a freshly rendered, source-marked Mermaid PNG into the open note or canvas. Main thread. */
     fun insertMermaidDiagram(image: ImageData): Boolean {
         if (!noteOpen) {
@@ -17352,6 +17399,9 @@ class Editor(
                             )
                         }
                     }
+                },
+                createMermaidDiagram = { source, theme, replaceSelected ->
+                    createMermaidFromSource(source, theme, replaceSelected)
                 },
             )
             val ctx = MathStudioApiContext(

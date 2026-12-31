@@ -3613,6 +3613,7 @@ private fun EditorPane(
                     com.xnotes.ui.CanvasDebugOverlay(canvas)
                     com.xnotes.ui.StickyColorPopup(editor)
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
+                    com.xnotes.ui.MermaidEditorDialog(editor)
                     com.xnotes.ui.BrowserWindow(editor)
                     CanvasToastPill(canvas)
                 }
@@ -3730,6 +3731,7 @@ private fun EditorPane(
                         com.xnotes.ui.CanvasDebugOverlay(canvas)
                         com.xnotes.ui.StickyColorPopup(editor)
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
+                        com.xnotes.ui.MermaidEditorDialog(editor)
                         com.xnotes.ui.BrowserWindow(editor)
                         CanvasToastPill(canvas)
                     }
@@ -3756,7 +3758,6 @@ private fun EditorPane(
                         com.xnotes.ui.MermaidEditorDialog(editor)
                             com.xnotes.ui.LeanStudioOverlay(editor)
                         com.xnotes.ui.BrowserWindow(editor)
-                            com.xnotes.ui.BrowserWindow(editor)
                         com.xnotes.ui.SelectionMenu(
                             editor,
                             layout = editor.selectionBarLayout,

@@ -151,7 +151,7 @@ internal object MathStudioToolRouting {
     private val pureTools = setOf("math_catalog_search", "math_studio_list_instances")
 
     fun autoCreatesInstance(name: String): Boolean = name in autoInstanceTools
-    fun isPure(name: String): Boolean = name in pureTools || name.startsWith("math_lean_") || name.startsWith("math_html_")
+    fun isPure(name: String): Boolean = name in pureTools || name.startsWith("math_lean_") || name.startsWith("math_html_") || name.startsWith("math_mermaid_")
 
     fun tabOrNull(raw: String?): String? {
         val normalized = raw?.trim()?.uppercase()?.replace('-', '_')?.replace(' ', '_') ?: return null

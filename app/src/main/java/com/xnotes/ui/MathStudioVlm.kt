@@ -3,6 +3,7 @@ package com.xnotes.ui
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.xnotes.core.geometry.Rect
+import com.xnotes.core.model.MermaidPng
 import com.xnotes.core.model.TableLook
 import com.xnotes.core.model.TableItem
 import com.xnotes.math.AngleMode
@@ -431,6 +432,18 @@ internal object MathStudioCatalog {
             targetable = false,
         ),
 
+        // Mermaid diagrams
+        spec(
+            "math_mermaid_create_diagram", "Mermaid", "Create Mermaid diagram",
+            "Render complete Mermaid diagram source offline with the bundled Mermaid engine and place it as a normal editable diagram image on the active note page or infinite canvas, exactly like the Mermaid code editor. Supports flowcharts, sequence, class, state, ER, Gantt, pie, journey, timeline and mindmap diagrams. The image carries its source/theme so the user can later select it and choose Edit Mermaid code. Set replace_selected=true to update the currently selected Mermaid diagram instead of inserting a new image. Does not create a Math Studio instance.",
+            schema(mapOf(
+                "source" to str("Complete Mermaid diagram source (for example 'flowchart TD\n  A --> B'). Markdown code fences are stripped automatically. Max " + MermaidPng.MAX_SOURCE_CHARS + " characters."),
+                "theme" to str("Visual theme: default, neutral, dark, forest or base (default default)."),
+                "replace_selected" to bool("Replace the currently selected Mermaid diagram with this source instead of inserting a new image (default false)."),
+            ), listOf("source")),
+            targetable = false,
+        ),
+
         // Lean 4 proof studio
         spec(
             "math_lean_list_projects", "Lean 4", "List Lean projects",
@@ -664,6 +677,9 @@ internal data class MathStudioCallbacks(
     /** Inserts a self-contained interactive HTML animation page via the HTML insert tool. */
     val insertHtmlAnimation: suspend (title: String, html: String, afterPage: Int?) -> HtmlAnimationInsertResult =
         { _, _, _ -> HtmlAnimationInsertResult(false, error = "HTML page insertion is not available in this context") },
+    /** Renders Mermaid source through the bundled engine and inserts or replaces the diagram image. */
+    val createMermaidDiagram: suspend (source: String, theme: String, replaceSelected: Boolean) -> MermaidDiagramInsertResult =
+        { _, _, _ -> MermaidDiagramInsertResult(false, error = "Mermaid diagrams are not available in this context") },
 )
 
 internal class MathStudioStates {
@@ -779,6 +795,7 @@ internal object MathStudioApi {
                 "math_python_clear_outputs" -> { ctx.python.clearAllOutputs(); MathStudioToolResult(ok("ok" to true), true) }
                 "math_python_read_notebook" -> pythonReadNotebook(ctx)
                 "math_html_insert_animation" -> htmlInsertAnimation(args, ctx)
+                "math_mermaid_create_diagram" -> mermaidCreateDiagram(args, ctx)
                 "math_lean_list_projects" -> leanListProjects(ctx)
                 "math_lean_open_project" -> leanOpenProject(args, ctx)
                 "math_lean_create_project" -> leanCreateProject(args, ctx)
@@ -1612,6 +1629,32 @@ internal object MathStudioApi {
             "bytes" to (result.bytes.takeIf { it > 0 } ?: bytes),
             "allow_network" to false,
             "hint" to "The page is sandboxed offline; press Run simulation in the page header to start the animation.",
+        )
+        return MathStudioToolResult(payload, true)
+    }
+
+    private suspend fun mermaidCreateDiagram(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val raw = args.str("source") ?: args.str("mermaid") ?: args.str("code")
+            ?: return MathStudioToolResult(fail("Missing source"), false)
+        val source = MermaidTool.normalizeSource(raw)
+        MermaidTool.validate(source)?.let { return MathStudioToolResult(fail(it), false) }
+        val theme = MermaidTool.normalizeTheme(args.str("theme"))
+        val replaceSelected = args.optBoolean("replace_selected", false)
+        val result = ctx.callbacks.createMermaidDiagram(source, theme, replaceSelected)
+        if (!result.ok) {
+            return MathStudioToolResult(fail(result.error ?: "Could not create the Mermaid diagram"), false)
+        }
+        val payload = ok(
+            "ok" to true,
+            "inserted" to !result.replaced,
+            "updated" to result.replaced,
+            "kind" to "mermaid_diagram",
+            "width" to result.width,
+            "height" to result.height,
+            "theme" to result.theme.ifBlank { theme },
+            "source_chars" to source.length,
+            "editable" to true,
+            "hint" to "Editable Mermaid diagram placed as a regular image; select it and choose Edit Mermaid code to revise the source.",
         )
         return MathStudioToolResult(payload, true)
     }

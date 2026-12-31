@@ -1,6 +1,8 @@
 package com.xnotes.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -8,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -75,11 +78,13 @@ import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import org.json.JSONObject
 
@@ -961,4 +966,164 @@ private fun isPngBytes(bytes: ByteArray): Boolean {
     val sig = byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10)
     for (i in sig.indices) if (bytes[i] != sig[i]) return false
     return true
+}
+
+
+/** Result of rendering Mermaid source headlessly through the bundled offline engine. */
+internal data class MermaidRenderOutput(
+    val png: ByteArray? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val error: String? = null,
+)
+
+/**
+ * Renders [source] with the same sandboxed, network-blocked WebView host and bundled
+ * mermaid.min.js the Mermaid code editor uses, returning the marked-ready PNG bytes and size.
+ * Holds one temporary WebView only for the duration of the render and destroys it afterwards.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+internal suspend fun renderMermaidOffline(context: Context, source: String, theme: String): MermaidRenderOutput = withContext(Dispatchers.Main) {
+    val trimmed = MermaidPng.normalizeSource(source)
+    val cleanTheme = MermaidPng.normalizeTheme(theme)
+    if (trimmed.isEmpty()) return@withContext MermaidRenderOutput(error = "Missing Mermaid source")
+    var web: WebView? = null
+    var attached: ViewGroup? = null
+    try {
+        val loaded = CompletableDeferred<Unit>()
+        val wv = WebView(context).also { web = it }.apply {
+            setBackgroundColor(mermaidBackgroundColor(cleanTheme))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                databaseEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                blockNetworkLoads = true
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                textZoom = 100
+                javaScriptCanOpenWindowsAutomatically = false
+                setGeolocationEnabled(false)
+                mediaPlaybackRequiresUserGesture = true
+                cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+            }
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isLongClickable = false
+            setOnLongClickListener { true }
+            webChromeClient = object : WebChromeClient() {
+                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    result?.cancel()
+                    return true
+                }
+                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                    result?.cancel()
+                    return true
+                }
+                override fun onJsPrompt(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    defaultValue: String?,
+                    result: android.webkit.JsPromptResult?,
+                ): Boolean {
+                    result?.cancel()
+                    return true
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url
+                    if (url.scheme == "data" || url.scheme == "blob") return null
+                    if (url.host?.lowercase() == MERMAID_HOST && url.path == MERMAID_SCRIPT_PATH) {
+                        val stream = runCatching { context.assets.open("mermaid/mermaid.min.js") }.getOrNull()
+                            ?: return blockedMermaidResponse()
+                        val headers = HashMap<String, String>(4)
+                        headers["Cache-Control"] = "no-store"
+                        headers["X-Content-Type-Options"] = "nosniff"
+                        return WebResourceResponse("application/javascript", "utf-8", 200, "OK", headers, stream)
+                    }
+                    return blockedMermaidResponse()
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (!loaded.isCompleted) loaded.complete(Unit)
+                }
+            }
+            measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            )
+            layout(0, 0, 1080, 1080)
+        }
+        val decor = ((context as? Activity)?.window?.decorView) as? ViewGroup
+        if (decor != null) {
+            runCatching {
+                // Invisible but laid out, so SVG getBBox/DOM layout compute without showing a window.
+                wv.visibility = View.INVISIBLE
+                val lp: ViewGroup.LayoutParams = if (decor is android.widget.FrameLayout) {
+                    android.widget.FrameLayout.LayoutParams(1080, 1080)
+                } else {
+                    ViewGroup.LayoutParams(1080, 1080)
+                }
+                decor.addView(wv, lp)
+                attached = decor
+            }
+        }
+        wv.loadDataWithBaseURL("https://$MERMAID_HOST/", MERMAID_HTML, "text/html", "utf-8", null)
+        if (withTimeoutOrNull(15_000L) { loaded.await() } == null) {
+            return@withContext MermaidRenderOutput(error = "Mermaid engine timed out")
+        }
+        val id = 1
+        val rendered = withTimeoutOrNull(20_000L) { renderMermaidDiagram(wv, id, trimmed, cleanTheme) }
+            ?: return@withContext MermaidRenderOutput(error = "Mermaid rendering timed out")
+        if (!rendered.optBoolean("ok")) {
+            val msg = rendered.optString("error").trim()
+            return@withContext MermaidRenderOutput(error = msg.ifEmpty { "Could not render Mermaid diagram" })
+        }
+        var width = rendered.optInt("width", 1).coerceAtLeast(1)
+        var height = rendered.optInt("height", 1).coerceAtLeast(1)
+        var png: ByteArray? = null
+        val raster = withTimeoutOrNull(30_000L) { rasterizeMermaidDiagram(wv, id, MERMAID_MAX_RASTER_SIDE) }
+        if (raster != null && raster.optBoolean("ok")) {
+            val b64 = raster.optString("png")
+            if (b64.isNotEmpty()) {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                }
+                if (decoded != null && decoded.size in 16..MERMAID_MAX_PNG_BYTES && isPngBytes(decoded)) {
+                    png = decoded
+                    width = raster.optInt("width", width).coerceAtLeast(1)
+                    height = raster.optInt("height", height).coerceAtLeast(1)
+                }
+            }
+        }
+        if (png == null) {
+            val fallback = captureMermaidWebView(wv, mermaidBackgroundColor(cleanTheme))
+            if (fallback != null) {
+                png = fallback.first
+                width = fallback.second
+                height = fallback.third
+            }
+        }
+        val bytes = png ?: return@withContext MermaidRenderOutput(error = "Could not export the Mermaid diagram image")
+        MermaidRenderOutput(png = bytes, width = width, height = height)
+    } catch (t: Throwable) {
+        MermaidRenderOutput(error = t.message ?: "Could not render Mermaid diagram")
+    } finally {
+        web?.let { wv ->
+            runCatching { attached?.removeView(wv) }
+            runCatching { wv.stopLoading() }
+            runCatching { wv.destroy() }
+        }
+    }
 }
