@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -395,35 +397,54 @@ internal fun MermaidEditorDialog(editor: Editor) {
 
     val bgColor = mermaidBackgroundColor(theme)
     val shape = MaterialTheme.shapes.large
+    val paneShape = RoundedCornerShape(12.dp)
     Dialog(
         onDismissRequest = { if (!saving) editor.closeMermaidEditor() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .widthIn(max = 900.dp)
-                .fillMaxHeight(0.92f)
+                .fillMaxWidth(0.98f)
+                .widthIn(max = 1180.dp)
+                .fillMaxHeight(0.94f)
+                .imePadding()
                 .clip(shape)
                 .background(palette.menuBg.toComposeColor())
                 .border(1.dp, palette.border.toComposeColor(), shape)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(XnotesIcons.diagram, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
-                Text(
-                    stringResource(if (editingItem != null) R.string.mermaid_editor_edit else R.string.mermaid_editor_new),
-                    color = palette.text.toComposeColor(),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
+            // Header: icon badge, title, current theme and close.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(XnotesIcons.diagram, null, tint = palette.accent.toComposeColor(), modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(if (editingItem != null) R.string.mermaid_editor_edit else R.string.mermaid_editor_new),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "${stringResource(R.string.mermaid_theme)}: ${stringResource(mermaidThemeLabel(theme))}",
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 11.sp,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(9.dp))
                         .clickable(enabled = !saving) { editor.closeMermaidEditor() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -431,211 +452,306 @@ internal fun MermaidEditorDialog(editor: Editor) {
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(stringResource(R.string.mermaid_templates), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                for (t in MermaidTemplates.all) {
-                    MermaidChip(
-                        label = stringResource(mermaidTemplateLabel(t.id)),
-                        selected = source.trim() == t.source,
-                        enabled = !saving,
-                    ) {
-                        source = t.source
-                        saveError = null
-                    }
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(stringResource(R.string.mermaid_theme), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                for (th in MermaidPng.THEMES) {
-                    MermaidChip(
-                        label = stringResource(mermaidThemeLabel(th)),
-                        selected = theme == th,
-                        enabled = !saving,
-                    ) {
-                        theme = th
-                        saveError = null
-                    }
-                }
-            }
-
-            Box(
-                Modifier
+            // Compact template + theme chooser card.
+            Column(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 96.dp, max = 176.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.surface.toComposeColor())
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp)),
+                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (source.isEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        stringResource(R.string.mermaid_source_placeholder),
+                        stringResource(R.string.mermaid_templates),
                         color = palette.textDim.toComposeColor(),
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(10.dp),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.width(64.dp),
                     )
-                }
-                BasicTextField(
-                    value = source,
-                    onValueChange = {
-                        if (!saving) {
-                            if (it.length <= MermaidPng.MAX_SOURCE_CHARS) source = it
+                    for (t in MermaidTemplates.all) {
+                        MermaidChip(
+                            label = stringResource(mermaidTemplateLabel(t.id)),
+                            selected = source.trim() == t.source,
+                            enabled = !saving,
+                        ) {
+                            source = t.source
                             saveError = null
                         }
-                    },
-                    enabled = !saving,
-                    textStyle = TextStyle(
-                        color = palette.text.toComposeColor(),
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    cursorBrush = SolidColor(palette.accent.toComposeColor()),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 96.dp, max = 176.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(10.dp),
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.mermaid_preview),
-                    color = palette.textDim.toComposeColor(),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                val state = previewState
-                when (state) {
-                    is MermaidPreviewState.Loading -> Text(stringResource(R.string.mermaid_rendering), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                    is MermaidPreviewState.Ready -> Text("${state.width} × ${state.height}", color = palette.textDim.toComposeColor(), fontSize = 11.sp)
-                    is MermaidPreviewState.Error -> Text(
-                        if (state.message.isBlank()) stringResource(R.string.mermaid_source_empty) else state.message,
-                        color = palette.danger.toComposeColor(),
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.mermaid_theme),
+                        color = palette.textDim.toComposeColor(),
                         fontSize = 11.sp,
-                        maxLines = 2,
-                        modifier = Modifier.weight(1f),
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.width(64.dp),
                     )
+                    for (th in MermaidPng.THEMES) {
+                        MermaidChip(
+                            label = stringResource(mermaidThemeLabel(th)),
+                            selected = theme == th,
+                            enabled = !saving,
+                        ) {
+                            theme = th
+                            saveError = null
+                        }
+                    }
                 }
             }
 
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(androidx.compose.ui.graphics.Color(bgColor))
-                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center,
+            // Side-by-side source editor and live preview.
+            Row(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        var loaded = false
-                        val wv = WebView(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = false
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.blockNetworkLoads = true
-                            settings.setSupportZoom(false)
-                            settings.builtInZoomControls = false
-                            settings.displayZoomControls = false
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.textZoom = 100
-                            settings.javaScriptCanOpenWindowsAutomatically = false
-                            settings.setGeolocationEnabled(false)
-                            settings.mediaPlaybackRequiresUserGesture = true
-                            isVerticalScrollBarEnabled = false
-                            isHorizontalScrollBarEnabled = false
-                            overScrollMode = View.OVER_SCROLL_NEVER
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                            isLongClickable = false
-                            setOnLongClickListener { true }
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                                    result?.cancel()
-                                    return true
-                                }
-                                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                                    result?.cancel()
-                                    return true
-                                }
-                                override fun onJsPrompt(
-                                    view: WebView?,
-                                    url: String?,
-                                    message: String?,
-                                    defaultValue: String?,
-                                    result: android.webkit.JsPromptResult?,
-                                ): Boolean {
-                                    result?.cancel()
-                                    return true
-                                }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                    val url = request.url
-                                    if (url.scheme == "data" || url.scheme == "blob") return null
-                                    if (url.host?.lowercase() == MERMAID_HOST && url.path == MERMAID_SCRIPT_PATH) {
-                                        val stream = runCatching { ctx.assets.open("mermaid/mermaid.min.js") }.getOrNull()
-                                            ?: return blockedMermaidResponse()
-                                        val headers = HashMap<String, String>(4)
-                                        headers["Cache-Control"] = "no-store"
-                                        headers["X-Content-Type-Options"] = "nosniff"
-                                        return WebResourceResponse("application/javascript", "utf-8", 200, "OK", headers, stream)
-                                    }
-                                    return blockedMermaidResponse()
-                                }
-
-                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
-
-                                override fun onPageFinished(view: WebView, url: String?) {
-                                    if (!loaded) {
-                                        loaded = true
-                                        webReady = true
-                                    }
-                                }
-                            }
-                            loadDataWithBaseURL("https://$MERMAID_HOST/", MERMAID_HTML, "text/html", "utf-8", null)
-                        }
-                        webViewRef[0] = wv
-                        wv
-                    },
-                    onRelease = { wv ->
-                        if (webViewRef[0] === wv) webViewRef[0] = null
-                        runCatching { wv.stopLoading() }
-                        runCatching { wv.destroy() }
-                    },
-                )
-                when (val state = previewState) {
-                    is MermaidPreviewState.Loading -> Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(paneShape)
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), paneShape),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(color = palette.accent.toComposeColor(), modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                        Text(stringResource(R.string.mermaid_rendering), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
-                    }
-                    is MermaidPreviewState.Error -> if (state.message.isNotBlank()) {
                         Text(
-                            state.message,
+                            stringResource(R.string.mermaid_source),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${source.length} / ${MermaidPng.MAX_SOURCE_CHARS}",
                             color = palette.textDim.toComposeColor(),
-                            fontSize = 12.5.sp,
-                            modifier = Modifier.padding(20.dp),
+                            fontSize = 10.sp,
                         )
                     }
-                    is MermaidPreviewState.Ready -> Unit
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        if (source.isEmpty()) {
+                            Text(
+                                stringResource(R.string.mermaid_source_placeholder),
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                        BasicTextField(
+                            value = source,
+                            onValueChange = {
+                                if (!saving) {
+                                    if (it.length <= MermaidPng.MAX_SOURCE_CHARS) source = it
+                                    saveError = null
+                                }
+                            },
+                            enabled = !saving,
+                            textStyle = TextStyle(
+                                color = palette.text.toComposeColor(),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontFamily = FontFamily.Monospace,
+                            ),
+                            cursorBrush = SolidColor(palette.accent.toComposeColor()),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(paneShape)
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), paneShape),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.mermaid_preview),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val state = previewState
+                        when (state) {
+                            is MermaidPreviewState.Loading -> Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    color = palette.accent.toComposeColor(),
+                                    modifier = Modifier.size(11.dp),
+                                    strokeWidth = 1.8.dp,
+                                )
+                                Text(
+                                    stringResource(R.string.mermaid_rendering),
+                                    color = palette.textDim.toComposeColor(),
+                                    fontSize = 10.5.sp,
+                                )
+                            }
+                            is MermaidPreviewState.Ready -> Text(
+                                "${state.width} × ${state.height}",
+                                color = palette.textDim.toComposeColor(),
+                                fontSize = 10.5.sp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.menuBg.toComposeColor())
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                            is MermaidPreviewState.Error -> Text(
+                                if (state.message.isBlank()) stringResource(R.string.mermaid_source_empty) else state.message,
+                                color = palette.danger.toComposeColor(),
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(androidx.compose.ui.graphics.Color(bgColor)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                var loaded = false
+                                val wv = WebView(ctx).apply {
+                                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = false
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.blockNetworkLoads = true
+                                    settings.setSupportZoom(false)
+                                    settings.builtInZoomControls = false
+                                    settings.displayZoomControls = false
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    settings.textZoom = 100
+                                    settings.javaScriptCanOpenWindowsAutomatically = false
+                                    settings.setGeolocationEnabled(false)
+                                    settings.mediaPlaybackRequiresUserGesture = true
+                                    isVerticalScrollBarEnabled = false
+                                    isHorizontalScrollBarEnabled = false
+                                    overScrollMode = View.OVER_SCROLL_NEVER
+                                    isFocusable = false
+                                    isFocusableInTouchMode = false
+                                    isLongClickable = false
+                                    setOnLongClickListener { true }
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                                            result?.cancel()
+                                            return true
+                                        }
+                                        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                                            result?.cancel()
+                                            return true
+                                        }
+                                        override fun onJsPrompt(
+                                            view: WebView?,
+                                            url: String?,
+                                            message: String?,
+                                            defaultValue: String?,
+                                            result: android.webkit.JsPromptResult?,
+                                        ): Boolean {
+                                            result?.cancel()
+                                            return true
+                                        }
+                                    }
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                            val url = request.url
+                                            if (url.scheme == "data" || url.scheme == "blob") return null
+                                            if (url.host?.lowercase() == MERMAID_HOST && url.path == MERMAID_SCRIPT_PATH) {
+                                                val stream = runCatching { ctx.assets.open("mermaid/mermaid.min.js") }.getOrNull()
+                                                    ?: return blockedMermaidResponse()
+                                                val headers = HashMap<String, String>(4)
+                                                headers["Cache-Control"] = "no-store"
+                                                headers["X-Content-Type-Options"] = "nosniff"
+                                                return WebResourceResponse("application/javascript", "utf-8", 200, "OK", headers, stream)
+                                            }
+                                            return blockedMermaidResponse()
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+                                        override fun onPageFinished(view: WebView, url: String?) {
+                                            if (!loaded) {
+                                                loaded = true
+                                                webReady = true
+                                            }
+                                        }
+                                    }
+                                    loadDataWithBaseURL("https://$MERMAID_HOST/", MERMAID_HTML, "text/html", "utf-8", null)
+                                }
+                                webViewRef[0] = wv
+                                wv
+                            },
+                            onRelease = { wv ->
+                                if (webViewRef[0] === wv) webViewRef[0] = null
+                                runCatching { wv.stopLoading() }
+                                runCatching { wv.destroy() }
+                            },
+                        )
+                        when (val state = previewState) {
+                            is MermaidPreviewState.Loading -> if (renderedId == 0) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CircularProgressIndicator(color = palette.accent.toComposeColor(), modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                                    Text(stringResource(R.string.mermaid_rendering), color = palette.textDim.toComposeColor(), fontSize = 12.sp)
+                                }
+                            }
+                            is MermaidPreviewState.Error -> if (state.message.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(16.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.menuBg.toComposeColor())
+                                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                ) {
+                                    Text(
+                                        state.message,
+                                        color = palette.textDim.toComposeColor(),
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
+                            }
+                            is MermaidPreviewState.Ready -> Unit
+                        }
+                    }
                 }
             }
 
@@ -646,28 +762,58 @@ internal fun MermaidEditorDialog(editor: Editor) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     stringResource(R.string.mermaid_hint),
                     color = palette.textDim.toComposeColor(),
                     fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { if (!saving) editor.closeMermaidEditor() }, enabled = !saving) {
                     Text(stringResource(R.string.cancel))
                 }
-                TextButton(onClick = { submit() }, enabled = canSubmit()) {
-                    if (saving) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CircularProgressIndicator(color = palette.accent.toComposeColor(), modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Text(stringResource(R.string.mermaid_saving))
-                        }
-                    } else {
-                        Text(stringResource(if (editingItem != null) R.string.mermaid_update_action else R.string.mermaid_insert_action))
-                    }
-                }
+                MermaidPrimaryButton(
+                    enabled = canSubmit(),
+                    saving = saving,
+                    label = stringResource(if (editingItem != null) R.string.mermaid_update_action else R.string.mermaid_insert_action),
+                    onClick = { submit() },
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun MermaidPrimaryButton(
+    enabled: Boolean,
+    saving: Boolean,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val active = enabled || saving
+    val shape = RoundedCornerShape(10.dp)
+    val bg = if (active) palette.selectionBackground else palette.surface
+    val fg = if (active) palette.selectionForeground else palette.disabled
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(bg.toComposeColor())
+            .border(1.dp, palette.border.toComposeColor(), shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (saving) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CircularProgressIndicator(color = fg.toComposeColor(), modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.mermaid_saving), color = fg.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        } else {
+            Text(label, color = fg.toComposeColor(), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -675,20 +821,23 @@ internal fun MermaidEditorDialog(editor: Editor) {
 @Composable
 private fun MermaidChip(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val shape = RoundedCornerShape(50)
     val bg = if (selected) palette.selectionBackground else palette.surface
+    val edge = if (selected) palette.accent else palette.border
     val fg = if (selected) palette.selectionForeground else palette.text
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(shape)
             .background(bg.toComposeColor())
-            .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(50))
+            .border(1.dp, edge.toComposeColor(), shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
         Text(
             label,
             color = (if (enabled) fg else palette.disabled).toComposeColor(),
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
         )
     }
