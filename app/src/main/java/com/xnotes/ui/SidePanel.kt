@@ -114,12 +114,15 @@ import kotlinx.coroutines.launch
 /** How wide the side panel is, docked or floating. */
 internal val SIDE_PANEL_WIDTH = 224.dp
 
-/** The side panel's tabs; [SEARCH] is not a tab but the panel taken over by search, from the toolbar. */
+/** The side panel's tabs. */
 enum class SidePanelTab { PAGES, CONTENTS, BOOKMARKS, LAYERS, ANNOTATIONS, SEARCH }
 
-/** The tabs along the panel's top: Annotations only on a note with a PDF. */
+/** The tabs along the panel's top: Search is always present, Annotations only on a note with a PDF. */
 private fun shownTabs(editor: Editor): List<SidePanelTab> =
-    listOfNotNull(SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.LAYERS, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf })
+    listOfNotNull(
+        SidePanelTab.PAGES, SidePanelTab.CONTENTS, SidePanelTab.BOOKMARKS, SidePanelTab.LAYERS,
+        SidePanelTab.SEARCH, SidePanelTab.ANNOTATIONS.takeIf { editor.hasPdf },
+    )
 
 /**
  * The side panel. The Pages tab shows page thumbnails with a per-page three-dot menu (add / copy /
@@ -175,7 +178,7 @@ fun SidePanel(
             .then(frame)
             .keepsTouches(),
     ) {
-        if (tab == SidePanelTab.SEARCH) SearchHeader(editor) else PanelTabs(editor, tab)
+        PanelTabs(editor, tab)
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (tab) {
                 SidePanelTab.PAGES -> PagesTab(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages, onInsertPdf, onInsertPages) { pickingCover = true }
@@ -192,30 +195,6 @@ fun SidePanel(
             PageSelectionBar(editor, onSharePages, onSavePagesAsPdf, onSavePagesAsImages)
         }
     }
-}
-
-/** Search's own head in place of the tabs: its name, and a close that gives the panel its tabs back. */
-@Composable
-private fun SearchHeader(editor: Editor) {
-    val palette = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.search),
-            color = palette.text.toComposeColor(),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f),
-        )
-        Tooltip(stringResource(R.string.close_search)) {
-            IconButton(onClick = { editor.closeSearch() }, modifier = Modifier.size(40.dp)) {
-                Icon(XnotesIcons.close, stringResource(R.string.close_search), tint = palette.textDim.toComposeColor(), modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
 }
 
 /** The tabs along the panel's top; the chosen one sits in a pill that glides over to each new pick. */
@@ -251,6 +230,7 @@ private fun PanelTabs(editor: Editor, current: SidePanelTab) {
         PanelTab(editor, SidePanelTab.CONTENTS, XnotesIcons.contents, stringResource(R.string.contents))
         PanelTab(editor, SidePanelTab.BOOKMARKS, XnotesIcons.bookmark, stringResource(R.string.bookmarks))
         PanelTab(editor, SidePanelTab.LAYERS, XnotesIcons.layers, stringResource(R.string.layers))
+        PanelTab(editor, SidePanelTab.SEARCH, XnotesIcons.search, stringResource(R.string.search))
         if (SidePanelTab.ANNOTATIONS in tabs) PanelTab(editor, SidePanelTab.ANNOTATIONS, XnotesIcons.markup, stringResource(R.string.annotations))
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
