@@ -71,8 +71,10 @@ object ComputeManager {
     private lateinit var prefs: android.content.SharedPreferences
     private var initialized = false
 
-    private val backend = ChaquopyKernelBackend()
-    val runtime: PythonRuntime by lazy { PythonRuntime(backend) }
+    @Volatile private var remoteBackend: RemoteKernelBackend? = null
+    val runtime: PythonRuntime by lazy {
+        PythonRuntime(remoteBackend ?: UnavailableKernelBackend("Python compute manager is not initialised"))
+    }
     private val _sessions = MutableStateFlow<List<KernelSessionState>>(emptyList())
     val sessions: StateFlow<List<KernelSessionState>> = _sessions.asStateFlow()
     private val _autoReclaimIdle = MutableStateFlow(false)
@@ -93,7 +95,8 @@ object ComputeManager {
         synchronized(this) {
             if (initialized) return
             appContext = context.applicationContext
-            backend.context = appContext
+            val remote = RemoteKernelBackend(appContext).also { it.onDied = { onPythonWorkerDied() } }
+            remoteBackend = remote
             prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             _autoReclaimIdle.value = prefs.getBoolean("auto_reclaim_idle", false)
             initialized = true
@@ -308,6 +311,23 @@ object ComputeManager {
     /** VLM canvas calculations call this the moment they need numerical Python. */
     fun ensureEngineStartedForCalculation() = startEngine()
 
+    fun isEngineRunning(): Boolean = initialized && runCatching { runtime.isBooted }.getOrDefault(false)
+
+    fun hasActiveCells(): Boolean = synchronized(taskLock) { tasksByKey.values.any { it.isNotEmpty() } }
+
+    /** The :python process crashed or was killed. Notes and saved outputs stay untouched. */
+    internal fun onPythonWorkerDied() {
+        if (!initialized) return
+        val reason = "Python worker stopped (possibly due to device memory limits)"
+        runtime.markWorkerLost(reason)
+        stopPolling()
+        updateAllSessions { s ->
+            if (s.status == KernelStatus.DORMANT) s
+            else s.copy(status = KernelStatus.ERROR, activeCellId = null, queuedCount = 0, lastError = reason)
+        }
+        updateForegroundService()
+    }
+
     fun resumeSession(key: String) {
         if (!initialized) return
         val session = _sessions.value.firstOrNull { it.key == key } ?: return
@@ -413,7 +433,7 @@ object ComputeManager {
             } else {
                 val error = if (!result.ok && !result.cancelled) result.error else null
                 s.copy(
-                    status = if (error != null) KernelStatus.READY else KernelStatus.READY,
+                    status = if (!runtime.isBooted) KernelStatus.ERROR else KernelStatus.READY,
                     activeCellId = null,
                     queuedCount = 0,
                     lastError = error,
@@ -507,8 +527,11 @@ object ComputeManager {
     }
 
     /** Master power switch: stops all tasks, clears all namespaces and collects memory. */
-    fun shutdownAll() {
-        if (!initialized) return
+    fun shutdownAll(onDone: (() -> Unit)? = null) {
+        if (!initialized) {
+            onDone?.invoke()
+            return
+        }
         val keys = _sessions.value.map { it.key }
         for (key in keys) cancelTasks(key)
         runtime.markStopping()
@@ -521,6 +544,7 @@ object ComputeManager {
                 it.copy(status = KernelStatus.DORMANT, activeCellId = null, queuedCount = 0, generation = it.generation + 1, lastError = null)
             }
             synchronized(taskLock) { tasksByKey.clear() }
+            if (onDone != null) mainHandler.post { onDone() }
         }
     }
 

@@ -2510,6 +2510,7 @@ private fun EditorScreen(
                                     if (ok) target.say(context.getString(R.string.math_result_inserted))
                                     else target.say(context.getString(R.string.math_insert_failed))
                                 },
+                                onEvictLean = { editor.closeLeanStudio() },
                                 onPlaceMatrix = { value, fraction ->
                                     val target = editor.active
                                     val ok = target.placeMatrixResult(value, fraction)

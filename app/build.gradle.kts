@@ -38,7 +38,7 @@ android {
 
     // Optional local Lean 4 Android runtime built by the polars-lean4-android submodule.
     // Its dist/ directory is added as a native-library/assets source when built; the Gradle
-    // build without artifacts still succeeds (Offline/companion Lean modes keep working).
+    // build without artifacts still succeeds (Companion Lean mode keeps working).
     val leanDist = rootProject.file("polars-lean4-android/dist")
     sourceSets.getByName("main") {
         val leanJniAbi = File(leanDist, "arm64-v8a")
@@ -131,6 +131,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     // Lists every values-* translation in the manifest so Android 13+ offers a per-app language.

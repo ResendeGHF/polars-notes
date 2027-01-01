@@ -102,7 +102,7 @@ object LeanLocalRuntime {
     }.getOrNull()
 
     /** Start a local Lean LSP session; call off the main thread (extracts oleans once if needed). */
-    fun start(context: Context): Session? {
+    fun start(context: Context, extraLeanPath: File? = null): Session? {
         val ctx = context.applicationContext
         val binary = runtimeBinary(ctx) ?: return null
         val root = File(ctx.filesDir, "lean")
@@ -113,7 +113,11 @@ object LeanLocalRuntime {
         val process = try {
             val pb = ProcessBuilder(binary.absolutePath, "--server")
                 .directory(workDir)
-            pb.environment()["LEAN_PATH"] = oleanRoot.absolutePath
+            pb.environment()["LEAN_PATH"] = if (extraLeanPath != null) {
+                oleanRoot.absolutePath + File.pathSeparator + extraLeanPath.absolutePath
+            } else {
+                oleanRoot.absolutePath
+            }
             pb.environment()["LEAN_HOME"] = root.absolutePath
             pb.environment()["HOME"] = workDir.absolutePath
             pb.environment()["TMPDIR"] = workDir.absolutePath

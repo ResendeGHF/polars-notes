@@ -346,6 +346,14 @@
             android:name=".python.KernelForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".python.PythonWorkerService"
+            android:exported="false"
+            android:process=":python" />
+        <service
+            android:name=".platform.LeanWorkerService"
+            android:exported="false"
+            android:process=":lean" />
 
         <service
             android:name=".platform.sync.SyncService"

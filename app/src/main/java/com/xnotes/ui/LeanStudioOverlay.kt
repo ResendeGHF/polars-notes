@@ -34,12 +34,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,27 +79,64 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xnotes.R
+import com.xnotes.core.model.DeviceTier
+import com.xnotes.core.model.DeviceTierPolicy
 import com.xnotes.core.model.LeanFile
+import com.xnotes.core.model.LeanImportScan
+import com.xnotes.core.model.LeanImports
 import com.xnotes.core.model.LeanProject
 import com.xnotes.core.model.LeanStatus
 import com.xnotes.core.model.LeanSyntax
 import com.xnotes.core.model.LeanText
 import com.xnotes.core.model.LeanTokenKind
+import com.xnotes.platform.DeviceMemory
+import com.xnotes.platform.HeavyEnginePolicy
 import com.xnotes.platform.LeanBackend
 import com.xnotes.platform.LeanDiagnostic
 import com.xnotes.platform.LeanLocalRuntime
+import com.xnotes.platform.LeanSession
 import com.xnotes.platform.LeanLspClient
 import com.xnotes.platform.LeanLspState
+import com.xnotes.platform.MathlibClosure
+import com.xnotes.platform.MathlibInstallPhase
+import com.xnotes.platform.MathlibPack
+import com.xnotes.platform.RemoteLeanSession
+import com.xnotes.python.ComputeManager
 import com.xnotes.platform.SystemClipboard
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.toComposeColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Modal gate shown before a heavy or unavailable Mathlib import is sent to the local LSP. */
+private sealed interface ImportGatePrompt {
+    val importKey: String
+
+    data class MissingPack(
+        override val importKey: String,
+        val modules: List<String>,
+    ) : ImportGatePrompt
+
+    data class Heavy(
+        override val importKey: String,
+        val scan: LeanImportScan,
+        val closure: MathlibClosure,
+        val fixes: List<String>,
+        val tier: DeviceTier,
+        val exactMathlib: Boolean,
+    ) : ImportGatePrompt
+
+    data class PythonMemory(
+        override val importKey: String,
+        val activeCell: Boolean,
+    ) : ImportGatePrompt
+}
 
 /**
  * A movable, resizable, minimizable floating Lean 4 studio over the active note canvas.
@@ -279,6 +319,15 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     }
     val latestText by rememberUpdatedState(sourceField.text)
     val savedText = remember(project.id, file) { arrayOf(file.source) }
+    val packState by MathlibPack.installState.collectAsState()
+    LaunchedEffect(Unit) { MathlibPack.refresh(context) }
+    val importScan = remember(sourceField.text) { LeanImports.scan(sourceField.text) }
+    val importKey = remember(importScan) { importScan.imports.joinToString("\n") }
+    val deviceSnapshot = remember(project.id) { DeviceMemory.snapshot(context) }
+    var gateApprovedKey by remember(project.id, file) { mutableStateOf<String?>(null) }
+    var gateStoppedKey by remember(project.id, file) { mutableStateOf<String?>(null) }
+    var gatePrompt by remember(project.id, file) { mutableStateOf<ImportGatePrompt?>(null) }
+    var gateReviewToken by remember(project.id, file) { mutableIntStateOf(0) }
 
     fun flushSource() {
         val text = sourceField.text
@@ -306,7 +355,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     var serverInput by remember(project.id) { mutableStateOf(project.serverUrl) }
     var connectGen by remember(project.id) { mutableIntStateOf(0) }
     var lspState by remember(project.id, file, project.serverUrl, project.backendMode) { mutableStateOf(LeanLspState("connecting")) }
-    var lspClient by remember(project.id, file, file.name, project.serverUrl, project.backendMode, connectGen) { mutableStateOf<LeanLspClient?>(null) }
+    var lspClient by remember(project.id, file, file.name, project.serverUrl, project.backendMode, connectGen) { mutableStateOf<LeanSession?>(null) }
     var lspKey by remember(project.id, file, file.name, project.serverUrl, project.backendMode) { mutableStateOf(project.serverUrl) }
     val lspConnected = lspState.status == "connected" && lspState.checked
     val docUri = remember(project.id, file.name) { LeanLspClient.documentUri(project.id, file.name) }
@@ -346,24 +395,108 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         }.onFailure { lspState = LeanLspState("error", message = it.message) }
     }
 
-    // Live LSP session; disposed/closed when the project/file changes, URL/backend changes, or
-    // the window minimizes/closes. Built-in on-device mode starts the local lean --server bridge.
-    LaunchedEffect(project.id, file, file.name, lspKey, project.backendMode, connectGen) {
+    // Pre-flight gate: resolve Mathlib closure from the bundled manifest without spawning Lean.
+    // Heavy graphs and a missing pack require an explicit decision before any LSP session starts.
+    LaunchedEffect(
+        project.id, file, importKey, lspKey, project.backendMode, packState.phase, gateReviewToken,
+    ) {
+        val local = lspKey.trim().isEmpty()
+        if (!local) {
+            gatePrompt = null
+            gateStoppedKey = null
+            gateApprovedKey = importKey
+            return@LaunchedEffect
+        }
+        if (gateStoppedKey != null && gateStoppedKey != importKey) gateStoppedKey = null
+        if (gateStoppedKey == importKey) {
+            gateApprovedKey = null
+            gatePrompt = null
+            return@LaunchedEffect
+        }
+        if (gateApprovedKey == importKey) {
+            gatePrompt = null
+            return@LaunchedEffect
+        }
+        if (HeavyEnginePolicy.shouldSerialize(context) && ComputeManager.isEngineRunning()) {
+            gateApprovedKey = null
+            gatePrompt = ImportGatePrompt.PythonMemory(importKey, ComputeManager.hasActiveCells())
+            return@LaunchedEffect
+        }
+        if (!importScan.usesMathlib) {
+            gatePrompt = null
+            gateApprovedKey = importKey
+            return@LaunchedEffect
+        }
+        if (!MathlibPack.isInstalled(context)) {
+            gateApprovedKey = null
+            gatePrompt = ImportGatePrompt.MissingPack(importKey, importScan.mathlibImports)
+            return@LaunchedEffect
+        }
+        val resolved = withContext(Dispatchers.IO) {
+            runCatching {
+                val manifest = MathlibPack.manifest(context)
+                val closure = MathlibPack.closure(manifest, importScan.imports)
+                val fixes = LeanImports.quickFixes(manifest)
+                closure to fixes
+            }
+        }
+        val bundle = resolved.getOrNull()
+        if (bundle == null) {
+            gateApprovedKey = null
+            gatePrompt = ImportGatePrompt.MissingPack(importKey, importScan.mathlibImports)
+            return@LaunchedEffect
+        }
+        val (closure, fixes) = bundle
+        val threshold = DeviceTierPolicy.heavyImportThresholdBytes(deviceSnapshot.tier)
+        val heavy = importScan.hasBroadHub || closure.bytes > threshold
+        if (heavy) {
+            gateApprovedKey = null
+            gatePrompt = ImportGatePrompt.Heavy(
+                importKey, importScan, closure, fixes, deviceSnapshot.tier, importScan.exactMathlib,
+            )
+        } else {
+            gatePrompt = null
+            gateApprovedKey = importKey
+        }
+    }
+
+    // Live LSP session; disposed/closed when the project/file changes, URL/backend changes, an
+    // import gate closes, or the window minimizes/closes. Built-in mode starts lean --server.
+    LaunchedEffect(
+        project.id, file, file.name, lspKey, project.backendMode, connectGen, importKey, gateApprovedKey,
+    ) {
+        if (gateApprovedKey != importKey) {
+            lspState = LeanLspState("paused", message = context.getString(R.string.lean_heavy_stopped))
+            lspClient = null
+            return@LaunchedEffect
+        }
         // No configured URL means the default built-in on-device runtime (including legacy projects
         // that stored offline/blank); a configured loopback or wss URL uses the WebSocket bridge.
         val localRequested = lspKey.trim().isEmpty()
-        var runtime: LeanLocalRuntime.Session? = null
-        var client: LeanLspClient? = null
+        var client: LeanSession? = null
         try {
             val active = if (localRequested) {
-                val opened = withContext(Dispatchers.IO) { LeanLocalRuntime.start(context.applicationContext) }
-                if (opened == null) {
-                    lspState = LeanLspState("error", message = context.getString(R.string.lean_local_runtime_error))
-                    lspClient = null
-                    return@LaunchedEffect
+                var mathlibLib: java.io.File? = null
+                if (importScan.usesMathlib) {
+                    mathlibLib = withContext(Dispatchers.IO) {
+                        val manifest = MathlibPack.manifest(context)
+                        val closure = MathlibPack.closure(manifest, importScan.imports)
+                        if (closure.modules.isNotEmpty()) {
+                            MathlibPack.materialize(context, closure.modules) { done, total ->
+                                mainHandler.post {
+                                    lspState = LeanLspState(
+                                        "connecting",
+                                        message = context.getString(R.string.lean_preparing_mathlib, done, total),
+                                    )
+                                }
+                            }
+                            MathlibPack.materializedLibRoot(context, manifest.meta)
+                        } else null
+                    }
                 }
-                runtime = opened
-                LeanLspClient.local(opened) { state ->
+                // The LSP client and liblean.so live in android:process=":lean"; the UI only
+                // exchanges document operations and state snapshots with that worker.
+                RemoteLeanSession(context.applicationContext, mathlibLib?.absolutePath) { state ->
                     mainHandler.post { lspState = state }
                 }
             } else {
@@ -377,16 +510,22 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
             val pos = LeanText.lspPosition(sourceField.text, sourceField.selection.start)
             active.start(docUri, sourceField.text, pos.first, pos.second)
             awaitCancellation()
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            lspState = LeanLspState("error", message = t.message ?: t.javaClass.simpleName)
         } finally {
             client?.close()
-            runtime?.close()
             if (lspClient === client) lspClient = null
         }
     }
-    LaunchedEffect(lspClient, lspState.status, sourceField.text, sourceField.selection.start) {
+    LaunchedEffect(
+        lspClient, lspState.status, sourceField.text, sourceField.selection.start,
+        gateApprovedKey, importKey,
+    ) {
         val client = lspClient ?: return@LaunchedEffect
+        if (gateApprovedKey != importKey) return@LaunchedEffect
         if (lspState.status != "connected") return@LaunchedEffect
-        delay(320)
+        delay(if (importScan.usesMathlib) 700 else 320)
         val pos = LeanText.lspPosition(sourceField.text, sourceField.selection.start)
         client.updateDocument(sourceField.text, pos.first, pos.second)
     }
@@ -403,6 +542,17 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         }
     }
 
+    fun replaceBroadImports(module: String) {
+        val re = Regex("""^([ \t]*(?:(?:public|private|meta)[ \t]+)*import[ \t]+)([A-Za-z_][A-Za-z0-9_'.]*)""")
+        val out = sourceField.text.split("\n").joinToString("\n") { line ->
+            val m = re.find(line)
+            val imported = m?.groupValues?.getOrNull(2)
+            if (imported != null && (imported == "Mathlib" || imported == "Mathlib.Tactic" || imported.endsWith(".All"))) {
+                m.groupValues[1] + module
+            } else line
+        }
+        sourceField = sourceField.copy(text = out, selection = TextRange(sourceField.selection.start.coerceIn(0, out.length)))
+    }
     fun insertAtCursor(symbol: String) {
         val v = sourceField
         val start = minOf(v.selection.start, v.selection.end).coerceIn(0, v.text.length)
@@ -535,6 +685,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                         editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
                     }
                 }
+                if (gateStoppedKey == importKey) {
+                    LeanActionChip(stringResource(R.string.lean_heavy_review), palette) {
+                        gateStoppedKey = null
+                        gateReviewToken++
+                    }
+                }
                 LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
                 LeanActionChip(stringResource(R.string.lean_share_project), palette) { shareProjectZip() }
             }
@@ -637,6 +793,166 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                     }
                 }
             }
+        }
+        val prompt = gatePrompt
+        if (prompt is ImportGatePrompt.PythonMemory) {
+            AlertDialog(
+                onDismissRequest = {
+                    gateStoppedKey = prompt.importKey
+                    gateApprovedKey = null
+                    gatePrompt = null
+                },
+                title = { Text(stringResource(R.string.lean_python_memory_title)) },
+                text = {
+                    Text(
+                        stringResource(if (prompt.activeCell) R.string.lean_python_memory_active_body else R.string.lean_python_memory_body),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        gatePrompt = null
+                        ComputeManager.shutdownAll {
+                            gateStoppedKey = null
+                            gateApprovedKey = prompt.importKey
+                        }
+                    }) { Text(stringResource(R.string.lean_python_memory_stop_python)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        gateStoppedKey = prompt.importKey
+                        gateApprovedKey = null
+                        gatePrompt = null
+                    }) { Text(stringResource(R.string.lean_heavy_stop)) }
+                },
+            )
+        } else if (prompt is ImportGatePrompt.MissingPack) {
+            val busy = packState.phase == MathlibInstallPhase.DOWNLOADING || packState.phase == MathlibInstallPhase.VERIFYING
+            AlertDialog(
+                onDismissRequest = {
+                    gateStoppedKey = prompt.importKey
+                    gateApprovedKey = null
+                    gatePrompt = null
+                },
+                title = { Text(stringResource(R.string.lean_mathlib_missing_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.lean_mathlib_missing_body), color = palette.text.toComposeColor(), fontSize = 12.sp, lineHeight = 17.sp)
+                        Text(prompt.modules.take(4).joinToString(", "), color = palette.textDim.toComposeColor(), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                        when (packState.phase) {
+                            MathlibInstallPhase.DOWNLOADING -> Text(
+                                stringResource(
+                                    R.string.lean_mathlib_downloading,
+                                    packState.chunkIndex.coerceAtMost(packState.chunkCount),
+                                    packState.chunkCount,
+                                    formatPackBytes(packState.bytesDone),
+                                    formatPackBytes(packState.bytesTotal),
+                                ),
+                                color = palette.accent.toComposeColor(), fontSize = 11.sp,
+                            )
+                            MathlibInstallPhase.VERIFYING -> Text(
+                                stringResource(R.string.lean_mathlib_verifying),
+                                color = palette.accent.toComposeColor(), fontSize = 11.sp,
+                            )
+                            MathlibInstallPhase.FAILED -> Text(
+                                stringResource(R.string.lean_mathlib_failed, packState.message ?: "unknown error"),
+                                color = palette.danger.toComposeColor(), fontSize = 11.sp,
+                            )
+                            else -> Unit
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(onClick = {
+                            gatePrompt = null
+                            showBackend = true
+                        }) { Text(stringResource(R.string.lean_mathlib_use_companion)) }
+                        TextButton(
+                            enabled = !busy && packState.phase != MathlibInstallPhase.INSTALLED,
+                            onClick = { MathlibPack.startInstall(context) },
+                        ) {
+                            Text(stringResource(if (packState.phase == MathlibInstallPhase.FAILED) R.string.lean_mathlib_retry else R.string.lean_mathlib_download))
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        gateStoppedKey = prompt.importKey
+                        gateApprovedKey = null
+                        gatePrompt = null
+                    }) { Text(stringResource(R.string.lean_heavy_stop)) }
+                },
+            )
+        } else if (prompt is ImportGatePrompt.Heavy) {
+            val reason = when {
+                prompt.exactMathlib -> stringResource(R.string.lean_heavy_exact_mathlib)
+                prompt.scan.hasBroadHub -> stringResource(R.string.lean_heavy_broad)
+                else -> stringResource(R.string.lean_heavy_large)
+            }
+            val tierLabel = stringResource(
+                when (prompt.tier) {
+                    DeviceTier.COMPACT -> R.string.lean_tier_compact
+                    DeviceTier.STANDARD -> R.string.lean_tier_standard
+                    DeviceTier.HIGH -> R.string.lean_tier_high
+                },
+            )
+            AlertDialog(
+                onDismissRequest = {
+                    gateStoppedKey = prompt.importKey
+                    gateApprovedKey = null
+                    gatePrompt = null
+                },
+                title = { Text(stringResource(R.string.lean_heavy_title)) },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                R.string.lean_heavy_body, reason, prompt.closure.modules.size,
+                                formatPackBytes(prompt.closure.bytes), tierLabel,
+                            ),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                        if (prompt.fixes.isNotEmpty()) {
+                            Text(stringResource(R.string.lean_heavy_quickfix), color = palette.textDim.toComposeColor(), fontSize = 11.sp)
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                for (fix in prompt.fixes) {
+                                    LeanDialogAction(fix, palette) {
+                                        replaceBroadImports(fix)
+                                        gatePrompt = null
+                                        gateStoppedKey = null
+                                        gateApprovedKey = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        gateApprovedKey = prompt.importKey
+                        gateStoppedKey = null
+                        gatePrompt = null
+                    }) { Text(stringResource(R.string.lean_heavy_proceed)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        gateStoppedKey = prompt.importKey
+                        gateApprovedKey = null
+                        gatePrompt = null
+                    }) { Text(stringResource(R.string.lean_heavy_stop)) }
+                },
+            )
         }
         if (showBackend) {
             val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }

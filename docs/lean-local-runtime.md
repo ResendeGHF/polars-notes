@@ -44,18 +44,82 @@ To update the pinned Lean version, change it in `polars-lean4-android/scripts/bu
 
 ## Runtime flow
 
-- `LeanLocalRuntime.start(context)` runs off the main thread, locates
+- `LeanLocalRuntime.start(context, extraLeanPath)` runs off the main thread, locates
   `nativeLibraryDir/liblean.so`, extracts `assets/lean/olean.zip` and the UTC timezone asset once
   into `filesDir/lean/` using the bounded ZIP reader, and starts `liblean.so --server` with
-  `LEAN_PATH`, `LEAN_HOME`, `HOME`, `TMPDIR`, `TZ` and `LD_LIBRARY_PATH` set.
+  `LEAN_PATH`, `LEAN_HOME`, `HOME`, `TMPDIR`, `TZ` and `LD_LIBRARY_PATH` set. When Mathlib
+  modules are in use, `extraLeanPath` points at the lazily materialized Mathlib library root.
 - `LeanLspClient.local(session, onState)` speaks LSP JSON-RPC with Content-Length framing
   directly over the process's stdin/stdout. There is no listener socket or WebSocket for the
   built-in backend.
 - The existing Infoview shows goals and diagnostics. A proof is marked **Verified** only after the
   server publishes diagnostics for the current document version with no errors, no `sorry`/`admit`,
   no custom `axiom` declarations, and at least one theorem/lemma/example/def/abbrev.
-- Minimizing or closing the floating studio sends LSP shutdown, destroys the process and removes
-  its temporary work directory.
+- Minimizing or closing the floating studio sends LSP shutdown and destroys the process. The
+  `:lean` worker process exits after a short idle grace period so an unused studio does not keep
+  its native libraries resident.
+
+## Process isolation
+
+- **Lean** runs in `android:process=":lean"` (`LeanWorkerService`). The service owns
+  `liblean.so --server`, the LSP client and the process pipes; the UI sends document operations
+  over Binder and receives `LeanLspState` snapshots. If Android's LMK kills the worker, the note
+  source and UI remain alive, the studio shows the worker-stopped message, and reopening/retrying
+  starts a fresh worker.
+- **Python** runs in `android:process=":python"` (`PythonWorkerService`). The UI process keeps the
+  scheduler, notebook document and foreground-service notification; the worker owns Chaquopy and
+  all native scientific packages. A worker crash/LMK kill marks affected sessions as error without
+  discarding notebook cells or completed outputs.
+- `XnotesApp.onCreate` only initializes UI-process components in the main process. Worker processes
+  skip task indexes, ONNX Runtime and editor singletons to keep their memory footprint small.
+- `PythonWorkerService` shuts down and kills its process when the engine is stopped; the Lean
+  worker applies the same rule after its session has been idle for a few seconds.
+
+## Optional Mathlib pack
+
+Mathlib is never bundled in the APK. The **Lean 4 backend** dialog has a *Mathlib (optional)*
+section that downloads the full Mathlib v4.37.1 pack once.
+
+- Artifacts are built and hosted by the submodule repository
+  `ResendeGHF/polars-lean4-android` as GitHub Release assets. `scripts/build-mathlib-pack.sh`
+  clones the pinned Mathlib tag, runs the official `lake exe cache get`, adds the matching Lean/Lake
+  modules, and writes 128 MiB `.pack` chunks plus `manifest.json` and `meta.json`. The
+  `mathlib-pack.yml` workflow runs on `mathlib-v*` tags and uploads those assets to a release.
+- The pack reuses Mathlib's leangz-compressed `.ltar` files (the Mathlib cache is ~460 MiB; with
+  the Lean/Lake modules the current pack is ~658 MiB in 6 chunks). Download is resumable per chunk
+  and SHA-256 verified against the manifest bundled in the APK. A configurable base URL exists for
+  mirrors/testing (`MathlibPack.setBaseUrlOverride`).
+- `MathlibPack.materialize` uses the bundled arm64 `libleantar.so` to unpack **only the transitive
+  imports of the current file** into `filesDir/lean/mathlib/<pack-id>/lib/lean`. The import graph
+  comes from `manifest.json`; no dependency parser runs in the app. `.olean`, `.olean.private`,
+  `.olean.server`, `.ilean`, `.ir` and `.ir.sig` are kept because Lean 4.37 needs the IR parts to
+  run imported initializers; `.trace`, `.hash` and `.c` are discarded. The compressed chunks stay
+  on disk for later imports.
+- Full Mathlib materialized is about 7.9 GB of library files; targeted imports are still
+  substantial (for example `Mathlib.Tactic.Ring` is roughly 1.7 GB including its Lean/Lake
+  dependency closure and IR initializer parts). Unused
+  modules are never unpacked. Removing the pack deletes the chunks and all extracted files.
+- `LEAN_PATH` includes the Mathlib root only when the current file imports from the pack. The
+  proof-checking path still uses Lean's normal import-driven loading; no custom eager loader or
+  module index runs at app startup.
+
+## Import and memory guardrails
+
+- `LeanImports.scan` is a comment/string-aware header scanner (O(source length)). It detects exact
+  `import Mathlib`, broad hubs such as `Mathlib.*.All` and transitive closures from the pack
+  manifest.
+- Before a local LSP session starts, missing Mathlib prompts to **Download / Use Companion / Stop**.
+  Heavy imports show module count, unpacked size and device tier; **Proceed anyway** is required
+  and applies only to the current import set/editor session (never persisted). **Stop** leaves the
+  project unchecked; quick-fix chips replace broad imports with targeted modules.
+- Device tier comes from `ActivityManager` total memory / `isLowRamDevice`. Thresholds are 200 MiB
+  (Compact), 500 MiB (Standard) and 1 GiB (High-memory); exact `import Mathlib` and broad hubs
+  always warn.
+- On Compact devices, or when available memory is already low, Lean and Python are not kept
+  resident together. Starting one shows a warning; the other is saved and stopped first. Notebook
+  source/completed outputs and Lean project files are preserved, while in-memory Python variables
+  are cleared and restoring them is done by re-running cells. Background calculations never evict
+  an interactive engine.
 
 ## Chatbot / LLM API
 
@@ -82,8 +146,21 @@ icon; renaming/recolouring is undoable.
 
 ## Limits
 
-- Initial bundle ships **Core Lean 4 + Std only**. Full Mathlib is too large for the release APK
-  and is planned as a later opt-in download pack.
+- The APK ships **Core Lean 4 + Std only**. Mathlib is an opt-in pack download (see above); the
+  pack is pinned to the Lean v4.37.1 githash and must be rebuilt when Lean is upgraded.
 - The runtime is `arm64-v8a` only, matching the app's supported ABI.
 - Built-in checking requires `LEAN_PATH` to find matching Core/Std `.olean` files; mismatched
   Lean versions are rejected by the runtime manifest/build pin.
+- The Mathlib pack contains compiled artifacts, not Mathlib `.lean` sources, so go-to-definition
+  inside Mathlib is not available yet. Adding an optional source download is compatible with the
+  same manifest and lazy materializer.
+- Measured on the arm64 test device (5.8 GB RAM): verifying a single
+  `import Mathlib.Tactic.Ring` proof produced a Lean worker PSS of about 1.8 GB, nearly all
+  anonymous heap. The 600–800 MB memory target is therefore **not met** for this tactic closure;
+  the warning thresholds and Compact/Standard tiering intentionally treat it as heavy. The UI
+  process stayed around 0.2 GB while the worker was running. Smaller targeted imports and
+  Companion servers remain the right choice for memory-constrained devices until the Lean heap
+  itself can be reduced (the import set, Lean 4.37 module/IR loading, and server options are the
+  next things to benchmark).
+- Runtime RSS monitoring with a non-blocking Stop banner and hard `-M`/heartbeat caps are the next
+  guardrail layer after this benchmark; the pre-flight warnings and process isolation are in place.

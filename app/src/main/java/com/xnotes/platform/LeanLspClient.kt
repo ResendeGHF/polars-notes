@@ -30,6 +30,13 @@ data class LeanLspState(
     val checked: Boolean = false,
 )
 
+/** Common surface of the in-process WebSocket LSP client and the isolated on-device worker. */
+interface LeanSession {
+    fun start(documentUri: String, text: String, line: Int, character: Int)
+    fun updateDocument(text: String, line: Int, character: Int)
+    fun close()
+}
+
 /**
  * Minimal Lean 4 LSP client over a WebSocket bridge (the lean4web / self-hosted LSP-bridge
  * pattern). It speaks JSON-RPC 2.0 over RFC 6455 text frames: initialize, didOpen/didChange,
@@ -43,7 +50,7 @@ class LeanLspClient(
     private val endpoint: String,
     private val stdio: LeanLocalRuntime.Session? = null,
     private val onState: (LeanLspState) -> Unit,
-) {
+) : LeanSession {
     @Volatile private var closed = false
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStream? = null
@@ -63,7 +70,7 @@ class LeanLspClient(
     private var pendingText = ""
     private var thread: Thread? = null
 
-    fun start(documentUri: String, text: String, line: Int, character: Int) {
+    override fun start(documentUri: String, text: String, line: Int, character: Int) {
         this.documentUri = documentUri
         this.pendingText = text
         this.lastLine = line
@@ -75,7 +82,7 @@ class LeanLspClient(
         }
     }
 
-    fun updateDocument(text: String, line: Int, character: Int) {
+    override fun updateDocument(text: String, line: Int, character: Int) {
         if (closed) return
         synchronized(stateLock) {
             val oldLine = lastLine
@@ -111,7 +118,7 @@ class LeanLspClient(
         }
     }
 
-    fun close() {
+    override fun close() {
         if (closed) return
         synchronized(stateLock) {
             if (closed) return

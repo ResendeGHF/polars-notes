@@ -49,12 +49,14 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -103,8 +105,11 @@ import com.xnotes.core.stroke.Sample
 import com.xnotes.core.tools.Tool
 import com.xnotes.core.tools.ToolConfig
 import com.xnotes.platform.HandwritingOcr
+import com.xnotes.platform.HeavyEnginePolicy
+import com.xnotes.platform.LeanEngineState
 import com.xnotes.python.ComputeManager
 import com.xnotes.python.KernelResult
+import com.xnotes.python.PythonHeavyImports
 import com.xnotes.python.KernelSessionState
 import com.xnotes.python.KernelStatus
 import com.xnotes.python.KIND_CODE
@@ -147,6 +152,7 @@ internal fun PythonPane(
     noteKey: String,
     noteTitle: String,
     onPlaceOutput: (PythonOutput) -> Unit,
+    onEvictLean: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -166,6 +172,32 @@ internal fun PythonPane(
     var pendingNotebookExport by remember { mutableStateOf<String?>(null) }
     var sandboxStamps by remember(noteKey) { mutableStateOf<Map<String, SandboxStore.FileStamp>>(emptyMap()) }
     var refreshJob by remember(noteKey) { mutableStateOf<Job?>(null) }
+    var pendingPythonAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingHeavyModules by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingHeavyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val approvedHeavy = remember { mutableSetOf<String>() }
+
+    // On compact/memory-starved devices only one of Lean/Python should be resident. The Lean
+    // studio saves its source on close; the notebook document itself is never discarded here.
+    fun requestPythonAccess(action: () -> Unit) {
+        if (LeanEngineState.isActive() && HeavyEnginePolicy.shouldSerialize(context)) {
+            pendingPythonAction = action
+        } else {
+            action()
+        }
+    }
+
+    fun runWithGuards(code: String, action: () -> Unit) {
+        val constrained = HeavyEnginePolicy.shouldSerialize(context)
+        val heavy = if (constrained) PythonHeavyImports.heavyModules(code) else emptyList()
+        val key = heavy.joinToString(",")
+        if (heavy.isNotEmpty() && key !in approvedHeavy) {
+            pendingHeavyModules = heavy
+            pendingHeavyAction = { requestPythonAccess(action) }
+        } else {
+            requestPythonAccess(action)
+        }
+    }
 
     // Opening the pane registers this note's logical kernel and restores its sandbox files,
     // but never boots the Python engine: the user starts it explicitly with the Start engine button.
@@ -205,7 +237,7 @@ internal fun PythonPane(
         }
     }
 
-    fun runCell(cell: NotebookCell) {
+    fun submitRun(cell: NotebookCell) {
         if (cell.busy || cell.code.isBlank() || cell.isMarkdown) return
         cell.clearResult()
         cell.running = true
@@ -219,10 +251,16 @@ internal fun PythonPane(
         }
     }
 
+    fun runCell(cell: NotebookCell) {
+        if (cell.busy || cell.code.isBlank() || cell.isMarkdown) return
+        runWithGuards(cell.code) { submitRun(cell) }
+    }
+
     fun runAll() {
-        for (cell in python.cells) {
-            if (cell.isCode) runCell(cell)
-        }
+        val cells = python.cells.filter { it.isCode && it.code.isNotBlank() && !it.busy }
+        if (cells.isEmpty()) return
+        val code = cells.joinToString("\n") { it.code }
+        runWithGuards(code) { for (cell in cells) submitRun(cell) }
     }
 
     fun restartKernel() {
@@ -402,7 +440,9 @@ internal fun PythonPane(
     // Shared pieces ----------------------------------------------------------------
     val engineCard: @Composable () -> Unit = {
         TutorialAnchorBox(TutorialAnchor.MATH_PYTHON_ENGINE) {
-            PythonEngineCard(engine, session, onToggleBackground = { enabled ->
+            PythonEngineCard(engine, session, onStartEngine = {
+                requestPythonAccess { ComputeManager.startEngine() }
+            }, onToggleBackground = { enabled ->
                 ComputeManager.setAllowBackground(noteKey, enabled)
                 python.allowBackground = enabled
             })
@@ -588,6 +628,63 @@ internal fun PythonPane(
             },
         )
     }
+
+    pendingPythonAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingPythonAction = null },
+            title = { Text(stringResource(R.string.python_lean_memory_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.python_lean_memory_body),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingPythonAction = null
+                    scope.launch {
+                        onEvictLean()
+                        kotlinx.coroutines.delay(250)
+                        action()
+                    }
+                }) { Text(stringResource(R.string.python_lean_memory_close_lean)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPythonAction = null }) { Text(stringResource(R.string.lean_cancel)) }
+            },
+        )
+    }
+
+    if (pendingHeavyModules.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingHeavyModules = emptyList(); pendingHeavyAction = null },
+            title = { Text(stringResource(R.string.python_heavy_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.python_heavy_body, pendingHeavyModules.joinToString(", ")),
+                    color = palette.text.toComposeColor(),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    approvedHeavy.add(pendingHeavyModules.joinToString(","))
+                    val action = pendingHeavyAction
+                    pendingHeavyModules = emptyList()
+                    pendingHeavyAction = null
+                    action?.invoke()
+                }) { Text(stringResource(R.string.lean_heavy_proceed)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHeavyModules = emptyList(); pendingHeavyAction = null }) {
+                    Text(stringResource(R.string.lean_heavy_stop))
+                }
+            },
+        )
+    }
 }
 
 // ------------------------------------------------------------------------------------ engine & sandbox
@@ -596,6 +693,7 @@ internal fun PythonPane(
 private fun PythonEngineCard(
     engine: com.xnotes.python.PythonEngineInfo,
     session: KernelSessionState?,
+    onStartEngine: () -> Unit,
     onToggleBackground: (Boolean) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -654,7 +752,7 @@ private fun PythonEngineCard(
                     label = stringResource(R.string.python_start_engine),
                     modifier = Modifier.weight(1f),
                     icon = Icons.Outlined.Terminal,
-                    onClick = { ComputeManager.startEngine() },
+                    onClick = onStartEngine,
                 )
                 PythonEngineState.STARTING -> ScanButton(
                     label = stringResource(R.string.compute_state_starting),

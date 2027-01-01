@@ -2,6 +2,7 @@ package com.xnotes.platform
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 
 /**
  * Application entry point. Exists for one reason: the Onyx BOOX pen SDK touches
@@ -19,6 +20,10 @@ class XnotesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Application.onCreate runs in :lean and :python too. Those worker processes must stay
+        // minimal: loading the ONNX runtime, task indexes or editor state there would add tens of
+        // megabytes to the very processes we isolated to keep memory low.
+        if (!isMainProcess()) return
         // Only stores application context and preferences: Python stays dormant until used.
         com.xnotes.python.PythonPackageManager.init(this)
         com.xnotes.python.ComputeManager.init(this)
@@ -28,6 +33,15 @@ class XnotesApp : Application() {
         // Speech and math inference are on-device only: opt the bundled ONNX Runtime out of its
         // optional telemetry reporting. Failure here must never block app startup.
         runCatching { ai.onnxruntime.OrtEnvironment.getEnvironment().setTelemetry(false) }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= 28) {
+            runCatching { getProcessName() }.getOrNull()
+        } else {
+            runCatching { java.io.File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrNull()
+        }
+        return name.isNullOrBlank() || name == packageName
     }
 
     override fun attachBaseContext(base: Context) {

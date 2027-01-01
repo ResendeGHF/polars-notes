@@ -24,6 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -43,6 +46,8 @@ import com.xnotes.R
 import com.xnotes.core.model.LeanFile
 import com.xnotes.core.model.LeanProject
 import com.xnotes.platform.LeanBackend
+import com.xnotes.platform.MathlibInstallPhase
+import com.xnotes.platform.MathlibPack
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.toComposeColor
@@ -58,6 +63,9 @@ internal fun LeanBackendDialog(
     onApply: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val packState by MathlibPack.installState.collectAsState()
+    LaunchedEffect(Unit) { MathlibPack.refresh(context) }
     val initialUrl = remember { LeanBackend.normalizeEndpoint(currentUrl) }
     var url by remember { mutableStateOf(initialUrl) }
     var mode by remember {
@@ -135,6 +143,70 @@ internal fun LeanBackendDialog(
                     )
                 }
 
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(palette.surface.toComposeColor())
+                        .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.lean_mathlib_title),
+                        color = palette.text.toComposeColor(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        stringResource(R.string.lean_mathlib_hint),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                    )
+                    when (packState.phase) {
+                        MathlibInstallPhase.INSTALLED -> {
+                            Text(
+                                stringResource(R.string.lean_mathlib_installed, formatPackBytes(packState.bytesTotal)),
+                                color = palette.accent.toComposeColor(),
+                                fontSize = 10.5.sp,
+                            )
+                            LeanDialogAction(stringResource(R.string.lean_mathlib_remove), palette, danger = true) {
+                                MathlibPack.remove(context)
+                            }
+                        }
+                        MathlibInstallPhase.DOWNLOADING -> {
+                            Text(
+                                stringResource(
+                                    R.string.lean_mathlib_downloading,
+                                    packState.chunkIndex.coerceAtMost(packState.chunkCount),
+                                    packState.chunkCount,
+                                    formatPackBytes(packState.bytesDone),
+                                    formatPackBytes(packState.bytesTotal),
+                                ),
+                                color = palette.accent.toComposeColor(),
+                                fontSize = 10.5.sp,
+                            )
+                        }
+                        MathlibInstallPhase.VERIFYING -> {
+                            Text(stringResource(R.string.lean_mathlib_verifying), color = palette.accent.toComposeColor(), fontSize = 10.5.sp)
+                        }
+                        MathlibInstallPhase.FAILED -> {
+                            Text(
+                                stringResource(R.string.lean_mathlib_failed, packState.message ?: "unknown error"),
+                                color = palette.danger.toComposeColor(),
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                            )
+                            LeanDialogAction(stringResource(R.string.lean_mathlib_retry), palette) { MathlibPack.startInstall(context) }
+                        }
+                        MathlibInstallPhase.NOT_INSTALLED -> {
+                            Text(stringResource(R.string.lean_mathlib_not_installed), color = palette.textDim.toComposeColor(), fontSize = 10.5.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                LeanDialogAction(stringResource(R.string.lean_mathlib_download), palette) { MathlibPack.startInstall(context) }
+                            }
+                        }
+                    }
+                }
+
                 BackendModeCard(
                     title = stringResource(R.string.lean_backend_companion),
                     hint = stringResource(R.string.lean_backend_companion_hint),
@@ -202,6 +274,13 @@ internal fun LeanBackendDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.lean_cancel)) }
         },
     )
+}
+
+internal fun formatPackBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0)
+    else String.format(java.util.Locale.US, "%.0f MB", mb)
 }
 
 @Composable

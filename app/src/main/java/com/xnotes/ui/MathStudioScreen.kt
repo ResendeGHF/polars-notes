@@ -242,6 +242,7 @@ internal fun MathStudioScreen(
     computeKey: String? = null,
     computeTitle: String? = null,
     onPlacePython: (PythonOutput) -> Unit = {},
+    onEvictLean: () -> Unit = {},
     onPlaceMatrix: (MatrixEvalValue, Boolean) -> Unit = { _, _ -> },
     onPersist: ((String) -> Unit)? = null,
     leanBridge: LeanToolBridge? = null,
@@ -471,6 +472,7 @@ internal fun MathStudioScreen(
                         noteKey = pythonKey,
                         noteTitle = pythonTitle,
                         onPlaceOutput = onPlacePython,
+                        onEvictLean = onEvictLean,
                     )
                 }
                 MathTab.SYMBOLIC -> SymbolicPane(symbolic)

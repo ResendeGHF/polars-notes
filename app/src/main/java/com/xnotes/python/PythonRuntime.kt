@@ -201,6 +201,19 @@ class PythonRuntime(private val backend: KernelBackend) {
         }
     }
 
+    /** The isolated worker process died (crash or Android LMK). Keep the UI alive and allow restart. */
+    fun markWorkerLost(reason: String) {
+        booted = false
+        _info.value = PythonEngineInfo(
+            state = PythonEngineState.ERROR,
+            error = reason,
+            ramKb = 0L,
+            objects = 0,
+            sessionCount = _info.value.sessionCount,
+            packagesDir = _info.value.packagesDir,
+        )
+    }
+
     fun reloadPackagesBlocking(packagesDir: File): Boolean {
         if (!booted) return true
         return runCatching {
