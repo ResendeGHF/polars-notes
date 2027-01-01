@@ -2053,6 +2053,7 @@
     <string name="note_link_this_note">Link dentro desta nota</string>
     <string name="note_link_choose_file">Escolher arquivo…</string>
     <string name="note_link_pages">Páginas (ex.: 1, 3-5)</string>
+    <string name="note_link_pages_optional_hint">Páginas opcionais, ex.: 1, 3-5</string>
     <string name="note_link_pages_hint">Números de página começando em 1</string>
     <string name="note_link_color">Cor da margem</string>
     <string name="note_link_browse_notes">Navegar pelas notas do app…</string>
@@ -2063,8 +2064,9 @@
     <string name="note_link_cannot_open">Não é possível abrir este link aqui.</string>
     <string name="note_link_unreadable">Não foi possível abrir a nota vinculada.</string>
     <string name="note_link_bad_pages">Informe pelo menos uma página (ex.: 1, 3-5).</string>
+    <string name="note_link_bad_location">Escolha um local no canvas.</string>
     <string name="note_link_needs_target">Escolha uma nota vinculada ou um link nesta nota.</string>
-    <string name="note_link_intro">Cria um botão que salta para outra nota ou para páginas desta nota; links para outra nota adicionam uma conexão ao Grafo. Para fazer o texto ou elemento selecionado abrir um site ou um ponto desta nota, use Link clicável.</string>
+    <string name="note_link_intro">Cria um botão que salta para outra nota/arquivo ou para um ponto/página desta nota; no canvas infinito pode saltar para coordenadas do canvas ou abrir outra nota/canvas/arquivo. Links para outra nota adicionam uma conexão ao Grafo. Para fazer o texto ou elemento selecionado abrir um site ou um ponto desta nota, use Link clicável.</string>
     <string name="note_link_another_note">Outra nota</string>
     <string name="note_link_browse_notes_help">Escolha uma nota armazenada no app.</string>
     <string name="note_link_choose_file_help">Link para um arquivo de nota em outro local.</string>
@@ -2083,13 +2085,17 @@
     <string name="link_location_selected">Página %1$d</string>
     <string name="link_location_missing">Esse local vinculado não existe mais nesta nota.</string>
     <string name="note_link_location">Local na página (opcional)</string>
+    <string name="note_link_location_canvas">Local no canvas</string>
     <string name="note_link_location_selected_detail">Página %1$d · vai para o ponto escolhido.</string>
+    <string name="note_link_location_selected_canvas">Local selecionado · vai para o ponto escolhido.</string>
     <string name="note_link_location_clear">Usar só a página</string>
     <string name="link_remove">Remover link</string>
     <string name="link_add">Adicionar link</string>
     <string name="link_edit">Editar link</string>
     <string name="point_pick_hint">Toque em uma página para posicionar o destino do link. Arraste, amplie ou role para navegar.</string>
+    <string name="point_pick_hint_canvas">Toque em um ponto do canvas para posicionar o destino do link. Arraste ou faça pinça para navegar e ampliar.</string>
     <string name="point_pick_selected">Destino na página %1$d. Toque em outro ponto para movê-lo.</string>
+    <string name="point_pick_selected_canvas">Local selecionado. Toque em outro ponto para movê-lo.</string>
     <string name="point_pick_cancel">Cancelar seleção de local</string>
     <string name="point_pick_confirm">Usar este local</string>
     <string name="export_with_links">Exportar com links</string>
@@ -3624,4 +3630,6 @@
     <string name="lean_selection_open">Abrir prova</string>
     <string name="lean_selection_edit">Editar ícone Lean</string>
     <string name="lean_insert_menu">Prova Lean 4</string>
+    <string name="link_location_pick_canvas">Escolher local no canvas</string>
+    <string name="link_location_help_canvas">Escolha um ponto no canvas. Arraste ou faça pinça para navegar enquanto escolhe.</string>
 </resources>

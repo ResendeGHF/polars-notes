@@ -643,6 +643,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         j.name("color")
         writeRgba(j, item.color)
         item.targetSpot()?.let { j.name("target_point").value(com.xnotes.core.links.DocLink.point(it.page, it.x, it.y)) }
+        item.targetCanvasSpot()?.let {
+            j.name("target_canvas_point").beginArray().value(it.x).value(it.y).endArray()
+        }
         if (item.locked) j.name("locked").value(true)
         item.group?.let { j.name("group").value(it) }
         if (item.layer != 0) j.name("layer").value(item.layer)
@@ -1468,6 +1471,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var notePages: List<Int>? = null
         var linkColor: Rgba? = null
         var linkPoint: com.xnotes.core.links.LinkTarget.Point? = null
+        var linkCanvasPoint: com.xnotes.core.geometry.Pt? = null
         var collapsed = false
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
@@ -1605,6 +1609,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "pages" -> s.notePages = intListOrNull(p)
                 "color" -> s.linkColor = rgbaOrNull(p)
                 "target_point" -> s.linkPoint = com.xnotes.core.links.DocLink.pointOf(stringOr(p, ""))
+                "target_canvas_point" -> s.linkCanvasPoint = ptOrNull(p)
                 "collapsed" -> s.collapsed = boolOr(p, false)
                 "ink" -> s.stickyInk = parseStickyInk(p)
                 "math_json" -> s.mathInstanceJson = stringOr(p, "")
@@ -1775,6 +1780,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
             targetPoint = s.linkPoint,
+            targetCanvasPoint = s.linkCanvasPoint,
         )
     }
 

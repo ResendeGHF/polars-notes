@@ -41,10 +41,10 @@ internal fun PointPickOverlay(editor: Editor) {
     BackHandler { editor.cancelPointPick() }
     val palette = LocalPalette.current
     val pending = editor.pointPickPending
-    val hint = if (pending == null) {
-        stringResource(R.string.point_pick_hint)
-    } else {
-        stringResource(R.string.point_pick_selected, pending.page + 1)
+    val hint = when {
+        pending == null -> stringResource(if (editor.canvasOpen) R.string.point_pick_hint_canvas else R.string.point_pick_hint)
+        pending.canvas -> stringResource(R.string.point_pick_selected_canvas)
+        else -> stringResource(R.string.point_pick_selected, pending.page + 1)
     }
     val shape = MaterialTheme.shapes.large
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {

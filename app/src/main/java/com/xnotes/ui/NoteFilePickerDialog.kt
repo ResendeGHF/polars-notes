@@ -53,6 +53,7 @@ fun NoteFilePickerDialog(
     editor: Editor,
     excludeUri: String? = null,
     paintOnly: Boolean = false,
+    allowCanvas: Boolean = false,
     onCreate: (() -> Unit)? = null,
     onPick: (uri: String, name: String) -> Unit,
     onDismiss: () -> Unit,
@@ -161,10 +162,13 @@ fun NoteFilePickerDialog(
                             val folders = list.filter { it.isDir && (q.isEmpty() || it.name.lowercase().contains(q)) }
                                 .sortedBy { it.name.lowercase() }
                             val notes = list.filter {
+                                val kind = DocumentKind.ofName(it.name)
                                 val rightKind = if (paintOnly) {
-                                    DocumentKind.ofName(it.name) == DocumentKind.CANVAS
+                                    kind == DocumentKind.CANVAS
+                                } else if (allowCanvas) {
+                                    (kind == DocumentKind.NOTE || kind == DocumentKind.CANVAS) && it.documentUri != excludeUri
                                 } else {
-                                    DocumentKind.ofName(it.name) == DocumentKind.NOTE && it.documentUri != excludeUri
+                                    kind == DocumentKind.NOTE && it.documentUri != excludeUri
                                 }
                                 !it.isDir && rightKind &&
                                     (q.isEmpty() || DocumentKind.stripSuffix(it.name).lowercase().contains(q))
@@ -200,7 +204,11 @@ fun NoteFilePickerDialog(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Icon(
-                                                if (paintOnly) XnotesIcons.brush else XnotesIcons.note,
+                                                when {
+                                                    paintOnly -> XnotesIcons.brush
+                                                    DocumentKind.ofName(e.name) == DocumentKind.CANVAS -> XnotesIcons.canvas
+                                                    else -> XnotesIcons.note
+                                                },
                                                 null,
                                                 tint = palette.accent.toComposeColor(),
                                                 modifier = Modifier.size(20.dp),

@@ -2241,6 +2241,7 @@
     <string name="note_link_choose_file">Choose file…</string>
     <string name="note_link_pages">Pages (e.g. 1, 3-5)</string>
     <string name="note_link_pages_hint">1-based page numbers</string>
+    <string name="note_link_pages_optional_hint">Optional pages, e.g. 1, 3-5</string>
     <string name="note_link_color">Margin color</string>
     <string name="note_link_browse_notes">Browse app notes…</string>
     <string name="note_link_pick_title">Choose a note</string>
@@ -2250,13 +2251,16 @@
     <string name="note_link_cannot_open">This link cannot be opened here.</string>
     <string name="note_link_unreadable">The linked note could not be opened.</string>
     <string name="note_link_bad_pages">Enter at least one page (e.g. 1, 3-5).</string>
+    <string name="note_link_bad_location">Choose a location on the canvas.</string>
     <string name="note_link_needs_target">Choose a linked note or link within this note.</string>
-    <string name="note_link_intro">Creates a button that jumps to another note or to pages of this note; links to another note add an edge to the Graph. To make selected text or an element open a website or a spot in this note, use Clickable link instead.</string>
+    <string name="note_link_intro">Creates a button that jumps to another note/file or to a spot/page of this note; on the infinite canvas it can jump to canvas coordinates or open another note/canvas/file. Links to another note add an edge to the Graph. To make selected text or an element open a website or a spot in this note, use Clickable link instead.</string>
     <string name="note_link_another_note">Another note</string>
     <string name="note_link_browse_notes_help">Pick a note in app storage.</string>
     <string name="note_link_choose_file_help">Link to a note file at another location.</string>
     <string name="note_link_location">Location on page (optional)</string>
+    <string name="note_link_location_canvas">Location on canvas</string>
     <string name="note_link_location_selected_detail">Page %1$d · jumps to the chosen spot.</string>
+    <string name="note_link_location_selected_canvas">Location selected · jumps to the chosen spot.</string>
     <string name="note_link_location_clear">Use page only</string>
 
     <string name="clickable_link">Clickable link</string>
@@ -2276,7 +2280,9 @@
     <string name="link_add">Add link</string>
     <string name="link_edit">Edit link</string>
     <string name="point_pick_hint">Tap a page to place the link target. Drag, zoom or scroll to navigate.</string>
+    <string name="point_pick_hint_canvas">Tap a spot on the canvas to place the link target. Drag or pinch to pan and zoom while choosing.</string>
     <string name="point_pick_selected">Target on page %1$d. Tap another spot to move it.</string>
+    <string name="point_pick_selected_canvas">Location selected. Tap another spot to move it.</string>
     <string name="point_pick_cancel">Cancel location picker</string>
     <string name="point_pick_confirm">Use this location</string>
     <string name="export_with_links">Export with links</string>
@@ -3958,4 +3964,6 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="html_page_title">Page title</string>
     <string name="html_edit_zip_unsupported">ZIP sites cannot be replaced here; edit the HTML code or reinsert the page.</string>
     <string name="lean_insert_menu">Lean 4 proof</string>
+    <string name="link_location_pick_canvas">Choose location on canvas</string>
+    <string name="link_location_help_canvas">Pick a spot on the canvas. You can drag or pinch to navigate while choosing.</string>
 </resources>

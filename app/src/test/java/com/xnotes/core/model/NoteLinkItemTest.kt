@@ -57,6 +57,20 @@ class NoteLinkItemTest {
         assertEquals(null, external.targetSpot())
     }
 
+    @Test fun canvasPointTargetIsSelfOnlyAndNeedsNoPages() {
+        val spot = Pt(123.5, -45.25)
+        val self = NoteLinkItem(Rect(0.0, 0.0, 100.0, 40.0), "Jump", "", "", emptyList(), targetCanvasPoint = spot)
+        assertTrue(self.isSelf)
+        assertEquals(spot, self.targetCanvasSpot())
+        assertEquals(null, self.targetSpot())
+        assertTrue(self.pages.isEmpty())
+        assertEquals("", self.pagesLabel())
+        val copy = NoteLinkItem(Rect(1.0, 2.0, 100.0, 40.0), "C", "uri", "Other", listOf(0), targetCanvasPoint = spot)
+        assertFalse(copy.isSelf)
+        assertEquals(null, copy.targetCanvasSpot())
+        assertEquals(2, self.linkIconRuns().size)
+    }
+
     @Test fun innerButtonIsInsetInsideTheOuterBackgroundAndColouredMargin() {
         val item = NoteLinkItem(Rect(10.0, 20.0, 220.0, 64.0), "A", "", "", listOf(0))
         val outer = item.outerBackgroundRect()

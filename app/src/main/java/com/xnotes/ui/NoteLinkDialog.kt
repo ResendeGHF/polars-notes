@@ -36,8 +36,8 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.LocalPalette
 import com.xnotes.ui.theme.toComposeColor
 
-/** A chosen page spot for a self note-link, in page-space coordinates. */
-data class NoteLinkPoint(val page: Int, val x: Double, val y: Double)
+/** A chosen self note-link spot: page-space on a paged note or content-space on a canvas. */
+data class NoteLinkPoint(val page: Int, val x: Double, val y: Double, val canvas: Boolean = false)
 
 /** The form half of creating a note link; the activity supplies the picked target file. */
 data class NoteLinkForm(
@@ -68,19 +68,33 @@ class NoteLinkFormState {
         point = null
     }
 
-    /** Set a spot from the coordinate picker; its page becomes the linked page. */
+    /** Set a page spot from the paged coordinate picker; its page becomes the linked page. */
     fun setPoint(page: Int, x: Double, y: Double) {
-        point = NoteLinkPoint(page, x, y)
+        point = NoteLinkPoint(page, x, y, canvas = false)
         spec = (page + 1).toString()
     }
 
-    /** The validated form, or null when no parseable pages were entered. */
-    fun toForm(): NoteLinkForm? {
+    /** Set a content-space spot from the infinite-canvas coordinate picker. */
+    fun setCanvasPoint(x: Double, y: Double) {
+        point = NoteLinkPoint(-1, x, y, canvas = true)
+        spec = ""
+    }
+
+    /** The validated form, or null when required pages/location are missing. */
+    fun toForm(canvas: Boolean = false): NoteLinkForm? {
         val parsed = NoteLinkItem.parsePages(spec)
         val spot = point?.takeIf { self }
-        val pages = if (spot != null && spot.page !in parsed) (parsed + spot.page).distinct().sorted() else parsed
+        val pagedSpot = spot?.takeIf { !it.canvas }
+        val canvasSpot = spot?.takeIf { it.canvas }
+        val pages = if (pagedSpot != null && pagedSpot.page !in parsed) {
+            (parsed + pagedSpot.page).distinct().sorted()
+        } else parsed
+        if (canvas) {
+            if (self && canvasSpot == null) return null
+            return NoteLinkForm(displayName.trim(), self, if (self) emptyList() else pages, color, if (self) canvasSpot else null)
+        }
         if (pages.isEmpty()) return null
-        return NoteLinkForm(displayName.trim(), self, pages, color, spot)
+        return NoteLinkForm(displayName.trim(), self, pages, color, pagedSpot)
     }
 }
 
@@ -104,12 +118,14 @@ fun NoteLinkDialog(
     onPickPoint: (() -> Unit)? = null,
     onConfirm: (NoteLinkForm) -> Unit,
     onDismiss: () -> Unit,
+    canvas: Boolean = false,
 ) {
     val palette = LocalPalette.current
     var colorPickerOpen by remember { mutableStateOf(false) }
     var targetError by remember { mutableStateOf<String?>(null) }
     var pagesError by remember { mutableStateOf<String?>(null) }
     val badPages = stringResource(R.string.note_link_bad_pages)
+    val badLocation = stringResource(R.string.note_link_bad_location)
     val needsTarget = stringResource(R.string.note_link_needs_target)
     val shown = if (form.self) initialTargetName else targetName
 
@@ -120,9 +136,9 @@ fun NoteLinkDialog(
             targetError = needsTarget
             return
         }
-        val f = form.toForm()
+        val f = form.toForm(canvas)
         if (f == null) {
-            pagesError = badPages
+            pagesError = if (canvas && form.self) badLocation else badPages
             return
         }
         onConfirm(f)
@@ -173,37 +189,48 @@ fun NoteLinkDialog(
                     )
                 }
             }
-            DialogField(
-                form.spec,
-                {
-                    form.spec = it
-                    pagesError = null
-                    val p = form.point
-                    if (p != null && p.page !in NoteLinkItem.parsePages(it)) form.point = null
-                },
-                label = stringResource(R.string.note_link_pages),
-                placeholder = stringResource(R.string.note_link_pages_hint),
-                error = pagesError,
-                onEscape = onDismiss,
-            )
+            if (!canvas || !form.self) {
+                DialogField(
+                    form.spec,
+                    {
+                        form.spec = it
+                        pagesError = null
+                        val p = form.point
+                        if (p != null && !p.canvas && p.page !in NoteLinkItem.parsePages(it)) form.point = null
+                    },
+                    label = stringResource(R.string.note_link_pages),
+                    placeholder = stringResource(
+                        if (canvas) R.string.note_link_pages_optional_hint else R.string.note_link_pages_hint,
+                    ),
+                    error = pagesError,
+                    onEscape = onDismiss,
+                )
+            } else if (pagesError != null) {
+                ErrorText(pagesError!!)
+            }
             if (form.self && onPickPoint != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FieldLabel(stringResource(R.string.note_link_location))
+                    FieldLabel(stringResource(if (canvas) R.string.note_link_location_canvas else R.string.note_link_location))
                     PanelCard(padding = PaddingValues(0.dp)) {
                         val point = form.point
                         DialogChoice(
                             title = stringResource(
-                                if (point != null) R.string.link_location_change else R.string.link_location_pick,
+                                when {
+                                    point != null -> R.string.link_location_change
+                                    canvas -> R.string.link_location_pick_canvas
+                                    else -> R.string.link_location_pick
+                                },
                             ),
                             detail = if (point != null) {
-                                stringResource(R.string.note_link_location_selected_detail, point.page + 1)
+                                if (point.canvas) stringResource(R.string.note_link_location_selected_canvas)
+                                else stringResource(R.string.note_link_location_selected_detail, point.page + 1)
                             } else {
-                                stringResource(R.string.link_location_help)
+                                stringResource(if (canvas) R.string.link_location_help_canvas else R.string.link_location_help)
                             },
                             onClick = onPickPoint,
                         )
                     }
-                    if (form.point != null) {
+                    if (form.point != null && !(canvas && form.self)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             PanelChip(stringResource(R.string.note_link_location_clear), onClick = { form.point = null })
                         }

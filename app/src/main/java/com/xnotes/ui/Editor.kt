@@ -2198,6 +2198,7 @@ class Editor(
             it.onBrowserAnchorEdit = { item -> openHtmlIconEditor(item) }
             it.onLeanAnchorOpen = { item -> openLeanStudio(item.projectId) }
             it.onLeanAnchorEdit = { item -> requestLeanIconEdit(item) }
+            it.onNoteLinkOpen = { link -> followNoteLink(link) }
             it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
             it.onMermaidEdit = { item -> openMermaidEditor(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
@@ -3112,7 +3113,7 @@ class Editor(
     var onPickLinkTarget: (() -> Unit)? = null
 
     /** A coordinate chosen while picking a clickable link's target, in page-space content px. */
-    class PointPickSelection(val page: Int, val x: Double, val y: Double)
+    class PointPickSelection(val page: Int, val x: Double, val y: Double, val canvas: Boolean = false)
 
     /** True while the coordinate picker is active (tap a page, pan/scroll, confirm or cancel). */
     var pointPickActive by mutableStateOf(false)
@@ -3126,6 +3127,9 @@ class Editor(
 
     /** True when a clickable link can target a coordinate in this document (paged notes only). */
     fun canPickLinkPoint(): Boolean = !canvasOpen && state.document.pages.isNotEmpty()
+
+    /** Note links can target a location on paged notes or on the infinite canvas. */
+    fun canPickNoteLinkPoint(): Boolean = canvasOpen || state.document.pages.isNotEmpty()
 
     /**
      * Enter coordinate-picking mode for a clickable link. The canvas switches to pan for the
@@ -3155,9 +3159,22 @@ class Editor(
     private fun startPointPick(onConfirm: (String) -> Unit) =
         startPointPickSelection { sel -> onConfirm(com.xnotes.core.links.DocLink.point(sel.page, sel.x, sel.y)) }
 
-    /** Pick a coordinate for a self note-link button; the same picker the clickable links use. */
+    /** Pick a coordinate for a self note-link button on a page or on the infinite canvas. */
     fun startNoteLinkPointPick(onConfirm: (PointPickSelection) -> Unit) {
-        if (!canPickLinkPoint()) return
+        if (!canPickNoteLinkPoint()) return
+        if (canvasOpen) {
+            val inf = infiniteOrNull ?: return
+            pointPickOnConfirm = onConfirm
+            pointPickPending = null
+            pointPickActive = true
+            inf.startCanvasPointPick { content ->
+                val sel = PointPickSelection(-1, content.x, content.y, canvas = true)
+                pointPickPending = sel
+                inf.setCanvasPointPickMarker(content)
+                view.requestRender()
+            }
+            return
+        }
         startPointPickSelection(onConfirm)
     }
 
@@ -3199,6 +3216,7 @@ class Editor(
         pointPickPending = null
         controller.pointPick = null
         controller.pointPickMarkerPage = -1
+        infiniteOrNull?.stopCanvasPointPick()
         view.requestRender()
     }
 
@@ -5985,8 +6003,20 @@ class Editor(
         targetPoint: com.xnotes.core.links.LinkTarget.Point? = null,
         placementPage: Int? = null,
         targetId: String = "",
+        targetCanvasPoint: com.xnotes.core.geometry.Pt? = null,
     ): com.xnotes.core.model.NoteLinkItem? {
-        if (canvasOpen) return null
+        if (canvasOpen) {
+            return infiniteOrNull?.insertNoteLink(
+                displayName = displayName,
+                targetUri = targetUri,
+                targetName = targetName,
+                pages = pages,
+                color = color,
+                atContent = atContent,
+                targetCanvasPoint = targetCanvasPoint,
+                targetId = targetId,
+            )
+        }
         if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
@@ -6863,8 +6893,39 @@ class Editor(
         ) != null
     }
 
-    /** Follow a tapped note link: jump within this note, or open the target in another tab. */
+    /** Resolve a note link's target file URI from its stable id or saved URI. */
+    private fun resolveNoteLinkTarget(link: com.xnotes.core.model.NoteLinkItem): String? {
+        if (link.targetId.isNotBlank()) {
+            FileIdentity.uriForId(link.targetId)?.let { if (it.isNotBlank()) return it }
+        }
+        val raw = link.targetUri.trim().takeIf { it.isNotEmpty() } ?: return null
+        if (link.targetId.isBlank()) {
+            FileIdentity.idForUri(raw)?.let { link.targetId = it }
+        }
+        return raw
+    }
+
+    /** Follow a tapped note link: jump within this note/canvas, or open the target in another tab. */
     fun followNoteLink(link: com.xnotes.core.model.NoteLinkItem) {
+        if (canvasOpen) {
+            if (link.isSelf) {
+                val spot = link.targetCanvasSpot()
+                if (spot == null) {
+                    say(appContext.getString(R.string.link_location_missing))
+                    return
+                }
+                infiniteOrNull?.jumpToContentPoint(spot)
+                return
+            }
+            val open = onOpenNoteLink
+            val resolved = resolveNoteLinkTarget(link)
+            if (open != null && !resolved.isNullOrBlank()) {
+                open(resolved, link.firstPage ?: 0)
+            } else {
+                say(appContext.getString(com.xnotes.R.string.note_link_cannot_open))
+            }
+            return
+        }
         val first = link.firstPage
         if (link.isSelf) {
             val spot = link.targetSpot()
@@ -6886,14 +6947,7 @@ class Editor(
         }
         val open = onOpenNoteLink
         if (open != null) {
-            val resolved = if (link.targetId.isNotBlank()) {
-                FileIdentity.uriForId(link.targetId)
-            } else {
-                link.targetUri.takeIf { it.isNotBlank() }?.also { legacy ->
-                    val migrated = FileIdentity.idForUri(legacy)
-                    if (migrated != null) link.targetId = migrated
-                }
-            }
+            val resolved = resolveNoteLinkTarget(link)
             if (resolved.isNullOrBlank()) {
                 say(appContext.getString(com.xnotes.R.string.note_link_cannot_open))
             } else {

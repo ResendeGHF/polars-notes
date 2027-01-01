@@ -984,6 +984,9 @@ class DocumentCodec(
         j.name("color")
         writeRgba(j, item.color)
         item.targetSpot()?.let { j.name("target_point").value(com.xnotes.core.links.DocLink.point(it.page, it.x, it.y)) }
+        item.targetCanvasSpot()?.let {
+            j.name("target_canvas_point").beginArray().value(it.x).value(it.y).endArray()
+        }
         if (item.locked) j.name("locked").value(true)
         item.link?.let { j.name("link").value(it) }
         item.group?.let { j.name("group").value(it) }
@@ -2116,6 +2119,7 @@ class DocumentCodec(
         var notePages: List<Int>? = null
         var linkColor: Rgba? = null
         var linkPoint: com.xnotes.core.links.LinkTarget.Point? = null
+        var linkCanvasPoint: com.xnotes.core.geometry.Pt? = null
         var rid = 0
         var name = ""
         var durationMs = 0
@@ -2263,6 +2267,7 @@ class DocumentCodec(
                 "pages" -> s.notePages = intListOrNull(p)
                 "color" -> s.linkColor = rgbaOrNull(p)
                 "target_point" -> s.linkPoint = com.xnotes.core.links.DocLink.pointOf(stringOr(p, ""))
+                "target_canvas_point" -> s.linkCanvasPoint = ptOrNull(p)
                 "locked" -> s.locked = boolOr(p, false)
                 "layer" -> s.layer = intOr(p, 0)
                 "link" -> s.link = stringOr(p, "").ifEmpty { null }
@@ -2683,6 +2688,7 @@ class DocumentCodec(
             pages = s.notePages.orEmpty(),
             color = s.linkColor ?: NoteLinkItem.DEFAULT_COLOR,
             targetPoint = s.linkPoint,
+            targetCanvasPoint = s.linkCanvasPoint,
         )
     }
 

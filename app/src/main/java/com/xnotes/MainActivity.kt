@@ -1498,7 +1498,7 @@ private fun EditorScreen(
         fun followNoteLink(from: Editor, uri: String, page: Int) {
             if (uri.isBlank()) return
             if (from.openDocumentUri == uri) {
-                from.goToPage(page.coerceIn(0, from.state.document.pages.lastIndex.coerceAtLeast(0)))
+                if (!from.canvasOpen) from.goToPage(page.coerceIn(0, from.state.document.pages.lastIndex.coerceAtLeast(0)))
                 return
             }
             val other = if (from.pane == com.xnotes.ui.Pane.PRIMARY) editor.secondary else editor
@@ -1511,7 +1511,9 @@ private fun EditorScreen(
                     while (tries++ < 100) {
                         kotlinx.coroutines.delay(50)
                         if (target.openDocumentUri == uri && target.noteOpen) {
-                            target.goToPage(page.coerceIn(0, target.state.document.pages.lastIndex.coerceAtLeast(0)))
+                            if (!target.canvasOpen) {
+                                target.goToPage(page.coerceIn(0, target.state.document.pages.lastIndex.coerceAtLeast(0)))
+                            }
                             return@launch
                         }
                     }
@@ -1521,7 +1523,7 @@ private fun EditorScreen(
                     scope.launch {
                         openTab(target, uri)
                         editor.focusPane(target.pane)
-                        if (target.state.document.pages.isNotEmpty()) {
+                        if (!target.canvasOpen && target.state.document.pages.isNotEmpty()) {
                             target.goToPage(page.coerceIn(0, target.state.document.pages.lastIndex))
                         }
                     }
@@ -2394,12 +2396,20 @@ private fun EditorScreen(
                             noteLinkPointPicking = false
                             noteLinkForm.reset()
                             // Remember where the user was when pressing Insert note link; picking a
-                            // spot may navigate to another page of this note, but the button stays here.
-                            val originAt = at ?: pane.state.viewportToContent(
-                                com.xnotes.core.geometry.Pt(pane.state.viewportW / 2.0, pane.state.viewportH / 2.0),
-                            )
-                            val originPage = pane.state.pageIndexAtContent(originAt) ?: pane.state.currentPageIndex()
-                            noteLinkRequest = NoteLinkRequest(pane, originAt, originPage)
+                            // spot may navigate elsewhere, but the button stays at this origin.
+                            val originAt = at ?: if (pane.canvasOpen) {
+                                pane.infinite.viewport.centerContent
+                            } else {
+                                pane.state.viewportToContent(
+                                    com.xnotes.core.geometry.Pt(pane.state.viewportW / 2.0, pane.state.viewportH / 2.0),
+                                )
+                            }
+                            val originPage = if (pane.canvasOpen) {
+                                0
+                            } else {
+                                pane.state.pageIndexAtContent(originAt) ?: pane.state.currentPageIndex()
+                            }
+                            noteLinkRequest = NoteLinkRequest(pane, originAt, originPage, pane.canvasOpen)
                         },
                         onOpenDashboard = {
                             editor.tray.taskContextOpen = false
@@ -2757,6 +2767,7 @@ private fun EditorScreen(
                 com.xnotes.ui.NoteFilePickerDialog(
                     editor = req.editor,
                     excludeUri = req.editor.openDocumentUri,
+                    allowCanvas = req.canvas,
                     onPick = { uri, name ->
                         runCatching { resolver.takePersistableUriPermission(android.net.Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                         noteLinkTargetUri = uri
@@ -2778,48 +2789,99 @@ private fun EditorScreen(
                 recents = req.editor.recentColors,
                 onPickFile = { noteLinkFileLauncher.launch(arrayOf("*/*")) },
                 onPickInternal = { noteLinkPicking = true },
-                onPickPoint = if (req.editor.canPickLinkPoint()) ({
+                onPickPoint = if (req.editor.canPickNoteLinkPoint()) ({
                     noteLinkPointPicking = true
                     req.editor.startNoteLinkPointPick { sel ->
-                        noteLinkForm.setPoint(sel.page, sel.x, sel.y)
+                        if (sel.canvas) noteLinkForm.setCanvasPoint(sel.x, sel.y)
+                        else noteLinkForm.setPoint(sel.page, sel.x, sel.y)
                     }
                 }) else null,
+                canvas = req.canvas,
                 onConfirm = { form ->
                     scope.launch {
                         val uri = if (form.self) "" else noteLinkTargetUri.orEmpty()
-                        val name = if (form.self) req.editor.title else noteLinkTargetName
+                        val name = if (form.self) {
+                            if (req.canvas) {
+                                req.editor.infinite.document.displayName?.let { com.xnotes.core.util.DocumentKind.stripSuffix(it) }
+                                    ?: req.editor.infinite.title
+                            } else req.editor.title
+                        } else noteLinkTargetName
                         if (!form.self && uri.isEmpty()) {
                             req.editor.say(context.getString(R.string.note_link_needs_target))
                             return@launch
                         }
-                        // Clamp to pages that exist; an unreadable target or an empty
-                        // remainder reports instead of placing a dead link.
-                        val count = if (form.self) req.editor.state.document.pages.size
-                        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            req.editor.loadNoteForExport(uri)?.doc?.pages?.size
+                        if (req.canvas) {
+                            if (form.self) {
+                                val spot = form.point?.takeIf { it.canvas }
+                                if (spot == null) {
+                                    req.editor.say(context.getString(R.string.note_link_bad_location))
+                                    return@launch
+                                }
+                                req.editor.insertNoteLink(
+                                    form.displayName.ifBlank { name }, "", name, emptyList(), form.color, req.at,
+                                    placementPage = 0, targetId = "",
+                                    targetCanvasPoint = com.xnotes.core.geometry.Pt(spot.x, spot.y),
+                                )
+                            } else {
+                                val resolvedName = runCatching {
+                                    displayNameOf(resolver, android.net.Uri.parse(uri))
+                                }.getOrNull().orEmpty().ifBlank { name }
+                                val kind = com.xnotes.core.util.DocumentKind.ofName(resolvedName)
+                                var pages = form.pages
+                                if (kind == com.xnotes.core.util.DocumentKind.NOTE) {
+                                    val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        req.editor.loadNoteForExport(uri)?.doc?.pages?.size
+                                    }
+                                    if (count == null) {
+                                        req.editor.say(context.getString(R.string.note_link_unreadable))
+                                        return@launch
+                                    }
+                                    pages = pages.filter { it < count }
+                                    if (form.pages.isNotEmpty() && pages.isEmpty()) {
+                                        req.editor.say(context.getString(R.string.note_link_bad_pages))
+                                        return@launch
+                                    }
+                                } else {
+                                    pages = emptyList()
+                                }
+                                val targetId = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    req.editor.ensureFileId(uri).orEmpty()
+                                }
+                                req.editor.insertNoteLink(
+                                    form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at,
+                                    placementPage = 0, targetId = targetId,
+                                )
+                            }
+                        } else {
+                            // Clamp to pages that exist; an unreadable target or an empty
+                            // remainder reports instead of placing a dead link.
+                            val count = if (form.self) req.editor.state.document.pages.size
+                            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                req.editor.loadNoteForExport(uri)?.doc?.pages?.size
+                            }
+                            if (count == null) {
+                                req.editor.say(context.getString(R.string.note_link_unreadable))
+                                return@launch
+                            }
+                            val point = form.point?.takeIf { form.self && !it.canvas && it.page in 0 until count }?.let {
+                                com.xnotes.core.links.LinkTarget.Point(it.page, it.x, it.y)
+                            }
+                            val pages = form.pages.filter { it < count }.let { base ->
+                                if (point != null && point.page !in base) (base + point.page).distinct().sorted() else base
+                            }
+                            if (pages.isEmpty()) {
+                                req.editor.say(context.getString(R.string.note_link_bad_pages))
+                                return@launch
+                            }
+                            val targetId = if (form.self) "" else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                req.editor.ensureFileId(uri).orEmpty()
+                            }
+                            req.editor.insertNoteLink(
+                                form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at, point,
+                                placementPage = req.pageIndex,
+                                targetId = targetId,
+                            )
                         }
-                        if (count == null) {
-                            req.editor.say(context.getString(R.string.note_link_unreadable))
-                            return@launch
-                        }
-                        val point = form.point?.takeIf { form.self && it.page in 0 until count }?.let {
-                            com.xnotes.core.links.LinkTarget.Point(it.page, it.x, it.y)
-                        }
-                        val pages = form.pages.filter { it < count }.let { base ->
-                            if (point != null && point.page !in base) (base + point.page).distinct().sorted() else base
-                        }
-                        if (pages.isEmpty()) {
-                            req.editor.say(context.getString(R.string.note_link_bad_pages))
-                            return@launch
-                        }
-                        val targetId = if (form.self) "" else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            req.editor.ensureFileId(uri).orEmpty()
-                        }
-                        req.editor.insertNoteLink(
-                            form.displayName.ifBlank { name }, uri, name, pages, form.color, req.at, point,
-                            placementPage = req.pageIndex,
-                            targetId = targetId,
-                        )
                         noteLinkRequest = null
                         noteLinkTargetUri = null
                         noteLinkTargetName = ""
@@ -2994,6 +3056,7 @@ private class NoteLinkRequest(
     val editor: Editor,
     val at: com.xnotes.core.geometry.Pt,
     val pageIndex: Int,
+    val canvas: Boolean = false,
 )
 
 /** Pages about to go into [editor] before page [at], once a picker or the camera returns. */
@@ -3407,6 +3470,7 @@ private fun WorkspaceToolbar(
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
+                        onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         onInsertAudio = { actions.onInsertAudio(editor) },
@@ -3583,7 +3647,7 @@ private fun EditorPane(
                     )
                     com.xnotes.ui.CropOverlay(canvas)
                     com.xnotes.ui.TextStyleBar(canvas)
-                    com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
+                    com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertNoteLinkAt = { c -> actions.onInsertNoteLink(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                     com.xnotes.ui.PenMenu(canvas)
                     PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
                     if (editor.showPencilcase) {
@@ -3607,6 +3671,7 @@ private fun EditorPane(
                     com.xnotes.ui.MathStudioInstanceDialog(editor)
                     com.xnotes.ui.LeanInsertDialog(editor)
                     com.xnotes.ui.LeanStudioOverlay(editor)
+                    com.xnotes.ui.PointPickOverlay(editor)
                     com.xnotes.ui.MermaidEditorDialog(editor)
                     com.xnotes.ui.BrowserWindow(editor)
                     com.xnotes.ui.HtmlEditHost(editor)
@@ -3633,6 +3698,7 @@ private fun EditorPane(
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
+                        onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         layout = primary?.layout ?: nativeLayout,
@@ -3667,6 +3733,7 @@ private fun EditorPane(
                         onOpenBrowser = { actions.onOpenBrowser(editor) },
                         onOpenMathStudio = actions.onOpenMathStudio,
                         onOpenLeanStudio = { actions.onOpenLeanStudio(editor) },
+                        onInsertNoteLink = { actions.onInsertNoteLink(editor, null) },
                         onToggleChat = { editor.toggleChat() },
                         chatOpen = editor.chatOpen,
                         layout = extraBar.layout,
@@ -3704,7 +3771,7 @@ private fun EditorPane(
                         )
                         com.xnotes.ui.CropOverlay(canvas)
                         com.xnotes.ui.TextStyleBar(canvas)
-                        com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
+                        com.xnotes.ui.LongPressMenu(canvas, onInsertImageAt = { c -> actions.onInsertCanvasImage(editor, c) }, onTakePhotoAt = { c -> actions.onTakePhoto(editor, c) }, onScanPagesAt = { c -> actions.onScanPages(editor, c) }, onInsertNoteLinkAt = { c -> actions.onInsertNoteLink(editor, c) }, onInsertStickyAt = { c -> editor.insertStickyNote(c) })
                         com.xnotes.ui.PenMenu(canvas)
                         PinchZoomBar(canvas, editor.showZoomBar, editor.favoriteZooms, canvas::setZoom, editor::toggleFavoriteZoom)
                         if (editor.showPencilcase) {
@@ -3728,6 +3795,7 @@ private fun EditorPane(
                         com.xnotes.ui.MathStudioInstanceDialog(editor)
                         com.xnotes.ui.LeanInsertDialog(editor)
                         com.xnotes.ui.LeanStudioOverlay(editor)
+                        com.xnotes.ui.PointPickOverlay(editor)
                         com.xnotes.ui.MermaidEditorDialog(editor)
                         com.xnotes.ui.BrowserWindow(editor)
                         com.xnotes.ui.HtmlEditHost(editor)

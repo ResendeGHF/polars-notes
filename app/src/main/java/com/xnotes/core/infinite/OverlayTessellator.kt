@@ -58,6 +58,36 @@ object OverlayTessellator {
     val KNOB_FILL = Rgba(255, 196, 0, 255)
     val KNOB_EDGE = Rgba(110, 72, 0, 255)
 
+    /**
+     * The coordinate-link picker marker (ring, crosshair arms and centre dot), sized in device dp
+     * like the paged canvas marker so it stays a constant screen size at any zoom.
+     */
+    fun pickMarker(at: Pt, zoom: Double, accent: Rgba, tolerance: Double, devicePxPerDp: Double): List<MeshPart> {
+        if (zoom <= 0.0) return emptyList()
+        val ring = 13.0 * devicePxPerDp / zoom
+        val half = 1.0 / zoom
+        val ringBuilder = MeshBuilder()
+        val circle = (0 until 32).map { i ->
+            val a = kotlin.math.PI * 2.0 * i / 32.0
+            Pt(at.x + ring * kotlin.math.cos(a), at.y + ring * kotlin.math.sin(a))
+        }
+        ringBuilder.polylineRibbon(circle, half, closed = true, tolerance = tolerance)
+        val inner = ring * 1.45
+        val outer = ring + 2.0 / zoom
+        for ((a, b) in listOf(
+            Pt(at.x - outer, at.y) to Pt(at.x - inner, at.y),
+            Pt(at.x + inner, at.y) to Pt(at.x + outer, at.y),
+            Pt(at.x, at.y - outer) to Pt(at.x, at.y - inner),
+            Pt(at.x, at.y + inner) to Pt(at.x, at.y + outer),
+        )) ringBuilder.polylineRibbon(listOf(a, b), half, closed = false, tolerance = tolerance)
+        val parts = ArrayList<MeshPart>(2)
+        if (!ringBuilder.isEmpty) parts.add(MeshPart(ringBuilder.build(), accent, InkPass.OPAQUE))
+        val dot = MeshBuilder()
+        dot.circle(at.x, at.y, 4.0 * devicePxPerDp / zoom, tolerance)
+        if (!dot.isEmpty) parts.add(MeshPart(dot.build(), accent, InkPass.OPAQUE))
+        return parts
+    }
+
     /** A knob diamond centred on [c] with half-diagonal [r]. */
     fun knobDiamond(c: Pt, r: Double): List<Pt> = listOf(Pt(c.x, c.y - r), Pt(c.x + r, c.y), Pt(c.x, c.y + r), Pt(c.x - r, c.y))
 

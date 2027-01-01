@@ -67,6 +67,7 @@ fun InfiniteToolbar(
     onClosePane: (() -> Unit)? = null,
     onOpenMathStudio: () -> Unit = {},
     onOpenLeanStudio: () -> Unit = {},
+    onInsertNoteLink: () -> Unit = {},
     onInsertAudio: () -> Unit = {},
     onRecordAudio: () -> Unit = {},
     onConfigureToolbars: () -> Unit = {},
@@ -209,6 +210,7 @@ fun InfiniteToolbar(
                         ),
                         onAudioFromFile = onInsertAudio,
                         onRecord = onRecordAudio,
+                        linkRows = listOf(InsertRow(XnotesIcons.link, stringResource(R.string.insert_note_link)) { onInsertNoteLink() }),
                     )
 
                     ToolbarItem.COLORS ->

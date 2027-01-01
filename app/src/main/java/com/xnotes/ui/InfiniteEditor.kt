@@ -261,6 +261,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onMathInstanceTap = { tapMathInstance(it) },
         onLeanAnchorTap = { tapLeanAnchor(it) },
         onBrowserAnchorTap = { tapBrowserAnchor(it) },
+        onNoteLinkTap = { tapNoteLink(it) },
         onUserMovedView = { AudioPlayback.userMoved(this) },
     )
 
@@ -1966,6 +1967,79 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
             .lastOrNull { it.link != null && it.contains(at) } ?: return false
         openLink(item.link)
         return true
+    }
+
+    /** Host hook to follow a tapped note-link button card: self coordinate or another file. */
+    var onNoteLinkOpen: ((com.xnotes.core.model.NoteLinkItem) -> Unit)? = null
+
+    fun tapNoteLink(item: com.xnotes.core.model.NoteLinkItem): Boolean {
+        onNoteLinkOpen?.invoke(item)
+        return onNoteLinkOpen != null
+    }
+
+    /** Place a note-link button on the canvas at [atContent] or the view centre, undoably. */
+    fun insertNoteLink(
+        displayName: String,
+        targetUri: String,
+        targetName: String,
+        pages: List<Int>,
+        color: com.xnotes.core.model.Rgba,
+        atContent: Pt? = null,
+        targetCanvasPoint: Pt? = null,
+        targetId: String = "",
+    ): com.xnotes.core.model.NoteLinkItem? {
+        if (layerBlocked()) return null
+        val centre = atContent ?: viewport.centerContent
+        val box = com.xnotes.core.model.NoteLinkItem.boxAt(centre)
+        val spot = targetCanvasPoint?.takeIf {
+            targetUri.isBlank() && it.x.isFinite() && it.y.isFinite()
+        }
+        val stableTarget = if (targetUri.isBlank()) "" else targetId.ifBlank {
+            com.xnotes.platform.FileIdentity.idForUri(targetUri).orEmpty()
+        }
+        val item = com.xnotes.core.model.NoteLinkItem(
+            rect = box,
+            displayName = displayName,
+            targetUri = targetUri,
+            targetName = targetName,
+            pages = pages,
+            color = color,
+            targetPoint = null,
+            targetId = stableTarget,
+            targetCanvasPoint = spot,
+        )
+        if (!commitItem(item)) return null
+        selection.select(listOf(item))
+        publishOverlay()
+        return item
+    }
+
+    /** Centre the view on a content coordinate (a self note-link destination). */
+    fun jumpToContentPoint(point: Pt) {
+        viewport.centerOn(point.x, point.y)
+        onViewChanged()
+        view.publish()
+    }
+
+    private var pointPickMarkerContent: Pt? = null
+
+    /** Coordinate-pick mode for a self note link: pan/zoom, tap a spot, and confirm. */
+    fun startCanvasPointPick(onPick: (Pt) -> Unit) {
+        interaction.pointPick = { vp -> onPick(viewport.viewportToContent(vp)) }
+        pointPickMarkerContent = null
+        publishOverlay()
+    }
+
+    fun setCanvasPointPickMarker(content: Pt?) {
+        pointPickMarkerContent = content
+        publishOverlay()
+    }
+
+    fun stopCanvasPointPick() {
+        if (interaction.pointPick == null && pointPickMarkerContent == null) return
+        interaction.pointPick = null
+        pointPickMarkerContent = null
+        publishOverlay()
     }
 
     /** Open a link stored on a canvas item. A paged location has no meaning on the infinite canvas. */
@@ -3683,6 +3757,12 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         } ?: run {
             if (interaction.mode != CanvasPointerMode.MOVE) moveChrome = null
         }
+        pointPickMarkerContent?.let { at ->
+            parts += OverlayTessellator.pickMarker(at, zoom, accent, lodTol, devicePxPerDp)
+            val pad = 22.0 * devicePxPerDp / zoom
+            val markerBounds = Rect(at.x - pad, at.y - pad, pad * 2.0, pad * 2.0)
+            bounds = bounds?.union(markerBounds) ?: markerBounds
+        }
         if (parts.isEmpty()) {
             scene.setWet(null, InkPalette.DEFAULT, InkPass.OPAQUE, Rect(0.0, 0.0, 0.0, 0.0))
         } else {
@@ -5162,8 +5242,8 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     private fun onViewChanged() {
         nativeTextResize.invalidate()
         if (editingLabel != null || editingTextItem != null) refreshField()
-        // The connection marks are sized for the screen and only cover what is on it.
-        if (interaction.marking) publishOverlay()
+        // The connection marks and coordinate-pick marker are sized for the screen.
+        if (interaction.marking || pointPickMarkerContent != null) publishOverlay()
         document.lastView = viewport.toWaypoint()
         val zp = Math.round(viewport.zoom * 100).toInt()
         if (zp != lastZoomPercentSent) {

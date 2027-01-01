@@ -182,6 +182,8 @@ class InfiniteInteraction(
     private val onMathInstanceTap: (com.xnotes.core.model.MathStudioInstanceItem) -> Boolean = { false },
     private val onLeanAnchorTap: (com.xnotes.core.model.LeanAnchorItem) -> Boolean = { false },
     private val onBrowserAnchorTap: (com.xnotes.core.model.BrowserAnchorItem) -> Boolean = { false },
+    /** Tap on a note-link button card; true when the link was followed. */
+    private val onNoteLinkTap: (com.xnotes.core.model.NoteLinkItem) -> Boolean = { false },
     /** The view was panned or pinched by hand, as distinct from moved by the app. */
     private val onUserMovedView: () -> Unit = {},
 ) {
@@ -204,6 +206,9 @@ class InfiniteInteraction(
         /** Past this many connection points on screen, none are marked. */
         const val MAX_MARKS = 4000
     }
+
+    /** Coordinate-pick mode: when set, touches pan and a tap reports its viewport point. */
+    var pointPick: ((Pt) -> Unit)? = null
 
     /** The armed tool. */
     var tool: Tool = Tool.PEN
@@ -545,6 +550,11 @@ class InfiniteInteraction(
 
     /** A tap that follows another close by and soon after is a double tap. */
     private fun tapUp(e: MotionEvent) {
+        if (pointPick != null) {
+            tapCandidate = false
+            lastTapAt = null
+            return
+        }
         val at = calLive(e.x.toDouble(), e.y.toDouble())
         val tap = tapCandidate && e.eventTime - tapDownTime < InteractionController.LONG_PRESS_MS
         tapCandidate = false
@@ -627,6 +637,17 @@ class InfiniteInteraction(
         dismissPressAt = null
         // A tap that ends an edit only ends it, rather than starting another box.
         textBoxTapArmed = tool == Tool.TEXT_BOX && !isEditingText()
+        // Coordinate picking only pans/zooms and reports the tapped point; it never edits content.
+        if (pointPick != null) {
+            drawingPointerId = e.getPointerId(0)
+            drawingIsStylus = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+            drawingIsCalibrated = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+            val rawV = calDown(e.getX(0).toDouble(), e.getY(0).toDouble(), e.getToolType(0))
+            panMayDismiss = false
+            beginPan(rawV.x, rawV.y)
+            return
+        }
         // The minimap sits over the canvas, so a press on it navigates rather than draws.
         if (onMinimapPress(e.getX(0).toDouble(), e.getY(0).toDouble())) {
             mode = CanvasPointerMode.IDLE
@@ -904,21 +925,25 @@ class InfiniteInteraction(
             (mode == CanvasPointerMode.PINCH && pinchGate.engaged && pinchPanAllowed())
         // A pan that never moved is a tap, and a tap on a pill plays it, as a finger opens links on a note.
         val panTap = mode == CanvasPointerMode.PAN && !panFromPenButton && panWasTap(uv.x, uv.y)
+        val pointPicked = panTap && pointPick != null
+        if (pointPicked) pointPick?.invoke(Pt(uv.x, uv.y))
         val content = viewport.viewportToContent(Pt(uv.x, uv.y))
-        val mathInstanceTapped = panTap && mathInstanceTapAt(content)
-        val leanAnchorTapped = !mathInstanceTapped && panTap && leanAnchorTapAt(content)
-        val browserAnchorTapped = !mathInstanceTapped && !leanAnchorTapped && panTap && browserAnchorTapAt(content)
-        val iconTapped = mathInstanceTapped || leanAnchorTapped || browserAnchorTapped
+        val mathInstanceTapped = !pointPicked && panTap && mathInstanceTapAt(content)
+        val leanAnchorTapped = !pointPicked && !mathInstanceTapped && panTap && leanAnchorTapAt(content)
+        val browserAnchorTapped = !pointPicked && !mathInstanceTapped && !leanAnchorTapped && panTap && browserAnchorTapAt(content)
+        val noteLinkTapped = !pointPicked && !mathInstanceTapped && !leanAnchorTapped && !browserAnchorTapped &&
+            panTap && noteLinkTapAt(content)
+        val iconTapped = mathInstanceTapped || leanAnchorTapped || browserAnchorTapped || noteLinkTapped
         // A tape lies over whatever else the tap could reach, so it takes the tap first.
-        val tapeTapped = !iconTapped && panTap && peelTapeAt(content)
-        val linkTapped = !iconTapped && !tapeTapped && panTap && onItemLinkTap(content)
-        val animTapped = !tapeTapped && !iconTapped && !linkTapped && panTap && onMathAnimTap(content)
-        val audioTapped = !tapeTapped && !animTapped && !iconTapped && !linkTapped && panTap && onAudioTap(content)
-        if (textBoxTapArmed && panTap && !tapeTapped && !audioTapped && !iconTapped) onCreateText(content)
+        val tapeTapped = !pointPicked && !iconTapped && panTap && peelTapeAt(content)
+        val linkTapped = !pointPicked && !iconTapped && !tapeTapped && panTap && onItemLinkTap(content)
+        val animTapped = !pointPicked && !tapeTapped && !iconTapped && !linkTapped && panTap && onMathAnimTap(content)
+        val audioTapped = !pointPicked && !tapeTapped && !animTapped && !iconTapped && !linkTapped && panTap && onAudioTap(content)
+        if (!pointPicked && textBoxTapArmed && panTap && !tapeTapped && !audioTapped && !iconTapped) onCreateText(content)
         textBoxTapArmed = false
         // A finger tap off the selection puts it away; a tap is the only way to say so with a
         // finger, since a drag there is a pan.
-        if (!iconTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
+        if (!pointPicked && !iconTapped && !audioTapped && !animTapped && !tapeTapped && !linkTapped && mode == CanvasPointerMode.PAN && panMayDismiss &&
             panWasTap(uv.x, uv.y)
         ) {
             val picked = tool == Tool.SELECT && tapSelect(content)
@@ -1024,6 +1049,7 @@ class InfiniteInteraction(
         if (mathInstanceTapAt(at)) return
         if (leanAnchorTapAt(at)) return
         if (browserAnchorTapAt(at)) return
+        if (noteLinkTapAt(at)) return
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it).
         if (stickyToggleAt(at)) return
         // Ink starting inside an expanded sticky belongs to the note: clamp it to the paper
@@ -2229,6 +2255,17 @@ class InfiniteInteraction(
     private fun browserAnchorTapAt(at: Pt): Boolean {
         val item = browserAnchorAt(at) ?: return false
         return onBrowserAnchorTap(item)
+    }
+
+    private fun noteLinkAt(at: Pt): com.xnotes.core.model.NoteLinkItem? {
+        val pad = TAP_SLOP_PX / viewport.zoom
+        return itemsIn(Rect(at.x - pad, at.y - pad, pad * 2, pad * 2))
+            .lastOrNull { it is com.xnotes.core.model.NoteLinkItem && !it.locked && it.contains(at) } as? com.xnotes.core.model.NoteLinkItem
+    }
+
+    private fun noteLinkTapAt(at: Pt): Boolean {
+        val item = noteLinkAt(at) ?: return false
+        return onNoteLinkTap(item)
     }
 
     /** Select the topmost shape whose outline or fill is under [at], if any. */

@@ -58,6 +58,11 @@ class NoteLinkItem(
     var targetPoint: LinkTarget.Point? = null,
     /** Stable unique id of the linked file; authoritative across renames and same-name replacements. */
     var targetId: String = "",
+    /**
+     * For an infinite-canvas self link: the target coordinate in canvas content space. Paged notes
+     * use [targetPoint] (page + page-space point) instead.
+     */
+    var targetCanvasPoint: Pt? = null,
 ) : CanvasItem, Resizable {
 
     override val kind = KIND
@@ -90,6 +95,11 @@ class NoteLinkItem(
         isSelf && it.page >= 0 && it.x.isFinite() && it.y.isFinite()
     }
 
+    /** The exact coordinate inside this infinite canvas, when one was picked; null otherwise. */
+    fun targetCanvasSpot(): Pt? = targetCanvasPoint?.takeIf {
+        isSelf && it.x.isFinite() && it.y.isFinite()
+    }
+
     /** First linked page, or null when no pages are set. */
     val firstPage: Int? get() = pages.firstOrNull() ?: targetSpot()?.page
 
@@ -97,7 +107,9 @@ class NoteLinkItem(
     fun label(): String = displayName.ifBlank { targetName.ifBlank { "Note link" } }
 
     /** Human 1-based "p. 5" / "pp. 5-7" summary of [pages], or "" when empty. */
-    fun pagesLabel(): String = formatPages(pages.ifEmpty { targetSpot()?.let { listOf(it.page) } ?: emptyList() })
+    fun pagesLabel(): String =
+        if (targetCanvasSpot() != null) ""
+        else formatPages(pages.ifEmpty { targetSpot()?.let { listOf(it.page) } ?: emptyList() })
 
     /** Coloured outer margin between the item box and the larger background. */
     fun frameMargin(): Double =
@@ -199,14 +211,9 @@ class NoteLinkItem(
         r.restore()
     }
 
-    /** A small tinted square with two interlocked chain-link outlines. */
-    private fun paintIcon(r: Renderer, box: Rect, look: NoteLinkLook) {
-        if (box.w <= 0.0 || box.h <= 0.0) return
-        r.fillPolygon(
-            roundedOutline(box, box.w * 0.30),
-            color.withAlpha(46),
-            FillRule.NONZERO,
-        )
+    /** Two interlocked chain-link capsule outlines for the link icon box, shared with the canvas mesher. */
+    fun linkIconRuns(box: Rect = iconRect()): List<List<Pt>> {
+        if (box.w <= 0.0 || box.h <= 0.0) return emptyList()
         val s = minOf(box.w, box.h)
         val cx = box.centerX
         val cy = box.centerY
@@ -217,9 +224,20 @@ class NoteLinkItem(
         val ay = -0.70710678
         val c1 = Pt(cx - ax * offset, cy - ay * offset)
         val c2 = Pt(cx + ax * offset, cy + ay * offset)
+        return listOf(capsuleOutline(c1, half, radius, -PI / 4.0), capsuleOutline(c2, half, radius, -PI / 4.0))
+    }
+
+    /** A small tinted square with two interlocked chain-link outlines. */
+    private fun paintIcon(r: Renderer, box: Rect, look: NoteLinkLook) {
+        if (box.w <= 0.0 || box.h <= 0.0) return
+        r.fillPolygon(
+            roundedOutline(box, box.w * 0.30),
+            color.withAlpha(46),
+            FillRule.NONZERO,
+        )
+        val s = minOf(box.w, box.h)
         val pen = Pen(look.text.withAlpha(225), width = (s * 0.075).coerceIn(1.15, 1.9), cosmetic = false)
-        r.strokePolyline(capsuleOutline(c1, half, radius, -PI / 4.0), pen)
-        r.strokePolyline(capsuleOutline(c2, half, radius, -PI / 4.0), pen)
+        for (run in linkIconRuns(box)) r.strokePolyline(run, pen)
     }
 
     private fun capsuleOutline(center: Pt, half: Double, radius: Double, angle: Double): List<Pt> {

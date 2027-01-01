@@ -11,6 +11,8 @@ import com.xnotes.core.model.ConnectorItem
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.MathStudioInstanceItem
+import com.xnotes.core.model.NoteLinkItem
+import com.xnotes.core.model.NoteLinkLook
 import com.xnotes.core.model.StickyNoteItem
 import com.xnotes.core.model.Stroke
 import com.xnotes.core.model.TapeItem
@@ -139,6 +141,7 @@ object ItemMesher {
             is MathStudioInstanceItem -> meshMathInstance(item, tolerance)
             is com.xnotes.core.model.LeanAnchorItem -> meshLeanAnchor(item, tolerance)
             is BrowserAnchorItem -> meshBrowserAnchor(item, tolerance)
+            is NoteLinkItem -> meshNoteLink(item, tolerance)
             else -> null // images carry a texture rather than a colour, and take their own path
         }
 
@@ -497,6 +500,78 @@ object ItemMesher {
             ShapeTessellator.textPart(line.contours, fg.withAlpha(230)) {
                 Pt(lb.x + line.origin.x + it.x, textTop + line.origin.y + it.y)
             }?.let { parts.add(it) }
+        }
+        return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
+    }
+
+    /**
+     * A note-link button on the infinite canvas: coloured outer margin, outer/inner plates, the
+     * chain-link icon, chevron and fitted label/page stack — matching [NoteLinkItem.paint].
+     */
+    private fun meshNoteLink(item: NoteLinkItem, tolerance: Double): MeshedItem? {
+        val parts = ArrayList<MeshPart>()
+        fun add(builder: MeshBuilder, color: Rgba, covers: Boolean = false) {
+            if (builder.isEmpty) return
+            parts.add(
+                MeshPart(
+                    builder.build(),
+                    color,
+                    if (color.a >= 255) InkPass.OPAQUE else InkPass.TRANSLUCENT,
+                    covers = covers,
+                ),
+            )
+        }
+        val look = NoteLinkLook.current
+        val radius = NoteLinkItem.cornerRadius(item.rect, look.cornerScale.toDouble())
+        val margin = item.frameMargin()
+        val gap = item.innerGap()
+        val outer = item.outerBackgroundRect()
+        val inner = item.innerButtonRect()
+        MeshBuilder().also { b ->
+            b.polygon(NoteLinkItem.roundedOutline(item.rect, radius))
+            add(b, item.color.withAlpha(255), covers = true)
+        }
+        MeshBuilder().also { b ->
+            b.polygon(NoteLinkItem.roundedOutline(outer, (radius - margin).coerceAtLeast(0.0)))
+            add(b, look.background.withAlpha(255), covers = true)
+        }
+        MeshBuilder().also { b ->
+            b.polygon(NoteLinkItem.roundedOutline(inner, (radius - margin - gap).coerceAtLeast(0.0)))
+            add(b, look.innerBackground.withAlpha(255), covers = true)
+        }
+        val iconBox = item.iconRect()
+        if (iconBox.w > 0.0 && iconBox.h > 0.0) {
+            MeshBuilder().also { b ->
+                b.polygon(NoteLinkItem.roundedOutline(iconBox, iconBox.w * 0.30))
+                add(b, item.color.withAlpha(46))
+            }
+            val s = minOf(iconBox.w, iconBox.h)
+            val iconWidth = (s * 0.075).coerceIn(1.15, 1.9)
+            MeshBuilder().also { b ->
+                for (run in item.linkIconRuns(iconBox)) b.polylineRibbon(run, iconWidth / 2.0, false, tolerance)
+                add(b, look.text.withAlpha(225))
+            }
+        }
+        item.chevronRect()?.let { box ->
+            val cy = box.centerY
+            val x0 = box.left + box.w * 0.12
+            val x1 = box.right - box.w * 0.12
+            val half = box.h * 0.34
+            val chevronWidth = (box.w * 0.16).coerceIn(1.15, 1.75)
+            MeshBuilder().also { b ->
+                b.polylineRibbon(listOf(Pt(x0, cy - half), Pt(x1, cy), Pt(x0, cy + half)), chevronWidth / 2.0, false, tolerance)
+                add(b, look.secondaryText.withAlpha(185))
+            }
+        }
+        item.layoutText { text, font, width, flags -> labelMeasurer.measure(text, font, width, flags).h }?.let { layout ->
+            for (block in layout.blocks) {
+                val ink = if (block.secondary) look.secondaryText else look.text
+                for (line in labelMeasurer.outlineLines(block.text, block.font, block.box.w, layout.flags)) {
+                    ShapeTessellator.textPart(line.contours, ink) {
+                        Pt(block.box.x + line.origin.x + it.x, block.box.y + line.origin.y + it.y)
+                    }?.let { parts.add(it) }
+                }
+            }
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
     }
