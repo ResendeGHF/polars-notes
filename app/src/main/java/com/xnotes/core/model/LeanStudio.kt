@@ -53,7 +53,7 @@ class LeanProject(
     }
 
     companion object {
-        const val DEFAULT_TOOLCHAIN = "leanprover/lean4:stable"
+        const val DEFAULT_TOOLCHAIN = "leanprover/lean4:v4.37.1"
         const val BACKEND_OFFLINE = "offline"
         const val BACKEND_COMPANION = "companion"
         const val BACKEND_ON_DEVICE = "on_device"
@@ -61,11 +61,10 @@ class LeanProject(
 }
 
 object LeanTemplates {
-    const val EXAMPLE = """import Mathlib
-
-theorem add_zero_example (n : ℕ) : n + 0 = n := by
-  simp
+    const val EXAMPLE = """theorem add_zero_example (n : Nat) : n + 0 = n := by
+  rfl
 """
+    const val NEW_FILE = "-- New Lean 4 file\n"
 }
 
 /** Pure Lean helpers shared by the editor, canvas anchor, LSP bridge and export paths. */
@@ -209,12 +208,43 @@ object LeanText {
         return line to (at - lineStart)
     }
 
-    /** Local conservative status when no live LSP diagnostics are available. */
-    fun localStatus(source: String, connected: Boolean, hasErrors: Boolean, hasWarnings: Boolean): LeanStatus {
+    /** Source with comments and string literals blanked, so keyword checks do not match prose. */
+    fun codeOnly(source: String): String {
+        val spans = LeanSyntax.spans(source).filter {
+            it.kind == LeanTokenKind.COMMENT || it.kind == LeanTokenKind.STRING
+        }
+        if (spans.isEmpty()) return source
+        val sb = StringBuilder(source.length)
+        var at = 0
+        for (s in spans) {
+            if (s.start > at) sb.append(source, at, s.start.coerceAtMost(source.length))
+            if (s.end > s.start) sb.append(' ')
+            at = maxOf(at, s.end.coerceAtMost(source.length))
+        }
+        if (at < source.length) sb.append(source, at, source.length)
+        return sb.toString()
+    }
+
+    fun hasSorryOrAdmit(source: String): Boolean =
+        Regex("\\b(sorry|admit)\\b").containsMatchIn(codeOnly(source))
+
+    /** A custom `axiom` / `constant` declaration makes a file unverified even when the kernel accepts it. */
+    fun hasCustomAxiom(source: String): Boolean =
+        Regex("(?m)^\\s*(?:(?:private|protected|noncomputable|unsafe)\\s+)*(?:axiom|constant)\\b")
+            .containsMatchIn(codeOnly(source))
+
+    /** Local status: Verified requires a completed check, a theorem/lemma/example/def, and no sorry/admit/custom axiom. */
+    fun localStatus(
+        source: String,
+        connected: Boolean,
+        hasErrors: Boolean,
+        hasWarnings: Boolean,
+        hasAxiom: Boolean = hasCustomAxiom(source),
+    ): LeanStatus {
         if (hasErrors) return LeanStatus.ERROR
-        if (Regex("\\b(sorry|admit)\\b").containsMatchIn(source)) return LeanStatus.SORRY
+        if (hasSorryOrAdmit(source) || hasAxiom) return LeanStatus.SORRY
         if (!connected) return LeanStatus.UNCHECKED
-        if (Regex("\\b(theorem|lemma|example|def)\\b").containsMatchIn(source)) {
+        if (Regex("\\b(theorem|lemma|example|def|abbrev)\\b").containsMatchIn(codeOnly(source))) {
             return LeanStatus.VERIFIED
         }
         return LeanStatus.UNCHECKED

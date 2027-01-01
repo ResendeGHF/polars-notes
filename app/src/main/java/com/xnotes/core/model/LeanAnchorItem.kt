@@ -7,20 +7,20 @@ import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
-import com.xnotes.core.pal.TextFlags
-import com.xnotes.core.pal.HAlign
-import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * A compact canvas card anchoring a Lean 4 proof/project: shows the theorem/file title and its
- * verification status (✅ Verified, ⚠ sorry, ❌ Error, ○ Unchecked). Tapping it reopens that project
- * in the floating Lean studio. Movable but intentionally fixed-size like a sticky-note icon.
+ * A compact coloured canvas icon for one Lean 4 proof/project. Like a Math Studio instance, it is
+ * named and coloured by the user, is not resizable, opens its project in the floating Lean studio
+ * when tapped, and shows the live verification status as a small badge.
  */
 class LeanAnchorItem(
     var rect: Rect,
     var projectId: String,
-    var title: String = "Untitled.lean",
+    /** Display name of the proof/project shown under the icon and refreshed on rename. */
+    var title: String = DEFAULT_TITLE,
     var status: String = LeanStatus.UNCHECKED.id,
+    var color: Rgba = DEFAULT_COLOR,
 ) : CanvasItem {
     override val kind = KIND
     override var layer: Int = 0
@@ -33,22 +33,28 @@ class LeanAnchorItem(
     override var sync: SyncMark? = null
     var uid: String = ""
 
-    override fun bounds(): Rect = rect
+    fun iconRect(): Rect = Rect(rect.x, rect.y, WIDTH, HEIGHT)
+    override fun bounds(): Rect = iconRect()
+    override fun paintBounds(): Rect = bounds().outset(4.0).union(labelRect().outset(2.0))
 
-    override fun paintBounds(): Rect = rect.outset(2.0)
+    /** Caption plate under the icon, same geometry as browser/Math Studio anchors. */
+    fun labelRect(): Rect = Rect(
+        iconRect().centerX - LABEL_WIDTH / 2.0,
+        bounds().bottom + LABEL_GAP,
+        LABEL_WIDTH,
+        LABEL_HEIGHT,
+    )
 
     override fun translate(dx: Double, dy: Double) {
         rect = rect.translate(dx, dy)
     }
 
-    override fun contains(p: Pt): Boolean = rect.contains(p)
-
-    override fun centroid(): Pt = rect.center
-
+    override fun contains(p: Pt): Boolean = bounds().contains(p)
+    override fun centroid(): Pt = bounds().center
     override fun intersectsCircle(cx: Double, cy: Double, radius: Double): Boolean =
-        rect.distanceTo(Pt(cx, cy)) <= radius
+        bounds().distanceTo(Pt(cx, cy)) <= radius
 
-    override fun snapshotGeometry(): GeometrySnapshot = AnchorSnapshot(rect, title, status, projectId)
+    override fun snapshotGeometry(): GeometrySnapshot = AnchorSnapshot(rect, title, status, projectId, color)
 
     override fun restoreGeometry(snap: GeometrySnapshot) {
         if (snap !is AnchorSnapshot) return
@@ -56,78 +62,67 @@ class LeanAnchorItem(
         title = snap.title
         status = snap.status
         projectId = snap.projectId
+        color = snap.color
     }
 
     override fun applyTransform(t: Affine) {
         val c = t.apply(rect.center)
-        val w = WIDTH
-        val h = HEIGHT
-        rect = Rect(c.x - w / 2.0, c.y - h / 2.0, w, h)
+        rect = Rect(c.x - WIDTH / 2.0, c.y - HEIGHT / 2.0, WIDTH, HEIGHT)
     }
 
     override fun paint(r: Renderer) {
-        val b = rect
+        val b = iconRect()
+        val paper = color.withAlpha(255)
+        val edge = shade(color, 0.18)
+        val fg = if (color.luminance() > 0.5) Rgba(28, 32, 40, 255) else Rgba(248, 250, 252, 255)
+        val body = MathStudioInstanceItem.roundedOutline(b, RADIUS, 8)
+        r.fillPolygon(MathStudioInstanceItem.roundedOutline(Rect(b.x, b.y + 1.2, b.w, b.h), RADIUS, 8), Rgba(0, 0, 0, 28))
+        r.fillPolygon(body, paper)
+        r.strokePolygon(body, Pen(edge, 1.2, cosmetic = false))
+        // Lean lambda glyph.
+        val glyphFont = FontSpec(22.0, FontFace.SANS, bold = true)
+        val glyph = "λ"
+        val tw = r.textWidth(glyph, glyphFont)
+        r.drawTextRun(glyph, b.centerX - tw / 2.0, b.centerY + 7.6, glyphFont, fg.withAlpha(240))
+        // Status badge in the bottom-right corner.
         val st = LeanStatus.fromId(status)
         val accent = when (st) {
-            LeanStatus.VERIFIED -> Rgba(52, 168, 83, 255)
+            LeanStatus.VERIFIED -> Rgba(34, 160, 78, 255)
             LeanStatus.SORRY -> Rgba(245, 158, 11, 255)
             LeanStatus.ERROR -> Rgba(220, 68, 55, 255)
             LeanStatus.UNCHECKED -> Rgba(128, 138, 152, 255)
         }
-        val paper = Rgba(250, 251, 253, 255)
-        val border = Rgba(198, 204, 214, 255)
-        val outline = MathStudioInstanceItem.roundedOutline(b, RADIUS, 8)
-        r.fillPolygon(
-            MathStudioInstanceItem.roundedOutline(Rect(b.x, b.y + 1.5, b.w, b.h), RADIUS, 8),
-            Rgba(0, 0, 0, 34),
-        )
-        r.fillPolygon(outline, paper)
-        r.strokePolygon(outline, Pen(border, 1.1, cosmetic = false))
-        // Status accent bar on the left.
-        val barW = 5.0
-        val bar = Rect(b.x + 8.0, b.y + 9.0, barW, b.h - 18.0)
-        r.fillPolygon(MathStudioInstanceItem.roundedOutline(bar, barW / 2.0, 4), accent)
-        // Status disc + glyph.
-        val cx = b.x + 32.0
-        val cy = b.y + b.h / 2.0
-        val rr = 11.0
-        r.fillCircle(Pt(cx, cy), rr, accent)
-        val glyph = Pen(Rgba(255, 255, 255, 255), 2.0, cosmetic = false)
-        val gc = Rgba(255, 255, 255, 255)
+        val bc = Pt(b.right - 11.0, b.bottom - 11.0)
+        r.fillCircle(bc, 7.2, Rgba(250, 251, 253, 255))
+        r.fillCircle(bc, 5.4, accent)
+        val mark = Pen(Rgba(255, 255, 255, 255), 1.45, cosmetic = false)
         when (st) {
-            LeanStatus.VERIFIED -> {
-                r.strokePolyline(listOf(Pt(cx - 5.0, cy + 0.2), Pt(cx - 1.5, cy + 4.0), Pt(cx + 5.2, cy - 4.0)), glyph)
-            }
+            LeanStatus.VERIFIED -> r.strokePolyline(listOf(Pt(bc.x - 2.8, bc.y + 0.1), Pt(bc.x - 0.7, bc.y + 2.2), Pt(bc.x + 2.9, bc.y - 2.2)), mark)
             LeanStatus.ERROR -> {
-                r.strokePolyline(listOf(Pt(cx - 4.2, cy - 4.2), Pt(cx + 4.2, cy + 4.2)), glyph)
-                r.strokePolyline(listOf(Pt(cx + 4.2, cy - 4.2), Pt(cx - 4.2, cy + 4.2)), glyph)
+                r.strokePolyline(listOf(Pt(bc.x - 2.2, bc.y - 2.2), Pt(bc.x + 2.2, bc.y + 2.2)), mark)
+                r.strokePolyline(listOf(Pt(bc.x + 2.2, bc.y - 2.2), Pt(bc.x - 2.2, bc.y + 2.2)), mark)
             }
-            LeanStatus.SORRY -> {
-                r.fillCircle(Pt(cx, cy - 4.0), 1.6, gc)
-                r.fillPolygon(
-                    listOf(Pt(cx - 1.4, cy - 1.0), Pt(cx + 1.4, cy - 1.0), Pt(cx + 1.0, cy + 4.2), Pt(cx - 1.0, cy + 4.2)),
-                    gc,
-                )
-            }
-            LeanStatus.UNCHECKED -> {
-                r.fillCircle(Pt(cx, cy), 5.2, gc)
-                r.fillCircle(Pt(cx, cy), 3.4, accent)
-            }
+            LeanStatus.SORRY -> r.fillCircle(bc, 1.7, Rgba(255, 255, 255, 255))
+            LeanStatus.UNCHECKED -> r.strokePolygon(
+                listOf(Pt(bc.x - 2.6, bc.y), Pt(bc.x, bc.y - 2.6), Pt(bc.x + 2.6, bc.y), Pt(bc.x, bc.y + 2.6)),
+                mark,
+            )
         }
-        // Title + status line, ellipsized to fit.
-        val maxTextW = (b.right - 14.0) - (b.x + 52.0)
-        val titleFont = FontSpec(12.0, FontFace.SANS, bold = true)
-        val subFont = FontSpec(8.6, FontFace.SANS)
-        val shown = fit(r, title.ifBlank { "Lean 4" }, titleFont, maxTextW)
-        r.drawTextRun(shown, b.x + 52.0, b.y + 25.0, titleFont, Rgba(28, 32, 40, 255))
-        val sub = "Lean 4 · ${st.label}"
-        r.drawTextRun(fit(r, sub, subFont, maxTextW), b.x + 52.0, b.y + 42.0, subFont, accent)
+        // Caption plate under the icon.
+        val lb = labelRect()
+        r.fillPolygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), paper)
+        r.strokePolygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), Pen(edge.withAlpha(160), 0.9, cosmetic = false))
+        val font = FontSpec(8.5, FontFace.SANS, bold = true)
+        val text = fit(r, title.ifBlank { DEFAULT_TITLE }, font, lb.w - 12.0)
+        val tW = r.textWidth(text, font)
+        r.drawTextRun(text, lb.centerX - tW / 2.0, lb.center.y + 3.0, font, fg.withAlpha(230))
     }
 
     private fun fit(r: Renderer, text: String, font: FontSpec, maxW: Double): String {
         if (maxW <= 0.0) return ""
         if (r.textWidth(text, font) <= maxW) return text
-        var lo = 0; var hi = text.length
+        var lo = 0
+        var hi = text.length
         while (lo < hi) {
             val mid = (lo + hi + 1) / 2
             val cand = text.substring(0, mid).trimEnd() + "…"
@@ -136,11 +131,42 @@ class LeanAnchorItem(
         return if (lo <= 0) "…" else text.substring(0, lo).trimEnd() + "…"
     }
 
+    private fun shade(c: Rgba, toBlack: Double): Rgba {
+        val f = toBlack.coerceIn(0.0, 1.0)
+        return Rgba(
+            (c.r * (1.0 - f)).roundToInt().coerceIn(0, 255),
+            (c.g * (1.0 - f)).roundToInt().coerceIn(0, 255),
+            (c.b * (1.0 - f)).roundToInt().coerceIn(0, 255),
+            255,
+        )
+    }
+
     companion object {
         const val KIND = "lean_anchor"
-        const val WIDTH = 238.0
-        const val HEIGHT = 58.0
+        const val DEFAULT_TITLE = "Lean 4"
+        const val ICON_SIZE = 48.0
+        /** Legacy names kept for older callers/tests: the icon box is now square. */
+        const val WIDTH = ICON_SIZE
+        const val HEIGHT = ICON_SIZE
         const val RADIUS = 12.0
+        const val LABEL_WIDTH = 144.0
+        const val LABEL_HEIGHT = 20.0
+        const val LABEL_GAP = 4.0
+        val DEFAULT_COLOR = Rgba(45, 104, 196, 255)
+        val PALETTE = listOf(
+            Rgba(45, 104, 196, 255), // blue
+            Rgba(52, 168, 83, 255),  // green
+            Rgba(154, 66, 245, 255), // purple
+            Rgba(0, 150, 136, 255),  // teal
+            Rgba(234, 67, 53, 255),  // red
+            Rgba(251, 188, 4, 255),  // amber
+            Rgba(232, 106, 44, 255), // orange
+        )
+
+        fun colorIndex(color: Rgba): Int {
+            val opaque = color.withAlpha(255)
+            return PALETTE.indexOfFirst { it.withAlpha(255) == opaque }.takeIf { it >= 0 } ?: 0
+        }
 
         fun anchorLink(projectId: String, file: String = ""): String =
             "xnotes-lean://" + projectId + (if (file.isNotBlank()) "/" + file else "")
@@ -152,4 +178,5 @@ private data class AnchorSnapshot(
     val title: String,
     val status: String,
     val projectId: String,
+    val color: Rgba,
 ) : GeometrySnapshot

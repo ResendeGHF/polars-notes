@@ -205,6 +205,7 @@ fun InfiniteToolbar(
                             InsertRow(XnotesIcons.globe, stringResource(R.string.html_insert)) { onInsertHtml() },
                             InsertRow(XnotesIcons.globe, stringResource(R.string.browser_open)) { onOpenBrowser() },
                             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
+                            InsertRow(XnotesIcons.lambda, stringResource(R.string.lean_insert_menu)) { owner.requestLeanInsert(null) },
                         ),
                         onAudioFromFile = onInsertAudio,
                         onRecord = onRecordAudio,
@@ -304,6 +305,9 @@ fun InfiniteToolbar(
 
                     ToolbarItem.MATH ->
                         ToolbarIcon(Icons.Outlined.Functions, stringResource(R.string.math_toolbar)) { onOpenMathStudio() }
+
+                    ToolbarItem.LEAN ->
+                        ToolbarIcon(XnotesIcons.lambda, stringResource(R.string.lean_toolbar)) { onOpenLeanStudio() }
 
                     ToolbarItem.PENCILCASE ->
                         PencilcaseButton(owner)

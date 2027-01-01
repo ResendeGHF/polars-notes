@@ -963,6 +963,7 @@ private fun NoteInsertMenu(
             InsertRow(XnotesIcons.brush, stringResource(R.string.paint_insert_file)) { paintPickerOpen = true },
             InsertRow(XnotesIcons.note, stringResource(R.string.sticky_note)) { editor.insertStickyNote() },
             InsertRow(Icons.Outlined.Calculate, stringResource(R.string.math_instance_insert)) { editor.insertMathInstance() },
+            InsertRow(XnotesIcons.lambda, stringResource(R.string.lean_insert_menu)) { editor.requestLeanInsert(null) },
             InsertRow(XnotesIcons.fontFace, stringResource(R.string.handwrite_menu)) { handwriteOpen = true },
             InsertRow(XnotesIcons.sticker, stringResource(R.string.stickers), page = { close -> StickersPage(editor, onAddStickers, close) }),
         ),

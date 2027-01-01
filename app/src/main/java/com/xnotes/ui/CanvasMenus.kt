@@ -366,6 +366,11 @@ interface SelectionMenuHost : SwatchHost {
     val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem? get() = null
     fun openSelectedBrowserAnchor() {}
     fun editSelectedBrowserAnchor() {}
+
+    /** The single selected Lean 4 proof icon, or null. */
+    val singleSelectedLeanAnchor: com.xnotes.core.model.LeanAnchorItem? get() = null
+    fun openSelectedLeanAnchor() {}
+    fun editSelectedLeanAnchor() {}
 }
 
 /**
@@ -438,6 +443,7 @@ fun SelectionMenu(
         SelectionAction.TABLE_READ_CELLS -> host.canConvertTableHandwriting
         SelectionAction.STICKY_EDIT, SelectionAction.STICKY_TOGGLE -> host.singleSelectedSticky != null
         SelectionAction.MATH_INSTANCE_OPEN, SelectionAction.MATH_INSTANCE_EDIT -> host.singleSelectedMathInstance != null
+        SelectionAction.LEAN_OPEN, SelectionAction.LEAN_EDIT -> host.singleSelectedLeanAnchor != null
         SelectionAction.BROWSER_OPEN, SelectionAction.BROWSER_EDIT -> host.singleSelectedBrowserAnchor != null
         else -> true
     }
@@ -498,6 +504,8 @@ fun SelectionMenu(
             SelectionAction.STICKY_TOGGLE -> host.toggleSelectedStickyCollapsed()
             SelectionAction.MATH_INSTANCE_OPEN -> host.openSelectedMathInstance()
             SelectionAction.MATH_INSTANCE_EDIT -> host.editSelectedMathInstance()
+            SelectionAction.LEAN_OPEN -> host.openSelectedLeanAnchor()
+            SelectionAction.LEAN_EDIT -> host.editSelectedLeanAnchor()
             SelectionAction.BROWSER_OPEN -> host.openSelectedBrowserAnchor()
             SelectionAction.BROWSER_EDIT -> host.editSelectedBrowserAnchor()
         }
@@ -684,6 +692,8 @@ val SelectionAction.icon: ImageVector
         SelectionAction.STICKY_TOGGLE -> XnotesIcons.chevronDown
         SelectionAction.MATH_INSTANCE_OPEN -> XnotesIcons.graph
         SelectionAction.MATH_INSTANCE_EDIT -> XnotesIcons.edit
+        SelectionAction.LEAN_OPEN -> XnotesIcons.lambda
+        SelectionAction.LEAN_EDIT -> XnotesIcons.edit
         SelectionAction.BROWSER_OPEN -> XnotesIcons.globe
         SelectionAction.BROWSER_EDIT -> XnotesIcons.edit
     }

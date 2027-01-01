@@ -36,6 +36,17 @@ android {
     // Pinned toolchain for the vendored native builds.
     ndkVersion = "27.0.12077973"
 
+    // Optional local Lean 4 Android runtime built by the polars-lean4-android submodule.
+    // Its dist/ directory is added as a native-library/assets source when built; the Gradle
+    // build without artifacts still succeeds (Offline/companion Lean modes keep working).
+    val leanDist = rootProject.file("polars-lean4-android/dist")
+    sourceSets.getByName("main") {
+        val leanJniAbi = File(leanDist, "arm64-v8a")
+        if (leanJniAbi.isDirectory) jniLibs.srcDir(leanDist)
+        val leanAssets = File(leanDist, "assets")
+        if (leanAssets.isDirectory) assets.srcDir(leanAssets)
+    }
+
     defaultConfig {
         applicationId = "com.notes"
         minSdk = 26

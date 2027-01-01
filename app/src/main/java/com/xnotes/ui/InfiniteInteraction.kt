@@ -180,6 +180,7 @@ class InfiniteInteraction(
     /** Edit this sticky note's text (a dialog); true when handled. */
     private val onStickyEditText: (StickyNoteItem) -> Boolean = { false },
     private val onMathInstanceTap: (com.xnotes.core.model.MathStudioInstanceItem) -> Boolean = { false },
+    private val onLeanAnchorTap: (com.xnotes.core.model.LeanAnchorItem) -> Boolean = { false },
     private val onBrowserAnchorTap: (com.xnotes.core.model.BrowserAnchorItem) -> Boolean = { false },
     /** The view was panned or pinched by hand, as distinct from moved by the app. */
     private val onUserMovedView: () -> Unit = {},
@@ -905,8 +906,9 @@ class InfiniteInteraction(
         val panTap = mode == CanvasPointerMode.PAN && !panFromPenButton && panWasTap(uv.x, uv.y)
         val content = viewport.viewportToContent(Pt(uv.x, uv.y))
         val mathInstanceTapped = panTap && mathInstanceTapAt(content)
-        val browserAnchorTapped = !mathInstanceTapped && panTap && browserAnchorTapAt(content)
-        val iconTapped = mathInstanceTapped || browserAnchorTapped
+        val leanAnchorTapped = !mathInstanceTapped && panTap && leanAnchorTapAt(content)
+        val browserAnchorTapped = !mathInstanceTapped && !leanAnchorTapped && panTap && browserAnchorTapAt(content)
+        val iconTapped = mathInstanceTapped || leanAnchorTapped || browserAnchorTapped
         // A tape lies over whatever else the tap could reach, so it takes the tap first.
         val tapeTapped = !iconTapped && panTap && peelTapeAt(content)
         val linkTapped = !iconTapped && !tapeTapped && panTap && onItemLinkTap(content)
@@ -1020,6 +1022,7 @@ class InfiniteInteraction(
         if (!(wandEnabled && drawTool.isStroke) && layerBlocked()) return
         val at = viewport.viewportToContent(Pt(vx, vy))
         if (mathInstanceTapAt(at)) return
+        if (leanAnchorTapAt(at)) return
         if (browserAnchorTapAt(at)) return
         // A pen press on a collapsed icon expands it (or on an expanded × collapses it).
         if (stickyToggleAt(at)) return
@@ -2204,6 +2207,17 @@ class InfiniteInteraction(
     private fun mathInstanceTapAt(at: Pt): Boolean {
         val item = mathInstanceAt(at) ?: return false
         return onMathInstanceTap(item)
+    }
+
+    private fun leanAnchorAt(at: Pt): com.xnotes.core.model.LeanAnchorItem? {
+        val pad = TAP_SLOP_PX / viewport.zoom
+        return itemsIn(Rect(at.x - pad, at.y - pad, pad * 2, pad * 2))
+            .lastOrNull { it is com.xnotes.core.model.LeanAnchorItem && !it.locked && it.contains(at) } as? com.xnotes.core.model.LeanAnchorItem
+    }
+
+    private fun leanAnchorTapAt(at: Pt): Boolean {
+        val item = leanAnchorAt(at) ?: return false
+        return onLeanAnchorTap(item)
     }
 
     private fun browserAnchorAt(at: Pt): com.xnotes.core.model.BrowserAnchorItem? {

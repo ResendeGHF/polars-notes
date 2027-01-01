@@ -1,3 +1,12 @@
+## Lean 4 proofs on paged notes and infinite canvas (offline arm64)
+
+- Added `polars-lean4-android`, an arm64-v8a Lean 4 v4.37.1 compiler/runtime submodule that cross-compiles Lean with the Android NDK and packages `liblean.so`, Core/Std `.olean` files and a checksum manifest; bundled Core/Std runtime ships in the app and Mathlib remains a later opt-in pack.
+- Built-in on-device Lean now works completely offline with no Termux, server URL or WebSocket: `LeanLocalRuntime` speaks LSP directly over `lean --server` stdio and is selected automatically when available; native heap pointer tagging is disabled as Lean requires, Lean is built with GMP 6.3.0 to match the `.olean` bignum encoding, and a bundled UTC TZif file keeps the LSP watchdog's local-timezone lookup working on Android.
+- Rigorous verification: `Verified` now requires a completed check for the current document version with no errors, no `sorry`/`admit`, no custom `axiom` declarations, and a theorem/lemma/example/def/abbrev. Comments and strings are ignored when scanning.
+- Added the **Lean 4 proof** Insert row on paged and infinite toolbars. It opens a themed name + colour modal, creates a separate Lean project and inserts a coloured λ icon that opens the floating Lean studio (editor + Infoview) when tapped; selection bar offers Open proof / Edit Lean icon, with undoable rename/recolour.
+- Extended `LeanAnchorItem` to a 48px coloured status icon with backward-compatible migration of old wide cards, and added full infinite-canvas support (codec `.pcanva` projects/icons, meshing, hit-testing, undoable deletion, selection/edit).
+- Added `polars-lean4-android/scripts/build-release.sh`, `package-release.sh`, release workflow and updated `docs/lean-local-runtime.md`; old `scripts/build-lean4-android.sh` now delegates to the new project.
+
 # Changelog
 
 ## 1.0.04 — 2026-12-27

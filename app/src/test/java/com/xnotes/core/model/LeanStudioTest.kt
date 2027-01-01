@@ -35,6 +35,33 @@ class LeanStudioTest {
         assertEquals(LeanStatus.VERIFIED, LeanText.localStatus("theorem t : True := by simp", true, false, false))
     }
 
+    @Test fun axiomAndCommentHandlingBlockVerifiedStatus() {
+        val axiom = "axiom cheat : False\ntheorem t : False := cheat\n"
+        assertTrue(LeanText.hasCustomAxiom(axiom))
+        assertEquals(LeanStatus.SORRY, LeanText.localStatus(axiom, true, false, false))
+        assertEquals(LeanStatus.SORRY, LeanText.localStatus(axiom, false, false, false))
+        // Keywords inside comments/strings must not count as axioms or sorry.
+        assertFalse(LeanText.hasCustomAxiom("-- axiom fake\ntheorem t : True := by trivial\n"))
+        assertFalse(LeanText.hasSorryOrAdmit("-- sorry\ntheorem t : True := by trivial\n"))
+        assertFalse(LeanText.hasCustomAxiom("def s := \"axiom\"\ntheorem t : True := by trivial\n"))
+        assertEquals(LeanStatus.VERIFIED, LeanText.localStatus("-- comment\ntheorem t : True := by trivial\n", true, false, false))
+    }
+
+    @Test fun leanAnchorKeepsColorInSnapshotAndDeepCopy() {
+        val color = LeanAnchorItem.PALETTE[2]
+        val a = LeanAnchorItem(Rect(10.0, 20.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "p1", "My Proof", "verified", color)
+        val snap = a.snapshotGeometry()
+        a.color = LeanAnchorItem.PALETTE[3]
+        a.title = "Changed"
+        a.restoreGeometry(snap)
+        assertEquals(color, a.color)
+        assertEquals("My Proof", a.title)
+        val copy = a.deepCopy(com.xnotes.core.FakeTextMeasurer()) as LeanAnchorItem
+        assertEquals(color, copy.color)
+        assertEquals("My Proof", copy.title)
+        assertEquals("p1", copy.projectId)
+    }
+
     @Test fun theoremNameMarkdownAndLatex() {
         val src = "import Mathlib\n\ntheorem add_zero (n : ℕ) : n + 0 = n := by\n  simp\n"
         assertEquals("add_zero", LeanText.theoremName(src))

@@ -50,7 +50,7 @@ fun CanvasItem.deepCopy(measurer: TextMeasurer): CanvasItem = when (this) {
     is MathStudioInstanceItem ->
         MathStudioInstanceItem(Rect(rect.x, rect.y, rect.w, rect.h), name, color, studioJson)
     is LeanAnchorItem ->
-        LeanAnchorItem(Rect(rect.x, rect.y, rect.w, rect.h), projectId, title, status)
+        LeanAnchorItem(Rect(rect.x, rect.y, rect.w, rect.h), projectId, title, status, color)
     is BrowserAnchorItem ->
         // Browser sessions are sandboxed per icon: a duplicate keeps the permissions, never the cookies/history.
         BrowserAnchorItem(

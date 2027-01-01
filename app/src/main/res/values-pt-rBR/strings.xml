@@ -3614,4 +3614,14 @@
     <string name="html_edit_intro">Edite o código, a aparência e as configurações de acesso deste item HTML.</string>
     <string name="html_page_title">Título da página</string>
     <string name="html_edit_zip_unsupported">Sites ZIP não podem ser substituídos aqui; edite o código HTML ou insira a página novamente.</string>
+    <string name="lean_insert_title">Nova prova Lean 4</string>
+    <string name="lean_insert_intro">Crie um projeto Lean 4 separado com um ícone colorido que abre o editor e o Infoview ao tocar.</string>
+    <string name="lean_insert_action">Criar prova</string>
+    <string name="lean_icon_edit_title">Editar ícone Lean</string>
+    <string name="lean_icon_edit_intro">Altere o nome e a cor deste ícone de prova.</string>
+    <string name="lean_icon_name">Nome da prova</string>
+    <string name="lean_icon_color">Cor do ícone</string>
+    <string name="lean_selection_open">Abrir prova</string>
+    <string name="lean_selection_edit">Editar ícone Lean</string>
+    <string name="lean_insert_menu">Prova Lean 4</string>
 </resources>

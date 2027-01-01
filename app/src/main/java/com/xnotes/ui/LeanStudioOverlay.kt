@@ -107,7 +107,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LeanStudioOverlay(editor: Editor, modifier: Modifier = Modifier) {
     val projectId = editor.leanStudioProjectId ?: return
-    val project = editor.leanProject(projectId)
+    val project = remember(projectId, editor.leanProjectRevision) { editor.leanProject(projectId) }
     if (project == null) {
         LaunchedEffect(projectId) { editor.closeLeanStudio() }
         return
@@ -308,7 +308,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     var lspState by remember(project.id, file, project.serverUrl, project.backendMode) { mutableStateOf(LeanLspState("offline")) }
     var lspClient by remember(project.id, file, file.name, project.serverUrl, project.backendMode, connectGen) { mutableStateOf<LeanLspClient?>(null) }
     var lspKey by remember(project.id, file, file.name, project.serverUrl, project.backendMode) { mutableStateOf(project.serverUrl) }
-    val lspConnected = lspState.status == "connected"
+    val lspConnected = lspState.status == "connected" && lspState.checked
     val docUri = remember(project.id, file.name) { LeanLspClient.documentUri(project.id, file.name) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -362,7 +362,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     // Live LSP session; disposed/closed when the project/file changes, URL/backend changes, or
     // the window minimizes/closes. Built-in on-device mode starts the local lean --server bridge.
     LaunchedEffect(project.id, file, file.name, lspKey, project.backendMode, connectGen) {
-        val localRequested = lspKey.trim().isEmpty() && project.backendMode == LeanBackend.MODE_ON_DEVICE
+        val runtimeAvailable = runCatching { LeanLocalRuntime.status(context.applicationContext).available }.getOrDefault(false)
+        // A new/default project uses the built-in native runtime automatically when packaged;
+        // explicit Offline only stays offline, and a configured URL uses that bridge.
+        val autoLocal = project.backendMode.isBlank() && lspKey.trim().isEmpty() && runtimeAvailable
+        val localRequested = lspKey.trim().isEmpty() &&
+            (project.backendMode == LeanBackend.MODE_ON_DEVICE || autoLocal)
         if (lspKey.trim().isEmpty() && !localRequested) {
             lspState = LeanLspState("offline")
             lspClient = null
@@ -371,7 +376,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         var runtime: LeanLocalRuntime.Session? = null
         var client: LeanLspClient? = null
         try {
-            val url = if (localRequested) {
+            val active = if (localRequested) {
                 val opened = withContext(Dispatchers.IO) { LeanLocalRuntime.start(context.applicationContext) }
                 if (opened == null) {
                     lspState = LeanLspState("error", message = context.getString(R.string.lean_local_runtime_error))
@@ -379,12 +384,13 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                     return@LaunchedEffect
                 }
                 runtime = opened
-                opened.endpoint
+                LeanLspClient.local(opened) { state ->
+                    mainHandler.post { lspState = state }
+                }
             } else {
-                LeanBackend.normalizeEndpoint(lspKey)
-            }
-            val active = LeanLspClient(url) { state ->
-                mainHandler.post { lspState = state }
+                LeanLspClient(LeanBackend.normalizeEndpoint(lspKey)) { state ->
+                    mainHandler.post { lspState = state }
+                }
             }
             client = active
             lspClient = active
@@ -408,7 +414,9 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
 
     val hasErrors = lspState.diagnostics.any { it.severity == 1 }
     val hasWarnings = lspState.diagnostics.any { it.severity == 2 }
-    val derivedStatus = LeanText.localStatus(sourceField.text, lspConnected, hasErrors, hasWarnings)
+    val derivedStatus = LeanText.localStatus(
+        sourceField.text, lspConnected, hasErrors, hasWarnings, LeanText.hasCustomAxiom(sourceField.text),
+    )
     LaunchedEffect(derivedStatus, lspState.goal) {
         val goal = lspState.goal
         if (project.status != derivedStatus.id || (goal.isNotBlank() && project.cachedGoal != goal)) {
@@ -449,7 +457,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         lspState.status == "connected" -> stringResource(R.string.lean_backend_connected)
         lspState.status == "connecting" -> stringResource(R.string.lean_backend_connecting)
         lspState.status == "error" -> stringResource(R.string.lean_backend_error)
-        project.backendMode == LeanBackend.MODE_ON_DEVICE && project.serverUrl.isBlank() -> stringResource(R.string.lean_backend_builtin)
+        (project.backendMode == LeanBackend.MODE_ON_DEVICE || (project.backendMode.isBlank() && project.serverUrl.isBlank())) && project.serverUrl.isBlank() -> stringResource(R.string.lean_backend_builtin)
         project.backendMode == LeanBackend.MODE_COMPANION -> stringResource(R.string.lean_backend_companion_short)
         project.backendMode == LeanBackend.MODE_ON_DEVICE -> stringResource(R.string.lean_backend_ondevice_short)
         else -> stringResource(R.string.lean_backend_offline_short)
@@ -529,10 +537,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LeanActionChip(stringResource(R.string.lean_insert_markdown), palette) {
-                    flushSource()
-                    val markdown = LeanText.toMarkdown(project, file)
-                    editor.message = if (editor.placeLeanMarkdown(project.id, file.name, markdown)) context.getString(R.string.lean_inserted) else context.getString(R.string.lean_insert_failed)
+                if (!editor.canvasOpen) {
+                    LeanActionChip(stringResource(R.string.lean_insert_markdown), palette) {
+                        flushSource()
+                        val markdown = LeanText.toMarkdown(project, file)
+                        editor.message = if (editor.placeLeanMarkdown(project.id, file.name, markdown)) context.getString(R.string.lean_inserted) else context.getString(R.string.lean_insert_failed)
+                    }
                 }
                 LeanActionChip(stringResource(R.string.lean_insert_snapshot), palette) {
                     flushSource()
@@ -540,10 +550,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                     val ok = editor.placeLeanSnapshot(project.id, file.name, "${project.displayTitle()} · proof", snippet, "proof")
                     editor.message = context.getString(if (ok) R.string.lean_inserted else R.string.lean_insert_failed)
                 }
-                LeanActionChip(stringResource(R.string.lean_update_blocks), palette) {
-                    flushSource()
-                    val n = editor.updateLeanCanvasBlocks(project.id)
-                    editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
+                if (!editor.canvasOpen) {
+                    LeanActionChip(stringResource(R.string.lean_update_blocks), palette) {
+                        flushSource()
+                        val n = editor.updateLeanCanvasBlocks(project.id)
+                        editor.message = context.getString(if (n > 0) R.string.lean_blocks_updated else R.string.lean_no_blocks)
+                    }
                 }
                 LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
                 LeanActionChip(stringResource(R.string.lean_share_project), palette) { shareProjectZip() }
@@ -650,9 +662,14 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         }
         if (showBackend) {
             val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
+            val shownMode = if (project.serverUrl.isBlank() && project.backendMode.isBlank() && localRuntime.available) {
+                LeanBackend.MODE_ON_DEVICE
+            } else {
+                LeanBackend.modeFor(project.serverUrl, project.backendMode)
+            }
             LeanBackendDialog(
                 currentUrl = serverInput,
-                currentMode = LeanBackend.modeFor(project.serverUrl, project.backendMode),
+                currentMode = shownMode,
                 localRuntimeAvailable = localRuntime.available,
                 localRuntimeReason = localRuntime.reason,
                 palette = palette,

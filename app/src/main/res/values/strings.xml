@@ -3736,6 +3736,15 @@
     <string name="model_preview_failed">Could not update the preview</string>
 
     <!-- Lean 4 Math Studio overlay -->
+    <string name="lean_insert_title">New Lean 4 proof</string>
+    <string name="lean_insert_intro">Create a separate Lean 4 project with a coloured icon that opens its editor and Infoview when tapped.</string>
+    <string name="lean_insert_action">Create proof</string>
+    <string name="lean_icon_edit_title">Edit Lean icon</string>
+    <string name="lean_icon_edit_intro">Change this proof icon’s name and colour.</string>
+    <string name="lean_icon_name">Proof name</string>
+    <string name="lean_icon_color">Icon colour</string>
+    <string name="lean_selection_open">Open proof</string>
+    <string name="lean_selection_edit">Edit Lean icon</string>
     <string name="lean_toolbar">Lean 4 studio</string>
     <string name="lean_requires_note">Open a note page to use the floating Lean 4 studio</string>
     <string name="lean_title">Lean 4</string>
@@ -3800,15 +3809,15 @@
     <string name="lean_project_actions">Project actions</string>
     <string name="lean_backend">Backend</string>
     <string name="lean_backend_title">Lean 4 backend</string>
-    <string name="lean_backend_subtitle">Choose how the studio reaches a Lean 4 LSP server. Editing, snapshots, exports and canvas tools always work offline without one.</string>
+    <string name="lean_backend_subtitle">Choose how the studio checks proofs. The built-in on-device runtime needs no Termux, server, URL or WebSocket.</string>
     <string name="lean_backend_offline">Offline only</string>
     <string name="lean_backend_offline_hint">No server connection. Local sorry/error status and all file and canvas tools still work.</string>
     <string name="lean_backend_companion">Companion PC / cloud</string>
     <string name="lean_backend_companion_hint">Run lean4web or a Lean 4 WebSocket LSP bridge on your PC, university server or GitHub Codespace.</string>
     <string name="lean_backend_companion_steps">lean4web endpoint: wss://host/websocket/&lt;project&gt;
 Over LAN/Tailscale use wss://. For plain ws:// forward the port to 127.0.0.1 with SSH or Tailscale.</string>
-    <string name="lean_backend_ondevice">On-device offline (Termux + proot)</string>
-    <string name="lean_backend_ondevice_hint">For high-RAM tablets (8 GB+): run Ubuntu ARM64 with proot-distro and a local Lean 4 server.</string>
+    <string name="lean_backend_ondevice">On-device built-in (Lean 4 arm64)</string>
+    <string name="lean_backend_ondevice_hint">Runs the bundled Lean 4 compiler and Core/Std libraries completely offline on this device — no Termux, server URL or WebSocket needed.</string>
     <string name="lean_backend_ondevice_steps">In Termux (F-Droid):
 pkg install proot-distro
 proot-distro install ubuntu
@@ -3822,9 +3831,9 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="lean_backend_clear">Disconnect</string>
     <string name="lean_backend_lean4web_hint">lean4web URLs end with /websocket/&lt;project&gt;, for example /websocket/mathlib.</string>
     <string name="lean_local_runtime_use">Use built-in runtime</string>
-    <string name="lean_local_runtime_ready">Built-in Lean 4 runtime is available: Core Lean 4 + Std run completely offline with no server or network.</string>
+    <string name="lean_local_runtime_ready">Built-in Lean 4 runtime is available: the Lean kernel, elaborator, Infoview and Core/Std libraries run completely offline with no server, WebSocket or network.</string>
     <string name="lean_local_runtime_missing">Built-in Lean 4 runtime is not packaged in this build (%1$s). Add liblean.so and Core/Std .olean files, or use a loopback/companion server.</string>
-    <string name="lean_local_runtime_error">Could not start the built-in Lean 4 runtime</string>
+    <string name="lean_local_runtime_error">Could not start the built-in Lean 4 runtime. Reinstall the app to restore the bundled compiler, or choose another backend.</string>
     <string name="lean_server_local_placeholder">Built-in local runtime (leave blank)</string>
     <string name="lean_backend_hybrid_hint">Best hybrid setup: Core/Std proofs run locally on-device; switch to Companion only for Mathlib or heavy projects.</string>
     <string name="lean_explorer">Explorer</string>
@@ -3948,4 +3957,5 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="html_edit_intro">Edit this HTML item’s source, appearance and access settings.</string>
     <string name="html_page_title">Page title</string>
     <string name="html_edit_zip_unsupported">ZIP sites cannot be replaced here; edit the HTML code or reinsert the page.</string>
+    <string name="lean_insert_menu">Lean 4 proof</string>
 </resources>

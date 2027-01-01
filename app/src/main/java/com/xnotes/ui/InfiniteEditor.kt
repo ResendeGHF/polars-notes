@@ -259,6 +259,7 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         onStickyColorDot = { item, anchor -> onStickyColorDot?.invoke(item, anchor) },
         onStickyEditText = { onStickyEditText?.invoke(it) == true },
         onMathInstanceTap = { tapMathInstance(it) },
+        onLeanAnchorTap = { tapLeanAnchor(it) },
         onBrowserAnchorTap = { tapBrowserAnchor(it) },
         onUserMovedView = { AudioPlayback.userMoved(this) },
     )
@@ -1883,6 +1884,19 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
     override fun toggleSelectedStickyCollapsed() {
         val item = singleSelectedSticky ?: return
         toggleStickyCollapsed(item)
+    }
+
+    override val singleSelectedLeanAnchor: com.xnotes.core.model.LeanAnchorItem?
+        get() = selection.items.singleOrNull() as? com.xnotes.core.model.LeanAnchorItem
+
+    override fun openSelectedLeanAnchor() {
+        val item = singleSelectedLeanAnchor ?: return
+        openLeanAnchor(item)
+    }
+
+    override fun editSelectedLeanAnchor() {
+        val item = singleSelectedLeanAnchor ?: return
+        onLeanAnchorEdit?.invoke(item)
     }
 
     override val singleSelectedBrowserAnchor: com.xnotes.core.model.BrowserAnchorItem?
@@ -4178,6 +4192,95 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         selection.select(listOf(item))
         publishOverlay()
         return item
+    }
+
+    /** Add a Lean proof icon for [project] at [atContent] or the view centre, undoably. */
+    fun insertLeanAnchor(
+        project: com.xnotes.core.model.LeanProject,
+        atContent: Pt? = null,
+        color: com.xnotes.core.model.Rgba = com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR,
+    ): com.xnotes.core.model.LeanAnchorItem? {
+        if (layerBlocked()) return null
+        val centre = atContent ?: viewport.centerContent
+        val size = com.xnotes.core.model.LeanAnchorItem.ICON_SIZE
+        val rect = com.xnotes.core.geometry.Rect(centre.x - size / 2.0, centre.y - size / 2.0, size, size)
+        val item = com.xnotes.core.model.LeanAnchorItem(
+            rect = rect,
+            projectId = project.id,
+            title = project.name.ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE },
+            status = project.status,
+            color = color,
+        )
+        item.uid = java.util.UUID.randomUUID().toString()
+        if (!commitItem(item)) return null
+        selection.select(listOf(item))
+        publishOverlay()
+        return item
+    }
+
+    fun tapLeanAnchor(item: com.xnotes.core.model.LeanAnchorItem): Boolean {
+        onLeanAnchorOpen?.invoke(item)
+        return onLeanAnchorOpen != null
+    }
+
+    var onLeanAnchorOpen: ((com.xnotes.core.model.LeanAnchorItem) -> Unit)? = null
+    var onLeanAnchorEdit: ((com.xnotes.core.model.LeanAnchorItem) -> Unit)? = null
+
+    fun openLeanAnchor(item: com.xnotes.core.model.LeanAnchorItem) {
+        onLeanAnchorOpen?.invoke(item)
+    }
+
+    /** Delete a canvas Lean project and all of its icon items as one undoable step. */
+    fun deleteLeanProjectWithAnchors(project: com.xnotes.core.model.LeanProject, index: Int, anchors: List<Pair<Int, com.xnotes.core.model.LeanAnchorItem>>): Boolean {
+        if (layerBlocked()) return false
+        val cmd = com.xnotes.core.history.DeleteLeanProjectOnCanvas(document, project, index, anchors)
+        cmd.redo()
+        var droppedSelected = false
+        for ((_, item) in anchors) if (selection.items.any { it === item }) droppedSelected = true
+        if (droppedSelected) selection.select(emptyList())
+        history.push(cmd)
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
+    }
+
+    /** Refresh every icon for [projectId] after its project name/status changes; marks dirty. */
+    fun syncLeanAnchors(projectId: String, title: String, status: String) {
+        val changed = document.items.filterIsInstance<com.xnotes.core.model.LeanAnchorItem>()
+            .filter { it.projectId == projectId && (it.title != title || it.status != status) }
+        if (changed.isEmpty()) return
+        for (item in changed) {
+            item.title = title
+            item.status = status
+        }
+        document.itemsChanged(changed)
+        markDirty()
+        refresh()
+        publishOverlay()
+    }
+
+    /** Mark the canvas dirty after Lean project source/meta changed (no icon geometry change). */
+    fun notifyLeanProjectDataChanged() {
+        markDirty()
+    }
+
+    /** Rename/recolour a Lean icon as one undoable canvas edit. */
+    fun renameLeanAnchor(item: com.xnotes.core.model.LeanAnchorItem, title: String, color: com.xnotes.core.model.Rgba): Boolean {
+        if (!document.holds(item) || layerBlocked()) return false
+        if (item.title == title && item.color == color) return true
+        val before = item.snapshotGeometry()
+        item.title = title
+        item.color = color
+        val after = item.snapshotGeometry()
+        val cmd = com.xnotes.core.history.TransformItems(listOf(item), listOf(before), listOf(after))
+        cmd.redo()
+        document.itemsChanged(listOf(item))
+        history.push(com.xnotes.core.infinite.OnCanvas(document, cmd, listOf(item)))
+        markDirty()
+        refresh()
+        publishOverlay()
+        return true
     }
 
     fun storeBrowserSession(item: com.xnotes.core.model.BrowserAnchorItem) {

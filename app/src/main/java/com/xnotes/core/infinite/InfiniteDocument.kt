@@ -7,6 +7,7 @@ import com.xnotes.core.model.PageSize
 import com.xnotes.core.model.PageStyle
 import com.xnotes.core.model.Rgba
 import com.xnotes.core.model.layerless
+import com.xnotes.core.model.deepCopyLean
 import com.xnotes.core.util.Paths
 import java.util.IdentityHashMap
 
@@ -72,6 +73,8 @@ class InfiniteDocument(
     /** Schema version read from the bundle manifest (or the current version for a new canvas). */
     var formatVersion: Int = 3,
 ) {
+    /** Lean 4 projects/proofs anchored by icon items on this canvas (same model as paged notes). */
+    val leanProjects: MutableList<com.xnotes.core.model.LeanProject> = mutableListOf()
 
     /** Something that must be patched when the item list changes: the GL geometry store. */
     interface Listener {
@@ -131,6 +134,7 @@ class InfiniteDocument(
         val copy = InfiniteDocument(dpi, path, displayName, dirty, background, waypoints.toMutableList(), lastView, created, mathStudioJson, layers = layers.copy(), fileId = fileId, formatVersion = formatVersion)
         copy.backing.addAll(backing)
         copy.layers.restore(layers)
+        copy.leanProjects.addAll(leanProjects.deepCopyLean())
         return copy
     }
 

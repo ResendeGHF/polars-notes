@@ -1024,6 +1024,10 @@ class DocumentCodec(
         j.name("lean_project").value(item.projectId)
         j.name("lean_title").value(item.title)
         j.name("lean_status").value(item.status)
+        if (item.color != com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR) {
+            j.name("color")
+            writeRgba(j, item.color)
+        }
         if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
         item.sync?.let { writeSync(j, it) }
         if (item.locked) j.name("locked").value(true)
@@ -2697,10 +2701,16 @@ class DocumentCodec(
 
     private fun buildLeanAnchor(s: ItemScratch): com.xnotes.core.model.LeanAnchorItem? {
         val pid = s.leanProject?.takeIf { it.isNotBlank() } ?: return null
-        val rect = s.rect ?: com.xnotes.core.geometry.Rect(0.0, 0.0, com.xnotes.core.model.LeanAnchorItem.WIDTH, com.xnotes.core.model.LeanAnchorItem.HEIGHT)
+        val raw = s.rect ?: com.xnotes.core.geometry.Rect(0.0, 0.0, com.xnotes.core.model.LeanAnchorItem.WIDTH, com.xnotes.core.model.LeanAnchorItem.HEIGHT)
+        val w = com.xnotes.core.model.LeanAnchorItem.WIDTH
+        val h = com.xnotes.core.model.LeanAnchorItem.HEIGHT
+        // Older notes stored a wide 238x58 card; migrate it to the square icon around its centre.
+        val rect = if (raw.w == w && raw.h == h) raw
+            else com.xnotes.core.geometry.Rect(raw.centerX - w / 2.0, raw.centerY - h / 2.0, w, h)
         return com.xnotes.core.model.LeanAnchorItem(
-            rect, pid, s.leanTitle?.takeIf { it.isNotBlank() } ?: "Untitled.lean",
+            rect, pid, s.leanTitle?.takeIf { it.isNotBlank() } ?: com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE,
             s.leanStatus?.takeIf { it.isNotBlank() } ?: "unchecked",
+            s.linkColor ?: com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR,
         ).also {
             it.locked = s.locked
             it.link = s.link

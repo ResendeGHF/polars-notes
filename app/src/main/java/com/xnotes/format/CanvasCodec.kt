@@ -33,6 +33,7 @@ import com.xnotes.core.model.ShapeItem
 import com.xnotes.core.model.ShapeLabel
 import com.xnotes.core.model.StickyNoteItem
 import com.xnotes.core.model.Stroke
+import com.xnotes.core.model.deepCopyLean
 import com.xnotes.core.model.SyncMark
 import com.xnotes.core.model.TapeItem
 import com.xnotes.core.model.TapeMode
@@ -90,6 +91,11 @@ class XCanvasFormatException(message: String) : Exception(message)
  * model defaults, and new optional fields are written only when set so older readers stay
  * compatible. Strokes stay editable vector samples; nothing is flattened.
  */
+private const val MAX_CANVAS_LEAN_PROJECTS = 128
+private const val MAX_CANVAS_LEAN_FILES = 64
+private const val MAX_CANVAS_LEAN_SOURCE_CHARS = 200_000
+private const val MAX_CANVAS_LEAN_GOAL_CHARS = 20_000
+
 class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: TextMeasurer) {
 
     /** Thrown out of [write] when [isCancelled] turns true mid-copy, so the caller can discard the partial file. */
@@ -245,6 +251,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             j.endArray()
         }
         doc.mathStudioJson?.takeIf { it.isNotEmpty() }?.let { j.name("math_studio").value(it) }
+        if (doc.leanProjects.isNotEmpty()) writeLeanProjects(j, doc.leanProjects)
         j.name("items").beginArray()
         val nextAsset = intArrayOf(0)
         val nextAudio = intArrayOf(0)
@@ -283,6 +290,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             is NoteLinkItem -> writeNoteLink(j, item, ids[item])
             is StickyNoteItem -> writeSticky(j, item, ids[item])
             is com.xnotes.core.model.MathStudioInstanceItem -> writeMathInstance(j, item, ids[item])
+            is com.xnotes.core.model.LeanAnchorItem -> writeLeanAnchor(j, item, ids[item])
             is com.xnotes.core.model.BrowserAnchorItem -> writeBrowserAnchor(j, item, ids[item])
             is TextItem -> writeText(j, item, ids[item])
             else -> {} // unrecognized kinds are not written
@@ -679,6 +687,120 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         j.endObject()
     }
 
+    private fun writeLeanAnchor(j: JsonWrite, item: com.xnotes.core.model.LeanAnchorItem, id: Int?) {
+        j.beginObject()
+        j.name("kind").value(com.xnotes.core.model.LeanAnchorItem.KIND)
+        id?.let { j.name("id").value(it) }
+        j.name("rect").beginArray().value(item.rect.x).value(item.rect.y).value(item.rect.w).value(item.rect.h).endArray()
+        j.name("lean_project").value(item.projectId)
+        j.name("lean_title").value(item.title)
+        j.name("lean_status").value(item.status)
+        if (item.color != com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR) {
+            j.name("color")
+            writeRgba(j, item.color)
+        }
+        if (item.uid.isNotEmpty()) j.name("uid").value(item.uid)
+        item.sync?.let { writeSync(j, it) }
+        if (item.locked) j.name("locked").value(true)
+        item.link?.let { j.name("link").value(it) }
+        item.group?.let { j.name("group").value(it) }
+        if (item.layer != 0) j.name("layer").value(item.layer)
+        if (item.omittedBy != 0) j.name("omitted_by").value(item.omittedBy)
+        j.endObject()
+    }
+
+    private fun writeLeanProjects(j: JsonWrite, projects: List<com.xnotes.core.model.LeanProject>) {
+        j.name("lean_projects").beginArray()
+        for (p in projects.take(MAX_CANVAS_LEAN_PROJECTS)) {
+            j.beginObject()
+            j.name("id").value(p.id.take(120))
+            j.name("name").value(p.name.take(120))
+            j.name("toolchain").value(p.toolchain.take(120))
+            j.name("active_file").value(p.activeFile.coerceAtLeast(0))
+            if (p.serverUrl.isNotBlank()) j.name("server_url").value(p.serverUrl.take(2048))
+            if (p.backendMode.isNotBlank()) j.name("backend_mode").value(p.backendMode.take(32))
+            j.name("status").value(p.status.take(32))
+            if (p.cachedGoal.isNotBlank()) j.name("goal").value(p.cachedGoal.take(MAX_CANVAS_LEAN_GOAL_CHARS))
+            if (p.updatedAt > 0L) j.name("updated_at").value(p.updatedAt.toDouble())
+            j.name("files").beginArray()
+            for (f in p.files.take(MAX_CANVAS_LEAN_FILES)) {
+                j.beginObject()
+                j.name("name").value(f.name.take(120))
+                j.name("source").value(f.source.take(MAX_CANVAS_LEAN_SOURCE_CHARS))
+                j.endObject()
+            }
+            j.endArray()
+            j.endObject()
+        }
+        j.endArray()
+    }
+
+    private fun parseLeanProjects(p: JsonPull, into: MutableList<com.xnotes.core.model.LeanProject>) {
+        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); return }
+        p.beginArray()
+        while (p.hasNext()) {
+            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+            var id = ""
+            var name = "Untitled.lean"
+            var toolchain = com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN
+            var active = 0
+            var serverUrl = ""
+            var backendMode = ""
+            var status = "unchecked"
+            var goal = ""
+            var updatedAt = 0L
+            val files = ArrayList<com.xnotes.core.model.LeanFile>()
+            p.beginObject()
+            while (p.hasNext()) {
+                when (p.nextName()) {
+                    "id" -> id = stringOr(p, "").take(120)
+                    "name" -> name = stringOr(p, name).take(120).ifBlank { "Untitled.lean" }
+                    "toolchain" -> toolchain = stringOr(p, toolchain).take(120).ifBlank { com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN }
+                    "active_file" -> active = intOr(p, 0).coerceAtLeast(0)
+                    "server_url" -> serverUrl = stringOrNull(p)?.take(2048).orEmpty()
+                    "backend_mode" -> backendMode = stringOr(p, "").take(32)
+                    "status" -> status = stringOr(p, "unchecked").take(32)
+                    "goal" -> goal = stringOr(p, "").take(MAX_CANVAS_LEAN_GOAL_CHARS)
+                    "updated_at" -> updatedAt = doubleOr(p, 0.0).toLong()
+                    "files" -> {
+                        if (p.peek() != JsonPull.Token.BEGIN_ARRAY) { p.skipValue(); continue }
+                        p.beginArray()
+                        while (p.hasNext()) {
+                            if (p.peek() != JsonPull.Token.BEGIN_OBJECT) { p.skipValue(); continue }
+                            var fn = "Main.lean"
+                            var src = ""
+                            p.beginObject()
+                            while (p.hasNext()) {
+                                when (p.nextName()) {
+                                    "name" -> fn = stringOr(p, "Main.lean").take(120).ifBlank { "Main.lean" }
+                                    "source" -> src = stringOr(p, "").take(MAX_CANVAS_LEAN_SOURCE_CHARS)
+                                    else -> p.skipValue()
+                                }
+                            }
+                            p.endObject()
+                            if (files.size < MAX_CANVAS_LEAN_FILES) files.add(com.xnotes.core.model.LeanFile(fn, src))
+                        }
+                        p.endArray()
+                    }
+                    else -> p.skipValue()
+                }
+            }
+            p.endObject()
+            if (files.isEmpty()) files.add(com.xnotes.core.model.LeanFile("Main.lean", ""))
+            if (into.size < MAX_CANVAS_LEAN_PROJECTS) {
+                into.add(
+                    com.xnotes.core.model.LeanProject(
+                        id = id.ifBlank { java.util.UUID.randomUUID().toString() },
+                        name = name, files = files, activeFile = active.coerceIn(0, files.lastIndex),
+                        toolchain = toolchain, serverUrl = serverUrl, status = status, cachedGoal = goal, updatedAt = updatedAt,
+                        backendMode = backendMode,
+                    ),
+                )
+            }
+        }
+        p.endArray()
+    }
+
     private fun writeBrowserAnchor(j: JsonWrite, item: com.xnotes.core.model.BrowserAnchorItem, id: Int?) {
         j.beginObject()
         j.name("kind").value(com.xnotes.core.model.BrowserAnchorItem.KIND)
@@ -950,6 +1072,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         doc.lastView = m.view
         doc.waypoints.addAll(m.waypoints)
         doc.mathStudioJson = m.mathStudio
+        doc.leanProjects.addAll(m.leanProjects.deepCopyLean())
 
         // Image entries stream out of the zip after the manifest, so image items materialize only
         // now that their files exist; the recorded slot restores each one's z-order position.
@@ -1101,6 +1224,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var background = CanvasBackground()
         var view: Waypoint? = null
         var mathStudio: String? = null
+        val leanProjects = ArrayList<com.xnotes.core.model.LeanProject>()
         val waypoints = ArrayList<Waypoint>()
         val items = ArrayList<CanvasItem>()
         val images = ArrayList<Pending>()
@@ -1180,6 +1304,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "background" -> m.background = parseBackground(p)
                 "view" -> m.view = parseWaypoint(p, named = false)
                 "math_studio" -> m.mathStudio = stringOrNull(p)
+                "lean_projects" -> parseLeanProjects(p, m.leanProjects)
                 "waypoints" -> parseWaypoints(p, m.waypoints)
                 "layers" -> m.layers = LayerJson.read(p)
                 "active_layer" -> m.activeLayer = LayerJson.activeOrNull(p)
@@ -1347,6 +1472,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
         var stickyInk: MutableList<Stroke>? = null
         var mathInstanceName: String? = null
         var mathInstanceJson: String? = null
+        var leanProject: String? = null
+        var leanTitle: String? = null
+        var leanStatus: String? = null
         var browserTitle: String? = null
         var browserUrl: String? = null
         var browserHtml: String? = null
@@ -1481,6 +1609,9 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
                 "ink" -> s.stickyInk = parseStickyInk(p)
                 "math_json" -> s.mathInstanceJson = stringOr(p, "")
                 "math_name" -> s.mathInstanceName = stringOr(p, "")
+                "lean_project" -> s.leanProject = stringOr(p, "")
+                "lean_title" -> s.leanTitle = stringOr(p, "")
+                "lean_status" -> s.leanStatus = stringOr(p, "unchecked")
                 "browser_title" -> s.browserTitle = stringOr(p, "")
                 "browser_url" -> s.browserUrl = stringOr(p, "")
                 "browser_html" -> s.browserHtml = stringOr(p, "")
@@ -1549,6 +1680,7 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             NoteLinkItem.KIND -> buildNoteLink(s)?.let { items.add(it) }
             StickyNoteItem.KIND -> buildSticky(s)?.let { items.add(it) }
             com.xnotes.core.model.MathStudioInstanceItem.KIND -> buildMathInstance(s)?.let { items.add(it) }
+            com.xnotes.core.model.LeanAnchorItem.KIND -> buildLeanAnchor(s)?.let { items.add(it) }
             com.xnotes.core.model.BrowserAnchorItem.KIND -> buildBrowserAnchor(s)?.let { items.add(it) }
             TextItem.KIND -> buildText(s)?.also { it.uid = s.uid ?: "" }?.takeIf { it.text.isNotBlank() }?.let { items.add(it) }
             else -> {} // unrecognized kinds are skipped (forgiving)
@@ -1657,6 +1789,27 @@ class CanvasCodec(private val imageCodec: ImageCodec, private val textMeasurer: 
             ink = (s.stickyInk ?: mutableListOf()).mapTo(mutableListOf()) { Stroke(it) },
             measurer = textMeasurer,
         )
+    }
+
+    private fun buildLeanAnchor(s: ItemScratch): com.xnotes.core.model.LeanAnchorItem? {
+        val pid = s.leanProject?.takeIf { it.isNotBlank() } ?: return null
+        val raw = s.rect ?: com.xnotes.core.geometry.Rect(0.0, 0.0, com.xnotes.core.model.LeanAnchorItem.WIDTH, com.xnotes.core.model.LeanAnchorItem.HEIGHT)
+        val w = com.xnotes.core.model.LeanAnchorItem.WIDTH
+        val h = com.xnotes.core.model.LeanAnchorItem.HEIGHT
+        val rect = if (raw.w == w && raw.h == h) raw
+            else com.xnotes.core.geometry.Rect(raw.centerX - w / 2.0, raw.centerY - h / 2.0, w, h)
+        return com.xnotes.core.model.LeanAnchorItem(
+            rect, pid, s.leanTitle?.takeIf { it.isNotBlank() } ?: com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE,
+            s.leanStatus?.takeIf { it.isNotBlank() } ?: "unchecked",
+            s.linkColor ?: com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR,
+        ).also {
+            it.uid = s.uid ?: ""
+            it.locked = s.locked
+            it.link = s.link
+            it.sync = s.rec?.let { r -> com.xnotes.core.model.SyncMark(r, s.recMs) }
+            it.group = s.group
+            it.layer = s.layer
+        }
     }
 
     private fun buildBrowserAnchor(s: ItemScratch): com.xnotes.core.model.BrowserAnchorItem? {

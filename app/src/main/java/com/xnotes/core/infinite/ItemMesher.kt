@@ -137,6 +137,7 @@ object ItemMesher {
             is TapeItem -> meshTape(item, tolerance)
             is StickyNoteItem -> meshSticky(item, tolerance)
             is MathStudioInstanceItem -> meshMathInstance(item, tolerance)
+            is com.xnotes.core.model.LeanAnchorItem -> meshLeanAnchor(item, tolerance)
             is BrowserAnchorItem -> meshBrowserAnchor(item, tolerance)
             else -> null // images carry a texture rather than a colour, and take their own path
         }
@@ -380,6 +381,98 @@ object ItemMesher {
             for (line in labelMeasurer.outlineLines(labelLayout.text, labelLayout.font, labelBox.w, MathStudioInstanceItem.LABEL_FLAGS)) {
                 ShapeTessellator.textPart(line.contours, item.labelColor()) { Pt(labelBox.x + line.origin.x + it.x, textTop + line.origin.y + it.y) }?.let { parts.add(it) }
             }
+        }
+        return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
+    }
+
+    /** Lean proof icon: coloured rounded badge with a λ glyph, status dot and caption plate. */
+    private fun meshLeanAnchor(item: com.xnotes.core.model.LeanAnchorItem, tolerance: Double): MeshedItem? {
+        val parts = ArrayList<MeshPart>()
+        fun add(builder: MeshBuilder, color: Rgba, covers: Boolean = false) {
+            if (builder.isEmpty) return
+            parts.add(
+                MeshPart(
+                    builder.build(),
+                    color,
+                    if (color.a >= 255) InkPass.OPAQUE else InkPass.TRANSLUCENT,
+                    covers = covers,
+                ),
+            )
+        }
+        val b = item.iconRect()
+        val paper = item.color.withAlpha(255)
+        val edge = shadeColor(item.color, 0.18)
+        val fg = if (item.color.luminance() > 0.5) Rgba(28, 32, 40, 255) else Rgba(248, 250, 252, 255)
+        val body = MathStudioInstanceItem.roundedOutline(b, com.xnotes.core.model.LeanAnchorItem.RADIUS, 8)
+        MeshBuilder().also { shadow ->
+            shadow.polygon(MathStudioInstanceItem.roundedOutline(Rect(b.x, b.y + 1.2, b.w, b.h), com.xnotes.core.model.LeanAnchorItem.RADIUS, 8))
+            add(shadow, Rgba(0, 0, 0, 28))
+        }
+        MeshBuilder().also { fill ->
+            fill.polygon(body)
+            add(fill, paper, covers = true)
+        }
+        MeshBuilder().also { stroke ->
+            stroke.polylineRibbon(body, 0.6, true, tolerance)
+            add(stroke, edge)
+        }
+        // λ glyph.
+        val glyphFont = FontSpec(22.0, FontFace.SANS, bold = true)
+        val glyph = "λ"
+        val gw = labelMeasurer.advances(glyph, glyphFont).sum()
+        val gh = labelMeasurer.lineHeight(glyphFont)
+        val gx = b.centerX - gw / 2.0
+        val gy = b.centerY - gh / 2.0
+        for (line in labelMeasurer.outlineLines(glyph, glyphFont, b.w, com.xnotes.core.pal.TextFlags(wordWrap = false, alignLeft = true, alignTop = true))) {
+            ShapeTessellator.textPart(line.contours, fg.withAlpha(240)) {
+                Pt(gx + line.origin.x + it.x, gy + line.origin.y + it.y)
+            }?.let { parts.add(it) }
+        }
+        // Status badge at bottom-right.
+        val st = com.xnotes.core.model.LeanStatus.fromId(item.status)
+        val accent = when (st) {
+            com.xnotes.core.model.LeanStatus.VERIFIED -> Rgba(34, 160, 78, 255)
+            com.xnotes.core.model.LeanStatus.SORRY -> Rgba(245, 158, 11, 255)
+            com.xnotes.core.model.LeanStatus.ERROR -> Rgba(220, 68, 55, 255)
+            com.xnotes.core.model.LeanStatus.UNCHECKED -> Rgba(128, 138, 152, 255)
+        }
+        val bc = Pt(b.right - 11.0, b.bottom - 11.0)
+        MeshBuilder().also { c ->
+            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + 7.2 * kotlin.math.cos(a), bc.y + 7.2 * kotlin.math.sin(a)) })
+            add(c, Rgba(250, 251, 253, 255))
+        }
+        MeshBuilder().also { c ->
+            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + 5.4 * kotlin.math.cos(a), bc.y + 5.4 * kotlin.math.sin(a)) })
+            add(c, accent)
+        }
+        // Caption plate.
+        val lb = item.labelRect()
+        MeshBuilder().also { fill ->
+            fill.polygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6))
+            add(fill, paper, covers = true)
+        }
+        MeshBuilder().also { stroke ->
+            stroke.polylineRibbon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), 0.45, true, tolerance)
+            add(stroke, edge.withAlpha(160))
+        }
+        val font = FontSpec(8.5, FontFace.SANS, bold = true)
+        val maxW = (lb.w - 12.0).coerceAtLeast(1.0)
+        var text = item.title.trim().ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE }
+        fun textWidth(s: String): Double = labelMeasurer.advances(s, font).sum()
+        if (textWidth(text) > maxW) {
+            var lo = 0; var hi = text.length
+            while (lo < hi) {
+                val mid = (lo + hi + 1) / 2
+                if (textWidth(text.substring(0, mid).trimEnd() + "…") <= maxW) lo = mid else hi = mid - 1
+            }
+            text = if (lo <= 0) "…" else text.substring(0, lo).trimEnd() + "…"
+        }
+        val lineHeight = labelMeasurer.lineHeight(font).coerceAtLeast(1.0)
+        val textTop = MathStudioInstanceItem.labelTextTop(lb, lineHeight)
+        for (line in labelMeasurer.outlineLines(text, font, lb.w, com.xnotes.core.pal.TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER))) {
+            ShapeTessellator.textPart(line.contours, fg.withAlpha(230)) {
+                Pt(lb.x + line.origin.x + it.x, textTop + line.origin.y + it.y)
+            }?.let { parts.add(it) }
         }
         return if (parts.isEmpty()) null else MeshedItem(parts, item.paintBounds())
     }

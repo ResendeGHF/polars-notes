@@ -123,6 +123,8 @@ val com.xnotes.core.tools.SelectionAction.labelRes: Int
         com.xnotes.core.tools.SelectionAction.STICKY_TOGGLE -> R.string.sticky_note_collapse
         com.xnotes.core.tools.SelectionAction.MATH_INSTANCE_OPEN -> R.string.math_instance_open
         com.xnotes.core.tools.SelectionAction.MATH_INSTANCE_EDIT -> R.string.math_instance_edit
+        com.xnotes.core.tools.SelectionAction.LEAN_OPEN -> R.string.lean_selection_open
+        com.xnotes.core.tools.SelectionAction.LEAN_EDIT -> R.string.lean_selection_edit
         com.xnotes.core.tools.SelectionAction.BROWSER_OPEN -> R.string.browser_open
         com.xnotes.core.tools.SelectionAction.BROWSER_EDIT -> R.string.html_edit
     }

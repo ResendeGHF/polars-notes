@@ -2859,7 +2859,7 @@ class CanvasState(
         r.translate(pr.left, pr.top)
         applyPageTransform(r, page)
         paintItem(item, r)
-        val isFrontIcon2 = item is com.xnotes.core.model.StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem || item is com.xnotes.core.model.BrowserAnchorItem
+        val isFrontIcon2 = item is com.xnotes.core.model.StickyNoteItem || item is com.xnotes.core.model.MathStudioInstanceItem || item is com.xnotes.core.model.LeanAnchorItem || item is com.xnotes.core.model.BrowserAnchorItem
         if (!isFrontIcon2) {
             // Keep sticky notes and Math instances in front of the fresh ink they overlap.
             val bounds = item.cullBounds()

@@ -1,0 +1,4 @@
+[submodule "polars-lean4-android"]
+	path = polars-lean4-android
+	url = https://github.com/ResendeGHF/polars-lean4-android.git
+	branch = main

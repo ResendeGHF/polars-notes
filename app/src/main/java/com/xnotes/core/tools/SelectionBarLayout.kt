@@ -44,6 +44,8 @@ enum class SelectionAction(val id: String, val onBarByDefault: Boolean) {
     STICKY_TOGGLE("sticky_toggle", false),
     MATH_INSTANCE_OPEN("math_instance_open", false),
     MATH_INSTANCE_EDIT("math_instance_edit", false),
+    LEAN_OPEN("lean_open", true),
+    LEAN_EDIT("lean_edit", false),
     BROWSER_OPEN("browser_open", true),
     BROWSER_EDIT("browser_edit", true);
 

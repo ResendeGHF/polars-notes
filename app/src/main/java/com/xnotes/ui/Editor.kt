@@ -1791,6 +1791,23 @@ class Editor(
         openHtmlIconEditor(item)
     }
 
+    override val singleSelectedLeanAnchor: com.xnotes.core.model.LeanAnchorItem?
+        get() = if (canvasOpen) {
+            infiniteOrNull?.selection?.items?.singleOrNull() as? com.xnotes.core.model.LeanAnchorItem
+        } else {
+            controller.selectedItems().singleOrNull() as? com.xnotes.core.model.LeanAnchorItem
+        }
+
+    override fun openSelectedLeanAnchor() {
+        val item = singleSelectedLeanAnchor ?: return
+        openLeanStudio(item.projectId)
+    }
+
+    override fun editSelectedLeanAnchor() {
+        val item = singleSelectedLeanAnchor ?: return
+        requestLeanIconEdit(item)
+    }
+
     override fun browserAnchorAt(content: com.xnotes.core.geometry.Pt): com.xnotes.core.model.BrowserAnchorItem? {
         if (canvasOpen) return infiniteOrNull?.browserAnchorAt(content)
         val pi = state.pageIndexAtContent(content) ?: return null
@@ -2179,6 +2196,8 @@ class Editor(
             it.onMathInstanceOpen = { item -> openMathInstance(item) }
             it.onBrowserAnchorOpen = { item -> openBrowserAnchor(item) }
             it.onBrowserAnchorEdit = { item -> openHtmlIconEditor(item) }
+            it.onLeanAnchorOpen = { item -> openLeanStudio(item.projectId) }
+            it.onLeanAnchorEdit = { item -> requestLeanIconEdit(item) }
             it.onPaintEdit = { item -> onPaintEdit?.invoke(item) }
             it.onMermaidEdit = { item -> openMermaidEditor(item) }
             it.onCheckStaleMathInstance = { clearStaleMathInstanceTargets() }
@@ -2482,6 +2501,10 @@ class Editor(
 
     /** Bumped whenever page content changes, to refresh thumbnails. */
     var contentVersion by mutableStateOf(0)
+        private set
+
+    /** Bumped when Lean project metadata changes so studio overlays recompose live. */
+    var leanProjectRevision by mutableStateOf(0)
         private set
 
     /** The interactive 3D model preview whose floating viewer is open, if any. */
@@ -3204,6 +3227,9 @@ class Editor(
 
     /** The Lean 4 project whose floating studio window is open, if any. */
     var leanStudioProjectId by mutableStateOf<String?>(null)
+
+    /** Open creation/edit request for a canvas Lean proof icon. */
+    var leanInsertRequest by mutableStateOf<LeanInsertRequest?>(null)
         private set
 
     /** Whether the floating Lean studio is collapsed to its header strip. */
@@ -6095,35 +6121,38 @@ class Editor(
         .replace("\\", "\\textbackslash{}").replace("_", "\\_").replace("%", "\\%")
         .replace("#", "\\#").replace("&", "\\&").replace("{", "\\{").replace("}", "\\}")
 
+    /** The active document's Lean projects (paged note or infinite canvas). */
+    fun leanProjects(): MutableList<com.xnotes.core.model.LeanProject> =
+        if (canvasOpen) infinite.document.leanProjects else state.document.leanProjects
+
     fun leanProject(id: String?): com.xnotes.core.model.LeanProject? =
-        id?.let { key -> state.document.leanProjects.firstOrNull { it.id == key } }
+        id?.let { key -> leanProjects().firstOrNull { it.id == key } }
 
     /** Open the floating Lean 4 studio on [projectId] or the latest project, creating one if needed. */
     fun openLeanStudio(projectId: String? = null) {
-        if (canvasOpen) {
-            message = appContext.getString(R.string.lean_requires_note)
-            return
-        }
-        val doc = state.document
-        val existing = projectId?.let { id -> doc.leanProjects.firstOrNull { it.id == id } }
-        val project = existing ?: doc.leanProjects.lastOrNull() ?: newLeanProject() ?: return
+        val projects = leanProjects()
+        val existing = projectId?.let { id -> projects.firstOrNull { it.id == id } }
+        val project = existing ?: projects.lastOrNull() ?: newLeanProject() ?: return
         leanStudioProjectId = project.id
         leanStudioMinimized = false
     }
 
-    /** Create a new Lean project and pin its status card on the current page. */
+    /** Create a new Lean project and pin its coloured icon on the active page/canvas unless [insertAnchor] is false. */
     fun newLeanProject(
-        name: String = "Untitled.lean",
+        name: String = "Untitled Proof",
         source: String? = null,
         toolchain: String = com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN,
+        atContent: com.xnotes.core.geometry.Pt? = null,
+        color: com.xnotes.core.model.Rgba = com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR,
+        insertAnchor: Boolean = true,
     ): com.xnotes.core.model.LeanProject? {
-        if (canvasOpen || layerBlocked()) return null
-        val doc = state.document
-        val base = name.substringBeforeLast('.').ifBlank { "Untitled" }
-        var candidate = name.ifBlank { "Main.lean" }
+        if (layerBlocked()) return null
+        val projects = leanProjects()
+        val base = com.xnotes.core.model.LeanText.cleanProjectName(name) ?: "Untitled Proof"
+        var candidate = base
         var n = 2
-        while (doc.leanProjects.any { p -> p.files.any { it.name == candidate } }) {
-            candidate = "${base}_${n++}.lean"
+        while (projects.any { it.name.equals(candidate, ignoreCase = true) }) {
+            candidate = "${base}_${n++}".take(80)
         }
         val project = com.xnotes.core.model.LeanProject(
             name = candidate,
@@ -6131,20 +6160,32 @@ class Editor(
             toolchain = toolchain,
             updatedAt = System.currentTimeMillis(),
         )
-        doc.leanProjects.add(project)
-        insertLeanAnchor(project)
-        state.document.dirty = true
-        refreshContent()
-        view.requestRender()
+        projects.add(project)
+        if (insertAnchor) insertLeanAnchor(project, atContent, color)
+        if (canvasOpen) {
+            infiniteOrNull?.notifyLeanProjectDataChanged()
+            contentVersion++
+            view.requestRender()
+        } else {
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+        }
         return project
     }
 
-    /** Place or refresh the canvas status card for [project] on the current paged note. */
+    private fun activeLeanAnchorItem(item: com.xnotes.core.model.LeanAnchorItem): Boolean =
+        if (canvasOpen) infiniteOrNull?.document?.items?.any { it === item } == true
+        else state.document.pages.any { p -> p.items.any { it === item } }
+
+    /** Place or refresh the Lean icon for [project] on the active page or infinite canvas. */
     fun insertLeanAnchor(
         project: com.xnotes.core.model.LeanProject,
         atContent: com.xnotes.core.geometry.Pt? = null,
+        color: com.xnotes.core.model.Rgba = com.xnotes.core.model.LeanAnchorItem.DEFAULT_COLOR,
     ): com.xnotes.core.model.LeanAnchorItem? {
-        if (canvasOpen || layerBlocked()) return null
+        if (canvasOpen) return infinite.insertLeanAnchor(project, atContent, color)
+        if (layerBlocked()) return null
         val doc = state.document
         if (doc.pages.isEmpty()) return null
         val centre = atContent ?: state.viewportToContent(com.xnotes.core.geometry.Pt(state.viewportW / 2.0, state.viewportH / 2.0))
@@ -6157,13 +6198,19 @@ class Editor(
         val x = (local.x - w / 2.0).coerceIn(cover.left, (cover.right - w).coerceAtLeast(cover.left))
         val y = (local.y - h / 2.0).coerceIn(cover.top, (cover.bottom - h).coerceAtLeast(cover.top))
         val item = com.xnotes.core.model.LeanAnchorItem(
-            com.xnotes.core.geometry.Rect(x, y, w, h), project.id, project.displayTitle(), project.status,
+            com.xnotes.core.geometry.Rect(x, y, w, h),
+            project.id,
+            project.name.ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE },
+            project.status,
+            color,
         )
+        item.uid = java.util.UUID.randomUUID().toString()
         addNewPageItem(page, item)
         state.appendToCache(page, item)
         history.push(AddItem(page, item, state.document.layers))
         doc.dirty = true
         refreshContent()
+        controller.selectPlaced(index, listOf(item))
         view.requestRender()
         return item
     }
@@ -6172,30 +6219,44 @@ class Editor(
         state.document.pages.filter { p -> p.items.any { it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId } }
 
     private fun markLeanTouched(pages: List<Page>) {
+        if (canvasOpen) {
+            infiniteOrNull?.notifyLeanProjectDataChanged()
+            contentVersion++
+            return
+        }
         for (p in pages) state.invalidatePage(p)
         state.document.dirty = true
         refreshContent()
         view.requestRender()
     }
 
-    /** Update a project's file source and mark the note dirty (called by the studio's debounced save). */
+    /** Refresh every icon title/status for [projectId] in the active document. */
+    private fun updateLeanAnchors(projectId: String, title: String, status: String) {
+        if (canvasOpen) {
+            infiniteOrNull?.syncLeanAnchors(projectId, title, status)
+            infiniteOrNull?.notifyLeanProjectDataChanged()
+            contentVersion++
+            return
+        }
+        val pages = leanAnchorPages(projectId)
+        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
+            it.title = title
+            it.status = status
+        }
+        markLeanTouched(pages)
+    }
+
+    /** Update a project's file source and mark the active document dirty. */
     fun saveLeanFileSource(projectId: String, fileIndex: Int, source: String) {
         val project = leanProject(projectId) ?: return
         val file = project.files.getOrNull(fileIndex.coerceIn(0, project.files.lastIndex)) ?: return
         if (file.source == source) return
         file.source = source.take(200_000)
         project.updatedAt = System.currentTimeMillis()
-        val pages = leanAnchorPages(projectId)
-        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
-            it.title = project.displayTitle()
-        }
-        markLeanTouched(pages)
+        updateLeanAnchors(projectId, project.name.ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE }, project.status)
     }
 
-    /**
-     * Identity-based save used by the editor's dispose/debounce paths, so deleting or reordering
-     * files mid-edit can never write one file's text into a different index.
-     */
+    /** Identity-based save used by the editor's dispose/debounce paths. */
     fun saveLeanFileSource(projectId: String, file: com.xnotes.core.model.LeanFile, source: String) {
         val project = leanProject(projectId) ?: return
         val index = project.files.indexOfFirst { it === file }
@@ -6302,8 +6363,7 @@ class Editor(
             else -> sourceProject.activeFile
         }.coerceIn(0, sourceProject.files.lastIndex)
         sourceProject.updatedAt = System.currentTimeMillis()
-        val pages = (leanAnchorPages(fromProjectId) + leanAnchorPages(targetProjectId)).distinct()
-        markLeanTouched(pages)
+        markLeanTouched(emptyList())
         return true
     }
 
@@ -6323,34 +6383,26 @@ class Editor(
         return file
     }
 
-    /** Rename a Lean project and refresh its canvas anchor titles. */
+    /** Rename a Lean project and refresh its canvas icon titles. */
     fun renameLeanProject(projectId: String, rawName: String): Boolean {
         val project = leanProject(projectId) ?: return false
         val name = com.xnotes.core.model.LeanText.cleanProjectName(rawName) ?: return false
         if (project.name == name) return true
         project.name = name
         project.updatedAt = System.currentTimeMillis()
-        val pages = leanAnchorPages(projectId)
-        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
-            it.title = project.displayTitle()
-            it.status = project.status
-        }
-        markLeanTouched(pages)
+        updateLeanAnchors(projectId, project.name, project.status)
         return true
     }
 
-    /** Deep-copy a Lean project next to the original and pin a matching canvas anchor. */
+    /** Deep-copy a Lean project next to the original and pin a matching icon. */
     fun duplicateLeanProject(projectId: String): com.xnotes.core.model.LeanProject? {
-        if (canvasOpen || layerBlocked()) return null
-        val doc = state.document
-        val original = leanProject(projectId) ?: return null
-        val stem = original.name.substringBeforeLast('.').ifBlank { "Untitled" }
+        if (layerBlocked()) return null
+        val projects = leanProjects()
+        val original = projects.firstOrNull { it.id == projectId } ?: return null
+        val stem = original.name.ifBlank { "Untitled Proof" }
         var candidate = "${stem}_copy"
         var n = 2
-        while (doc.leanProjects.any { it.name.equals(candidate, ignoreCase = true) ||
-                it.name.equals("$candidate.lean", ignoreCase = true) }) {
-            candidate = "${stem}_copy_${n++}"
-        }
+        while (projects.any { it.name.equals(candidate, ignoreCase = true) }) candidate = "${stem}_copy_${n++}"
         val copy = com.xnotes.core.model.LeanProject(
             name = candidate,
             files = original.files.mapTo(mutableListOf()) { com.xnotes.core.model.LeanFile(it.name, it.source) },
@@ -6362,55 +6414,68 @@ class Editor(
             updatedAt = System.currentTimeMillis(),
             backendMode = original.backendMode,
         )
-        val at = (doc.leanProjects.indexOf(original) + 1).coerceIn(0, doc.leanProjects.size)
-        doc.leanProjects.add(at, copy)
+        val at = (projects.indexOf(original) + 1).coerceIn(0, projects.size)
+        projects.add(at, copy)
         insertLeanAnchor(copy)
-        doc.dirty = true
-        refreshContent()
-        view.requestRender()
+        if (canvasOpen) {
+            infiniteOrNull?.notifyLeanProjectDataChanged()
+            contentVersion++
+        } else {
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
+        }
         return copy
     }
 
     /** Reorder a project in the studio's project list. */
     fun moveLeanProject(projectId: String, toIndex: Int): Boolean {
-        val doc = state.document
-        val project = leanProject(projectId) ?: return false
-        val from = doc.leanProjects.indexOf(project)
-        val to = toIndex.coerceIn(0, doc.leanProjects.lastIndex)
+        val projects = leanProjects()
+        val project = projects.firstOrNull { it.id == projectId } ?: return false
+        val from = projects.indexOf(project)
+        val to = toIndex.coerceIn(0, projects.lastIndex)
         if (from < 0 || from == to) return false
-        doc.leanProjects.removeAt(from)
-        doc.leanProjects.add(to, project)
+        projects.removeAt(from)
+        projects.add(to, project)
         project.updatedAt = System.currentTimeMillis()
-        doc.dirty = true
-        refreshContent()
-        view.requestRender()
+        markLeanTouched(emptyList())
         return true
     }
 
-    /** Delete a Lean project and its canvas anchors as one undoable step. */
+    /** Delete a Lean project and its canvas icons as one undoable step. */
     fun deleteLeanProject(projectId: String): Boolean {
-        if (canvasOpen || layerBlocked()) return false
-        val doc = state.document
         val project = leanProject(projectId) ?: return false
-        val index = doc.leanProjects.indexOf(project)
-        if (index < 0) return false
-        val anchors = ArrayList<Pair<Page, CanvasItem>>()
-        for (page in doc.pages) {
-            for (item in page.items) {
-                if (item is com.xnotes.core.model.LeanAnchorItem && item.projectId == projectId) anchors.add(page to item)
+        if (canvasOpen) {
+            val inf = infiniteOrNull ?: return false
+            val index = inf.document.leanProjects.indexOf(project)
+            if (index < 0) return false
+            val anchors = inf.document.items.mapIndexedNotNull { i, item ->
+                if (item is com.xnotes.core.model.LeanAnchorItem && item.projectId == projectId) i to item else null
             }
+            if (!inf.deleteLeanProjectWithAnchors(project, index, anchors)) return false
+            contentVersion++
+        } else {
+            val doc = state.document
+            val index = doc.leanProjects.indexOf(project)
+            if (index < 0) return false
+            val anchors = ArrayList<Pair<Page, CanvasItem>>()
+            for (page in doc.pages) {
+                for (item in page.items) {
+                    if (item is com.xnotes.core.model.LeanAnchorItem && item.projectId == projectId) anchors.add(page to item)
+                }
+            }
+            val cmd = com.xnotes.core.history.DeleteLeanProject(doc, project, index, anchors)
+            cmd.redo()
+            history.push(cmd)
+            for ((page, _) in anchors) state.invalidatePage(page)
+            doc.dirty = true
+            refreshContent()
+            view.requestRender()
         }
-        val cmd = com.xnotes.core.history.DeleteLeanProject(doc, project, index, anchors)
-        cmd.redo()
-        history.push(cmd)
         if (leanStudioProjectId == projectId) {
-            leanStudioProjectId = doc.leanProjects.lastOrNull()?.id
+            leanStudioProjectId = leanProjects().lastOrNull()?.id
             if (leanStudioProjectId == null) leanStudioMinimized = false
         }
-        for ((page, _) in anchors) state.invalidatePage(page)
-        doc.dirty = true
-        refreshContent()
-        view.requestRender()
         return true
     }
 
@@ -6433,7 +6498,7 @@ class Editor(
             com.xnotes.core.model.LeanText.normalizeFileName(name, "New.lean"),
             project.files.map { it.name },
         )
-        val file = com.xnotes.core.model.LeanFile(candidate, (source ?: "import Mathlib\n\n").take(200_000))
+        val file = com.xnotes.core.model.LeanFile(candidate, (source ?: com.xnotes.core.model.LeanTemplates.NEW_FILE).take(200_000))
         project.files.add(file)
         project.activeFile = project.files.lastIndex
         project.updatedAt = System.currentTimeMillis()
@@ -6458,17 +6523,79 @@ class Editor(
         status?.let { project.status = it }
         goal?.let { project.cachedGoal = it.take(20_000) }
         project.updatedAt = System.currentTimeMillis()
-        val pages = leanAnchorPages(projectId)
-        for (p in pages) for (it in p.items) if (it is com.xnotes.core.model.LeanAnchorItem && it.projectId == projectId) {
-            it.title = project.displayTitle()
-            it.status = project.status
+        updateLeanAnchors(projectId, project.name.ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE }, project.status)
+        leanProjectRevision++
+        // Invalidate Compose/rendering so the studio header, project list and proof icon reflect
+        // live LSP status/goal updates and autosave persists them.
+        if (canvasOpen) {
+            infiniteOrNull?.notifyLeanProjectDataChanged()
+            contentVersion++
+            view.requestRender()
+        } else {
+            state.document.dirty = true
+            refreshContent()
+            view.requestRender()
         }
-        markLeanTouched(pages)
     }
 
     fun minimizeLeanStudio() { leanStudioMinimized = true }
     fun restoreLeanStudio() { leanStudioMinimized = false }
     fun closeLeanStudio() { leanStudioProjectId = null; leanStudioMinimized = false }
+
+    /** Open the unified create/edit modal for a Lean proof icon. */
+    fun requestLeanInsert(atContent: com.xnotes.core.geometry.Pt? = null) {
+        leanInsertRequest = LeanInsertRequest(atContent, null)
+    }
+
+    fun requestLeanIconEdit(item: com.xnotes.core.model.LeanAnchorItem) {
+        if (!activeLeanAnchorItem(item)) return
+        leanInsertRequest = LeanInsertRequest(null, item)
+    }
+
+    fun dismissLeanInsert() {
+        leanInsertRequest = null
+    }
+
+    fun holdsLeanAnchor(item: com.xnotes.core.model.LeanAnchorItem): Boolean = activeLeanAnchorItem(item)
+
+    /** Create a new separate Lean project + coloured icon from the modal. */
+    fun createLeanProjectFromDialog(name: String, color: com.xnotes.core.model.Rgba): Boolean {
+        val request = leanInsertRequest ?: return false
+        val project = newLeanProject(
+            name = name,
+            atContent = request.atContent,
+            color = color,
+        ) ?: return false
+        leanInsertRequest = null
+        return project.id.isNotBlank()
+    }
+
+    /** Rename/recolour a Lean icon and its project, as an undoable edit where applicable. */
+    fun saveLeanIconEdit(item: com.xnotes.core.model.LeanAnchorItem, name: String, color: com.xnotes.core.model.Rgba): Boolean {
+        if (!activeLeanAnchorItem(item)) return false
+        val clean = com.xnotes.core.model.LeanText.cleanProjectName(name) ?: return false
+        val project = leanProject(item.projectId)
+        if (project != null) project.name = clean
+        if (canvasOpen) {
+            val inf = infiniteOrNull ?: return false
+            if (project != null) inf.syncLeanAnchors(project.id, clean, project.status ?: item.status)
+            if (!inf.renameLeanAnchor(item, clean, color)) return false
+            contentVersion++
+            view.requestRender()
+            leanInsertRequest = null
+            return true
+        }
+        val before = item.snapshotGeometry()
+        item.title = clean
+        item.color = color
+        val after = item.snapshotGeometry()
+        val cmd = TransformItems(listOf(item), listOf(before), listOf(after))
+        cmd.redo()
+        history.push(cmd)
+        project?.let { updateLeanAnchors(it.id, clean, it.status ?: item.status) }
+        leanInsertRequest = null
+        return true
+    }
 
     /** Insert generated Lean Markdown + LaTeX as a native rich text block linked to its project. */
     fun placeLeanMarkdown(projectId: String, fileName: String, markdown: String): Boolean {
@@ -6513,8 +6640,9 @@ class Editor(
         text: String,
         kind: String = "goal",
     ): Boolean {
-        if (canvasOpen || layerBlocked()) return false
+        if (layerBlocked()) return false
         val bytes = com.xnotes.platform.LeanSnapshotPainter.png(title, text, kind) ?: return false
+        if (canvasOpen) return infinite.insertImage(bytes, null)
         val file = runCatching {
             java.io.File.createTempFile("leansnap", ".png", imageDir).apply { writeBytes(bytes) }
         }.getOrNull() ?: return false

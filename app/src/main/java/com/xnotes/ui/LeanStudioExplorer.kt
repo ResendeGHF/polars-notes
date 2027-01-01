@@ -75,7 +75,7 @@ internal fun LeanExplorerPanel(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val projects = editor.state.document.leanProjects
+    val projects = editor.leanProjects()
     val activeIndex = project.activeFile.coerceIn(0, project.files.lastIndex.coerceAtLeast(0))
 
     var newProjectOpen by remember { mutableStateOf(false) }

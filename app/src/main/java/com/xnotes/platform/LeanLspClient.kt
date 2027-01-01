@@ -26,6 +26,8 @@ data class LeanLspState(
     val diagnostics: List<LeanDiagnostic> = emptyList(),
     val goal: String = "",
     val message: String? = null,
+    /** True once the server published diagnostics for the current document version. */
+    val checked: Boolean = false,
 )
 
 /**
@@ -39,6 +41,7 @@ data class LeanLspState(
  */
 class LeanLspClient(
     private val endpoint: String,
+    private val stdio: LeanLocalRuntime.Session? = null,
     private val onState: (LeanLspState) -> Unit,
 ) {
     @Volatile private var closed = false
@@ -54,6 +57,7 @@ class LeanLspClient(
     private var initialized = false
     private var latestGoal = ""
     private var diagnostics: List<LeanDiagnostic> = emptyList()
+    private var checked = false
     private var lastLine = 0
     private var lastChar = 0
     private var pendingText = ""
@@ -83,11 +87,13 @@ class LeanLspClient(
             if (initialized) {
                 if (textChanged) {
                     documentVersion++
+                    checked = false
                     val params = JSONObject()
                         .put("textDocument", JSONObject().put("uri", documentUri).put("version", documentVersion))
                         .put("contentChanges", JSONArray().put(JSONObject().put("text", text)))
                     send(JSONObject().put("jsonrpc", "2.0").put("method", "textDocument/didChange").put("params", params))
                     requestGoalLocked(line, character)
+                    emit(LeanLspState("connected", diagnostics, latestGoal, checked = false))
                 } else if (line != oldLine || character != oldChar) {
                     requestGoalLocked(line, character)
                 }
@@ -132,6 +138,15 @@ class LeanLspClient(
 
     private fun runConnection() {
         try {
+            if (stdio != null) {
+                val local = stdio
+                out = local.output
+                emit(LeanLspState("connecting"))
+                sendInitialize()
+                readStdio(local.input)
+                if (!closed) emit(LeanLspState("disconnected"))
+                return
+            }
             val uri = parseEndpoint(endpoint)
             emit(LeanLspState("connecting"))
             val sock = openSocket(uri)
@@ -169,27 +184,38 @@ class LeanLspClient(
             )
             if (accept != expected) throw IllegalStateException("Invalid WebSocket accept key from Lean server")
             runCatching { sock.soTimeout = 0 }
-            // JSON-RPC initialize.
-            synchronized(stateLock) {
-                initId = nextId++
-                val params = JSONObject()
-                    .put("processId", JSONObject.NULL)
-                    .put("rootUri", documentUri.substringBeforeLast('/', ""))
-                    .put("capabilities", JSONObject()
-                        .put("workspace", JSONObject().put("configuration", true))
-                        .put("textDocument", JSONObject()
-                            .put("synchronization", JSONObject().put("didSave", true))
-                            .put("publishDiagnostics", JSONObject())))
-                send(JSONObject().put("jsonrpc", "2.0").put("id", initId).put("method", "initialize").put("params", params))
-            }
+            sendInitialize()
             readFrames(input)
             if (!closed) emit(LeanLspState("disconnected"))
         } catch (e: Throwable) {
+            runCatching { android.util.Log.w("LeanLsp", "connection error", e) }
             if (!closed) emit(LeanLspState("error", message = e.message ?: e.javaClass.simpleName))
         } finally {
             runCatching { socket?.close() }
             socket = null
             out = null
+        }
+    }
+
+    private fun sendInitialize() {
+        synchronized(stateLock) {
+            initId = nextId++
+            val params = JSONObject()
+                .put("processId", JSONObject.NULL)
+                .put("rootUri", documentUri.substringBeforeLast('/', ""))
+                .put("capabilities", JSONObject()
+                    .put("workspace", JSONObject().put("configuration", true))
+                    .put("textDocument", JSONObject()
+                        .put("synchronization", JSONObject().put("didSave", true))
+                        .put("publishDiagnostics", JSONObject())))
+            send(JSONObject().put("jsonrpc", "2.0").put("id", initId).put("method", "initialize").put("params", params))
+        }
+    }
+
+    private fun readStdio(input: InputStream) {
+        while (!closed) {
+            val message = LeanStdioFraming.readMessage(input) ?: break
+            handleMessage(String(message, Charsets.UTF_8))
         }
     }
 
@@ -309,15 +335,15 @@ class LeanLspClient(
                         .put("text", pendingText)
                     send(JSONObject().put("jsonrpc", "2.0").put("method", "textDocument/didOpen")
                         .put("params", JSONObject().put("textDocument", textDoc)))
-                    emit(LeanLspState("connected", diagnostics, latestGoal))
+                    emit(LeanLspState("connected", diagnostics, latestGoal, checked = checked))
                     requestGoalLocked(lastLine, lastChar)
                 } else if (id == goalId) {
                     if (obj.has("result")) {
                         latestGoal = formatGoalResult(obj.opt("result"))
-                        emit(LeanLspState("connected", diagnostics, latestGoal))
+                        emit(LeanLspState("connected", diagnostics, latestGoal, checked = checked))
                     } else {
                         val err = obj.optJSONObject("error")?.optString("message") ?: "Lean server rejected goal request"
-                        emit(LeanLspState("connected", diagnostics, latestGoal, err))
+                        emit(LeanLspState("connected", diagnostics, latestGoal, err, checked = checked))
                     }
                 }
             }
@@ -326,14 +352,23 @@ class LeanLspClient(
         val method = incomingMethod
         when (method) {
             "textDocument/publishDiagnostics" -> {
-                val arr = obj.optJSONObject("params")?.optJSONArray("diagnostics")
+                val params = obj.optJSONObject("params")
+                val arr = params?.optJSONArray("diagnostics")
                 val parsed = parseDiagnostics(arr)
-                synchronized(stateLock) { diagnostics = parsed }
-                emit(LeanLspState(if (initialized) "connected" else "connecting", parsed, latestGoal))
+                val version = if (params?.has("version") == true) params.optInt("version", -1) else -1
+                synchronized(stateLock) {
+                    if (version < 0 || version == documentVersion) {
+                        diagnostics = parsed
+                        checked = initialized
+                    }
+                    emit(LeanLspState(if (initialized) "connected" else "connecting", diagnostics, latestGoal, checked = checked))
+                }
             }
             "window/showMessage" -> {
                 val msg = obj.optJSONObject("params")?.optString("message")
-                emit(LeanLspState(if (initialized) "connected" else "connecting", diagnostics, latestGoal, msg))
+                synchronized(stateLock) {
+                    emit(LeanLspState(if (initialized) "connected" else "connecting", diagnostics, latestGoal, msg, checked = checked))
+                }
             }
         }
     }
@@ -396,6 +431,17 @@ class LeanLspClient(
         if (closed) return
         val payload = obj.toString().toByteArray(Charsets.UTF_8)
         if (payload.size > MAX_FRAME_BYTES) return
+        val local = stdio
+        if (local != null) {
+            runCatching {
+                val framed = LeanStdioFraming.encode(payload)
+                synchronized(writeLock) {
+                    local.output.write(framed)
+                    local.output.flush()
+                }
+            }
+            return
+        }
         runCatching { sendFrame(0x1, payload) }
     }
 
@@ -451,5 +497,9 @@ class LeanLspClient(
             val safeFile = fileName.replace('\\', '/').trimStart('/').ifBlank { "Main.lean" }
             return "file:///lean/$safeProject/$safeFile"
         }
+
+        /** LSP client speaking directly to the built-in native process's stdio (no socket/WebSocket). */
+        fun local(session: LeanLocalRuntime.Session, onState: (LeanLspState) -> Unit): LeanLspClient =
+            LeanLspClient("", session, onState)
     }
 }

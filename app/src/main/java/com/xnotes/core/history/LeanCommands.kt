@@ -35,3 +35,25 @@ private fun <T> MutableList<T>.removeIdentity(target: T): Boolean {
 }
 
 private fun <T> List<T>.containsIdentity(target: T): Boolean = any { it === target }
+
+/** Delete a Lean project and its icon items from an infinite canvas as one undoable step. */
+class DeleteLeanProjectOnCanvas(
+    private val doc: com.xnotes.core.infinite.InfiniteDocument,
+    private val project: LeanProject,
+    private val index: Int,
+    private val anchors: List<Pair<Int, CanvasItem>>,
+) : Command {
+    override fun redo() {
+        for ((_, item) in anchors) doc.remove(item)
+        doc.leanProjects.remove(project)
+    }
+
+    override fun undo() {
+        if (doc.leanProjects.none { it === project }) {
+            doc.leanProjects.add(index.coerceIn(0, doc.leanProjects.size), project)
+        }
+        for ((slot, item) in anchors.sortedBy { it.first }) {
+            if (!doc.holds(item)) doc.add(slot, item)
+        }
+    }
+}

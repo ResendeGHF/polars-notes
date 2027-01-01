@@ -40,7 +40,8 @@ class LeanStudioBundleTest {
             updatedAt = 123456789L,
             backendMode = "companion",
         )
-        val anchor = LeanAnchorItem(Rect(40.0, 50.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "proof-1", "foo", LeanStatus.VERIFIED.id)
+        val anchorColor = LeanAnchorItem.PALETTE[4]
+        val anchor = LeanAnchorItem(Rect(40.0, 50.0, LeanAnchorItem.WIDTH, LeanAnchorItem.HEIGHT), "proof-1", "foo", LeanStatus.VERIFIED.id, anchorColor)
         val doc = Document(pages = mutableListOf(Page(1000.0, 1400.0).apply { items.add(anchor) }))
         doc.leanProjects.add(project)
         val out = ByteArrayOutputStream()
@@ -65,6 +66,7 @@ class LeanStudioBundleTest {
         assertEquals("proof-1", a1.projectId)
         assertEquals("foo", a1.title)
         assertEquals("verified", a1.status)
+        assertEquals(anchorColor, a1.color)
 
         val file = File.createTempFile("lean-bundle", ".pnote").apply { writeBytes(bytes); deleteOnExit() }
         val channelDir = File(parent, "channel").apply { mkdirs() }
@@ -75,6 +77,7 @@ class LeanStudioBundleTest {
         val a2 = viaChannel.pages.single().items.single() as LeanAnchorItem
         assertEquals("proof-1", a2.projectId)
         assertEquals("verified", a2.status)
+        assertEquals(anchorColor, a2.color)
         assertEquals("companion", p2.backendMode)
 
         val peek = codec.peek(ByteArrayInputStream(bytes))

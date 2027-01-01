@@ -56,7 +56,7 @@ internal object LeanToolSelection {
 
 /** Editor-backed implementation shared by chat fallback tools and the live Math Studio host. */
 internal class EditorLeanToolBridge(private val editor: Editor) : LeanToolBridge {
-    private fun all(): List<LeanProject> = editor.state.document.leanProjects
+    private fun all(): List<LeanProject> = editor.leanProjects()
     private fun resolve(projectId: String?): LeanProject? = LeanToolSelection.project(all(), projectId)
 
     override fun projects(): List<LeanProject> = all().toList()
