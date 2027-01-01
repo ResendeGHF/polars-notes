@@ -38,10 +38,13 @@ class LeanLocalRuntimeTest {
         assertNull(LeanLocalRuntime.findLeanLibRoot(File(parent, "missing")))
     }
 
-    @Test fun builtInOnDeviceModeIsDistinctFromOffline() {
+    @Test fun onDeviceBuiltInIsDefaultAndLegacyOfflineMigrates() {
+        assertEquals(LeanBackend.MODE_ON_DEVICE, LeanBackend.modeFor("", ""))
         assertEquals(LeanBackend.MODE_ON_DEVICE, LeanBackend.modeFor("", LeanBackend.MODE_ON_DEVICE))
-        assertEquals(LeanBackend.MODE_OFFLINE, LeanBackend.modeFor("", ""))
-        assertEquals(LeanBackend.MODE_OFFLINE, LeanBackend.modeFor("", LeanBackend.MODE_OFFLINE))
+        assertEquals(LeanBackend.MODE_ON_DEVICE, LeanBackend.modeFor("", "offline"))
+        assertEquals(LeanBackend.MODE_ON_DEVICE, LeanBackend.sanitizeMode("offline"))
+        assertEquals(LeanBackend.MODE_ON_DEVICE, LeanBackend.sanitizeMode(""))
+        assertEquals(LeanBackend.MODE_COMPANION, LeanBackend.sanitizeMode(LeanBackend.MODE_COMPANION))
         assertEquals(
             LeanBackend.MODE_COMPANION,
             LeanBackend.modeFor("ws://127.0.0.1:3000/websocket/mathlib", LeanBackend.MODE_COMPANION),

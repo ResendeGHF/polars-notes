@@ -305,7 +305,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
 
     var serverInput by remember(project.id) { mutableStateOf(project.serverUrl) }
     var connectGen by remember(project.id) { mutableIntStateOf(0) }
-    var lspState by remember(project.id, file, project.serverUrl, project.backendMode) { mutableStateOf(LeanLspState("offline")) }
+    var lspState by remember(project.id, file, project.serverUrl, project.backendMode) { mutableStateOf(LeanLspState("connecting")) }
     var lspClient by remember(project.id, file, file.name, project.serverUrl, project.backendMode, connectGen) { mutableStateOf<LeanLspClient?>(null) }
     var lspKey by remember(project.id, file, file.name, project.serverUrl, project.backendMode) { mutableStateOf(project.serverUrl) }
     val lspConnected = lspState.status == "connected" && lspState.checked
@@ -329,19 +329,12 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         val url = LeanBackend.normalizeEndpoint(raw)
         val requested = mode.takeIf { it == LeanBackend.MODE_COMPANION || it == LeanBackend.MODE_ON_DEVICE }
         if (url.isEmpty()) {
-            if (requested == LeanBackend.MODE_ON_DEVICE) {
-                // Built-in on-device runtime: no URL, no network; the LSP effect spawns lean --server.
-                serverInput = ""
-                lspKey = ""
-                lspState = LeanLspState("connecting")
-                editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_ON_DEVICE)
-                connectGen++
-            } else {
-                lspKey = ""
-                serverInput = ""
-                lspState = LeanLspState("offline")
-                editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
-            }
+            // Default: built-in on-device runtime — no URL, no network; the LSP effect spawns lean --server.
+            serverInput = ""
+            lspKey = ""
+            lspState = LeanLspState("connecting")
+            editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_ON_DEVICE)
+            connectGen++
             return
         }
         runCatching { LeanLspClient.parseEndpoint(url) }.onSuccess {
@@ -352,27 +345,13 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
             connectGen++
         }.onFailure { lspState = LeanLspState("error", message = it.message) }
     }
-    fun disconnectBackend() {
-        lspKey = ""
-        serverInput = ""
-        lspState = LeanLspState("offline")
-        editor.updateLeanProjectMeta(project.id, serverUrl = "", backendMode = LeanBackend.MODE_OFFLINE)
-    }
 
     // Live LSP session; disposed/closed when the project/file changes, URL/backend changes, or
     // the window minimizes/closes. Built-in on-device mode starts the local lean --server bridge.
     LaunchedEffect(project.id, file, file.name, lspKey, project.backendMode, connectGen) {
-        val runtimeAvailable = runCatching { LeanLocalRuntime.status(context.applicationContext).available }.getOrDefault(false)
-        // A new/default project uses the built-in native runtime automatically when packaged;
-        // explicit Offline only stays offline, and a configured URL uses that bridge.
-        val autoLocal = project.backendMode.isBlank() && lspKey.trim().isEmpty() && runtimeAvailable
-        val localRequested = lspKey.trim().isEmpty() &&
-            (project.backendMode == LeanBackend.MODE_ON_DEVICE || autoLocal)
-        if (lspKey.trim().isEmpty() && !localRequested) {
-            lspState = LeanLspState("offline")
-            lspClient = null
-            return@LaunchedEffect
-        }
+        // No configured URL means the default built-in on-device runtime (including legacy projects
+        // that stored offline/blank); a configured loopback or wss URL uses the WebSocket bridge.
+        val localRequested = lspKey.trim().isEmpty()
         var runtime: LeanLocalRuntime.Session? = null
         var client: LeanLspClient? = null
         try {
@@ -453,21 +432,20 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         }
     }
 
+    val effectiveMode = LeanBackend.modeFor(project.serverUrl, project.backendMode)
     val backendLabel = when {
         lspState.status == "connected" -> stringResource(R.string.lean_backend_connected)
         lspState.status == "connecting" -> stringResource(R.string.lean_backend_connecting)
         lspState.status == "error" -> stringResource(R.string.lean_backend_error)
-        (project.backendMode == LeanBackend.MODE_ON_DEVICE || (project.backendMode.isBlank() && project.serverUrl.isBlank())) && project.serverUrl.isBlank() -> stringResource(R.string.lean_backend_builtin)
-        project.backendMode == LeanBackend.MODE_COMPANION -> stringResource(R.string.lean_backend_companion_short)
-        project.backendMode == LeanBackend.MODE_ON_DEVICE -> stringResource(R.string.lean_backend_ondevice_short)
-        else -> stringResource(R.string.lean_backend_offline_short)
+        project.serverUrl.isBlank() -> stringResource(R.string.lean_backend_builtin)
+        effectiveMode == LeanBackend.MODE_COMPANION -> stringResource(R.string.lean_backend_companion_short)
+        else -> stringResource(R.string.lean_backend_ondevice_short)
     }
     val backendTint = when {
         lspState.status == "connected" -> ComposeColor(0xFF34A853)
         lspState.status == "connecting" -> ComposeColor(0xFFF59E0B)
         lspState.status == "error" -> palette.danger.toComposeColor()
-        project.backendMode != LeanBackend.MODE_OFFLINE -> palette.accent.toComposeColor()
-        else -> palette.textDim.toComposeColor()
+        else -> palette.accent.toComposeColor()
     }
 
     BoxWithConstraints(modifier) {
@@ -662,7 +640,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         }
         if (showBackend) {
             val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
-            val shownMode = if (project.serverUrl.isBlank() && project.backendMode.isBlank() && localRuntime.available) {
+            val shownMode = if (project.serverUrl.isBlank()) {
                 LeanBackend.MODE_ON_DEVICE
             } else {
                 LeanBackend.modeFor(project.serverUrl, project.backendMode)
@@ -673,7 +651,6 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 localRuntimeAvailable = localRuntime.available,
                 localRuntimeReason = localRuntime.reason,
                 palette = palette,
-                onDisconnect = { disconnectBackend() },
                 onApply = { url, mode -> connectBackend(url, mode) },
                 onDismiss = { showBackend = false },
             )
@@ -911,7 +888,7 @@ private fun LeanInfoviewPane(
         "connected" -> stringResource(R.string.lean_backend_connected)
         "connecting" -> stringResource(R.string.lean_backend_connecting)
         "error" -> stringResource(R.string.lean_backend_error)
-        else -> stringResource(R.string.lean_backend_offline_short)
+        else -> stringResource(R.string.lean_backend_not_connected)
     }
     Column(modifier.background(palette.surface.toComposeColor())) {
         Row(

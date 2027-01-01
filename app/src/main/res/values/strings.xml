@@ -3763,8 +3763,8 @@
     <string name="lean_close">Close studio</string>
     <string name="lean_connect">Connect</string>
     <string name="lean_disconnect">Disconnect</string>
-    <string name="lean_server_hint">Remote/self-hosted Lean 4 LSP bridge; leave blank for offline editing</string>
-    <string name="lean_offline_hint">Offline. Open Backend to run the built-in Core/Std runtime, connect a companion PC/cloud server, or use an on-device loopback server for live goals and diagnostics.</string>
+    <string name="lean_server_hint">Remote/self-hosted Lean 4 LSP bridge; leave blank to use the built-in runtime</string>
+    <string name="lean_offline_hint">Not connected. Open Backend to use the built-in runtime, connect a Companion PC/cloud server, or use an on-device loopback server for live goals and diagnostics.</string>
     <string name="lean_viewer_failed">Lean connection failed</string>
     <string name="lean_connecting">Connecting…</string>
     <string name="lean_connected">Connected</string>
@@ -3815,9 +3815,7 @@
     <string name="lean_project_actions">Project actions</string>
     <string name="lean_backend">Backend</string>
     <string name="lean_backend_title">Lean 4 backend</string>
-    <string name="lean_backend_subtitle">Choose how the studio checks proofs. The built-in on-device runtime needs no Termux, server, URL or WebSocket.</string>
-    <string name="lean_backend_offline">Offline only</string>
-    <string name="lean_backend_offline_hint">No server connection. Local sorry/error status and all file and canvas tools still work.</string>
+    <string name="lean_backend_subtitle">Choose how the studio checks proofs. On-device built-in is the default and needs no Termux, server, URL or WebSocket.</string>
     <string name="lean_backend_companion">Companion PC / cloud</string>
     <string name="lean_backend_companion_hint">Run lean4web or a Lean 4 WebSocket LSP bridge on your PC, university server or GitHub Codespace.</string>
     <string name="lean_backend_companion_steps">lean4web endpoint: wss://host/websocket/&lt;project&gt;
@@ -3834,7 +3832,6 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="lean_backend_use_companion">Use local forward :3000</string>
     <string name="lean_backend_use_ondevice">Use on-device :8080</string>
     <string name="lean_backend_apply">Apply &amp; connect</string>
-    <string name="lean_backend_clear">Disconnect</string>
     <string name="lean_backend_lean4web_hint">lean4web URLs end with /websocket/&lt;project&gt;, for example /websocket/mathlib.</string>
     <string name="lean_local_runtime_use">Use built-in runtime</string>
     <string name="lean_local_runtime_ready">Built-in Lean 4 runtime is available: the Lean kernel, elaborator, Infoview and Core/Std libraries run completely offline with no server, WebSocket or network.</string>
@@ -3872,7 +3869,7 @@ Endpoint: ws://127.0.0.1:8080/websocket/mathlib</string>
     <string name="lean_backend_connecting">Connecting</string>
     <string name="lean_backend_error">Backend error</string>
     <string name="lean_backend_builtin">Built-in local</string>
-    <string name="lean_backend_offline_short">Offline</string>
+    <string name="lean_backend_not_connected">Not connected</string>
     <string name="lean_backend_companion_short">Companion</string>
     <string name="lean_backend_ondevice_short">On-device</string>
     <string name="lean_copy_goal">Copy goal</string>

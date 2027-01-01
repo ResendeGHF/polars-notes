@@ -156,10 +156,17 @@ class LeanStudioTest {
         assertEquals(text.length, LeanText.offsetForLspPosition(text, 99, 0))
     }
 
+    @Test fun defaultLeanProjectUsesBuiltInOnDeviceBackend() {
+        val p = LeanProject(name = "Proof")
+        assertEquals("on_device", p.backendMode)
+        assertEquals("", p.serverUrl)
+    }
+
     @Test fun backendTiersNormalizeAndClassify() {
         assertEquals("wss://host/websocket/mathlib", com.xnotes.platform.LeanBackend.normalizeEndpoint("https://host/websocket/mathlib"))
         assertEquals("ws://127.0.0.1:8080/websocket/mathlib", com.xnotes.platform.LeanBackend.normalizeEndpoint("http://127.0.0.1:8080/websocket/mathlib"))
-        assertEquals(com.xnotes.platform.LeanBackend.MODE_OFFLINE, com.xnotes.platform.LeanBackend.modeFor(""))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor(""))
+        assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor("", "offline"))
         assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor("ws://127.0.0.1:8080/websocket/mathlib"))
         assertEquals(com.xnotes.platform.LeanBackend.MODE_ON_DEVICE, com.xnotes.platform.LeanBackend.modeFor("ws://localhost:8080/websocket/mathlib"))
         assertEquals(com.xnotes.platform.LeanBackend.MODE_COMPANION, com.xnotes.platform.LeanBackend.modeFor("wss://lean.example.test/websocket/mathlib"))

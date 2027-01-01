@@ -2,14 +2,14 @@ package com.xnotes.platform
 
 /**
  * Backend tiers for the Lean 4 studio (the online playground is intentionally not included):
- * - Offline: no server; local editing/status only.
+ * - On-device built-in (default): the bundled arm64 Lean 4 runtime (blank URL), or an on-device
+ *   loopback `ws://127.0.0.1:8080` server.
  * - Companion PC / cloud: a remote `wss://` lean4web/LSP bridge, or a loopback port-forward.
- * - On-device offline: Termux + proot-distro running a loopback `ws://127.0.0.1:...` server.
  *
  * The mode is derived from the validated endpoint so existing notes need no manifest change.
+ * Legacy `offline` / blank modes fall back to the default on-device built-in runtime.
  */
 object LeanBackend {
-    const val MODE_OFFLINE = "offline"
     const val MODE_COMPANION = "companion"
     const val MODE_ON_DEVICE = "on_device"
 
@@ -37,16 +37,13 @@ object LeanBackend {
 
     fun modeFor(raw: String, explicitMode: String = ""): String {
         val url = normalizeEndpoint(raw)
-        if (url.isEmpty()) return if (explicitMode == MODE_ON_DEVICE) MODE_ON_DEVICE else MODE_OFFLINE
+        if (url.isEmpty()) return MODE_ON_DEVICE
         if (explicitMode == MODE_COMPANION || explicitMode == MODE_ON_DEVICE) return explicitMode
         return if (isLoopback(url)) MODE_ON_DEVICE else MODE_COMPANION
     }
 
-    fun sanitizeMode(raw: String?): String = when (raw) {
-        MODE_COMPANION -> MODE_COMPANION
-        MODE_ON_DEVICE -> MODE_ON_DEVICE
-        else -> MODE_OFFLINE
-    }
+    /** Legacy `offline` / blank / unknown values migrate to the default on-device built-in mode. */
+    fun sanitizeMode(raw: String?): String = if (raw == MODE_COMPANION) MODE_COMPANION else MODE_ON_DEVICE
 
     /** Null when the endpoint is valid/empty, else a short user-facing reason. */
     fun validationError(raw: String): String? {

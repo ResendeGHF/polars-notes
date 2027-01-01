@@ -226,7 +226,7 @@ internal class EditorLeanToolBridge(private val editor: Editor) : LeanToolBridge
         editor.updateLeanProjectMeta(
             project.id,
             serverUrl = url,
-            backendMode = if (url.isEmpty()) com.xnotes.platform.LeanBackend.MODE_OFFLINE
+            backendMode = if (url.isEmpty()) com.xnotes.platform.LeanBackend.MODE_ON_DEVICE
             else com.xnotes.platform.LeanBackend.modeFor(url, ""),
         )
         return editor.leanProject(project.id)

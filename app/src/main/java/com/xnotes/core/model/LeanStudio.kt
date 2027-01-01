@@ -39,8 +39,8 @@ class LeanProject(
     var status: String = LeanStatus.UNCHECKED.id,
     var cachedGoal: String = "",
     var updatedAt: Long = 0L,
-    /** Backend tier chosen in the studio: offline, companion or on_device (empty = derive from URL). */
-    var backendMode: String = "",
+    /** Backend tier chosen in the studio: on_device (default built-in runtime) or companion. */
+    var backendMode: String = "on_device",
 ) {
     val leanStatus: LeanStatus get() = LeanStatus.fromId(status)
 

@@ -47,7 +47,7 @@ import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.Palette
 import com.xnotes.ui.theme.toComposeColor
 
-/** Backend tier settings: offline, companion wss/loopback forward, or Termux/proot on-device. */
+/** Backend settings: default on-device built-in runtime (or :8080 loopback), or Companion PC/cloud. */
 @Composable
 internal fun LeanBackendDialog(
     currentUrl: String,
@@ -55,26 +55,22 @@ internal fun LeanBackendDialog(
     localRuntimeAvailable: Boolean,
     localRuntimeReason: String?,
     palette: Palette,
-    onDisconnect: () -> Unit,
     onApply: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var url by remember { mutableStateOf(LeanBackend.normalizeEndpoint(currentUrl)) }
+    val initialUrl = remember { LeanBackend.normalizeEndpoint(currentUrl) }
+    var url by remember { mutableStateOf(initialUrl) }
     var mode by remember {
         mutableStateOf(
-            if (LeanBackend.normalizeEndpoint(currentUrl).isEmpty()) {
-                if (LeanBackend.sanitizeMode(currentMode) == LeanBackend.MODE_ON_DEVICE) LeanBackend.MODE_ON_DEVICE
-                else LeanBackend.MODE_OFFLINE
-            } else {
-                LeanBackend.sanitizeMode(currentMode).takeIf { it != LeanBackend.MODE_OFFLINE }
-                    ?: LeanBackend.modeFor(currentUrl, "")
-            },
+            if (initialUrl.isEmpty()) LeanBackend.MODE_ON_DEVICE
+            else LeanBackend.modeFor(initialUrl, currentMode),
         )
     }
     val error = LeanBackend.validationError(url)
     val normalized = LeanBackend.normalizeEndpoint(url)
     val valid = error == null &&
-        !(mode == LeanBackend.MODE_ON_DEVICE && normalized.isEmpty() && !localRuntimeAvailable)
+        !(mode == LeanBackend.MODE_ON_DEVICE && normalized.isEmpty() && !localRuntimeAvailable) &&
+        !(mode == LeanBackend.MODE_COMPANION && normalized.isEmpty())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -87,43 +83,6 @@ internal fun LeanBackendDialog(
                 Text(stringResource(R.string.lean_backend_subtitle), color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, lineHeight = 16.sp)
 
                 BackendModeCard(
-                    title = stringResource(R.string.lean_backend_offline),
-                    hint = stringResource(R.string.lean_backend_offline_hint),
-                    selected = mode == LeanBackend.MODE_OFFLINE,
-                    palette = palette,
-                ) {
-                    mode = LeanBackend.MODE_OFFLINE
-                    url = ""
-                }
-
-                BackendModeCard(
-                    title = stringResource(R.string.lean_backend_companion),
-                    hint = stringResource(R.string.lean_backend_companion_hint),
-                    selected = mode == LeanBackend.MODE_COMPANION,
-                    palette = palette,
-                ) {
-                    mode = LeanBackend.MODE_COMPANION
-                    if (url.isBlank()) url = "wss://your-lean-server.example/websocket/mathlib"
-                }
-                if (mode == LeanBackend.MODE_COMPANION) {
-                    BackendSteps(
-                        text = stringResource(R.string.lean_backend_companion_steps),
-                        palette = palette,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        LeanDialogAction(stringResource(R.string.lean_backend_use_companion), palette) {
-                            url = LeanBackend.LOCAL_FORWARD_URL
-                        }
-                    }
-                    Text(
-                        stringResource(R.string.lean_backend_lean4web_hint),
-                        color = palette.textDim.toComposeColor(),
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
-                    )
-                }
-
-                BackendModeCard(
                     title = stringResource(R.string.lean_backend_ondevice),
                     hint = stringResource(R.string.lean_backend_ondevice_hint),
                     selected = mode == LeanBackend.MODE_ON_DEVICE,
@@ -131,8 +90,8 @@ internal fun LeanBackendDialog(
                 ) {
                     mode = LeanBackend.MODE_ON_DEVICE
                     if (localRuntimeAvailable) {
-                        if (url.isNotBlank() && !LeanBackend.isLoopback(url)) url = ""
-                    } else if (url.isBlank() || !LeanBackend.isLoopback(url)) {
+                        if (url.isNotBlank() && url != LeanBackend.ON_DEVICE_URL) url = ""
+                    } else if (url != LeanBackend.ON_DEVICE_URL) {
                         url = LeanBackend.ON_DEVICE_URL
                     }
                 }
@@ -176,15 +135,45 @@ internal fun LeanBackendDialog(
                     )
                 }
 
+                BackendModeCard(
+                    title = stringResource(R.string.lean_backend_companion),
+                    hint = stringResource(R.string.lean_backend_companion_hint),
+                    selected = mode == LeanBackend.MODE_COMPANION,
+                    palette = palette,
+                ) {
+                    mode = LeanBackend.MODE_COMPANION
+                    if (url.isBlank() || url == LeanBackend.ON_DEVICE_URL) {
+                        url = "wss://your-lean-server.example/websocket/mathlib"
+                    }
+                }
+                if (mode == LeanBackend.MODE_COMPANION) {
+                    BackendSteps(
+                        text = stringResource(R.string.lean_backend_companion_steps),
+                        palette = palette,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        LeanDialogAction(stringResource(R.string.lean_backend_use_companion), palette) {
+                            url = LeanBackend.LOCAL_FORWARD_URL
+                        }
+                    }
+                    Text(
+                        stringResource(R.string.lean_backend_lean4web_hint),
+                        color = palette.textDim.toComposeColor(),
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                    )
+                }
+
                 Text(stringResource(R.string.lean_backend_url), color = palette.textDim.toComposeColor(), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 LeanDialogTextField(
                     value = url,
                     onValueChange = { next ->
                         url = next.take(2048)
-                        if (url.isBlank()) {
-                            if (mode != LeanBackend.MODE_ON_DEVICE) mode = LeanBackend.MODE_OFFLINE
-                        } else if (mode == LeanBackend.MODE_OFFLINE) {
-                            mode = LeanBackend.modeFor(url, "")
+                        val nextUrl = LeanBackend.normalizeEndpoint(url)
+                        if (nextUrl.isEmpty()) {
+                            mode = LeanBackend.MODE_ON_DEVICE
+                        } else if (mode == LeanBackend.MODE_ON_DEVICE && !LeanBackend.isLoopback(nextUrl)) {
+                            mode = LeanBackend.MODE_COMPANION
                         }
                     },
                     placeholder = stringResource(
@@ -200,25 +189,14 @@ internal fun LeanBackendDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (normalized.isNotEmpty()) {
-                    TextButton(onClick = {
-                        onDisconnect()
-                        onDismiss()
-                    }) { Text(stringResource(R.string.lean_backend_clear)) }
-                }
-                TextButton(
-                    enabled = valid,
-                    onClick = {
-                        val appliedMode = when {
-                            normalized.isEmpty() -> if (mode == LeanBackend.MODE_ON_DEVICE) LeanBackend.MODE_ON_DEVICE else LeanBackend.MODE_OFFLINE
-                            else -> mode
-                        }
-                        onApply(if (normalized.isEmpty()) "" else normalized, appliedMode)
-                        onDismiss()
-                    },
-                ) { Text(stringResource(R.string.lean_backend_apply)) }
-            }
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    val appliedMode = if (normalized.isEmpty()) LeanBackend.MODE_ON_DEVICE else mode
+                    onApply(if (normalized.isEmpty()) "" else normalized, appliedMode)
+                    onDismiss()
+                },
+            ) { Text(stringResource(R.string.lean_backend_apply)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.lean_cancel)) }

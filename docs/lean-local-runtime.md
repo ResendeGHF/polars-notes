@@ -1,14 +1,17 @@
 # On-device Lean 4 runtime
 
-The Lean 4 studio supports three backends:
+The Lean 4 studio supports two backend tiers:
 
-1. **Offline only** — editor, file management, snapshots and exports without a compiler.
+1. **On-device built-in (default)** — the default is **Use built-in runtime**: the bundled
+   `arm64-v8a` Lean 4 compiler (`liblean.so`, `lean --server`) with Core Lean 4 + Std `.olean`
+   files, run completely offline with direct stdio LSP and no Termux, server URL or WebSocket.
+   The same card also offers **Use on-device :8080** for the legacy Termux/proot or another
+   on-device loopback server at `ws://127.0.0.1:8080/websocket/mathlib`.
 2. **Companion PC / cloud** — `wss://…/websocket/<project>` (lean4web/self-hosted) or a loopback
-   port-forward. Optional, for Mathlib and heavy projects.
-3. **Built-in on-device (default when packaged)** — the bundled `arm64-v8a` Lean 4 compiler
-   (`liblean.so`, `lean --server`) with Core Lean 4 + Std `.olean` files, run completely offline
-   with direct stdio LSP. No Termux, server URL or WebSocket is needed. The legacy Termux/proot
-   loopback endpoint remains available as a fallback when no bundled runtime is present.
+   port-forward (`ws://127.0.0.1:3000`). Optional, for Mathlib and heavy projects.
+
+There is no separate Offline-only backend option. New projects default to On-device built-in, and
+legacy projects that stored blank or `offline` backend modes migrate to the built-in runtime.
 
 ## Where the artifacts come from
 

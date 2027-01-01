@@ -9,6 +9,7 @@
 - Note links from the Insert modal now work on infinite canvases too: the canvas Insert menu has **Insert note link…**, the canvas picker offers both notes and canvases, the dialog accepts a picked canvas coordinate (with an on-canvas marker) for self links, and external/app target links open the target file. Canvas note-link cards are meshed, selectable/resizable and tappable, with `target_canvas_point` persisted in `.pcanva`/`.pnote` bundles.
 - Fixed the infinite-canvas minimap viewport rectangle drifting/growing outside the minimap panel while panning or zooming: minimap dots are cached in content coordinates and re-mapped every frame against the live viewport extent instead of a stale throttled extent.
 - Fixed the infinite-canvas selection box staying at old coordinates/jittering while moving an item: the cached selection chrome is now translated by the total displacement from its original position instead of applying each per-frame delta to the unshifted base parts.
+- Lean 4 backend settings now keep only **On-device built-in** (default **Use built-in runtime**, plus **Use on-device :8080**) and **Companion PC / cloud**; removed the **Offline only** option and made new/default projects use On-device built-in (legacy offline/blank projects migrate automatically).
 - Added `polars-lean4-android/scripts/build-release.sh`, `package-release.sh`, release workflow and updated `docs/lean-local-runtime.md`; old `scripts/build-lean4-android.sh` now delegates to the new project.
 
 # Changelog
