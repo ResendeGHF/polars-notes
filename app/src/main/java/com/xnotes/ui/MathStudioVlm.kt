@@ -459,14 +459,31 @@ internal object MathStudioCatalog {
         ),
         spec(
             "math_lean_create_project", "Lean 4", "Create Lean project",
-            "Create a new Lean 4 project with .lean source, pin its status anchor card on the active page and open it in the floating studio.",
+            "Create a new Lean 4 Studio project with .lean source, place its coloured proof icon on the active page or infinite canvas, and open it in the floating studio (unless open_studio=false). Use math_lean_create_proof when the user asked you to prove or formalize a specific statement.",
             schema(mapOf(
-                "name" to str("Project / theorem name."),
-                "file" to str("Optional entry file name, e.g. Main.lean."),
-                "source" to str("Initial Lean 4 source code."),
-                "toolchain" to str("Optional lean-toolchain value, e.g. leanprover/lean4:v4.10.0."),
+                "name" to str("Short display name for the project and proof icon."),
+                "title" to str("Alias for name: a short descriptive display title for the project/icon."),
+                "file" to str("Optional entry .lean file name, e.g. Main.lean."),
+                "source" to str("Initial Lean 4 source code; Core/Std only for the bundled offline runtime."),
+                "color" to str("Optional icon colour: blue, green, purple, teal, red, amber, orange, index 0-6 or #RRGGBB."),
+                "toolchain" to str("Optional lean-toolchain value, e.g. leanprover/lean4:v4.37.1."),
                 "server_url" to str("Optional Lean LSP WebSocket endpoint (wss://... or ws://localhost...)."),
+                "open_studio" to bool("Open the floating Lean 4 studio after creating the icon/project (default true)."),
             )),
+            targetable = false,
+        ),
+        spec(
+            "math_lean_create_proof", "Lean 4", "Create Lean 4 proof project",
+            "Create a Lean 4 Studio proof project for the user's requested theorem/statement: creates the project, an entry .lean file containing the supplied source, and a coloured Lean 4 proof icon on the active note page or infinite canvas, then opens the floating studio (unless open_studio=false). Use this when the user asks you to prove or formalize something. Provide a concise descriptive title and complete Lean 4 source (Core/Std only unless a remote server_url is configured); the bundled offline runtime checks the proof and updates the icon/Infoview live when available. Never claim the proof is Verified unless the returned/updated status says verified.",
+            schema(mapOf(
+                "title" to str("Short descriptive display title for the proof icon and project, e.g. 'Sum of squares formula'."),
+                "source" to str("Complete Lean 4 .lean source for the requested proof (theorem/lemma/example/def). Core/Std only for the bundled runtime; max 200,000 chars."),
+                "file" to str("Optional entry file name, e.g. Main.lean; defaults from the theorem name or title."),
+                "color" to str("Optional icon colour: blue, green, purple, teal, red, amber, orange, index 0-6 or #RRGGBB."),
+                "toolchain" to str("Optional lean-toolchain value; defaults to leanprover/lean4:v4.37.1."),
+                "server_url" to str("Optional remote Lean LSP WebSocket endpoint for Mathlib/heavy checks (wss://... or ws://localhost...). Omit for the built-in offline runtime."),
+                "open_studio" to bool("Open the floating Lean 4 studio after creating the proof icon/project (default true)."),
+            ), listOf("title", "source")),
             targetable = false,
         ),
         spec(
@@ -799,6 +816,7 @@ internal object MathStudioApi {
                 "math_lean_list_projects" -> leanListProjects(ctx)
                 "math_lean_open_project" -> leanOpenProject(args, ctx)
                 "math_lean_create_project" -> leanCreateProject(args, ctx)
+                "math_lean_create_proof" -> leanCreateProof(args, ctx)
                 "math_lean_get_source" -> leanGetSource(args, ctx)
                 "math_lean_set_source" -> leanSetSource(args, ctx)
                 "math_lean_add_file" -> leanAddFile(args, ctx)
@@ -1669,12 +1687,14 @@ internal object MathStudioApi {
         val body = ok(
             "project_id" to project.id,
             "name" to project.name,
+            "title" to project.displayTitle(),
             "active_file" to project.activeFile(),
             "files" to files,
             "status" to project.status,
             "verified" to (project.leanStatus == com.xnotes.core.model.LeanStatus.VERIFIED),
             "toolchain" to project.toolchain,
             "server_url" to project.serverUrl,
+            "backend_mode" to project.backendMode,
             "goal" to project.cachedGoal.take(4000),
         )
         if (includeSource) body.put("source", LeanToolSelection.file(project, activeFile).source.take(120_000))
@@ -1709,14 +1729,81 @@ internal object MathStudioApi {
 
     private fun leanCreateProject(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
         val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val rawSource = args.str("source")
+        val source = rawSource?.let { LeanProofTool.normalizeSource(it) }
+        if (source != null && source.length > LeanProofTool.MAX_SOURCE_CHARS) {
+            return MathStudioToolResult(fail("Lean source is too large (max ${LeanProofTool.MAX_SOURCE_CHARS} chars)"), false)
+        }
+        val color = LeanProofTool.color(args, bridge.projects().size)
+        val openStudio = args.flag("open_studio") ?: true
         val created = bridge.createProject(
-            name = args.str("name"),
-            source = args.str("source"),
+            name = args.str("title") ?: args.str("name"),
+            source = source,
             fileName = args.str("file"),
             toolchain = args.str("toolchain"),
             serverUrl = args.str("server_url"),
+            color = color,
+            openStudio = openStudio,
         ) ?: return MathStudioToolResult(fail("Could not create the Lean project (check the file name and server URL)"), false)
-        return MathStudioToolResult(ok("ok" to true, "project" to leanPayload(created, includeSource = true)), true)
+        val payload = ok(
+            "ok" to true,
+            "created" to true,
+            "project" to leanPayload(created, activeFile = created.activeFile().name, includeSource = true),
+            "project_id" to created.id,
+            "icon" to JSONObject()
+                .put("title", created.name)
+                .put("color", com.xnotes.core.model.Rgba.toHex(color))
+                .put("placed", true)
+                .put("status", created.status),
+            "studio_opened" to openStudio,
+            "note" to "The Lean 4 project and coloured proof icon were created on the active note/canvas.",
+        )
+        return MathStudioToolResult(payload, true)
+    }
+
+    private fun leanCreateProof(args: JSONObject, ctx: MathStudioApiContext): MathStudioToolResult {
+        val bridge = ctx.callbacks.lean ?: return MathStudioToolResult(fail("Lean 4 tools are only available on an open note"), false)
+        val rawTitle = args.str("title") ?: args.str("name")
+            ?: return MathStudioToolResult(fail("Missing title for the Lean proof project"), false)
+        val rawSource = args.str("source")
+            ?: return MathStudioToolResult(fail("Missing Lean source for the proof"), false)
+        val source = LeanProofTool.normalizeSource(rawSource)
+        if (source.length > LeanProofTool.MAX_SOURCE_CHARS) {
+            return MathStudioToolResult(fail("Lean source is too large (max ${LeanProofTool.MAX_SOURCE_CHARS} chars)"), false)
+        }
+        val title = LeanProofTool.title(rawTitle, source)
+        val entryFile = LeanProofTool.fileName(args.str("file"), title, source)
+        val color = LeanProofTool.color(args, bridge.projects().size)
+        val openStudio = args.flag("open_studio") ?: true
+        val created = bridge.createProject(
+            name = title,
+            source = source,
+            fileName = entryFile,
+            toolchain = args.str("toolchain"),
+            serverUrl = args.str("server_url"),
+            color = color,
+            openStudio = openStudio,
+        ) ?: return MathStudioToolResult(fail("Could not create the Lean proof project (check the file name and server URL)"), false)
+        val backend = if (created.serverUrl.isBlank()) "built-in" else created.backendMode.ifBlank { "companion" }
+        val payload = ok(
+            "ok" to true,
+            "created" to true,
+            "project" to leanPayload(created, activeFile = created.activeFile().name, includeSource = true),
+            "project_id" to created.id,
+            "title" to created.name,
+            "file" to created.activeFile().name,
+            "status" to created.status,
+            "color" to com.xnotes.core.model.Rgba.toHex(color),
+            "icon" to JSONObject()
+                .put("title", created.name)
+                .put("color", com.xnotes.core.model.Rgba.toHex(color))
+                .put("placed", true)
+                .put("status", created.status),
+            "studio_opened" to openStudio,
+            "backend" to backend,
+            "note" to LeanProofTool.verificationNote(openStudio),
+        )
+        return MathStudioToolResult(payload, true)
     }
 
     private fun leanResolve(args: JSONObject, ctx: MathStudioApiContext): Pair<LeanToolBridge, com.xnotes.core.model.LeanProject>? {
@@ -1774,7 +1861,7 @@ internal object MathStudioApi {
             .put("ok", status != "error")
             .put("status", status)
         if (updated.serverUrl.isBlank()) {
-            payload.put("note", "No Lean LSP server is configured; offline status only detects sorry/admit and cannot prove the theorem. Configure a wss:// Lean 4 LSP bridge for live verification.")
+            payload.put("note", "No Lean LSP server is configured; the bundled offline Core/Std runtime checks the project when the studio is open, while offline status only detects sorry/admit. Configure a wss:// Lean 4 LSP bridge for remote/Mathlib verification.")
         } else {
             payload.put("note", "The Lean studio was opened to connect the configured LSP server; live goals/diagnostics appear in the Infoview and update the cached goal.")
         }

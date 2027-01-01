@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -275,6 +276,8 @@ class MathStudioVlmTest {
         var insertedSnapshot = 0
         var updatedBlocks = 0
         var closed = false
+        var lastColor: com.xnotes.core.model.Rgba? = null
+        var lastOpenStudio: Boolean? = null
         override fun projects(): List<com.xnotes.core.model.LeanProject> = projects
         override fun activeProject(): com.xnotes.core.model.LeanProject? = projects.lastOrNull()
         override fun openProject(projectId: String?): com.xnotes.core.model.LeanProject? {
@@ -282,14 +285,27 @@ class MathStudioVlmTest {
             if (p != null) opened = p.id
             return p
         }
-        override fun createProject(name: String?, source: String?, fileName: String?, toolchain: String?, serverUrl: String?): com.xnotes.core.model.LeanProject? {
+        override fun createProject(
+            name: String?,
+            source: String?,
+            fileName: String?,
+            toolchain: String?,
+            serverUrl: String?,
+            color: com.xnotes.core.model.Rgba,
+            openStudio: Boolean,
+        ): com.xnotes.core.model.LeanProject? {
+            val display = com.xnotes.ui.LeanProofTool.title(name, source)
+            val entry = com.xnotes.ui.LeanProofTool.fileName(fileName, display, source)
             val p = com.xnotes.core.model.LeanProject(
-                name = com.xnotes.ui.LeanToolSelection.cleanFileName(fileName ?: name ?: "Untitled.lean"),
-                files = mutableListOf(com.xnotes.core.model.LeanFile("Main.lean", source ?: com.xnotes.core.model.LeanTemplates.EXAMPLE)),
+                name = display,
+                files = mutableListOf(com.xnotes.core.model.LeanFile(entry, source ?: com.xnotes.core.model.LeanTemplates.EXAMPLE)),
                 toolchain = toolchain ?: com.xnotes.core.model.LeanProject.DEFAULT_TOOLCHAIN,
                 serverUrl = serverUrl.orEmpty(),
             )
-            projects.add(p); opened = p.id
+            lastColor = color
+            lastOpenStudio = openStudio
+            projects.add(p)
+            if (openStudio) opened = p.id
             return p
         }
         override fun setSource(projectId: String?, fileName: String?, source: String, append: Boolean): com.xnotes.core.model.LeanProject? {
@@ -521,10 +537,12 @@ class MathStudioVlmTest {
     @Test fun leanPaneToolsAreCataloguedAndOperateThroughBridge() = runBlocking {
         val names = MathStudioCatalog.specsForPane("Lean 4").map { it.name }
         assertTrue(names.containsAll(listOf(
-            "math_lean_list_projects", "math_lean_create_project", "math_lean_get_source",
-            "math_lean_set_source", "math_lean_check", "math_lean_insert_markdown",
-            "math_lean_insert_snapshot", "math_lean_set_server", "math_lean_close_studio",
+            "math_lean_list_projects", "math_lean_create_project", "math_lean_create_proof",
+            "math_lean_get_source", "math_lean_set_source", "math_lean_check",
+            "math_lean_insert_markdown", "math_lean_insert_snapshot",
+            "math_lean_set_server", "math_lean_close_studio",
         )))
+        assertNotNull(MathStudioCatalog.find("math_lean_create_proof"))
         assertTrue(MathStudioToolRouting.isPure("math_lean_set_source"))
         val bridge = FakeLeanBridge()
         val ctx = context(MathStudioStates(), MathStudioCallbacks(lean = bridge))
@@ -585,6 +603,93 @@ class MathStudioVlmTest {
         assertTrue(bridge.closed)
         val missingBridge = MathStudioApi.execute("math_lean_list_projects", JSONObject(), context())
         assertFalse(missingBridge.payload.optBoolean("ok"))
+    }
+
+    @Test fun leanProofToolCreatesProjectFileIconColorAndHonorsOptions() = runBlocking {
+        val bridge = FakeLeanBridge()
+        val ctx = context(MathStudioStates(), MathStudioCallbacks(lean = bridge))
+        val created = MathStudioApi.execute(
+            "math_lean_create_proof",
+            JSONObject()
+                .put("title", "Sum of squares")
+                .put("source", "theorem sum_sq (n : Nat) : True := by trivial\n")
+                .put("file", "SumSquares.lean")
+                .put("color", "purple")
+                .put("open_studio", false),
+            ctx,
+        )
+        assertTrue(created.payload.optBoolean("ok"))
+        assertTrue(created.payload.optBoolean("created"))
+        val pid = created.payload.getString("project_id")
+        val project = created.payload.getJSONObject("project")
+        assertEquals(pid, project.getString("project_id"))
+        assertEquals("Sum of squares", created.payload.getString("title"))
+        assertEquals("SumSquares.lean", created.payload.getString("file"))
+        assertEquals("#9a42f5", created.payload.getString("color"))
+        assertEquals("unchecked", created.payload.getString("status"))
+        assertEquals("built-in", created.payload.getString("backend"))
+        assertFalse(created.payload.getBoolean("studio_opened"))
+        val icon = created.payload.getJSONObject("icon")
+        assertEquals("Sum of squares", icon.getString("title"))
+        assertEquals("#9a42f5", icon.getString("color"))
+        assertTrue(icon.getBoolean("placed"))
+        assertTrue(bridge.projects.single().files.single().source.contains("sum_sq"))
+        assertEquals(com.xnotes.core.model.LeanAnchorItem.PALETTE[2], bridge.lastColor)
+        assertEquals(false, bridge.lastOpenStudio)
+        assertNull(bridge.opened)
+
+        val second = MathStudioApi.execute(
+            "math_lean_create_proof",
+            JSONObject()
+                .put("title", "Another proof")
+                .put("source", "theorem another : True := by trivial\n"),
+            ctx,
+        )
+        assertTrue(second.payload.optBoolean("ok"))
+        assertEquals("another.lean", second.payload.getString("file"))
+        assertEquals("#34a853", second.payload.getString("color"))
+        assertEquals(true, second.payload.getBoolean("studio_opened"))
+        assertEquals(bridge.projects.last().id, bridge.opened)
+
+        val missingSource = MathStudioApi.execute(
+            "math_lean_create_proof",
+            JSONObject().put("title", "No source"),
+            ctx,
+        )
+        assertFalse(missingSource.payload.optBoolean("ok"))
+        val missingTitle = MathStudioApi.execute(
+            "math_lean_create_proof",
+            JSONObject().put("source", "theorem x : True := by trivial"),
+            ctx,
+        )
+        assertFalse(missingTitle.payload.optBoolean("ok"))
+        val tooBig = MathStudioApi.execute(
+            "math_lean_create_proof",
+            JSONObject().put("title", "Too big").put("source", "x".repeat(LeanProofTool.MAX_SOURCE_CHARS + 1)),
+            ctx,
+        )
+        assertFalse(tooBig.payload.optBoolean("ok"))
+        assertEquals(2, bridge.projects.size)
+    }
+
+    @Test fun leanProofToolHelpersNormalizeTitleFileAndColor() {
+        assertEquals("Sum of squares", LeanProofTool.title("  Sum   of squares  ", "theorem sum_sq : True := trivial"))
+        assertEquals("sum_sq", LeanProofTool.title("", "theorem sum_sq : True := trivial"))
+        assertEquals("Proof", LeanProofTool.title("Proof.lean", ""))
+        assertEquals("Untitled Proof", LeanProofTool.title("  ", ""))
+        assertEquals("Theorem_1.lean", LeanProofTool.fileName(null, "Nice title", "theorem Theorem_1 : True := trivial"))
+        assertEquals("Round_Trip.lean", LeanProofTool.fileName("Round Trip", "Nice title", null))
+        assertEquals("Main.lean", LeanProofTool.fileName("   ", "   ", null))
+        assertEquals("theorem t : True := by trivial\n", LeanProofTool.normalizeSource("```lean\ntheorem t : True := by trivial\n```"))
+        assertEquals("open Nat\n", LeanProofTool.normalizeSource("open Nat\n"))
+        val palette = com.xnotes.core.model.LeanAnchorItem.PALETTE
+        assertEquals(palette[0], LeanProofTool.color(null, 0))
+        assertEquals(palette[1], LeanProofTool.color(null, 1))
+        assertEquals(palette[3], LeanProofTool.color("teal", 0))
+        assertEquals(palette[5], LeanProofTool.color("yellow", 0))
+        assertEquals(palette[6], LeanProofTool.color(6, 0))
+        assertEquals(palette[2], LeanProofTool.color("#9a42f5", 0))
+        assertEquals(palette[4], LeanProofTool.color("not-a-colour", 4))
     }
 
     @Test fun automaticInstanceNamesAreDescriptiveAndNormalized() {

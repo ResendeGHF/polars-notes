@@ -55,6 +55,8 @@ class LlmChatTest {
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("instance_id"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("NEW named Math Studio instance"))
         assertTrue(LlmChat.SYSTEM_PROMPT.contains("never a generic name"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("math_lean_create_proof"))
+        assertTrue(LlmChat.SYSTEM_PROMPT.contains("coloured Lean 4 Studio icon"))
     }
 
     @Test fun promptIncludesHistoryAndContextSections() {

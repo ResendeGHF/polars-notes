@@ -54,6 +54,21 @@ To update the pinned Lean version, change it in `polars-lean4-android/scripts/bu
 - Minimizing or closing the floating studio sends LSP shutdown, destroys the process and removes
   its temporary work directory.
 
+## Chatbot / LLM API
+
+The chatbot exposes the Lean 4 studio through the `math_lean_*` VLM tools (subject to the per-tool
+Allow/Ask/Deny policy under the **Lean 4** pane). For a user request to prove or formalize
+something, the model calls `math_lean_create_proof` with a concise `title` and complete Lean 4
+`source`, plus optional `file`, `color`, `toolchain`, `server_url` and `open_studio`. That creates
+the project, entry `.lean` file, and coloured proof icon on the active page or infinite canvas, and
+opens the floating studio so the bundled Core/Std runtime can check it and update the icon and
+Infoview live. `math_lean_create_project` remains available for empty/general projects, and
+`math_lean_get_source`, `math_lean_set_source`, `math_lean_add_file`, `math_lean_check`,
+`math_lean_open_project`, `math_lean_list_projects`, `math_lean_insert_markdown` and
+`math_lean_insert_snapshot` support follow-up work. Tool results include the actual title, colour,
+file name, placed icon state, backend and current status; the model is instructed not to claim a
+proof is Verified unless the project status says verified.
+
 ## Canvas icons
 
 Each Lean project can have its own coloured canvas icon on paged notes and infinite `.pcanva`
