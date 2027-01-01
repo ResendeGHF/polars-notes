@@ -5,8 +5,10 @@ import com.xnotes.core.geometry.Pt
 import com.xnotes.core.geometry.Rect
 import com.xnotes.core.pal.FontFace
 import com.xnotes.core.pal.FontSpec
+import com.xnotes.core.pal.HAlign
 import com.xnotes.core.pal.Pen
 import com.xnotes.core.pal.Renderer
+import com.xnotes.core.pal.TextFlags
 import kotlin.math.roundToInt
 
 /**
@@ -79,11 +81,14 @@ class LeanAnchorItem(
         r.fillPolygon(MathStudioInstanceItem.roundedOutline(Rect(b.x, b.y + 1.2, b.w, b.h), RADIUS, 8), Rgba(0, 0, 0, 28))
         r.fillPolygon(body, paper)
         r.strokePolygon(body, Pen(edge, 1.2, cosmetic = false))
-        // Lean lambda glyph.
-        val glyphFont = FontSpec(22.0, FontFace.SANS, bold = true)
+        // Lean lambda glyph: use the real layout line box so it is optically centred and
+        // never overflows the rounded badge.
+        val glyphFont = FontSpec(GLYPH_FONT_PT, FontFace.SANS, bold = true)
         val glyph = "λ"
-        val tw = r.textWidth(glyph, glyphFont)
-        r.drawTextRun(glyph, b.centerX - tw / 2.0, b.centerY + 7.6, glyphFont, fg.withAlpha(240))
+        val glyphFlags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
+        val glyphLineH = r.textHeight(glyph, glyphFont, b.w, glyphFlags).coerceAtLeast(1.0)
+        val glyphTop = b.centerY - glyphLineH / 2.0 + GLYPH_OPTICAL_DY
+        r.drawText(glyph, Rect(b.x + GLYPH_OPTICAL_DX, glyphTop, b.w, glyphLineH), glyphFont, fg.withAlpha(240), glyphFlags)
         // Status badge in the bottom-right corner.
         val st = LeanStatus.fromId(status)
         val accent = when (st) {
@@ -92,9 +97,9 @@ class LeanAnchorItem(
             LeanStatus.ERROR -> Rgba(220, 68, 55, 255)
             LeanStatus.UNCHECKED -> Rgba(128, 138, 152, 255)
         }
-        val bc = Pt(b.right - 11.0, b.bottom - 11.0)
-        r.fillCircle(bc, 7.2, Rgba(250, 251, 253, 255))
-        r.fillCircle(bc, 5.4, accent)
+        val bc = Pt(b.right - BADGE_INSET, b.bottom - BADGE_INSET)
+        r.fillCircle(bc, BADGE_OUTER_RADIUS, Rgba(250, 251, 253, 255))
+        r.fillCircle(bc, BADGE_INNER_RADIUS, accent)
         val mark = Pen(Rgba(255, 255, 255, 255), 1.45, cosmetic = false)
         when (st) {
             LeanStatus.VERIFIED -> r.strokePolyline(listOf(Pt(bc.x - 2.8, bc.y + 0.1), Pt(bc.x - 0.7, bc.y + 2.2), Pt(bc.x + 2.9, bc.y - 2.2)), mark)
@@ -112,10 +117,12 @@ class LeanAnchorItem(
         val lb = labelRect()
         r.fillPolygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), paper)
         r.strokePolygon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), Pen(edge.withAlpha(160), 0.9, cosmetic = false))
-        val font = FontSpec(8.5, FontFace.SANS, bold = true)
+        val font = FontSpec(CAPTION_FONT_PT, FontFace.SANS, bold = true)
         val text = fit(r, title.ifBlank { DEFAULT_TITLE }, font, lb.w - 12.0)
-        val tW = r.textWidth(text, font)
-        r.drawTextRun(text, lb.centerX - tW / 2.0, lb.center.y + 3.0, font, fg.withAlpha(230))
+        val captionFlags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
+        val lineH = r.textHeight(text, font, lb.w, captionFlags).coerceAtLeast(1.0)
+        val textTop = lb.top + (lb.h - lineH) / 2.0 + CAPTION_OPTICAL_DY
+        r.drawText(text, Rect(lb.x, textTop, lb.w, lineH), font, fg.withAlpha(230), captionFlags)
     }
 
     private fun fit(r: Renderer, text: String, font: FontSpec, maxW: Double): String {
@@ -145,6 +152,17 @@ class LeanAnchorItem(
         const val KIND = "lean_anchor"
         const val DEFAULT_TITLE = "Lean 4"
         const val ICON_SIZE = 48.0
+        /** Point sizes for the λ glyph and the caption pill; rendered by the shared 150-DPI text stack. */
+        const val GLYPH_FONT_PT = 14.0
+        const val CAPTION_FONT_PT = 7.5
+        /** Small optical nudges (content px) so the actual glyph ink sits centred in its pill/badge. */
+        const val GLYPH_OPTICAL_DX = -0.5
+        const val GLYPH_OPTICAL_DY = 1.6
+        const val CAPTION_OPTICAL_DY = 1.25
+        /** Status badge geometry shared by paged paint and infinite-canvas meshing. */
+        const val BADGE_OUTER_RADIUS = 5.8
+        const val BADGE_INNER_RADIUS = 4.3
+        const val BADGE_INSET = 9.0
         /** Legacy names kept for older callers/tests: the icon box is now square. */
         const val WIDTH = ICON_SIZE
         const val HEIGHT = ICON_SIZE

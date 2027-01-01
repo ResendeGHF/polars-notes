@@ -416,16 +416,16 @@ object ItemMesher {
             stroke.polylineRibbon(body, 0.6, true, tolerance)
             add(stroke, edge)
         }
-        // λ glyph.
-        val glyphFont = FontSpec(22.0, FontFace.SANS, bold = true)
+        // λ glyph, centred by the same line-box geometry as the paged renderer.
+        val glyphFont = FontSpec(com.xnotes.core.model.LeanAnchorItem.GLYPH_FONT_PT, FontFace.SANS, bold = true)
         val glyph = "λ"
-        val gw = labelMeasurer.advances(glyph, glyphFont).sum()
-        val gh = labelMeasurer.lineHeight(glyphFont)
-        val gx = b.centerX - gw / 2.0
-        val gy = b.centerY - gh / 2.0
-        for (line in labelMeasurer.outlineLines(glyph, glyphFont, b.w, com.xnotes.core.pal.TextFlags(wordWrap = false, alignLeft = true, alignTop = true))) {
+        val glyphFlags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
+        val gh = labelMeasurer.lineHeight(glyphFont).coerceAtLeast(1.0)
+        val gt = b.centerY - gh / 2.0 + com.xnotes.core.model.LeanAnchorItem.GLYPH_OPTICAL_DY
+        val gx = b.x + com.xnotes.core.model.LeanAnchorItem.GLYPH_OPTICAL_DX
+        for (line in labelMeasurer.outlineLines(glyph, glyphFont, b.w, glyphFlags)) {
             ShapeTessellator.textPart(line.contours, fg.withAlpha(240)) {
-                Pt(gx + line.origin.x + it.x, gy + line.origin.y + it.y)
+                Pt(gx + line.origin.x + it.x, gt + line.origin.y + it.y)
             }?.let { parts.add(it) }
         }
         // Status badge at bottom-right.
@@ -436,14 +436,37 @@ object ItemMesher {
             com.xnotes.core.model.LeanStatus.ERROR -> Rgba(220, 68, 55, 255)
             com.xnotes.core.model.LeanStatus.UNCHECKED -> Rgba(128, 138, 152, 255)
         }
-        val bc = Pt(b.right - 11.0, b.bottom - 11.0)
+        val badgeInset = com.xnotes.core.model.LeanAnchorItem.BADGE_INSET
+        val badgeOuter = com.xnotes.core.model.LeanAnchorItem.BADGE_OUTER_RADIUS
+        val badgeInner = com.xnotes.core.model.LeanAnchorItem.BADGE_INNER_RADIUS
+        val bc = Pt(b.right - badgeInset, b.bottom - badgeInset)
         MeshBuilder().also { c ->
-            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + 7.2 * kotlin.math.cos(a), bc.y + 7.2 * kotlin.math.sin(a)) })
+            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + badgeOuter * kotlin.math.cos(a), bc.y + badgeOuter * kotlin.math.sin(a)) })
             add(c, Rgba(250, 251, 253, 255))
         }
         MeshBuilder().also { c ->
-            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + 5.4 * kotlin.math.cos(a), bc.y + 5.4 * kotlin.math.sin(a)) })
+            c.polygon((0 until 20).map { i -> val a = i * Math.PI * 2.0 / 20.0; Pt(bc.x + badgeInner * kotlin.math.cos(a), bc.y + badgeInner * kotlin.math.sin(a)) })
             add(c, accent)
+        }
+        val markColor = Rgba(255, 255, 255, 255)
+        when (st) {
+            com.xnotes.core.model.LeanStatus.VERIFIED -> MeshBuilder().also { m ->
+                m.polylineRibbon(listOf(Pt(bc.x - 2.8, bc.y + 0.1), Pt(bc.x - 0.7, bc.y + 2.2), Pt(bc.x + 2.9, bc.y - 2.2)), 0.725, false, tolerance)
+                add(m, markColor)
+            }
+            com.xnotes.core.model.LeanStatus.ERROR -> MeshBuilder().also { m ->
+                m.polylineRibbon(listOf(Pt(bc.x - 2.2, bc.y - 2.2), Pt(bc.x + 2.2, bc.y + 2.2)), 0.725, false, tolerance)
+                m.polylineRibbon(listOf(Pt(bc.x + 2.2, bc.y - 2.2), Pt(bc.x - 2.2, bc.y + 2.2)), 0.725, false, tolerance)
+                add(m, markColor)
+            }
+            com.xnotes.core.model.LeanStatus.SORRY -> MeshBuilder().also { m ->
+                m.polygon((0 until 16).map { i -> val a = i * Math.PI * 2.0 / 16.0; Pt(bc.x + 1.6 * kotlin.math.cos(a), bc.y + 1.6 * kotlin.math.sin(a)) })
+                add(m, markColor)
+            }
+            com.xnotes.core.model.LeanStatus.UNCHECKED -> MeshBuilder().also { m ->
+                m.polylineRibbon(listOf(Pt(bc.x - 2.5, bc.y), Pt(bc.x, bc.y - 2.5), Pt(bc.x + 2.5, bc.y), Pt(bc.x, bc.y + 2.5)), 0.725, true, tolerance)
+                add(m, markColor)
+            }
         }
         // Caption plate.
         val lb = item.labelRect()
@@ -455,7 +478,7 @@ object ItemMesher {
             stroke.polylineRibbon(MathStudioInstanceItem.roundedOutline(lb, 7.0, 6), 0.45, true, tolerance)
             add(stroke, edge.withAlpha(160))
         }
-        val font = FontSpec(8.5, FontFace.SANS, bold = true)
+        val font = FontSpec(com.xnotes.core.model.LeanAnchorItem.CAPTION_FONT_PT, FontFace.SANS, bold = true)
         val maxW = (lb.w - 12.0).coerceAtLeast(1.0)
         var text = item.title.trim().ifBlank { com.xnotes.core.model.LeanAnchorItem.DEFAULT_TITLE }
         fun textWidth(s: String): Double = labelMeasurer.advances(s, font).sum()
@@ -467,9 +490,10 @@ object ItemMesher {
             }
             text = if (lo <= 0) "…" else text.substring(0, lo).trimEnd() + "…"
         }
+        val captionFlags = TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER)
         val lineHeight = labelMeasurer.lineHeight(font).coerceAtLeast(1.0)
-        val textTop = MathStudioInstanceItem.labelTextTop(lb, lineHeight)
-        for (line in labelMeasurer.outlineLines(text, font, lb.w, com.xnotes.core.pal.TextFlags(wordWrap = false, alignLeft = false, alignTop = true, hAlign = HAlign.CENTER))) {
+        val textTop = lb.top + (lb.h - lineHeight) / 2.0 + com.xnotes.core.model.LeanAnchorItem.CAPTION_OPTICAL_DY
+        for (line in labelMeasurer.outlineLines(text, font, lb.w, captionFlags)) {
             ShapeTessellator.textPart(line.contours, fg.withAlpha(230)) {
                 Pt(lb.x + line.origin.x + it.x, textTop + line.origin.y + it.y)
             }?.let { parts.add(it) }
