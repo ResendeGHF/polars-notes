@@ -281,23 +281,15 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
     private var lastGlowing: List<Record> = emptyList()
     private var lastGlowRevision = -1
 
-    /** What the throttled minimap was last drawn for; a match skips redrawing it. */
-    private var lastMinimapNs = 0L
+    /** Record state the cached minimap dots were built for; a match avoids re-walking records. */
     private var lastMinimapRevision = -1
-    private var lastMinimapZoom = Double.NaN
-    private var lastMinimapScrollX = Double.NaN
-    private var lastMinimapScrollY = Double.NaN
-    private var lastMinimapW = -1
-    private var lastMinimapH = -1
+    private var lastMinimapCount = -1
     private var lastMinimapBounds: Rect? = null
+    private var minimapCacheReady = false
 
-    /** Cached minimap dots/panel/extent: recomputed throttled, replayed every frame. */
-    // Dots are stored flat as device-pixel left/top/right/bottom quads, so a refresh allocates no
-    // per-dot Rect objects and the per-frame replay just streams them into one vertex buffer.
+    /** Cached minimap dots as content-space left/top/right/bottom quads, mapped into the panel live. */
     private var minimapDots = DoubleArray(0)
     private var minimapDotCount = 0
-    private var minimapPanel: Rect = Rect(0.0, 0.0, 0.0, 0.0)
-    private var minimapExtent: Rect? = null
     /** Minimap colours derived from [FrameState.accent]/paper, kept until those inputs change. */
     private var minimapAccentKey: Rgba? = null
     private var minimapOutlineColor = Rgba(0, 0, 0, 0)
@@ -686,29 +678,19 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         drawWet(program, frame, camChunkX, camChunkY)
         if (frame.minimapVisible) {
             // The minimap must draw *every* frame it is visible: it paints straight into the
-            // framebuffer, so skipping a frame reads as flicker. What is throttled is the
-            // *recomputation* of the cached dots (the O(N) walk over every record): edits
-            // refresh it promptly, camera-only moves at most twice a second. The per-frame
-            // draw replays the cache plus a live viewport outline, so the marker never lags
-            // the fingers even while the dots underneath are a few frames old.
-            val nowNs = System.nanoTime()
-            val revChanged = revision != lastMinimapRevision || frame.contentBounds != lastMinimapBounds
-            val viewChanged = frame.zoom != lastMinimapZoom ||
-                frame.scrollX != lastMinimapScrollX || frame.scrollY != lastMinimapScrollY ||
-                frame.widthPx != lastMinimapW || frame.heightPx != lastMinimapH ||
+            // framebuffer, so skipping a frame reads as flicker. Only the O(N) walk over records
+            // is cached (rebuilt on edits); the cached content-space dots and the live viewport
+            // outline are mapped through the current view extent every frame so the marker stays
+            // correct and inside the panel while panning or zooming.
+            val revChanged = revision != lastMinimapRevision ||
+                records.size != lastMinimapCount ||
                 frame.contentBounds != lastMinimapBounds
-            if (minimapExtent == null || revChanged ||
-                (viewChanged && nowNs - lastMinimapNs >= MINIMAP_REDRAW_NS_PAN)
-            ) {
-                refreshMinimapCache(frame)
-                lastMinimapNs = nowNs
+            if (!minimapCacheReady || revChanged) {
+                refreshMinimapCache()
                 lastMinimapRevision = revision
-                lastMinimapZoom = frame.zoom
-                lastMinimapScrollX = frame.scrollX
-                lastMinimapScrollY = frame.scrollY
-                lastMinimapW = frame.widthPx
-                lastMinimapH = frame.heightPx
+                lastMinimapCount = records.size
                 lastMinimapBounds = frame.contentBounds
+                minimapCacheReady = true
             }
             val miniStart = System.nanoTime()
             drawMinimapCached(frame, view)
@@ -909,17 +891,12 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
      * Split in two: [refreshMinimapCache] walks every record (throttled by the caller) while
      * [drawMinimapCached] replays the cache every frame, so the panel never flickers mid-gesture.
      */
-    private fun refreshMinimapCache(frame: FrameState) {
-        val panel = Minimap.panel(frame.widthPx, frame.heightPx, frame.insetRight, frame.insetBottom)
-        val visible = Rect(frame.scrollX, frame.scrollY, frame.widthPx / frame.zoom, frame.heightPx / frame.zoom)
-        val extent = Minimap.mappedExtent(frame.contentBounds, visible)
-        // Hoisted out of the per-dot loop: one division per refresh instead of per record.
-        val scale = Minimap.scaleFor(extent, panel)
-        val originX = panel.centerX - extent.centerX * scale
-        val originY = panel.centerY - extent.centerY * scale
+    private fun refreshMinimapCache() {
         // Bounded draws per refresh: past the cap every k-th record stands in for its
         // neighbours (hash order, stable while panning). A thousand overlapping 1.5px dots
         // read the same as 250 of them at this scale, for a quarter of the draw calls.
+        // Store content-space bounds; the live viewport/extent mapping happens per frame so the
+        // dots and viewport outline always share the same current map.
         val total = records.size
         val stride = if (total > MINIMAP_MAX_DOTS) (total + MINIMAP_MAX_DOTS - 1) / MINIMAP_MAX_DOTS else 1
         val need = (minOf(total, MINIMAP_MAX_DOTS) + 1) * 4
@@ -929,23 +906,23 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         for (record in records.values) {
             if ((i++ % stride) != 0) continue
             val b = record.bounds
-            val w = (b.w * scale).coerceAtLeast(MINIMAP_DOT_PX)
-            val h = (b.h * scale).coerceAtLeast(MINIMAP_DOT_PX)
-            minimapDots[at++] = originX + b.left * scale
-            minimapDots[at++] = originY + b.top * scale
-            minimapDots[at++] = originX + b.left * scale + w
-            minimapDots[at++] = originY + b.top * scale + h
+            minimapDots[at++] = b.left
+            minimapDots[at++] = b.top
+            minimapDots[at++] = b.right
+            minimapDots[at++] = b.bottom
         }
         minimapDotCount = at
-        minimapPanel = panel
-        minimapExtent = extent
     }
 
-    /** Replay the cached panel and dots plus a live viewport outline: cheap enough for every frame. */
+    /** Replay the cached dots plus a live viewport outline, mapped through the live view extent. */
     private fun drawMinimapCached(frame: FrameState, view: Rect) {
         val shader = minimapShader ?: return
-        val extent = minimapExtent ?: return
-        val panel = minimapPanel
+        val panel = Minimap.panel(frame.widthPx, frame.heightPx, frame.insetRight, frame.insetBottom)
+        if (panel.w <= 0.0 || panel.h <= 0.0) return
+        // Recompute the mapped extent every frame from the current view. Caching it while panning
+        // or zooming made the live viewport outline drift and grow outside the panel.
+        val extent = Minimap.mappedExtent(frame.contentBounds, view)
+        val scale = Minimap.scaleFor(extent, panel)
         if (frame.paper != minimapPaperKey) {
             minimapPaperKey = frame.paper
             minimapPaperDim = Rgba(frame.paper.r, frame.paper.g, frame.paper.b, 210)
@@ -963,13 +940,15 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         var i = 0
         val n = minimapDotCount
         while (i < n) {
-            shader.fillPx(minimapDots[i], minimapDots[i + 1], minimapDots[i + 2], minimapDots[i + 3], dot)
+            val left = panel.centerX + (minimapDots[i] - extent.centerX) * scale
+            val top = panel.centerY + (minimapDots[i + 1] - extent.centerY) * scale
+            val w = ((minimapDots[i + 2] - minimapDots[i]) * scale).coerceAtLeast(MINIMAP_DOT_PX)
+            val h = ((minimapDots[i + 3] - minimapDots[i + 1]) * scale).coerceAtLeast(MINIMAP_DOT_PX)
+            shader.fillPx(left, top, left + w, top + h, dot)
             i += 4
         }
-        val scale = Minimap.scaleFor(extent, panel)
-        val vx = panel.centerX + (view.x - extent.centerX) * scale
-        val vy = panel.centerY + (view.y - extent.centerY) * scale
-        shader.outlinePx(vx, vy, vx + view.w * scale, vy + view.h * scale, 1.5, frame.accent)
+        val viewRect = Minimap.toPanel(view, extent, panel)
+        shader.outlinePx(viewRect.left, viewRect.top, viewRect.right, viewRect.bottom, 1.5, frame.accent)
         shader.flush()
         lastDrawCalls += 1
     }
@@ -2211,11 +2190,6 @@ class CanvasScene(private val store: GeometryStore = GeometryStore()) : GlScene 
         /** Smallest a minimap marker is drawn, so one thin stroke is still visible. */
         private const val MINIMAP_DOT_PX = 1.5
 
-        /** Slowest the minimap redraws while nothing it shows changed. */
-        private const val MINIMAP_REDRAW_NS = 120_000_000L
-        /** Slower cap while only the camera moves (no edits): the dots refresh at 2Hz, while the
-         *  panel and the viewport outline still draw every frame from the cache. */
-        private const val MINIMAP_REDRAW_NS_PAN = 500_000_000L
         /** Most dots a minimap refresh keeps: past this every k-th record stands in. */
         private const val MINIMAP_MAX_DOTS = 250
         /** Pan distance in device px before a panned halo layer is re-blurred to pick up newcomers. */
