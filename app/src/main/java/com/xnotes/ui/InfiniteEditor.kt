@@ -3664,10 +3664,11 @@ class InfiniteEditor(context: Context) : ToolPopupHost, PenMenuHost, SelectionMe
         if (!containsRect(visible, cached.bounds)) return false
         val fresh = OverlayTessellator.selectionBounds(box, zoom)
         if (!containsRect(visible, fresh)) return false
+        // cached.parts stays at the gesture-start coordinates: translate it by the TOTAL move
+        // from its base center, not by the per-sample delta (which would jitter near the start).
         val dx = box.center.x - cached.center.x
         val dy = box.center.y - cached.center.y
         scene.setWetParts(OverlayTessellator.translated(cached.parts, dx, dy), cached.bounds.translate(dx, dy))
-        moveChrome = cached.copy(center = box.center)
         view.publish()
         return true
     }
