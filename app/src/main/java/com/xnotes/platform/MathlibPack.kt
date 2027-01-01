@@ -1,6 +1,7 @@
 package com.xnotes.platform
 
 import android.content.Context
+import com.xnotes.format.BoundedZip
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +23,13 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 /** One compressed Mathlib pack chunk hosted as a release asset. */
 data class MathlibChunk(val name: String, val bytes: Long, val sha256: String)
+
+/** Optional source archive (needed for go-to-definition into Mathlib). */
+data class MathlibSourceAsset(val name: String, val bytes: Long, val sha256: String)
 
 /** Small already-bundled metadata used for installation without parsing the full module manifest. */
 data class MathlibMeta(
@@ -37,6 +42,7 @@ data class MathlibMeta(
     val totalCompressedBytes: Long,
     val totalExtractedBytes: Long,
     val chunks: List<MathlibChunk>,
+    val sources: MathlibSourceAsset? = null,
 )
 
 data class MathlibModule(
@@ -77,6 +83,15 @@ data class MathlibInstallState(
     val message: String? = null,
 )
 
+enum class MathlibSourcePhase { NOT_INSTALLED, DOWNLOADING, VERIFYING, EXTRACTING, INSTALLED, FAILED }
+
+data class MathlibSourceState(
+    val phase: MathlibSourcePhase = MathlibSourcePhase.NOT_INSTALLED,
+    val bytesDone: Long = 0L,
+    val bytesTotal: Long = 0L,
+    val message: String? = null,
+)
+
 /**
  * Optional Mathlib pack storage and lazy materialization.
  *
@@ -105,8 +120,11 @@ object MathlibPack {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateLock = Any()
     private var installJob: Job? = null
+    private var sourceJob: Job? = null
     private val _installState = MutableStateFlow(MathlibInstallState())
     val installState: StateFlow<MathlibInstallState> = _installState.asStateFlow()
+    private val _sourceState = MutableStateFlow(MathlibSourceState())
+    val sourceState: StateFlow<MathlibSourceState> = _sourceState.asStateFlow()
 
     // ------------------------------------------------------------------ JSON parsing (pure/testable)
 
@@ -130,7 +148,18 @@ object MathlibPack {
             totalCompressedBytes = o.optLong("total_compressed_bytes", 0L),
             totalExtractedBytes = o.optLong("total_extracted_bytes", 0L),
             chunks = chunks,
+            sources = parseSourceAsset(o.optJSONObject("sources")),
         )
+    }
+
+    private fun parseSourceAsset(o: JSONObject?): MathlibSourceAsset? {
+        if (o == null) return null
+        val name = o.optString("name", "")
+        val bytes = o.optLong("bytes", 0L)
+        val sha = o.optString("sha256", "").lowercase()
+        if (name.isBlank() || bytes <= 0L || sha.isBlank()) return null
+        if (name.contains('/') || name.contains("..")) return null
+        return MathlibSourceAsset(name, bytes, sha)
     }
 
     fun parseManifest(text: String): MathlibManifest {
@@ -157,6 +186,7 @@ object MathlibPack {
             totalCompressedBytes = o.optLong("total_compressed_bytes", 0L),
             totalExtractedBytes = o.optLong("total_extracted_bytes", 0L),
             chunks = chunks,
+            sources = parseSourceAsset(o.optJSONObject("sources")),
         )
         val modulesObj = o.optJSONObject("modules") ?: JSONObject()
         val modules = HashMap<String, MathlibModule>(modulesObj.length())
@@ -255,6 +285,17 @@ object MathlibPack {
     fun materializedLibRoot(context: Context, meta: MathlibMeta = meta(context)): File =
         File(installedDir(context, meta), "lib/lean")
 
+    fun sourceDir(context: Context, meta: MathlibMeta = meta(context)): File =
+        File(installedDir(context, meta), "sources")
+
+    fun sourceRoot(context: Context, meta: MathlibMeta = meta(context)): File =
+        File(sourceDir(context, meta), "root")
+
+    private fun sourceMarker(context: Context, meta: MathlibMeta = meta(context)): File =
+        File(sourceDir(context, meta), "installed.json")
+
+    fun areSourcesInstalled(context: Context): Boolean = runCatching { sourceMarker(context).isFile }.getOrDefault(false)
+
     fun baseUrl(context: Context): String {
         val override = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(PREF_BASE_URL, null)?.trim().orEmpty()
@@ -271,6 +312,14 @@ object MathlibPack {
 
     fun refresh(context: Context) {
         val meta = runCatching { meta(context) }.getOrNull() ?: return
+        val srcPhase = _sourceState.value.phase
+        val srcBusy = srcPhase == MathlibSourcePhase.DOWNLOADING || srcPhase == MathlibSourcePhase.VERIFYING || srcPhase == MathlibSourcePhase.EXTRACTING
+        val srcReady = areSourcesInstalled(context)
+        if (srcReady && !srcBusy) {
+            _sourceState.value = MathlibSourceState(phase = MathlibSourcePhase.INSTALLED, bytesTotal = meta.sources?.bytes ?: 0L, bytesDone = meta.sources?.bytes ?: 0L)
+        } else if ((srcPhase == MathlibSourcePhase.NOT_INSTALLED || srcPhase == MathlibSourcePhase.INSTALLED) && !srcReady && !srcBusy) {
+            _sourceState.value = MathlibSourceState(phase = MathlibSourcePhase.NOT_INSTALLED, bytesTotal = meta.sources?.bytes ?: 0L)
+        }
         if (isInstalled(context) && _installState.value.phase != MathlibInstallPhase.DOWNLOADING) {
             _installState.value = MathlibInstallState(
                 phase = MathlibInstallPhase.INSTALLED,
@@ -395,8 +444,11 @@ object MathlibPack {
         synchronized(stateLock) {
             installJob?.cancel()
             installJob = null
+            sourceJob?.cancel()
+            sourceJob = null
             scope.launch {
                 runCatching { packRoot(app).deleteRecursively() }
+                _sourceState.value = MathlibSourceState()
                 val meta = runCatching { meta(app) }.getOrNull()
                 _installState.value = MathlibInstallState(
                     phase = MathlibInstallPhase.NOT_INSTALLED,
@@ -404,6 +456,110 @@ object MathlibPack {
                     bytesTotal = meta?.totalCompressedBytes ?: 0L,
                     chunkCount = meta?.chunks?.size ?: 0,
                 )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ optional Mathlib sources
+
+    fun startSourceInstall(context: Context) {
+        val app = context.applicationContext
+        synchronized(stateLock) {
+            if (sourceJob?.isActive == true) return
+            val meta = runCatching { meta(app) }.getOrNull()
+            val asset = meta?.sources
+            if (meta == null || asset == null) {
+                _sourceState.value = MathlibSourceState(MathlibSourcePhase.FAILED, message = "Mathlib source archive metadata is unavailable")
+                return
+            }
+            if (!isInstalled(context)) {
+                _sourceState.value = MathlibSourceState(MathlibSourcePhase.FAILED, message = "Install the Mathlib pack first")
+                return
+            }
+            _sourceState.value = MathlibSourceState(MathlibSourcePhase.DOWNLOADING, bytesTotal = asset.bytes)
+            sourceJob = scope.launch { runSourceInstall(app, meta, asset) }
+        }
+    }
+
+    private suspend fun runSourceInstall(context: Context, meta: MathlibMeta, asset: MathlibSourceAsset) {
+        val dir = sourceDir(context, meta)
+        val parts = File(dir, "parts").apply { mkdirs() }
+        val work = File(dir, "extract-${UUID.randomUUID()}").apply { mkdirs() }
+        val archive = File(parts, asset.name)
+        try {
+            val part = File(parts, asset.name + ".part")
+            downloadChunk(
+                url = baseUrl(context) + asset.name,
+                part = part,
+                expectedBytes = asset.bytes,
+                expectedSha = asset.sha256,
+                onProgress = { written ->
+                    _sourceState.value = _sourceState.value.copy(phase = MathlibSourcePhase.DOWNLOADING, bytesDone = written)
+                },
+            )
+            if (archive.exists()) archive.delete()
+            if (!part.renameTo(archive)) {
+                part.copyTo(archive, overwrite = true)
+                part.delete()
+            }
+            _sourceState.value = MathlibSourceState(MathlibSourcePhase.VERIFYING, bytesTotal = asset.bytes, bytesDone = asset.bytes)
+            _sourceState.value = MathlibSourceState(MathlibSourcePhase.EXTRACTING, bytesTotal = asset.bytes, bytesDone = asset.bytes)
+            val limits = BoundedZip.Limits(maxEntries = 20_000, maxEntryBytes = 8L shl 20, maxTotalBytes = 512L shl 20, maxRatio = 300.0)
+            val bounded = BoundedZip.Reader(limits)
+            BufferedInputStream(archive.inputStream(), 128 * 1024).use { raw ->
+                ZipInputStream(raw).use { zis ->
+                    var entry = bounded.nextEntry(zis)
+                    while (entry != null) {
+                        val rel = sourceSafeEntry(entry.name) ?: throw IOException("Unsafe path in source archive")
+                        if (!entry.isDirectory) {
+                            val out = File(work, rel)
+                            if (!out.canonicalPath.startsWith(work.canonicalPath + File.separator)) throw IOException("Unsafe source path")
+                            out.parentFile?.mkdirs()
+                            FileOutputStream(out).use { bounded.copyTo(zis, it) }
+                        }
+                        bounded.drain(zis)
+                        zis.closeEntry()
+                        entry = bounded.nextEntry(zis)
+                    }
+                }
+            }
+            if (!File(work, "Mathlib").isDirectory) throw IOException("Source archive has no Mathlib directory")
+            val root = sourceRoot(context, meta)
+            if (root.exists()) root.deleteRecursively()
+            if (!work.renameTo(root)) {
+                work.copyRecursively(root, overwrite = true)
+                work.deleteRecursively()
+            }
+            sourceMarker(context, meta).writeText(JSONObject().put("installed", true).toString())
+            runCatching { archive.delete() }
+            runCatching { parts.deleteRecursively() }
+            _sourceState.value = MathlibSourceState(MathlibSourcePhase.INSTALLED, bytesTotal = asset.bytes, bytesDone = asset.bytes)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            _sourceState.value = MathlibSourceState(MathlibSourcePhase.FAILED, bytesTotal = asset.bytes, message = t.message ?: t.javaClass.simpleName)
+        } finally {
+            runCatching { work.deleteRecursively() }
+        }
+    }
+
+    private fun sourceSafeEntry(raw: String): String? {
+        if (raw.isBlank() || raw.length > 512) return null
+        if (raw.startsWith("/") || raw.contains('\\') || raw.contains('\u0000')) return null
+        if (raw.length >= 2 && raw[1] == ':' && raw[0].isLetter()) return null
+        val parts = raw.split('/')
+        if (parts.any { it.isEmpty() || it == "." || it == ".." }) return null
+        return parts.joinToString("/")
+    }
+
+    fun removeSources(context: Context) {
+        val app = context.applicationContext
+        synchronized(stateLock) {
+            sourceJob?.cancel()
+            sourceJob = null
+            scope.launch {
+                runCatching { sourceDir(app).deleteRecursively() }
+                _sourceState.value = MathlibSourceState(bytesTotal = runCatching { meta(app).sources?.bytes }.getOrNull() ?: 0L)
             }
         }
     }

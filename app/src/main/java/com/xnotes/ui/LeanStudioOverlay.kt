@@ -93,13 +93,16 @@ import com.xnotes.platform.DeviceMemory
 import com.xnotes.platform.HeavyEnginePolicy
 import com.xnotes.platform.LeanBackend
 import com.xnotes.platform.LeanDiagnostic
+import com.xnotes.platform.LeanDefinitionLocation
 import com.xnotes.platform.LeanLocalRuntime
 import com.xnotes.platform.LeanSession
+import com.xnotes.platform.LeanWorkerMemory
 import com.xnotes.platform.LeanLspClient
 import com.xnotes.platform.LeanLspState
 import com.xnotes.platform.MathlibClosure
 import com.xnotes.platform.MathlibInstallPhase
 import com.xnotes.platform.MathlibPack
+import com.xnotes.platform.MathlibSourcePhase
 import com.xnotes.platform.RemoteLeanSession
 import com.xnotes.python.ComputeManager
 import com.xnotes.platform.SystemClipboard
@@ -113,6 +116,12 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class DefinitionPreview(
+    val location: String,
+    val excerpt: String,
+    val found: Boolean = true,
+)
 
 /** Modal gate shown before a heavy or unavailable Mathlib import is sent to the local LSP. */
 private sealed interface ImportGatePrompt {
@@ -320,6 +329,8 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     val latestText by rememberUpdatedState(sourceField.text)
     val savedText = remember(project.id, file) { arrayOf(file.source) }
     val packState by MathlibPack.installState.collectAsState()
+    val sourceState by MathlibPack.sourceState.collectAsState()
+    val sourcesInstalled = sourceState.phase == MathlibSourcePhase.INSTALLED
     LaunchedEffect(Unit) { MathlibPack.refresh(context) }
     val importScan = remember(sourceField.text) { LeanImports.scan(sourceField.text) }
     val importKey = remember(importScan) { importScan.imports.joinToString("\n") }
@@ -328,6 +339,9 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     var gateStoppedKey by remember(project.id, file) { mutableStateOf<String?>(null) }
     var gatePrompt by remember(project.id, file) { mutableStateOf<ImportGatePrompt?>(null) }
     var gateReviewToken by remember(project.id, file) { mutableIntStateOf(0) }
+    var workerMemory by remember(project.id, file) { mutableStateOf<LeanWorkerMemory?>(null) }
+    var definitionPreview by remember(project.id, file) { mutableStateOf<DefinitionPreview?>(null) }
+    var definitionNeedsSources by remember(project.id, file) { mutableStateOf(false) }
 
     fun flushSource() {
         val text = sourceField.text
@@ -393,6 +407,21 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
             editor.updateLeanProjectMeta(project.id, serverUrl = url, backendMode = chosen)
             connectGen++
         }.onFailure { lspState = LeanLspState("error", message = it.message) }
+    }
+
+    fun handleDefinition(location: LeanDefinitionLocation?) {
+        mainHandler.post {
+            if (location == null) {
+                definitionPreview = DefinitionPreview("", context.getString(R.string.lean_definition_none), found = false)
+                return@post
+            }
+            scope.launch {
+                val preview = withContext(Dispatchers.IO) {
+                    buildDefinitionPreview(context, location, MathlibPack.sourceRoot(context))
+                }
+                definitionPreview = preview
+            }
+        }
     }
 
     // Pre-flight gate: resolve Mathlib closure from the bundled manifest without spawning Lean.
@@ -464,7 +493,9 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
     // import gate closes, or the window minimizes/closes. Built-in mode starts lean --server.
     LaunchedEffect(
         project.id, file, file.name, lspKey, project.backendMode, connectGen, importKey, gateApprovedKey,
+        sourcesInstalled,
     ) {
+        workerMemory = null
         if (gateApprovedKey != importKey) {
             lspState = LeanLspState("paused", message = context.getString(R.string.lean_heavy_stopped))
             lspClient = null
@@ -494,13 +525,23 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                         } else null
                     }
                 }
+                val mathlibSrc = if (importScan.usesMathlib && sourcesInstalled) MathlibPack.sourceRoot(context) else null
                 // The LSP client and liblean.so live in android:process=":lean"; the UI only
                 // exchanges document operations and state snapshots with that worker.
-                RemoteLeanSession(context.applicationContext, mathlibLib?.absolutePath) { state ->
+                RemoteLeanSession(
+                    context.applicationContext,
+                    mathlibLib?.absolutePath,
+                    mathlibSrc?.absolutePath,
+                    onMemory = { memory -> mainHandler.post { workerMemory = memory } },
+                    onDefinition = { location -> handleDefinition(location) },
+                ) { state ->
                     mainHandler.post { lspState = state }
                 }
             } else {
-                LeanLspClient(LeanBackend.normalizeEndpoint(lspKey)) { state ->
+                LeanLspClient(
+                    LeanBackend.normalizeEndpoint(lspKey),
+                    onDefinition = { location -> handleDefinition(location) },
+                ) { state ->
                     mainHandler.post { lspState = state }
                 }
             }
@@ -516,6 +557,7 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
         } finally {
             client?.close()
             if (lspClient === client) lspClient = null
+            workerMemory = null
         }
     }
     LaunchedEffect(
@@ -691,8 +733,47 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                         gateReviewToken++
                     }
                 }
+                LeanActionChip(stringResource(R.string.lean_definition), palette) {
+                    if (lspKey.trim().isEmpty() && importScan.usesMathlib && !sourcesInstalled) {
+                        definitionNeedsSources = true
+                    } else if (lspState.status != "connected" || lspClient == null) {
+                        definitionPreview = DefinitionPreview("", context.getString(R.string.lean_definition_none), found = false)
+                    } else {
+                        val pos = LeanText.lspPosition(sourceField.text, sourceField.selection.start)
+                        lspClient?.requestDefinition(pos.first, pos.second)
+                    }
+                }
                 LeanActionChip(stringResource(R.string.lean_share_file), palette) { shareActiveLeanFile() }
                 LeanActionChip(stringResource(R.string.lean_share_project), palette) { shareProjectZip() }
+            }
+            val mem = workerMemory
+            if (lspKey.trim().isEmpty() && mem != null && (mem.warning || mem.limitReached) && gateApprovedKey == importKey) {
+                Row(
+                    Modifier.fillMaxWidth().background(palette.danger.toComposeColor().copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (mem.limitReached) {
+                            stringResource(R.string.lean_memory_limit_reached, formatPackBytes(mem.pssBytes))
+                        } else {
+                            stringResource(R.string.lean_memory_warning, formatPackBytes(mem.pssBytes), formatPackBytes(mem.softLimitBytes))
+                        },
+                        color = if (mem.limitReached) palette.danger.toComposeColor() else palette.text.toComposeColor(),
+                        fontSize = 10.5.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    LeanActionChip(
+                        stringResource(if (mem.limitReached) R.string.lean_memory_review else R.string.lean_memory_stop),
+                        palette,
+                    ) {
+                        gateStoppedKey = importKey
+                        gateApprovedKey = null
+                        gatePrompt = null
+                        workerMemory = null
+                    }
+                }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.border.toComposeColor()))
 
@@ -954,6 +1035,50 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
                 },
             )
         }
+        definitionPreview?.let { preview ->
+            AlertDialog(
+                onDismissRequest = { definitionPreview = null },
+                title = { Text(stringResource(R.string.lean_definition_title)) },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (preview.location.isNotBlank()) {
+                            Text(preview.location, color = palette.accent.toComposeColor(), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        if (preview.excerpt.isNotBlank()) {
+                            Box(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(palette.paper.toComposeColor())
+                                    .border(1.dp, palette.border.toComposeColor(), RoundedCornerShape(7.dp)).padding(8.dp),
+                            ) {
+                                Text(preview.excerpt, color = palette.text.toComposeColor(), fontSize = 10.5.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        } else {
+                            Text(
+                                if (preview.found) stringResource(R.string.lean_definition_source_unavailable) else stringResource(R.string.lean_definition_none),
+                                color = palette.textDim.toComposeColor(), fontSize = 11.5.sp, lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { definitionPreview = null }) { Text(stringResource(R.string.lean_close)) } },
+            )
+        }
+        if (definitionNeedsSources) {
+            AlertDialog(
+                onDismissRequest = { definitionNeedsSources = false },
+                title = { Text(stringResource(R.string.lean_definition_title)) },
+                text = { Text(stringResource(R.string.lean_definition_needs_sources), color = palette.text.toComposeColor(), fontSize = 12.sp, lineHeight = 17.sp) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        definitionNeedsSources = false
+                        showBackend = true
+                    }) { Text(stringResource(R.string.lean_definition_open_backend)) }
+                },
+                dismissButton = { TextButton(onClick = { definitionNeedsSources = false }) { Text(stringResource(R.string.lean_cancel)) } },
+            )
+        }
         if (showBackend) {
             val localRuntime = remember(showBackend, project.id) { LeanLocalRuntime.status(context) }
             val shownMode = if (project.serverUrl.isBlank()) {
@@ -972,6 +1097,28 @@ private fun LeanWindowBody(editor: Editor, project: LeanProject, palette: Palett
             )
         }
     }
+}
+
+private fun buildDefinitionPreview(context: Context, location: LeanDefinitionLocation, sourceRoot: java.io.File?): DefinitionPreview {
+    val path = runCatching { android.net.Uri.parse(location.uri).path }.getOrNull()
+    val file = path?.let { runCatching { java.io.File(it).canonicalFile }.getOrNull() }
+    var shownPath = location.uri
+    if (file != null && sourceRoot != null) {
+        val root = runCatching { sourceRoot.canonicalFile }.getOrNull()
+        val rel = if (root != null) runCatching { file.relativeTo(root).path }.getOrNull() else null
+        if (!rel.isNullOrBlank() && !rel.startsWith("..")) shownPath = rel
+    }
+    val title = context.getString(R.string.lean_definition_location, shownPath, location.line + 1)
+    if (file == null) return DefinitionPreview(title, "")
+    if (!file.isFile) return DefinitionPreview(title, "")
+    val lines = runCatching { file.readLines() }.getOrNull() ?: return DefinitionPreview(title, "")
+    val from = (location.line - 2).coerceAtLeast(0)
+    val to = (location.line + 3).coerceAtMost(lines.size)
+    if (from >= to) return DefinitionPreview(title, "")
+    val excerpt = (from until to).joinToString("\n") { idx ->
+        "%4d  %s".format(idx + 1, lines[idx].take(180))
+    }
+    return DefinitionPreview(title, excerpt)
 }
 
 @Composable

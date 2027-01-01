@@ -95,6 +95,8 @@ class RemoteKernelBackend(context: Context) : KernelBackend {
         val w = requireWorker()
         val error = w.start(configDir.absolutePath, cacheDir.absolutePath, packagesDir.absolutePath)
         if (error.isNotBlank()) throw IllegalStateException(error)
+        val limits = com.xnotes.platform.WorkerMemoryPolicy.python(appContext)
+        runCatching { w.setMemoryLimit(limits.softMb, limits.hardMb) }
         runCatching { w.ping() }
     }
 

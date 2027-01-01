@@ -64,6 +64,19 @@ class LeanImportsTest {
         assertEquals(listOf("Mathlib.A"), closure.roots)
     }
 
+    @Test fun parsesOptionalSourcesAssetAndRejectsUnsafeNames() {
+        val ok = MathlibPack.parseMeta(
+            """{"pack_id":"p","chunks":[],"sources":{"name":"p-sources.zip","bytes":12,"sha256":"AB"}}""",
+        )
+        assertEquals("p-sources.zip", ok.sources?.name)
+        assertEquals(12L, ok.sources?.bytes)
+        assertEquals("ab", ok.sources?.sha256)
+        val bad = MathlibPack.parseMeta(
+            """{"pack_id":"p","chunks":[],"sources":{"name":"../evil.zip","bytes":12,"sha256":"ab"}}""",
+        )
+        assertEquals(null, bad.sources)
+    }
+
     @Test fun rejectsUnsafeManifestPaths() {
         val json = """
             {"pack_id":"p","chunks":[],"modules":{

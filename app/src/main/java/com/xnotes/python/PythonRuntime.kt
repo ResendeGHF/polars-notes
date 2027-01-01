@@ -28,6 +28,8 @@ data class PythonEngineInfo(
 interface KernelBackend {
     /** Boots the interpreter and loads the kernel module. Must not be called at app start. */
     fun start(configDir: File, cacheDir: File, packagesDir: File)
+    /** Installs soft/hard RSS guards in the isolated interpreter. */
+    fun setMemoryLimit(softMb: Int, hardMb: Int) {}
     /** Adds/updates the managed pure-Python package path and evicts replaced modules. */
     fun reloadPackages(packagesDir: File): String = "{\"ok\":true}"
     /** Executes one cell synchronously; returns the kernel's JSON protocol string. */
@@ -85,6 +87,10 @@ class ChaquopyKernelBackend : KernelBackend {
         val instance = pythonClass.getMethod("getInstance").invoke(null)
         module = instance.javaClass.getMethod("getModule", String::class.java).invoke(instance, "xnotes_kernel")
         callString("configure", configDir.absolutePath, cacheDir.absolutePath, packagesDir.absolutePath)
+    }
+
+    override fun setMemoryLimit(softMb: Int, hardMb: Int) {
+        callString("set_memory_limit_mb", softMb, hardMb)
     }
 
     override fun reloadPackages(packagesDir: File): String = callString("sync_packages", packagesDir.absolutePath)

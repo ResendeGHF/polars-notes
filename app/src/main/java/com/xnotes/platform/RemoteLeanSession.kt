@@ -16,6 +16,9 @@ import kotlin.concurrent.thread
 class RemoteLeanSession(
     context: Context,
     private val mathlibLibPath: String?,
+    private val mathlibSrcPath: String? = null,
+    private val onMemory: (LeanWorkerMemory) -> Unit = {},
+    private val onDefinition: (LeanDefinitionLocation?) -> Unit = {},
     private val listener: (LeanLspState) -> Unit,
 ) : LeanSession {
     private val appContext = context.applicationContext
@@ -36,6 +39,16 @@ class RemoteLeanSession(
         override fun onState(stateJson: String) {
             if (closed) return
             runCatching { listener(LeanLspStateCodec.decode(stateJson)) }
+        }
+
+        override fun onMemory(memoryJson: String) {
+            if (closed) return
+            runCatching { onMemory(LeanWorkerMemoryCodec.decode(memoryJson)) }
+        }
+
+        override fun onDefinition(definitionJson: String) {
+            if (closed) return
+            runCatching { onDefinition(LeanDefinitionCodec.decode(definitionJson)) }
         }
     }
 
@@ -114,7 +127,7 @@ class RemoteLeanSession(
                 return@thread
             }
             val result = runCatching {
-                w.start(documentUri, initialText, line, character, mathlibLibPath)
+                w.start(documentUri, initialText, line, character, mathlibLibPath, mathlibSrcPath)
             }
             if (result.isFailure) {
                 if (!closed) {
@@ -146,6 +159,15 @@ class RemoteLeanSession(
             w = if (started) worker else null
         }
         if (w != null) runCatching { w.updateDocument(text, line, character) }
+    }
+
+    override fun requestDefinition(line: Int, character: Int) {
+        val w: ILeanWorker?
+        synchronized(lock) {
+            if (closed) return
+            w = if (started) worker else null
+        }
+        if (w != null) runCatching { w.requestDefinition(line, character) }
     }
 
     fun updateCursor(line: Int, character: Int) {

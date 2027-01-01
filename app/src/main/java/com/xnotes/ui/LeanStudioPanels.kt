@@ -47,6 +47,7 @@ import com.xnotes.core.model.LeanFile
 import com.xnotes.core.model.LeanProject
 import com.xnotes.platform.LeanBackend
 import com.xnotes.platform.MathlibInstallPhase
+import com.xnotes.platform.MathlibSourcePhase
 import com.xnotes.platform.MathlibPack
 import com.xnotes.ui.icons.XnotesIcons
 import com.xnotes.ui.theme.Palette
@@ -65,6 +66,7 @@ internal fun LeanBackendDialog(
 ) {
     val context = LocalContext.current
     val packState by MathlibPack.installState.collectAsState()
+    val sourceState by MathlibPack.sourceState.collectAsState()
     LaunchedEffect(Unit) { MathlibPack.refresh(context) }
     val initialUrl = remember { LeanBackend.normalizeEndpoint(currentUrl) }
     var url by remember { mutableStateOf(initialUrl) }
@@ -202,6 +204,61 @@ internal fun LeanBackendDialog(
                             Text(stringResource(R.string.lean_mathlib_not_installed), color = palette.textDim.toComposeColor(), fontSize = 10.5.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 LeanDialogAction(stringResource(R.string.lean_mathlib_download), palette) { MathlibPack.startInstall(context) }
+                            }
+                        }
+                    }
+                    if (packState.phase == MathlibInstallPhase.INSTALLED) {
+                        Text(
+                            stringResource(R.string.lean_mathlib_sources_title),
+                            color = palette.text.toComposeColor(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            stringResource(R.string.lean_mathlib_sources_hint),
+                            color = palette.textDim.toComposeColor(),
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                        )
+                        when (sourceState.phase) {
+                            MathlibSourcePhase.INSTALLED -> {
+                                Text(
+                                    stringResource(R.string.lean_mathlib_sources_installed),
+                                    color = palette.accent.toComposeColor(),
+                                    fontSize = 10.5.sp,
+                                )
+                                LeanDialogAction(stringResource(R.string.lean_mathlib_sources_remove), palette, danger = true) {
+                                    MathlibPack.removeSources(context)
+                                }
+                            }
+                            MathlibSourcePhase.DOWNLOADING -> {
+                                Text(
+                                    stringResource(
+                                        R.string.lean_mathlib_sources_downloading,
+                                        formatPackBytes(sourceState.bytesDone),
+                                        formatPackBytes(sourceState.bytesTotal),
+                                    ),
+                                    color = palette.accent.toComposeColor(),
+                                    fontSize = 10.5.sp,
+                                )
+                            }
+                            MathlibSourcePhase.VERIFYING -> {
+                                Text(stringResource(R.string.lean_mathlib_sources_verifying), color = palette.accent.toComposeColor(), fontSize = 10.5.sp)
+                            }
+                            MathlibSourcePhase.EXTRACTING -> {
+                                Text(stringResource(R.string.lean_mathlib_sources_extracting), color = palette.accent.toComposeColor(), fontSize = 10.5.sp)
+                            }
+                            MathlibSourcePhase.FAILED -> {
+                                Text(
+                                    stringResource(R.string.lean_mathlib_sources_failed, sourceState.message ?: "unknown error"),
+                                    color = palette.danger.toComposeColor(),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp,
+                                )
+                                LeanDialogAction(stringResource(R.string.lean_mathlib_retry), palette) { MathlibPack.startSourceInstall(context) }
+                            }
+                            MathlibSourcePhase.NOT_INSTALLED -> {
+                                LeanDialogAction(stringResource(R.string.lean_mathlib_sources_download), palette) { MathlibPack.startSourceInstall(context) }
                             }
                         }
                     }

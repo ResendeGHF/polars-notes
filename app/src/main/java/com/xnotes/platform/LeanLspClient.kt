@@ -21,6 +21,12 @@ data class LeanDiagnostic(
     val message: String,
 )
 
+data class LeanDefinitionLocation(
+    val uri: String,
+    val line: Int,
+    val character: Int,
+)
+
 data class LeanLspState(
     val status: String,
     val diagnostics: List<LeanDiagnostic> = emptyList(),
@@ -34,6 +40,7 @@ data class LeanLspState(
 interface LeanSession {
     fun start(documentUri: String, text: String, line: Int, character: Int)
     fun updateDocument(text: String, line: Int, character: Int)
+    fun requestDefinition(line: Int, character: Int)
     fun close()
 }
 
@@ -49,6 +56,7 @@ interface LeanSession {
 class LeanLspClient(
     private val endpoint: String,
     private val stdio: LeanLocalRuntime.Session? = null,
+    private val onDefinition: (LeanDefinitionLocation?) -> Unit = {},
     private val onState: (LeanLspState) -> Unit,
 ) : LeanSession {
     @Volatile private var closed = false
@@ -59,6 +67,7 @@ class LeanLspClient(
     private var nextId = 1
     private var initId = -1
     private var goalId = -1
+    private var definitionId = -1
     private var documentVersion = 1
     private var documentUri = "file:///lean/Main.lean"
     private var initialized = false
@@ -115,6 +124,21 @@ class LeanLspClient(
             lastLine = line
             lastChar = character
             if (initialized) requestGoalLocked(line, character)
+        }
+    }
+
+    override fun requestDefinition(line: Int, character: Int) {
+        if (closed) return
+        synchronized(stateLock) {
+            if (!initialized) {
+                onDefinition(null)
+                return
+            }
+            definitionId = nextId++
+            val params = JSONObject()
+                .put("textDocument", JSONObject().put("uri", documentUri))
+                .put("position", JSONObject().put("line", line.coerceAtLeast(0)).put("character", character.coerceAtLeast(0)))
+            send(JSONObject().put("jsonrpc", "2.0").put("id", definitionId).put("method", "textDocument/definition").put("params", params))
         }
     }
 
@@ -352,6 +376,9 @@ class LeanLspClient(
                         val err = obj.optJSONObject("error")?.optString("message") ?: "Lean server rejected goal request"
                         emit(LeanLspState("connected", diagnostics, latestGoal, err, checked = checked))
                     }
+                } else if (id == definitionId) {
+                    val location = if (obj.has("error")) null else parseDefinition(obj.opt("result"))
+                    runCatching { onDefinition(location) }
                 }
             }
             return
@@ -405,6 +432,22 @@ class LeanLspClient(
             .put("textDocument", JSONObject().put("uri", documentUri))
             .put("position", JSONObject().put("line", line.coerceAtLeast(0)).put("character", character.coerceAtLeast(0)))
         send(JSONObject().put("jsonrpc", "2.0").put("id", goalId).put("method", "\$/lean/plainGoal").put("params", params))
+    }
+
+    private fun parseDefinition(result: Any?): LeanDefinitionLocation? {
+        if (result == null || result == JSONObject.NULL) return null
+        val candidate: Any? = when (result) {
+            is JSONArray -> if (result.length() > 0) result.opt(0) else null
+            else -> result
+        }
+        val obj = candidate as? JSONObject ?: return null
+        val uri = obj.optString("uri", "").ifBlank { obj.optString("targetUri", "") }
+        if (uri.isBlank()) return null
+        val range = obj.optJSONObject("range")
+            ?: obj.optJSONObject("targetSelectionRange")
+            ?: obj.optJSONObject("targetRange")
+        val start = range?.optJSONObject("start")
+        return LeanDefinitionLocation(uri, start?.optInt("line", 0) ?: 0, start?.optInt("character", 0) ?: 0)
     }
 
     private fun formatGoalResult(result: Any?): String {
@@ -506,7 +549,10 @@ class LeanLspClient(
         }
 
         /** LSP client speaking directly to the built-in native process's stdio (no socket/WebSocket). */
-        fun local(session: LeanLocalRuntime.Session, onState: (LeanLspState) -> Unit): LeanLspClient =
-            LeanLspClient("", session, onState)
+        fun local(
+            session: LeanLocalRuntime.Session,
+            onState: (LeanLspState) -> Unit,
+            onDefinition: (LeanDefinitionLocation?) -> Unit = {},
+        ): LeanLspClient = LeanLspClient("", session, onDefinition, onState)
     }
 }

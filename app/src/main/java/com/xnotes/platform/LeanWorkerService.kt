@@ -12,8 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Owns the bundled Lean 4 LSP process inside `android:process=":lean"`. The studio UI only sends
- * document operations and receives [LeanLspState] snapshots, so a Lean crash or an Android LMK
- * kill cannot take the editor, notes or unsaved source with it.
+ * document operations and receives state/memory/definition callbacks, so a Lean crash, memory
+ * guard stop or Android LMK kill cannot take the editor, notes or unsaved source with it.
  */
 class LeanWorkerService : Service() {
     private var runtime: LeanLocalRuntime.Session? = null
@@ -33,19 +33,37 @@ class LeanWorkerService : Service() {
             line: Int,
             character: Int,
             mathlibLibPath: String?,
+            mathlibSrcPath: String?,
         ) {
             generation.incrementAndGet()
-            closeLocked()
-            val extra = mathlibLibPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-            val opened = runCatching { LeanLocalRuntime.start(applicationContext, extra) }.getOrNull()
+            monitorGeneration.incrementAndGet()
+            closeRuntimeOnly()
+            val lib = mathlibLibPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            val src = mathlibSrcPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            val limits = WorkerMemoryPolicy.lean(applicationContext)
+            val opened = runCatching {
+                LeanLocalRuntime.start(
+                    applicationContext,
+                    extraLeanPath = lib,
+                    sourceLeanPath = src,
+                    memoryLimitMb = limits.leanCapMb,
+                    maxHeartbeats = limits.maxHeartbeats,
+                )
+            }.getOrNull()
             if (opened == null) {
                 emit(LeanLspState("error", message = "Built-in Lean 4 runtime failed to start"))
                 return
             }
             runtime = opened
-            val lsp = LeanLspClient.local(opened) { state -> emit(state) }
+            val lsp = LeanLspClient.local(
+                opened,
+                { state -> emit(state) },
+                { definition -> emitDefinition(definition) },
+            )
             client = lsp
             lsp.start(documentUri, text, line, character)
+            val token = monitorGeneration.incrementAndGet()
+            startMemoryMonitor(token, opened.pid, limits)
         }
 
         @Synchronized
@@ -59,8 +77,14 @@ class LeanWorkerService : Service() {
         }
 
         @Synchronized
+        override fun requestDefinition(line: Int, character: Int) {
+            client?.requestDefinition(line, character)
+        }
+
+        @Synchronized
         override fun close() {
-            closeLocked()
+            monitorGeneration.incrementAndGet()
+            closeRuntimeOnly()
             // Keep the isolated process warm for a moment (file switches reuse it), then release
             // its memory when the user has really left the studio.
             val token = generation.incrementAndGet()
@@ -74,7 +98,62 @@ class LeanWorkerService : Service() {
             .onFailure { Log.w(TAG, "Lean worker callback failed", it) }
     }
 
-    private fun closeLocked() {
+    private fun emitMemory(memory: LeanWorkerMemory) {
+        val cb = callback ?: return
+        runCatching { cb.onMemory(LeanWorkerMemoryCodec.encode(memory)) }
+            .onFailure { Log.w(TAG, "Lean memory callback failed", it) }
+    }
+
+    private fun emitDefinition(definition: LeanDefinitionLocation?) {
+        val cb = callback ?: return
+        runCatching { cb.onDefinition(LeanDefinitionCodec.encode(definition)) }
+            .onFailure { Log.w(TAG, "Lean definition callback failed", it) }
+    }
+
+    private fun startMemoryMonitor(token: Int, rootPid: Long, limits: LeanMemoryLimits) {
+        if (rootPid <= 0L) return
+        Thread({
+            while (monitorGeneration.get() == token) {
+                try {
+                    Thread.sleep(1_500L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (monitorGeneration.get() != token) break
+                val mem = LeanProcessMemory.readTree(rootPid)
+                if (mem.processes == 0) break
+                val reached = mem.pssBytes >= limits.hardKillBytes
+                val warning = reached || mem.pssBytes >= limits.softWarnBytes
+                emitMemory(
+                    LeanWorkerMemory(
+                        pssBytes = mem.pssBytes,
+                        anonBytes = mem.anonBytes,
+                        rssBytes = mem.rssBytes,
+                        softLimitBytes = limits.softWarnBytes,
+                        hardLimitBytes = limits.hardKillBytes,
+                        warning = warning,
+                        limitReached = reached,
+                        processes = mem.processes,
+                    ),
+                )
+                if (reached) {
+                    if (monitorGeneration.compareAndSet(token, token + 1)) {
+                        closeRuntimeOnly()
+                        val usedMb = mem.pssBytes / (1024L * 1024L)
+                        emit(LeanLspState("error", message = "Lean stopped: memory limit exceeded ($usedMb MB)"))
+                        val killToken = generation.incrementAndGet()
+                        mainHandler.postDelayed({ if (generation.get() == killToken) leaveProcess() }, IDLE_SHUTDOWN_MS)
+                    }
+                    break
+                }
+            }
+        }, "lean-memory-monitor").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun closeRuntimeOnly() {
         runCatching { client?.close() }
         runCatching { runtime?.close() }
         client = null
@@ -90,7 +169,8 @@ class LeanWorkerService : Service() {
 
     @Synchronized
     override fun onDestroy() {
-        closeLocked()
+        monitorGeneration.incrementAndGet()
+        closeRuntimeOnly()
         super.onDestroy()
     }
 
@@ -98,5 +178,6 @@ class LeanWorkerService : Service() {
         private const val TAG = "LeanWorkerService"
         private const val IDLE_SHUTDOWN_MS = 5_000L
         private val generation = AtomicInteger(0)
+        private val monitorGeneration = AtomicInteger(0)
     }
 }

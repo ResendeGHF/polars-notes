@@ -42,9 +42,13 @@ _MAX_TABLE_ROWS = 50
 _MAX_OUTPUTS = 16
 _MAX_VARIABLES = 80
 _MAX_TABLE_COLS = 32
+_MEMORY_SOFT_KB = 0
+_MEMORY_HARD_KB = 0
+_MEMORY_MONITOR_STARTED = False
 
 # Keep the real functions before installing the sandbox wrappers.
 _real_builtins_open = builtins.open
+_real_os_exit = os._exit
 _real_io_open = io.open
 _real_os_open = os.open
 _real_listdir = os.listdir
@@ -1859,6 +1863,101 @@ def _rss_kb() -> int:
     except Exception:
         pass
     return 0
+
+
+def _async_raise(tid: int, exc_type, message: str = "") -> bool:
+    """Schedule an exception in another Python thread (used for Cancel and memory guard)."""
+    try:
+        import ctypes
+
+        pystate = ctypes.pythonapi.PyThreadState_SetAsyncExc
+        pystate.argtypes = [ctypes.c_ulong, ctypes.py_object]
+        pystate.restype = ctypes.c_int
+        exc = exc_type(message) if message else exc_type()
+        res = pystate(ctypes.c_ulong(tid), ctypes.py_object(exc))
+        if res > 1:
+            pystate(ctypes.c_ulong(tid), ctypes.py_object(None))
+            return False
+        return res == 1
+    except Exception:
+        return False
+
+
+def _write_worker_exit_marker(reason: str) -> None:
+    config = _INTERNAL_DIRS.get("config", "")
+    if not config:
+        return
+    try:
+        with _real_builtins_open(os.path.join(config, "worker_exit_reason"), "w") as fh:
+            fh.write(reason[:200])
+    except Exception:
+        pass
+
+
+def _memory_monitor_loop() -> None:
+    """Soft MemoryError injection + hard process exit while a notebook cell is running."""
+    while True:
+        time.sleep(0.25)
+        soft = _MEMORY_SOFT_KB
+        hard = _MEMORY_HARD_KB
+        if soft <= 0:
+            continue
+        running = [session for session in list(_SESSIONS.values()) if session.get("running")]
+        if not running:
+            continue
+        rss = _rss_kb()
+        if rss <= 0:
+            continue
+        if hard > 0 and rss >= hard:
+            _write_worker_exit_marker(
+                "Python memory limit exceeded (%d MB used, hard limit %d MB)" % (rss // 1024, hard // 1024)
+            )
+            _real_os_exit(137)
+        if rss >= soft:
+            now = time.time()
+            message = (
+                "Notebook memory limit exceeded (%d MB used, soft limit %d MB). "
+                "Free variables or split the cell; the worker will be stopped at the hard limit."
+                % (rss // 1024, soft // 1024)
+            )
+            for session in running:
+                tid = session.get("thread_id")
+                if not tid or tid == threading.get_ident():
+                    continue
+                if now - session.get("_memory_warn_at", 0.0) < 1.0:
+                    continue
+                if _async_raise(tid, MemoryError, message):
+                    session["_memory_warn_at"] = now
+
+
+def set_memory_limit_mb(soft_mb: int, hard_mb: int = 0) -> str:
+    """Called by the Android worker service after boot; limits apply only while a cell runs."""
+    global _MEMORY_SOFT_KB, _MEMORY_HARD_KB, _MEMORY_MONITOR_STARTED
+    try:
+        soft = int(soft_mb)
+        hard = int(hard_mb)
+    except Exception:
+        return json.dumps({"ok": False, "error": "invalid memory limits"})
+    _MEMORY_SOFT_KB = max(32, soft) * 1024
+    _MEMORY_HARD_KB = max(64, hard) * 1024
+    _MEMORY_SOFT_KB = min(_MEMORY_SOFT_KB, _MEMORY_HARD_KB)
+    config = _INTERNAL_DIRS.get("config", "")
+    if config:
+        try:
+            _real_remove(os.path.join(config, "worker_exit_reason"))
+        except Exception:
+            pass
+    if not _MEMORY_MONITOR_STARTED:
+        _MEMORY_MONITOR_STARTED = True
+        if _real_start_new_thread is not None:
+            _real_start_new_thread(_memory_monitor_loop, ())
+        else:
+            threading.Thread(target=_memory_monitor_loop, name="xnotes-memory-monitor", daemon=True).start()
+    return json.dumps({
+        "ok": True,
+        "softMb": _MEMORY_SOFT_KB // 1024,
+        "hardMb": _MEMORY_HARD_KB // 1024,
+    })
 
 
 def memory_info() -> str:

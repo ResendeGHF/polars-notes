@@ -51,6 +51,15 @@ object LeanLocalRuntime {
         val output: OutputStream = BufferedOutputStream(process.outputStream, 64 * 1024)
         @Volatile private var closed = false
 
+        /** PID of the Lean watchdog; LSP workers are its descendants. */
+        val pid: Long get() = runCatching {
+            (process.javaClass.getMethod("pid").invoke(process) as Number).toLong()
+        }.recoverCatching {
+            val field = process.javaClass.getDeclaredField("pid")
+            field.isAccessible = true
+            (field.get(process) as Number).toLong()
+        }.getOrDefault(-1L)
+
         fun lastError(): String? {
             val tail = errorTail ?: return null
             return synchronized(tail) { tail.toString().trim().takeIf { it.isNotEmpty() } }
@@ -102,7 +111,13 @@ object LeanLocalRuntime {
     }.getOrNull()
 
     /** Start a local Lean LSP session; call off the main thread (extracts oleans once if needed). */
-    fun start(context: Context, extraLeanPath: File? = null): Session? {
+    fun start(
+        context: Context,
+        extraLeanPath: File? = null,
+        sourceLeanPath: File? = null,
+        memoryLimitMb: Int? = null,
+        maxHeartbeats: Int? = null,
+    ): Session? {
         val ctx = context.applicationContext
         val binary = runtimeBinary(ctx) ?: return null
         val root = File(ctx.filesDir, "lean")
@@ -111,13 +126,24 @@ object LeanLocalRuntime {
         val workDir = File(root, "work/${UUID.randomUUID()}").apply { mkdirs() }
         val utcFile = ensureUtcZoneInfo(ctx, root)
         val process = try {
-            val pb = ProcessBuilder(binary.absolutePath, "--server")
-                .directory(workDir)
-            pb.environment()["LEAN_PATH"] = if (extraLeanPath != null) {
-                oleanRoot.absolutePath + File.pathSeparator + extraLeanPath.absolutePath
-            } else {
-                oleanRoot.absolutePath
+            val args = ArrayList<String>()
+            args.add(binary.absolutePath)
+            if (maxHeartbeats != null) args.add("-DmaxHeartbeats=$maxHeartbeats")
+            if (memoryLimitMb != null) {
+                args.add("-M")
+                args.add(memoryLimitMb.coerceAtLeast(64).toString())
             }
+            args.add("--server")
+            val pb = ProcessBuilder(args)
+                .directory(workDir)
+            val leanPaths = ArrayList<String>()
+            leanPaths.add(oleanRoot.absolutePath)
+            extraLeanPath?.let { if (it.isDirectory) leanPaths.add(it.absolutePath) }
+            sourceLeanPath?.let { if (it.isDirectory) leanPaths.add(it.absolutePath) }
+            pb.environment()["LEAN_PATH"] = leanPaths.joinToString(File.pathSeparator)
+            // Lean's server resolves go-to-definition targets through LEAN_SRC_PATH (separate
+            // from the .olean search path).
+            sourceLeanPath?.let { if (it.isDirectory) pb.environment()["LEAN_SRC_PATH"] = it.absolutePath }
             pb.environment()["LEAN_HOME"] = root.absolutePath
             pb.environment()["HOME"] = workDir.absolutePath
             pb.environment()["TMPDIR"] = workDir.absolutePath

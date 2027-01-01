@@ -50,3 +50,24 @@ object LeanLspStateCodec {
         )
     }
 }
+
+
+/** Binder serialization for a go-to-definition response (null when Lean found none). */
+object LeanDefinitionCodec {
+    fun encode(location: LeanDefinitionLocation?): String {
+        if (location == null) return "null"
+        return JSONObject()
+            .put("uri", location.uri)
+            .put("line", location.line)
+            .put("character", location.character)
+            .toString()
+    }
+
+    fun decode(json: String): LeanDefinitionLocation? {
+        if (json.isBlank() || json.trim() == "null") return null
+        val o = JSONObject(json)
+        val uri = o.optString("uri", "")
+        if (uri.isBlank()) return null
+        return LeanDefinitionLocation(uri, o.optInt("line", 0), o.optInt("character", 0))
+    }
+}

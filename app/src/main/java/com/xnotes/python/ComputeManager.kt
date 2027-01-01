@@ -318,7 +318,10 @@ object ComputeManager {
     /** The :python process crashed or was killed. Notes and saved outputs stay untouched. */
     internal fun onPythonWorkerDied() {
         if (!initialized) return
-        val reason = "Python worker stopped (possibly due to device memory limits)"
+        val marker = File(configDir(), "worker_exit_reason")
+        val markerReason = runCatching { marker.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+        runCatching { marker.delete() }
+        val reason = markerReason ?: "Python worker stopped (possibly due to device memory limits)"
         runtime.markWorkerLost(reason)
         stopPolling()
         updateAllSessions { s ->

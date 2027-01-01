@@ -102,6 +102,13 @@ section that downloads the full Mathlib v4.37.1 pack once.
 - `LEAN_PATH` includes the Mathlib root only when the current file imports from the pack. The
   proof-checking path still uses Lean's normal import-driven loading; no custom eager loader or
   module index runs at app startup.
+- A second optional asset, `mathlib-v4.37.1-pack1-sources.zip` (~111 MB, stored uncompressed for
+  reproducible hashes), contains the `.lean` sources for the exact packed modules. It is
+  downloaded from the **Mathlib sources (optional)** section of the backend dialog and extracted
+  under the pack's `sources/root`. The Lean worker adds that root to `LEAN_SRC_PATH`, which is the
+  search path Lean's server uses for go-to-definition. A **Definition** chip in the studio asks
+  Lean at the cursor and shows the target file, line and source excerpt. Init/Std sources are not
+  bundled, so definitions from the bundled core can still report no source.
 
 ## Import and memory guardrails
 
@@ -120,6 +127,17 @@ section that downloads the full Mathlib v4.37.1 pack once.
   source/completed outputs and Lean project files are preserved, while in-memory Python variables
   are cleared and restoring them is done by re-running cells. Background calculations never evict
   an interactive engine.
+- While a Lean session runs, the `:lean` service polls PSS/anonymous memory for the watchdog and
+  worker process tree every 1.5 s. Crossing the soft threshold (28% of total RAM, capped by 80% of
+  free memory at start) shows a non-blocking memory banner with **Stop checking**, which clears
+  Verified/unchecked state without losing source. The hard kill threshold is 45% of total RAM
+  (768 MB–4 GB): the service stops the session gracefully there and also passes a larger `-M`
+  backstop plus a tiered `maxHeartbeats` default to Lean.
+- Python gets worker-side soft limits (22% of total RAM, capped by 60% free) and hard limits (32%,
+  at most 3 GB). The kernel monitor raises `MemoryError` in the running cell above the soft limit;
+  at the hard limit either the kernel writes a `worker_exit_reason` marker and exits, or the
+  service's independent RSS watchdog kills the worker if a native C call is stuck. The notebook
+  document and completed outputs remain in the UI.
 
 ## Chatbot / LLM API
 
@@ -151,9 +169,9 @@ icon; renaming/recolouring is undoable.
 - The runtime is `arm64-v8a` only, matching the app's supported ABI.
 - Built-in checking requires `LEAN_PATH` to find matching Core/Std `.olean` files; mismatched
   Lean versions are rejected by the runtime manifest/build pin.
-- The Mathlib pack contains compiled artifacts, not Mathlib `.lean` sources, so go-to-definition
-  inside Mathlib is not available yet. Adding an optional source download is compatible with the
-  same manifest and lazy materializer.
+- The Mathlib pack contains compiled artifacts; the separate optional source archive enables a
+  source-excerpt Definition preview. There is no full source editor/browser inside the studio yet,
+  and Init/Std sources are not bundled.
 - Measured on the arm64 test device (5.8 GB RAM): verifying a single
   `import Mathlib.Tactic.Ring` proof produced a Lean worker PSS of about 1.8 GB, nearly all
   anonymous heap. The 600–800 MB memory target is therefore **not met** for this tactic closure;
@@ -162,5 +180,5 @@ icon; renaming/recolouring is undoable.
   Companion servers remain the right choice for memory-constrained devices until the Lean heap
   itself can be reduced (the import set, Lean 4.37 module/IR loading, and server options are the
   next things to benchmark).
-- Runtime RSS monitoring with a non-blocking Stop banner and hard `-M`/heartbeat caps are the next
-  guardrail layer after this benchmark; the pre-flight warnings and process isolation are in place.
+- The memory guards are protective ceilings, not a way to make the 1.8 GB Ring heap smaller:
+  Compact devices will warn/stop such a session rather than let Android kill the UI.
